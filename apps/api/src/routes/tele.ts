@@ -37,6 +37,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const me = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub } });
     return withTenant(db, tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${id}::uuid FOR UPDATE`;
       const a = await loadTele(tx, id, req.access!.branchIds);
       const w = joinWindow(a.scheduledAt);
       const now = new Date();
