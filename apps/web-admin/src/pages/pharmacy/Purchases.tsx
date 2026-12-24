@@ -96,10 +96,10 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
           <Field label="Supplier bill no."><input className={inputCls} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
           <Field label="Bill date"><input type="date" className={inputCls} max={today} value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>
         </div>
-        <div className="overflow-x-auto"><div className="min-w-[780px] space-y-2">
-          {lines.length > 0 && <div className="grid grid-cols-[1.4fr_1fr_1fr_70px_80px_70px_100px_24px] gap-2 text-xs font-semibold text-muted"><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span>Qty</span><span>Cost ₹</span><span>GST %</span><span>HSN</span><span /></div>}
+        <div className="overflow-x-auto"><div className="min-w-[700px] space-y-2">
+          {lines.length > 0 && <div className="grid grid-cols-[1.2fr_90px_146px_62px_72px_52px_92px_20px] gap-2 text-xs font-semibold text-muted"><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span>Qty</span><span>Cost ₹</span><span>GST %</span><span>HSN</span><span /></div>}
           {lines.map((l, i) => (
-            <div key={l.medicineId} className="grid grid-cols-[1.4fr_1fr_1fr_70px_80px_70px_100px_24px] items-center gap-2"><span className="truncate text-sm font-medium">{l.name}</span>
+            <div key={l.medicineId} className="grid grid-cols-[1.2fr_90px_146px_62px_72px_52px_92px_20px] items-center gap-2"><span className="truncate text-sm font-medium">{l.name}</span>
               <input className={`${inputCls} !py-2`} value={l.batchNo} onChange={(e) => set(i, { batchNo: e.target.value })} aria-label="Batch number" />
               <input type="date" className={clsx(inputCls, '!py-2', l.expiry && l.expiry <= today && 'border-red-300')} min={today} value={l.expiry} onChange={(e) => set(i, { expiry: e.target.value })} aria-label="Expiry" />
               <input className={`${inputCls} !py-2`} inputMode="numeric" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />

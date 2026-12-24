@@ -78,17 +78,18 @@ export default function MedicineImport({ onClose }: { onClose: () => void }) {
   const [preview, setPreview] = useState<Outcome | null>(null)
   const [done, setDone] = useState<Outcome | null>(null)
 
-  const send = async (dryRun: boolean): Promise<Outcome> => {
+  // The rows come as an argument: right after a file is chosen, the state still holds the previous one.
+  const send = async (rows: Row[], dryRun: boolean): Promise<Outcome> => {
     const total: Outcome = { created: 0, updated: 0, stockAdded: 0, withoutRate: 0, errors: [] }
-    for (let i = 0; i < rows!.length; i += 200) {
-      const r = await api<Outcome>('/medicines/import', { method: 'POST', body: JSON.stringify({ rows: rows!.slice(i, i + 200), dryRun }) })
+    for (let i = 0; i < rows.length; i += 200) {
+      const r = await api<Outcome>('/medicines/import', { method: 'POST', body: JSON.stringify({ rows: rows.slice(i, i + 200), dryRun }) })
       total.created += r.created; total.updated += r.updated; total.stockAdded += r.stockAdded; total.withoutRate += r.withoutRate
       total.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + i })))
     }
     return total
   }
-  const check = useMutation({ mutationFn: () => send(true), onSuccess: setPreview })
-  const run = useMutation({ mutationFn: () => send(false), onSuccess: (r) => { setDone(r); for (const k of ['medicines', 'pharmacy-alerts', 'pharmacy-dashboard', 'tax-check']) qc.invalidateQueries({ queryKey: [k] }) } })
+  const check = useMutation({ mutationFn: (r: Row[]) => send(r, true), onSuccess: setPreview })
+  const run = useMutation({ mutationFn: () => send(rows!, false), onSuccess: (r) => { setDone(r); for (const k of ['medicines', 'pharmacy-alerts', 'pharmacy-dashboard', 'tax-check']) qc.invalidateQueries({ queryKey: [k] }) } })
 
   const load = async (f: File | undefined) => {
     if (!f) return
@@ -98,7 +99,7 @@ export default function MedicineImport({ onClose }: { onClose: () => void }) {
       if (table.length < 2) throw new Error('The file has no rows under the header.')
       const r = toRows(table)
       if (!r.some((x) => x['name'])) throw new Error('No "name" column found. Download the template to see the expected columns.')
-      setRows(r); check.mutate()
+      setRows(r); check.mutate(r)
     } catch (e) { setParseError((e as Error).message); setRows(null) }
   }
 

@@ -31,7 +31,7 @@ function ItemModal({ item, setup, onClose, onSaved }: { item: FeeItem | null; se
         <Field label="GST"><Select value={tax} onChange={setTax} placeholder="Choose how it is taxed" options={treatmentOptions(setup.serviceRates, { goods: false, saved: item ? treatmentOf(item) : undefined, undecided: true })} /></Field>
         <Field label="Service code (SAC), optional"><HsnInput value={f.sac} onChange={(sac) => setF({ ...f, sac })} list="sac-choices" placeholder="999312" /></Field>
         <datalist id="sac-choices">{setup.sacChoices.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</datalist>
-        <p className="text-xs text-muted">{!hsnReady(f.sac) ? HSN_HINT : setup.sacChoices.find((c) => c.code === f.sac)?.label ?? 'Diagnosis, treatment and care by a hospital are exempt. Cosmetic surgery, hair transplant, food for visitors and other sales are not. If you are not sure, choose “Not decided yet” and ask your accountant.'}</p>
+        <p className="text-xs text-muted">{!hsnReady(f.sac) ? HSN_HINT : setup.sacChoices.find((c) => c.code === f.sac)?.label ?? 'Diagnosis, treatment and care by a hospital are exempt. Cosmetic surgery, hair transplant, food for visitors and other sales are not. If you are not sure, choose “Not decided” and ask your accountant.'}</p>
         {save.error && <p role="alert" className="text-sm text-red-600">{(save.error as Error).message}</p>}
         <Button type="submit" className="w-full" disabled={!ready || save.isPending}>{save.isPending ? 'Saving…' : item ? 'Save' : 'Add item'}</Button>
       </form>
@@ -55,7 +55,7 @@ export default function PriceList() {
           <p className="max-w-2xl text-sm text-muted">Procedures, dressings, meals and other charges with a fixed name and price. Staff pick them on a bill, and the GST you choose here goes with them.</p>
           <Button className="ml-auto" onClick={() => setEdit('new')}><Plus size={18} /> Add item</Button>
         </div>
-        {s.undecidedItems > 0 && <Notice title={`${s.undecidedItems} ${s.undecidedItems === 1 ? 'item has' : 'items have'} no GST decision`}>No GST is added for them. Ask your accountant, then choose exempt or a rate.</Notice>}
+        {s.undecidedItems > 0 && <Notice title={`${s.undecidedItems} ${s.undecidedItems === 1 ? 'item has' : 'items have'} no GST decision`}>No GST is added for {s.undecidedItems === 1 ? 'it' : 'them'}. Ask your accountant, then choose exempt or a rate.</Notice>}
         {s.roomRent && <p className="rounded-xl bg-surface px-4 py-3 text-xs text-muted ring-1 ring-line">Room rent is worked out by itself at discharge: {s.roomRent.ratePercent}% GST when a room costs more than {rupees(s.roomRent.thresholdPaise)} a day, except intensive care. Set the type of each ward under Inpatients. Source: {s.roomRent.source}</p>}
         <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
           <table className="w-full min-w-[640px] text-left text-sm">

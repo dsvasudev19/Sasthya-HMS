@@ -16,7 +16,7 @@ export function treatmentOptions(rates: number[], o: { goods: boolean; saved?: T
   if (o.saved?.startsWith('TAXABLE:') && !list.some((x) => x.value === o.saved)) list.unshift({ value: o.saved, label: `${o.saved.slice(8)}% GST`, hint: 'No longer a GST rate' })
   if (o.goods) list.push({ value: 'NIL', label: 'Nil rated', hint: 'Named in the nil list' })
   list.push({ value: 'EXEMPT', label: 'Exempt', hint: o.goods ? undefined : 'Health care' })
-  if (o.undecided || o.saved === 'UNSPECIFIED') list.push({ value: 'UNSPECIFIED', label: 'Not decided yet', hint: 'No GST is added' })
+  if (o.undecided || o.saved === 'UNSPECIFIED') list.push({ value: 'UNSPECIFIED', label: 'Not decided', hint: 'No GST is added' })
   return list
 }
 

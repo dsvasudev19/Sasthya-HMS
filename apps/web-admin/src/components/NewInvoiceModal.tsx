@@ -108,8 +108,8 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
             <div key={i} className="flex flex-wrap gap-2 sm:flex-nowrap">
               <input className={`${inputCls} min-w-40 flex-1`} placeholder="Description" aria-label="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} />
               {registered && (l.item
-                ? <span className="flex w-36 shrink-0 items-center rounded-xl bg-surface px-3 text-xs text-muted ring-1 ring-line">{taxText(l.item)}</span>
-                : <div className="w-36 shrink-0"><Select value={l.tax} onChange={(tax) => set(i, { tax })} options={treatmentOptions(setup.serviceRates, { goods: false, undecided: true })} ariaLabel="GST" /></div>)}
+                ? <span className="flex w-40 shrink-0 items-center rounded-xl bg-surface px-3 text-xs text-muted ring-1 ring-line">{taxText(l.item)}</span>
+                : <div className="w-40 shrink-0"><Select value={l.tax} onChange={(tax) => set(i, { tax })} options={treatmentOptions(setup.serviceRates, { goods: false, undecided: true })} ariaLabel="GST" /></div>)}
               <input className={`${inputCls} !w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
               <input className={`${inputCls} !w-28`} inputMode="decimal" placeholder="₹ each" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
               {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="px-1 text-muted hover:text-red-600" aria-label={`Remove ${l.description || 'this item'}`}><Trash2 size={16} /></button>}

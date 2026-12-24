@@ -48,7 +48,7 @@ export default function GstSummary({ from, to }: { from: string; to: string }) {
         const head = (...h: string[]) => <thead className="bg-surface text-xs font-semibold"><tr>{h.map((x) => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
         const tax = (r: Sums) => <><td className="px-4 py-2.5">{rupees(r.valuePaise)}</td><td className="px-4 py-2.5">{rupees(r.cgstPaise)}</td><td className="px-4 py-2.5">{rupees(r.sgstPaise)}</td><td className="px-4 py-2.5">{rupees(r.igstPaise)}</td></>
         const TAX = ['Taxable value', 'CGST', 'SGST/UTGST', 'IGST']
-        const td = (x: React.ReactNode, i = 0) => <td key={i} className="px-4 py-2.5">{x}</td>
+        const td = (x: React.ReactNode) => <td className="px-4 py-2.5">{x}</td>
         const business = [...s.b2b, ...s.b2cLarge]
         const body: Record<Part, { n: number; table: React.ReactNode }> = {
           b2c: { n: s.b2c.length, table: <>{head('State', 'GST', ...TAX)}<tbody className="divide-y divide-line">{s.b2c.map((r, i) => <tr key={i}>{td(r.place)}{td(`${r.gstPercent}%`)}{tax(r)}</tr>)}</tbody></> },

@@ -1,3 +1,4 @@
+import { taxBill, taxOf } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Banknote, CreditCard, History, LayoutGrid, List, Minus, PauseCircle, Percent, Pill, Plus, Search, ShoppingCart, Smartphone, Trash2, X } from 'lucide-react'
@@ -118,7 +119,8 @@ export default function Pos() {
   const subtotal = lines.reduce((s, l) => s + l.qty * l.m.pricePaise, 0)
   const discountPaise = Math.min(subtotal, discountMode === 'PERCENT' ? Math.round((subtotal * Math.min(100, Number(discount || 0))) / 100) : Math.round(Number(discount || 0) * 100))
   const total = subtotal - discountPaise
-  const gst = lines.reduce((s, l) => { const gross = l.qty * l.m.pricePaise; const net = subtotal ? Math.round((gross * total) / subtotal) : 0; return s + (registered && l.m.taxCategory === 'TAXABLE' && l.m.gstPercent ? net - Math.round((net * 100) / (100 + l.m.gstPercent)) : 0) }, 0)
+  // The same sums the server does, so the figure here is the one on the bill.
+  const gst = registered ? taxBill(lines.map((l) => ({ amountPaise: l.qty * l.m.pricePaise, category: l.m.taxCategory, gstPercent: l.m.gstPercent, goods: true })), discountPaise, { status: 'REGISTERED' }).reduce((s, t) => s + taxOf(t), 0) : 0
   const cents = (v: string) => Math.round(Number(v || 0) * 100)
   const entered = pays.reduce((s, p) => s + cents(p.amount), 0)
   const cashRow = pays.find((p) => p.method === 'CASH')

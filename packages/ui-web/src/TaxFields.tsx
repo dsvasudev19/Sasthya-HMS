@@ -9,7 +9,7 @@ export function GstinInput({ value, onChange, placeholder, disabled, ariaLabel }
   const problem = value.length === 15 ? gstinProblem(value) : value ? `${value.length} of 15 characters` : null
   return (
     <>
-      <input className={`${inputCls} font-mono uppercase`} maxLength={15} spellCheck={false} autoComplete="off" value={value} disabled={disabled} placeholder={placeholder} aria-label={ariaLabel} aria-invalid={value.length === 15 && !!problem}
+      <input className={`${inputCls} font-mono uppercase placeholder:font-sans placeholder:normal-case`} maxLength={15} spellCheck={false} autoComplete="off" value={value} disabled={disabled} placeholder={placeholder} aria-label={ariaLabel} aria-invalid={value.length === 15 && !!problem}
         onChange={(e) => onChange(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, ''))} />
       {value && <span role="status" className={`mt-1 block text-xs font-normal ${problem ? (value.length === 15 ? 'text-red-600' : 'text-muted') : 'text-brand-700'}`}>{problem ?? `${GST_STATES[value.slice(0, 2)]}, correct format`}</span>}
     </>

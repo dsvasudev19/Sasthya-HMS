@@ -133,7 +133,7 @@ export default function Settings() {
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <div className="flex flex-wrap rounded-full bg-surface p-1 ring-1 ring-line">
+        <div className="flex flex-wrap rounded-3xl bg-surface p-1 ring-1 ring-line">
           {tabs.map((t) => (
             <button key={t.k} onClick={() => setParams({ tab: t.k })} className={clsx('rounded-full px-4 py-2 text-sm font-medium', tab === t.k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{t.label}</button>
           ))}

@@ -42,7 +42,7 @@ function Invoices() {
           <tbody className="divide-y divide-line">
             {data.map((i) => (
               <tr key={i.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(i.id)}>
-                <td className="px-4 py-3.5 font-semibold"><button className="focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td>
+                <td className="whitespace-nowrap px-4 py-3.5 font-semibold"><button className="focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td>
                 <td className="px-4 py-3.5">{i.patient?.fullName ?? i.customerName ?? 'Walk-in'}</td>
                 <td className="px-4 py-3.5 text-muted">{fmtDate(i.createdAt)}</td>
                 <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td>
@@ -81,7 +81,7 @@ function CreditNotesTab() {
             <thead className="bg-surface text-xs font-semibold"><tr>{['Credit note', 'Against bill', 'Customer', 'Date', 'Reason', 'Amount'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}<th><span className="sr-only">Paper</span></th></tr></thead>
             <tbody className="divide-y divide-line">
               {data.map((n) => (
-                <tr key={n.id} className="hover:bg-surface/60"><td className="px-4 py-3 font-semibold">{n.noteNo}</td><td className="px-4 py-3"><button className="font-medium text-brand-700 underline-offset-2 hover:underline" onClick={() => setOpen(n.invoice.id)}>{n.invoice.invoiceNo}</button></td><td className="px-4 py-3">{n.invoice.patient?.fullName ?? n.invoice.customerName ?? 'Walk-in'}</td><td className="px-4 py-3 text-muted">{fmtDate(n.createdAt)}</td>
+                <tr key={n.id} className="hover:bg-surface/60"><td className="whitespace-nowrap px-4 py-3 font-semibold">{n.noteNo}</td><td className="whitespace-nowrap px-4 py-3"><button className="font-medium text-brand-700 underline-offset-2 hover:underline" onClick={() => setOpen(n.invoice.id)}>{n.invoice.invoiceNo}</button></td><td className="px-4 py-3">{n.invoice.patient?.fullName ?? n.invoice.customerName ?? 'Walk-in'}</td><td className="px-4 py-3 text-muted">{fmtDate(n.createdAt)}</td>
                   <td className="px-4 py-3 text-muted">{n.reason}{!n.withinTime && <span className="block text-xs text-amber-700">Too late to reduce GST</span>}</td><td className="px-4 py-3 font-semibold">{rupees(n.totalPaise)}</td>
                   <td className="px-3 py-2 text-right"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={pdf.isPending} onClick={() => pdf.mutate(n.id)}><FileDown size={14} /> PDF</Button></td></tr>
               ))}
