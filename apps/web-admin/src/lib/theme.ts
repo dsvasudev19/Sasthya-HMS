@@ -6,6 +6,8 @@ const KEY = 'hms.theme'
 const read = (): ThemeChoice => { try { const v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' ? v : 'system' } catch { return 'system' } }
 const dark = (c: ThemeChoice) => c === 'dark' || (c === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 export const applyTheme = (c: ThemeChoice = read()) => document.documentElement.classList.toggle('dark', dark(c))
+/** Larger text, if somebody chose it on this device. Applied before the first paint, like the theme. */
+export const applyText = () => { try { document.documentElement.classList.toggle('large-text', localStorage.getItem('hms.large') === '1') } catch { /* private mode */ } }
 
 /** Light, dark, or follow the device. Applied before the first paint (see main.tsx) so there is no flash. */
 export function useTheme() {
