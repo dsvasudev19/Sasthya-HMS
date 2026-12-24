@@ -58,7 +58,8 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     const { branchId } = z.object({ branchId: z.string().uuid().optional() }).parse(req.query);
     await openTenant(id);
     const all = await listDoctors(db, id);
-    return all.filter((d) => d.active && (!branchId || !d.hasProfile || d.branchIds.length === 0 || d.branchIds.includes(branchId)))
+    // Patients are offered people who see patients: with the Doctor role, or with a doctor's profile. An administrator who may also write in records is neither.
+    return all.filter((d) => d.active && (d.isDoctor || d.hasProfile) && (!branchId || !d.hasProfile || d.branchIds.length === 0 || d.branchIds.includes(branchId)))
       .map((d) => ({ id: d.id, name: d.name, specialty: d.specialty, qualification: d.qualification, feeInPersonPaise: d.feeInPersonPaise, feeTelePaise: d.feeTelePaise, hasSchedule: d.hasProfile && d.branchIds.length > 0 }));
   });
 

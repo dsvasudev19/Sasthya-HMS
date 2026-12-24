@@ -2,7 +2,8 @@ import { can } from "@hms/auth";
 import { withTenant, type PrismaClient } from "@hms/db";
 
 export interface DoctorRow {
-  id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null;
+  id: string; name: string | null; /** Holds the Doctor role. Owners and administrators may hold a doctor's permissions without seeing patients. */
+  isDoctor: boolean; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null;
   feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; branchIds: string[];
 }
 
@@ -20,7 +21,7 @@ export async function listDoctors(db: PrismaClient, tenantId: string): Promise<D
     seen.add(m.identityId);
     const p = byIdentity.get(m.identityId);
     out.push({
-      id: m.identityId, name: p?.displayName ?? m.displayName ?? m.identity.fullName, hasProfile: !!p, active: p?.active ?? true,
+      id: m.identityId, name: p?.displayName ?? m.displayName ?? m.identity.fullName, isDoctor: members.some((x) => x.identityId === m.identityId && x.role === "DOCTOR"), hasProfile: !!p, active: p?.active ?? true,
       specialty: p?.specialty ?? null, qualification: p?.qualification ?? null, registrationNo: p?.registrationNo ?? null,
       feeInPersonPaise: p?.feeInPersonPaise ?? null, feeTelePaise: p?.feeTelePaise ?? null, slotMinutes: p?.slotMinutes ?? 15,
       branchIds: [...new Set((p?.schedules ?? []).map((s) => s.branchId))],
