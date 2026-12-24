@@ -67,7 +67,7 @@ const write = (v: string) => { try { localStorage.setItem(KEY, v) } catch { /* p
 
 /** Leaves nothing of this person behind for the next one at the same computer: kept drafts go, and loading the app afresh empties everything it had in memory. */
 function leave(to = '/login') {
-  forgetDrafts()
+  forgetDrafts(); draftUser(null)
   window.location.assign(to)
 }
 

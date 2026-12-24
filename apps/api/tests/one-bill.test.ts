@@ -41,7 +41,7 @@ describe("one stay, one bill, one tax record", () => {
     await h.ok(h.call(h.adm, "POST", `/er/visits/${v.id}/act`, { action: "admit", admissionId: a.id }), 200);
     const th = await h.ok(h.call(h.adm, "POST", "/ot/theatres", { name: "OT 1" })), start = new Date(Date.now() + 60_000);
     const s = await h.ok(h.call(h.adm, "POST", "/ot/surgeries", { theatreId: th.id, patientId: p.id, admissionId: a.id, procedure: "Appendicectomy", surgeonId: h.T.doctor.id, start: start.toISOString(), end: new Date(start.getTime() + 3_600_000).toISOString() }));
-    await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "start" }), 200);
+    await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "start", checklistReason: "Emergency" }), 200);
     await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "complete", outcome: "Fine", charges: [{ feeItemId: fee.OT_THEATRE }] }), 200);
     const test = (await h.call(h.adm, "GET", "/lab/tests")).body[0];
     await h.ok(h.call(h.adm, "POST", "/lab/orders", { patientId: p.id, testIds: [test.id] }));

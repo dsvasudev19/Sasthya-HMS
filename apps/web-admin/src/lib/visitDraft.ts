@@ -222,7 +222,7 @@ export function visitDraft(id: string): VisitDraft {
   if (!d) { d = new VisitDraft(id, user ?? ''); drafts.set(id, d) }
   return d
 }
-export const useDraft = (d: VisitDraft) => useSyncExternalStore(d.subscribe, () => d.state)
+export const useVisitDraft = (d: VisitDraft) => useSyncExternalStore(d.subscribe, () => d.state)
 const open = () => [...drafts.values()].filter((d) => !d.settled)
 /** Saves everything that waits, for a few seconds at most. True when nothing is left. */
 export async function flushDrafts(ms = 3000): Promise<boolean> {

@@ -1,7 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { CHECKLIST, CHECKLIST_CREDIT, unanswered, type Phase } from "@hms/clinical-safety/surgery";
 import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { isDoctorHere } from "../admissions";
 import { inScope } from "../authz";
 import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
@@ -9,6 +11,10 @@ import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { inUse, noteView } from "../patients";
 import { httpError } from "../util";
+
+const PHASES = ["SIGN_IN", "TIME_OUT", "SIGN_OUT"] as const;
+/** The stops that are done: an answer that was corrected counts as its correction. */
+const done = (checks: { id: string; phase: string; correctsId: string | null }[]) => PHASES.filter((p) => checks.some((c) => c.phase === p));
 
 const idParam = z.object({ id: z.string().uuid() });
 const HOUR = 3_600_000;
@@ -63,10 +69,10 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     if (i.start.getTime() < Date.now() - 12 * HOUR) throw httpError(400, "That start time has already passed");
     if (i.start > startOfDay(addDaysTo(todayIst(), 366))) throw httpError(400, "A theatre can be booked up to a year ahead");
   };
-  const checkDoctors = async (tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
+  const checkDoctors = async (tx: TenantTx, tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
     if (i.anaesthetistId === i.surgeonId) throw httpError(400, "The surgeon and the anaesthetist must be two people");
     const doctors = [i.surgeonId, ...(i.anaesthetistId ? [i.anaesthetistId] : [])];
-    if ((await db.tenantMembership.count({ where: { tenantId, identityId: { in: doctors }, role: "DOCTOR" } })) < new Set(doctors).size) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
+    for (const id of doctors) if (!(await isDoctorHere(tx, tenantId, id))) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
   };
 
   app.get("/ot/schedule", read, async (req) => {
@@ -75,24 +81,24 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     const to = new Date(from.getTime() + q.days * 24 * HOUR);
     const { theatres, rows } = await withTenant(db, staff(req).tid, async (tx) => ({
       theatres: await tx.theatre.findMany({ where: { ...inScope(req), active: true }, orderBy: { name: "asc" } }),
-      rows: await tx.surgery.findMany({ where: { ...inScope(req), scheduledStart: { gte: from, lt: to } }, include: { patient: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: { scheduledStart: "asc" } }),
+      rows: await tx.surgery.findMany({ where: { ...inScope(req), scheduledStart: { gte: from, lt: to } }, include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, allergies: true, allergyStatus: true } }, checks: { select: { id: true, phase: true, correctsId: true } }, admission: { select: { bed: { select: { code: true, ward: { select: { name: true } } } } } } }, orderBy: { scheduledStart: "asc" } }),
     }));
     const who = await names(rows.flatMap((r) => [r.surgeonId, r.anaesthetistId]));
-    return { from, to, theatres, surgeries: rows.map((r) => ({ ...r, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
+    return { from, to, theatres, surgeries: rows.map(({ checks, admission, ...r }) => ({ ...r, stops: done(checks), bed: admission?.bed ? `${admission.bed.ward.name}, ${admission.bed.code}` : null, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
   });
 
   app.post("/ot/surgeries", { ...write, config: { care: inHouseCare } }, async (req, reply) => {
     const i = input.parse(req.body);
     const tenantId = staff(req).tid;
     checkTimes(i);
-    await checkDoctors(tenantId, i);
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
+      await checkDoctors(tx, tenantId, i);
       const theatre = await tx.theatre.findFirst({ where: { id: i.theatreId, active: true, ...inScope(req) } });
       if (!theatre) throw httpError(404, "Theatre not found");
       if (!(await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       if (i.admissionId && !(await tx.admission.findFirst({ where: { id: i.admissionId, patientId: i.patientId, status: "ADMITTED" } }))) throw httpError(409, "That patient is not currently admitted under that admission");
       await checkClash(tx, tenantId, { theatreId: i.theatreId, surgeonId: i.surgeonId, anaesthetistId: i.anaesthetistId, start: i.start, end: i.end });
-      const s = await tx.surgery.create({ data: { tenantId, branchId: theatre.branchId, theatreId: i.theatreId, patientId: i.patientId, admissionId: i.admissionId, procedure: i.procedure, surgeonId: i.surgeonId, anaesthetistId: i.anaesthetistId, scheduledStart: i.start, scheduledEnd: i.end, notes: i.notes, createdBy: staff(req).sub } });
+      const s = await tx.surgery.create({ data: { tenantId, branchId: theatre.branchId, theatreId: i.theatreId, patientId: i.patientId, admissionId: i.admissionId ?? (await activeAdmission(tx, i.patientId))?.id, procedure: i.procedure, surgeonId: i.surgeonId, anaesthetistId: i.anaesthetistId, scheduledStart: i.start, scheduledEnd: i.end, notes: i.notes, createdBy: staff(req).sub } });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.book", entity: "surgery", entityId: s.id, meta: { procedure: i.procedure } } });
       return s;
     }));
@@ -108,7 +114,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       if (!["SCHEDULED", "POSTPONED"].includes(s.status)) throw httpError(409, "Only a surgery that has not started can be changed");
       const merged = { theatreId: i.theatreId ?? s.theatreId, surgeonId: i.surgeonId ?? s.surgeonId, anaesthetistId: i.anaesthetistId ?? s.anaesthetistId, start: i.start ?? s.scheduledStart, end: i.end ?? s.scheduledEnd };
       if (i.start || i.end) checkTimes(merged);
-      if (merged.surgeonId !== s.surgeonId || merged.anaesthetistId !== s.anaesthetistId) await checkDoctors(tenantId, merged);
+      if (merged.surgeonId !== s.surgeonId || merged.anaesthetistId !== s.anaesthetistId) await checkDoctors(tx, tenantId, merged);
       if (merged.theatreId !== s.theatreId && !(await tx.theatre.findFirst({ where: { id: merged.theatreId, active: true, branchId: s.branchId } }))) throw httpError(404, "Theatre not found");
       await checkClash(tx, tenantId, { ...merged, except: id });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.change", entity: "surgery", entityId: id, meta: { fields: Object.keys(i) } } });
@@ -118,21 +124,48 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
 
   app.post("/ot/surgeries/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
+    const i = z.object({ action: z.enum(["arrive", "start", "complete", "leave", "note", "cancel", "postpone"]), /** When it happened, if that was earlier than now. */ at: z.coerce.date().optional(), /** Why the operation goes on with a stop of the checklist left open. */ checklistReason: z.string().trim().min(3).max(300).optional(), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
     return withTenant(db, tenantId, async (tx) => {
-      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } } } });
+      await tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${id}::uuid FOR UPDATE`;
+      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } }, checks: { select: { id: true, phase: true, correctsId: true } } } });
       if (!s) throw httpError(404, "Surgery not found");
-      const now = new Date();
+      const now = i.at ?? new Date();
+      if (now.getTime() > Date.now() + 120_000) throw httpError(400, "That time has not come yet");
+      if (now.getTime() < Date.now() - 24 * HOUR) throw httpError(400, "That time is more than a day ago");
+      const after = (before: Date | null, words: string) => { if (before && now < before) throw httpError(400, `That is before ${words}`); };
+      /** The checklist never stops an emergency, but going on without it takes a reason, and the reason stays. */
+      const stop = (need: Phase[]) => {
+        const open = need.filter((p) => !done(s.checks).includes(p));
+        if (!open.length) return undefined;
+        if (!i.checklistReason) throw httpError(409, `${open.map((p) => `“${CHECKLIST[p].title}”`).join(" and ")} of the safety checklist ${open.length > 1 ? "are" : "is"} not done. Do ${open.length > 1 ? "them" : "it"} now, or say why you go on without ${open.length > 1 ? "them" : "it"}.`, { code: "CHECKLIST_OPEN", open });
+        return `Went on without ${open.map((p) => CHECKLIST[p].title.toLowerCase()).join(" and ")}: ${i.checklistReason}`;
+      };
+      const line = (words: string) => [s.notes, words].filter(Boolean).join("\n");
       const to = (status: string, extra: object = {}) => tx.surgery.update({ where: { id }, data: { status, ...extra } });
       const must = (ok: boolean, m: string) => { if (!ok) throw httpError(409, m); };
       let out;
       switch (i.action) {
-        case "start": must(s.status === "SCHEDULED", "Only a scheduled surgery can be started"); out = await to("IN_PROGRESS", { startedAt: now, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
+        case "arrive": must(s.status === "SCHEDULED" && !s.arrivedAt, s.arrivedAt ? "The patient is already in the theatre" : "Only a patient on the list can be brought in"); out = await to(s.status, { arrivedAt: now }); break;
+        case "start": {
+          must(s.status === "SCHEDULED", "Only a scheduled surgery can be started"); after(s.arrivedAt, "the patient came in");
+          const skipped = stop(["SIGN_IN", "TIME_OUT"]);
+          out = await to("IN_PROGRESS", { startedAt: now, arrivedAt: s.arrivedAt ?? now, ...(skipped ? { notes: line(skipped) } : {}), ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
+        }
+        case "leave": {
+          must(s.status === "COMPLETED" && !s.leftAt, s.leftAt ? "The patient has already left the theatre" : "Complete the operation first"); after(s.endedAt, "the operation ended");
+          const skipped = stop(["SIGN_OUT"]);
+          out = await to(s.status, { leftAt: now, ...(skipped ? { notes: line(skipped) } : {}) }); break;
+        }
+        case "note":
+          must(["SCHEDULED", "IN_PROGRESS", "COMPLETED"].includes(s.status), "This booking is closed");
+          if (!i.notes) throw httpError(400, "Write the note");
+          out = await to(s.status, { notes: line(`${new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}, ${(await names([staff(req).sub])).get(staff(req).sub) ?? ""}: ${i.notes}`) }); break;
         case "complete":
           must(s.status === "IN_PROGRESS", "Start the surgery before completing it");
           if (!i.outcome) throw httpError(400, "Record the outcome");
+          after(s.startedAt, "the operation started");
           out = await to("COMPLETED", { endedAt: now, outcome: i.outcome, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) });
           // Charges listed now go to the inpatient's running charges, or on a day-care bill. None listed: the operation waits on the billing desk's list of care not billed.
           if (i.noChargeReason) await decideNoCharge(tx, req, "OT", id, i.noChargeReason);
@@ -147,7 +180,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
         case "cancel": case "postpone":
           must(["SCHEDULED", "POSTPONED"].includes(s.status), "Only a surgery that has not started can be cancelled or postponed");
           if (!i.notes) throw httpError(400, "Give a reason");
-          out = await to(i.action === "cancel" ? "CANCELLED" : "POSTPONED", { notes: [s.notes, `${i.action}: ${i.notes}`].filter(Boolean).join("\n") }); break;
+          out = await to(i.action === "cancel" ? "CANCELLED" : "POSTPONED", { notes: line(`${i.action === "cancel" ? "Cancelled" : "Postponed"}: ${i.notes}`), arrivedAt: null }); break;
       }
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: `ot.${i.action}`, entity: "surgery", entityId: id } });
       return out;
@@ -157,13 +190,40 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
   app.get("/ot/surgeries/:id", read, async (req) => {
     const { id } = idParam.parse(req.params);
     const s = await withTenant(db, staff(req).tid, async (tx) => {
-      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, theatre: { select: { name: true } } } });
+      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { id: true, fullName: true, patientNo: true, allergies: true, allergyStatus: true } }, theatre: { select: { name: true } }, checks: { orderBy: { createdAt: "asc" } } } });
       if (!s) throw httpError(404, "Surgery not found");
       await noteView(tx, req, "ot.view", "surgery", id);
       return s;
     });
-    const who = await names([s.surgeonId, s.anaesthetistId]);
-    return { ...s, surgeon: who.get(s.surgeonId) ?? null, anaesthetist: s.anaesthetistId ? who.get(s.anaesthetistId) ?? null : null };
+    const who = await names([s.surgeonId, s.anaesthetistId, ...s.checks.map((c) => c.by)]), replaced = new Set(s.checks.map((c) => c.correctsId));
+    return { ...s, checks: s.checks.filter((c) => !replaced.has(c.id)).map((c) => ({ id: c.id, phase: c.phase, answers: c.answers, note: c.note, at: c.createdAt, by: who.get(c.by) ?? null, corrected: c.correctsId ? c.reason : null })), stops: done(s.checks), checklist: CHECKLIST, checklistCredit: CHECKLIST_CREDIT, surgeon: who.get(s.surgeonId) ?? null, anaesthetist: s.anaesthetistId ? who.get(s.anaesthetistId) ?? null : null };
+  });
+
+  // One stop of the safety checklist. Nurses run it as much as surgeons do.
+  app.post("/ot/surgeries/:id/checks", { preHandler: [gate, staffGuard("ot:read"), staffGuard("ot:write", "vitals:write")], config: { care: "always" } }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const i = z.object({ phase: z.enum(PHASES), answers: z.record(z.string().max(40), z.string().max(20)), note: z.string().trim().max(1000).optional(), correctsId: z.string().uuid().optional(), reason: z.string().trim().min(3).max(300).optional() })
+      .refine((x) => !x.correctsId || !!x.reason, { message: "Say what was wrong", path: ["reason"] }).parse(req.body);
+    const open = unanswered(i.phase, i.answers);
+    if (open) throw httpError(400, `Not answered yet: ${open.ask}`, { code: "NOT_ANSWERED", item: open.key });
+    const { tid: tenantId, sub } = staff(req);
+    return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${id}::uuid FOR UPDATE`;
+      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { checks: true } });
+      if (!s) throw httpError(404, "Surgery not found");
+      const have = done(s.checks);
+      if (i.correctsId) { if (!s.checks.some((c) => c.id === i.correctsId && c.phase === i.phase)) throw httpError(404, "Entry not found"); if (s.checks.some((c) => c.correctsId === i.correctsId)) throw httpError(409, "This was already corrected. Correct the newer one."); if (s.leftAt) throw httpError(409, "The patient has left the theatre, so the checklist can no longer be changed"); }
+      else {
+        if (have.includes(i.phase)) throw httpError(409, `“${CHECKLIST[i.phase].title}” has already been done`, { code: "ALREADY_DONE" });
+        const right = i.phase === "SIGN_OUT" ? ["IN_PROGRESS", "COMPLETED"].includes(s.status) && !s.leftAt : s.status === "SCHEDULED";
+        if (!right) throw httpError(409, i.phase === "SIGN_OUT" ? "Sign out comes at the end of the operation, before the patient leaves" : "The operation has already started, so this stop has passed");
+        if (i.phase === "TIME_OUT" && !have.includes("SIGN_IN")) throw httpError(409, "Sign in comes first");
+      }
+      const answers = Object.fromEntries(CHECKLIST[i.phase].items.map((x) => [x.key, i.answers[x.key]]));
+      const c = await tx.surgeryCheck.create({ data: { tenantId, surgeryId: id, phase: i.phase, answers, note: i.note || null, by: sub, correctsId: i.correctsId, reason: i.reason } });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: "ot.checklist", entity: "surgery", entityId: id, meta: { phase: i.phase, ...(i.correctsId ? { corrected: true } : {}) } } });
+      return c;
+    }));
   });
 
   // How well the theatres are used: for the chairman and the OT manager.

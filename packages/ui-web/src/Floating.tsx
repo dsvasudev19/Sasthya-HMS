@@ -48,8 +48,11 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
     }
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
     document.addEventListener('mousedown', down)
+    // Tabbing on to the next field leaves the list behind as well.
+    const away = (e: FocusEvent) => { const t = e.target as Node; if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose() }
     document.addEventListener('keydown', key, true)
-    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true) }
+    document.addEventListener('focusin', away)
+    return () => { document.removeEventListener('focusin', away); document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true) }
   }, [open, onClose, anchor])
 
   if (!open || !pos) return null

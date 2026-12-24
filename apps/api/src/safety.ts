@@ -69,6 +69,16 @@ export async function setAllergies(tx: TenantTx, o: { tenantId: string; patientI
 export const IN_ORDER = [{ position: "asc" as const }, { id: "asc" as const }];
 const medicineSelect = { select: { name: true, genericName: true, strength: true } } as const;
 
+/** What the patient is being given in a bed or in the emergency room now: regular and when-needed orders, and single doses of the last day. */
+async function wardLines(tx: TenantTx, patientId: string, exceptOrderIds: string[]): Promise<OtherLine[]> {
+  const now = new Date();
+  const rows = await tx.medicineOrder.findMany({
+    where: { id: { notIn: exceptOrderIds }, stoppedAt: null, OR: [{ admission: { patientId, status: "ADMITTED" } }, { erVisit: { patientId, status: { in: ["WAITING", "IN_TREATMENT", "OBSERVATION"] } } }], AND: [{ OR: [{ stopAt: null }, { stopAt: { gt: now } }] }, { OR: [{ kind: { not: "ONCE" } }, { startAt: { gt: new Date(now.getTime() - 86_400_000) } }] }] },
+    select: { name: true, medicine: medicineSelect }, take: 100,
+  });
+  return rows.map((r) => ({ name: r.name, medicine: r.medicine, from: "the hospital medicine chart" }));
+}
+
 /** Lines of the patient's other signed prescriptions whose course has not run out. A line without a number of days cannot be placed in time and is left out. */
 async function runningLines(tx: TenantTx, patientId: string, exceptConsultationId?: string): Promise<OtherLine[]> {
   return (await runningMedicines(tx, patientId, exceptConsultationId)).map((i) => ({ name: i.name, medicine: i.medicine, from: i.rxNo ?? "an earlier prescription" }));
@@ -93,11 +103,11 @@ export interface CheckResult {
   checkedAt: string;
 }
 
-export async function runCheck(tx: TenantTx, o: { stage: "PRESCRIBE" | "DISPENSE"; patientId: string | null; consultationId?: string; lines: MedicineLine[] }): Promise<CheckResult> {
+export async function runCheck(tx: TenantTx, o: { stage: "PRESCRIBE" | "DISPENSE"; patientId: string | null; consultationId?: string; lines: MedicineLine[]; /** An order being changed is not compared with itself. */ exceptOrderIds?: string[]; /** Medicines to take home replace what was given in the bed. */ leavingWard?: boolean }): Promise<CheckResult> {
   // Holds the allergy list still until this transaction ends: an allergy added a moment later is caught by the next check, not lost between two.
   if (o.patientId) await tx.$queryRaw`SELECT id FROM hms.patients WHERE id = ${o.patientId}::uuid FOR SHARE`;
   const allergy = o.patientId ? await allergyView(tx, o.patientId) : null;
-  const others = o.patientId ? await runningLines(tx, o.patientId, o.consultationId) : [];
+  const others = o.patientId ? [...(await runningLines(tx, o.patientId, o.consultationId)), ...(o.leavingWard ? [] : await wardLines(tx, o.patientId, o.exceptOrderIds ?? []))] : [];
   const rules: InteractionRule[] = (await tx.interactionRule.findMany({ where: { active: true } })).map((r) => ({ id: r.id, a: r.a, b: r.b, aLabel: r.aLabel, bLabel: r.bLabel, severity: r.severity as Severity, advice: r.advice, source: r.source }));
   let alerts: SafetyAlert[];
   try {

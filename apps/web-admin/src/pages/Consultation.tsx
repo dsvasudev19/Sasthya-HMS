@@ -15,7 +15,7 @@ import { api, openFile, printPdf } from '../lib/api'
 import { when } from '../lib/lab'
 import { alertsIn, type ReasonedAnswers } from '../lib/safety'
 import type { Consultation as Note, ConsultationBundle } from '../lib/types'
-import { followUpProblem, toNote, useDraft, visitDraft, VITALS, vitalProblem, vitalsOut, vitalsText } from '../lib/visitDraft'
+import { followUpProblem, toNote, useVisitDraft, visitDraft, VITALS, vitalProblem, vitalsOut, vitalsText } from '../lib/visitDraft'
 import Amend from './consult/Amend'
 import NoteEditor, { Part, VitalBoxes } from './consult/NoteEditor'
 import { NoteView } from './consult/NoteView'
@@ -34,7 +34,7 @@ const KEYS: [string, string][] = [['Alt C', 'Complaints'], ['Alt T', 'Templates'
 function Writing({ b, onSigned }: { b: ConsultationBundle; onSigned: () => void }) {
   const { hasFeature, can, me } = useAuth()
   const qc = useQueryClient()
-  const id = b.appointment.id, d = visitDraft(id), s = useDraft(d)
+  const id = b.appointment.id, d = visitDraft(id), s = useVisitDraft(d)
   const [signing, setSigning] = useState(false)
   const [missing, setMissing] = useState(false)
   const [answers, setAnswers] = useState<ReasonedAnswers>({})

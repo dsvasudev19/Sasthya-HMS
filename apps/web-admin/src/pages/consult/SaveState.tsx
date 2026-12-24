@@ -2,14 +2,14 @@ import { AlertTriangle, Check, CloudOff, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 import { Button, Modal } from '../../components/ui'
 import { fmtTime } from '../../lib/format'
-import { FIELD_LABEL, useDraft, VITALS, vitalProblem, type NoteField, type VisitDraft } from '../../lib/visitDraft'
+import { FIELD_LABEL, useVisitDraft, VITALS, vitalProblem, type NoteField, type VisitDraft } from '../../lib/visitDraft'
 import { MedicineList } from './Medicines'
 
 const time = (iso: string) => (new Date(iso).toDateString() === new Date().toDateString() ? fmtTime(iso) : `${new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${fmtTime(iso)}`)
 
 /** Whether what is on screen is safe on the server. Always in the same place, and never green when it is not true. */
 export default function SaveState({ d }: { d: VisitDraft }) {
-  const s = useDraft(d)
+  const s = useVisitDraft(d)
   const odd = VITALS.filter((v) => vitalProblem(v.key, s.note.vitals[v.key])).map((v) => v.label)
   if (s.status === 'failed') return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm font-medium text-red-700"><CloudOff size={16} /> Not saved{s.problem ? `: ${s.problem}` : '. The connection is down. Your words are kept on this screen and sent as soon as it is back.'} <Button type="button" size="sm" variant="ghost" onClick={() => d.again()}>Try now</Button></p>
   if (s.status === 'refused') return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm font-medium text-red-700"><AlertTriangle size={16} /> Not saved: {s.problem} <Button type="button" size="sm" variant="ghost" onClick={() => d.again()}>Try again</Button></p>
@@ -25,7 +25,7 @@ const words = (n: { [k in NoteField]: unknown }, f: NoteField) => (f === 'vitals
 
 /** Two people, or two tabs, changed the same part of one note. Both texts are shown; nothing is chosen for the doctor. */
 export function ClashDialog({ d }: { d: VisitDraft }) {
-  const s = useDraft(d)
+  const s = useVisitDraft(d)
   const [pick, setPick] = useState<Partial<Record<NoteField, 'mine' | 'theirs' | 'both'>>>({})
   const c = s.clash
   if (!c) return null

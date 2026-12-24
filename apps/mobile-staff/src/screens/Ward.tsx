@@ -5,7 +5,7 @@ import { Button, Card, Chips, Empty, Field, Heading, Muted, Note, Row, Screen, T
 import { about, dr, Head, Late, PendingNote, ReadingsRow, readingsText, Show, useGo, useGuard, useKey, usePending, VitalsForm } from '../bits'
 import { core, post } from '../core'
 import { useMe } from '../session'
-import type { Chart, Inpatient, Readings } from '../types'
+import type { Chart, Inpatient, Readings, WardScore } from '../types'
 
 export function Ward() {
   const nav = useGo(), { me } = useMe(), d = useData<Inpatient[]>(core, '/ipd/admissions', { every: 60_000 }), { entries } = useWaiting(core)
@@ -38,6 +38,8 @@ export function Ward() {
   )
 }
 
+/** The early-warning score of a set, when there is one. "5 or more" means that something was not measured. */
+const scoreLine = (s?: WardScore | null) => (!s || s.why === 'UNDER_16' || s.why === 'PREGNANT' ? null : s.total !== null ? `Early-warning score ${s.total}` : s.atLeast ? `Early-warning score ${s.atLeast} or more, not complete` : 'Score not complete')
 const KIND = { NOTE: 'Nursing note', VITALS: 'Vitals', ROUND: "Doctor's round", ORDER: "Doctor's order" } as const
 type Kind = keyof typeof KIND
 export function Admission({ id }: { id: string }) {
@@ -68,11 +70,11 @@ export function Admission({ id }: { id: string }) {
             {!openStay ? <Note tone="info">{`This stay is over${a.dischargedAt ? ` since ${stamp(a.dischargedAt, now)}` : ''}. Nothing new can be written.`}</Note> : null}
             {said && (said.tone === 'good' || pending.length) ? <Note tone={said.tone}>{said.text}</Note> : null}
             <PendingNote entries={said?.tone === 'warn' ? pending.filter((e) => e.state === 'refused') : pending} />
-            {last?.vitals ? <Card><Row between><Heading>Last vitals</Heading><Muted>{`${stamp(last.recordedAt, now)}, ${ago(last.recordedAt, now)} ago`}</Muted></Row><ReadingsRow fields={WARD_VITALS} values={last.vitals} /></Card> : a.may.readNotes ? <Muted>No vitals recorded in this stay yet.</Muted> : null}
+            {last?.vitals ? <Card><Row between><Heading>Last vitals</Heading><Muted>{`${stamp(last.recordedAt, now)}, ${ago(last.recordedAt, now)} ago`}</Muted></Row><ReadingsRow fields={WARD_VITALS} values={last.vitals} />{scoreLine(last.score) ? <Tag tone={last.score!.level >= 4 ? 'bad' : last.score!.level >= 2 ? 'warn' : 'plain'} label={scoreLine(last.score)!} /> : null}</Card> : a.may.readNotes ? <Muted>No vitals recorded in this stay yet.</Muted> : null}
             {form ? (
               <Card>
                 <Heading>{form === 'VITALS' ? 'New vitals' : `New ${KIND[form].charAt(0).toLowerCase()}${KIND[form].slice(1)}`}</Heading>
-                {form === 'VITALS' ? <VitalsForm fields={WARD_VITALS} busy={!!act.busy} error={act.error?.message} onSave={(v) => void save('VITALS', a.patient.fullName, v)} onCancel={() => setForm(null)} /> : (
+                {form === 'VITALS' ? <VitalsForm fields={WARD_VITALS} bedside busy={!!act.busy} error={act.error?.message} onSave={(v) => void save('VITALS', a.patient.fullName, v)} onCancel={() => setForm(null)} /> : (
                   <>
                     <Field label={KIND[form]} multiline maxLength={2000} autoFocus value={text} onChangeText={setText} hint={form === 'ORDER' ? 'Medicines are prescribed in the web app, where allergies and interactions are checked.' : undefined} />
                     {act.error ? <Note tone="bad">{act.error.message}</Note> : null}

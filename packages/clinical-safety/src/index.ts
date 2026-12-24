@@ -258,7 +258,10 @@ export function checkPrescription(input: CheckInput): SafetyAlert[] {
 
   // Allergies.
   if (!input.allergy) {
-    add([], { kind: "ALLERGY_STATUS", level: "INFO", lines: [], medicine: null, allergy: null, source: null, title: "Allergies not checked: no patient linked", detail: "Ask the customer about allergies, or link a registered patient." });
+    // At the counter somebody buys for themselves. At the bedside of an unknown patient somebody has to have asked, or looked, before a medicine goes in.
+    add([], { kind: "ALLERGY_STATUS", lines: [], medicine: null, allergy: null, source: null, ...(input.stage === "PRESCRIBE"
+      ? { level: "CHECK", title: "Allergies are not known", detail: "This patient has no record. Ask the patient or the family, and look for a card or a bracelet." }
+      : { level: "INFO", title: "Allergies not checked: no patient linked", detail: "Ask the customer about allergies, or link a registered patient." }) });
   } else if (input.allergy.entries.length === 0) {
     if (input.allergy.status !== "NONE_KNOWN") {
       add([], { kind: "ALLERGY_STATUS", level: input.stage === "PRESCRIBE" ? "STOP" : "CHECK", lines: [], medicine: null, allergy: null, source: null, title: "Allergy status not recorded", detail: input.stage === "PRESCRIBE" ? "Nobody has recorded whether this patient has allergies. Ask, then record them or confirm there are none known." : "Nobody has recorded whether this patient has allergies. Ask the patient before handing over." });
