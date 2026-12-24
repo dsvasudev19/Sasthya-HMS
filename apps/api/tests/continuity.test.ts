@@ -124,7 +124,7 @@ for (const S of STATES) describe(`a hospital ${S.name}`, () => {
     await works(call(h.rec, "POST", `/patients/${h.inpatient.id}/advances`, { amountPaise: 100_000, method: "CASH" }), "deposit");
     // in the theatre and the laboratory
     await works(call(h.adm, "PATCH", `/ot/surgeries/${h.surgery.id}`, { start: h.at(3), end: h.at(4) }), "move the surgery");
-    await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "start" }), "start surgery");
+    await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "start", checklistReason: "Emergency" }), "start surgery");
     await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "complete", outcome: "Drain in place" }), "finish surgery");
     await works(call(h.lab, "POST", `/lab/orders/${h.order.id}/collect`), "collect");
     const item = h.order.items[0].id;

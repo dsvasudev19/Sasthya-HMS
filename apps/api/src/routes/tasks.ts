@@ -11,6 +11,7 @@ import { istDateOf } from "../booking";
 import { staff, staffGuard, todayIst } from "../guards";
 import { inUse } from "../patients";
 import { openLabOrders } from "../lab";
+import { wardInbox } from "../wardInbox";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { httpError } from "../util";
 
@@ -160,6 +161,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         const waiting = await tx.teleSession.count({ where: { status: "WAITING", patientJoinedAt: { not: null }, appointment: { branchId: { in: ids } } } });
         if (waiting) alerts.push({ key: "tele-waiting", severity: "critical", title: `${waiting} patient${waiting > 1 ? "s" : ""} waiting in the video room`, detail: "Open the tele-consultation desk to start the call.", href: "/consultations", count: waiting });
       }
+      if (hasPermission(req, "ipd:read") && hasPermission(req, "clinical:read")) alerts.push(...(await wardInbox(tx, req)));
       if (seesResults(req)) alerts.push(...(await labInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`

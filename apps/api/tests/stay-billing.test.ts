@@ -77,7 +77,7 @@ describe("discharge and the final bill", () => {
     const th = await h.ok(h.call(h.adm, "POST", "/ot/theatres", { name: "OT 1" }));
     const start = new Date(Date.now() + 60_000);
     const s = await h.ok(h.call(h.adm, "POST", "/ot/surgeries", { theatreId: th.id, patientId: p.id, admissionId: a.id, procedure: "Appendicectomy", surgeonId: h.T.doctor.id, start: start.toISOString(), end: new Date(start.getTime() + 3_600_000).toISOString() }));
-    await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "start" }), 200);
+    await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "start", checklistReason: "Emergency" }), 200);
     await h.ok(h.call(h.doc, "POST", `/ot/surgeries/${s.id}/act`, { action: "complete", outcome: "Uneventful" }), 200);
     await h.ok(discharge(a.id), 200);
     const stop = await h.call(h.rec, "POST", `/ipd/admissions/${a.id}/bill`, {});

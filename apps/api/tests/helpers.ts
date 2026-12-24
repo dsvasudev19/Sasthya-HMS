@@ -137,8 +137,15 @@ export async function cleanupTenant(f: Fixture) {
     await tx.careCharge.deleteMany();
     await tx.admissionCharge.deleteMany();
     await tx.patientMerge.deleteMany();
+    while ((await tx.surgeryCheck.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.surgery.deleteMany();
     await tx.theatre.deleteMany();
+    await tx.safetyOverride.deleteMany({ where: { medicineOrderId: { not: null } } });
+    // Corrections point at what they correct, and may themselves be corrected: the newest go first.
+    while ((await tx.medicineDose.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    while ((await tx.medicineOrder.deleteMany({ where: { replacedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.erEntry.deleteMany({ where: { correctsId: { not: null } } });
+    await tx.erEntry.deleteMany();
     await tx.erVisit.deleteMany();
     await tx.shift.deleteMany();
     await tx.attendance.deleteMany();
@@ -149,7 +156,13 @@ export async function cleanupTenant(f: Fixture) {
     await tx.reportRun.deleteMany();
     await tx.reportSchedule.deleteMany();
     await tx.patientAdvance.deleteMany();
-    await tx.admissionNote.deleteMany();
+    await tx.safetyOverride.deleteMany({ where: { admissionId: { not: null } } });
+    await tx.dischargePlan.deleteMany();
+    await tx.shiftHandover.deleteMany();
+    while ((await tx.fluidEntry.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.deteriorationAlert.deleteMany();
+    await tx.observationPlan.deleteMany();
+    while ((await tx.admissionNote.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.bedStay.deleteMany();
     await tx.admission.deleteMany();
     await tx.bed.deleteMany();

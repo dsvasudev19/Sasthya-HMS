@@ -154,60 +154,6 @@ export function sampleLabelsPdf(labels: { patient: string; age?: string; orderNo
 }
 
 
-const TYPE_LABEL: Record<string, string> = { RECOVERED: "Recovered, discharged", REFERRED: "Referred to another facility", LAMA: "Left against medical advice", ABSCONDED: "Absconded", DEATH: "Death" };
-
-/** The document a patient takes home and the next doctor reads: why they came, what was done, what to do next. */
-export function dischargeSummaryPdf(d: {
-  hospital: string; admissionNo: string; admittedAt: Date; dischargedAt: Date; type: string; doctor: string; ward: string; reason: string;
-  patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null; phone?: string | null; allergies: string[]; allergyStatus?: string };
-  summary: { diagnosis: string; course?: string; treatment?: string; condition?: string; advice?: string; medicines?: string; followUpOn?: string };
-}): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `Discharge summary ${d.admissionNo}`, Producer: "Swasthya HMS" } });
-    const chunks: Buffer[] = [];
-    pdf.on("data", (c: Buffer) => chunks.push(c));
-    pdf.on("end", () => resolve(Buffer.concat(chunks)));
-    pdf.on("error", reject);
-    const green = "#14532d";
-    pdf.fillColor(green).font("Helvetica-Bold").fontSize(18).text(d.hospital, 44, 44);
-    pdf.fillColor(green).fontSize(13).text("DISCHARGE SUMMARY", 44, 68);
-    pdf.moveTo(44, 90).lineTo(551, 90).strokeColor("#d1d5db").stroke();
-    const age = d.patient.dob ? `${Math.floor((Date.now() - d.patient.dob.getTime()) / (365.25 * 86_400_000))} y` : "";
-    const grid: [string, string][] = [
-      ["Patient", d.patient.name], ["Patient no.", d.patient.patientNo], ["Age / sex", [age, d.patient.gender?.toLowerCase()].filter(Boolean).join(" / ") || "-"], ["Phone", d.patient.phone ?? "-"],
-      ["Admission no.", d.admissionNo], ["Admitted", date(d.admittedAt)], ["Discharged", date(d.dischargedAt)], ["Consultant", d.doctor || "-"], ["Ward and bed", d.ward], ["Outcome", TYPE_LABEL[d.type] ?? d.type],
-    ];
-    let y = 100;
-    grid.forEach(([k, v], i) => {
-      const x = i % 2 === 0 ? 44 : 310;
-      pdf.fillColor("#6b7280").font("Helvetica").fontSize(8).text(k.toUpperCase(), x, y);
-      pdf.fillColor("#111").font("Helvetica-Bold").fontSize(10).text(v, x, y + 10, { width: 240 });
-      if (i % 2 === 1) y += 34;
-    });
-    pdf.y = y + 6;
-    if (d.patient.allergies.length) pdf.fillColor("#b91c1c").font("Helvetica-Bold").fontSize(10).text(`Allergies: ${d.patient.allergies.join(", ")}`, 44, pdf.y).moveDown(0.6);
-    else if (allergyText(d.patient.allergyStatus)) pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(10).text(allergyText(d.patient.allergyStatus), 44, pdf.y).moveDown(0.6);
-    const block = (title: string, body?: string) => {
-      if (!body) return;
-      pdf.fillColor(green).font("Helvetica-Bold").fontSize(10).text(title.toUpperCase(), 44, pdf.y + 6);
-      pdf.fillColor("#111").font("Helvetica").fontSize(10).text(body, 44, pdf.y + 2, { width: 507 });
-    };
-    block("Reason for admission", d.reason);
-    block("Diagnosis", d.summary.diagnosis);
-    block("Course in hospital", d.summary.course);
-    block("Treatment given", d.summary.treatment);
-    block("Condition at discharge", d.summary.condition);
-    block("Medicines to take at home", d.summary.medicines);
-    block("Advice", d.summary.advice);
-    if (d.summary.followUpOn) block("Follow-up", `Please visit on ${date(d.summary.followUpOn)}.`);
-    const base = Math.max(pdf.y + 50, 720);
-    pdf.moveTo(380, base).lineTo(551, base).strokeColor("#9ca3af").stroke();
-    pdf.fillColor("#444").font("Helvetica").fontSize(9).text(d.doctor ? `Dr ${d.doctor.replace(/^Dr\.? /i, "")}` : "Consultant", 380, base + 4, { width: 171, align: "right" });
-    pdf.fillColor("#9ca3af").fontSize(8).text("This summary was generated from the hospital record. In an emergency, go to the nearest hospital.", 44, 800, { width: 507, align: "center" });
-    pdf.end();
-  });
-}
-
 export interface LabReportData {
   hospital: { name: string; branchName?: string; address?: string | null; phone?: string | null; gstin?: string | null };
   order: { orderNo: string; sampleBarcode?: string | null; collectedAt?: Date | null; doctor?: string | null; clinicalNotes?: string | null };

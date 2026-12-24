@@ -79,12 +79,22 @@ before(async () => {
   const ward = await make("/ipd/wards", { name: "Ward B", kind: "GENERAL", dailyRatePaise: 100_000, bedCount: 4 }); id.ward = ward.id;
   const beds = await inTenant(T, (tx) => tx.bed.findMany({ where: { wardId: ward.id }, orderBy: { code: "asc" } })); id.bed = beds[1]!.id; id.bed3 = beds[2]!.id;
   id.admission = (await make("/ipd/admissions", { patientId: id.patient2, bedId: beds[0]!.id, doctorId: T.doctor.id, reason: "Fever" })).id;
+  // Its chart: readings that raise an alert, a medicine with one dose, a drink, a handover from somebody else.
+  assert.equal((await call(boss, "POST", `/ipd/admissions/${id.admission}/notes`, { kind: "VITALS", vitals: { systolic: 80 } }, branchB)).status, 201);
+  id.wardNote = (await inTenant(T, (tx) => tx.admissionNote.findFirstOrThrow({ where: { kind: "VITALS" } }))).id;
+  id.wardAlert = (await inTenant(T, (tx) => tx.deteriorationAlert.findFirstOrThrow())).id;
+  id.wardMedicine = (await make(`/ipd/admissions/${id.admission}/medicines`, { name: "Paracetamol 500 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "fever", prnMaxPerDay: 4 })).id;
+  id.wardMedicine2 = (await make(`/ipd/admissions/${id.admission}/medicines`, { name: "Pantoprazole 40 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "acidity", prnMaxPerDay: 2 })).id;
+  id.wardDose = (await make(`/ipd/medicines/${id.wardMedicine}/doses`, { outcome: "GIVEN" })).id;
+  id.fluid = (await make(`/ipd/admissions/${id.admission}/fluids`, { direction: "IN", kind: "ORAL", ml: 200 })).id;
+  id.handover = await inTenant(T, async (tx) => (await tx.shiftHandover.create({ data: { tenantId: T.tenantId, admissionId: id.admission!, shift: "NIGHT", shiftDate: new Date(day(0)), situation: "Slept well", givenBy: T.doctor.id } })).id);
   id.admissionCharge = (await make(`/ipd/admissions/${id.admission}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
   id.theatre = (await make("/ot/theatres", { name: "OT B" })).id;
   id.surgery = (await make("/ot/surgeries", { theatreId: id.theatre, patientId: id.patient3, procedure: "Suturing", surgeonId: T.doctor.id, start: new Date(Date.now() + 1000).toISOString(), end: new Date(Date.now() + 3_600_000).toISOString() })).id;
-  await make(`/ot/surgeries/${id.surgery}/act`, { action: "start" });
+  await make(`/ot/surgeries/${id.surgery}/act`, { action: "start", checklistReason: "Emergency" });
   id.surgeryCharge = (await make(`/ot/surgeries/${id.surgery}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
   id.er = (await make("/er/visits", { patientLabel: "Unknown man", complaint: "Fall", triage: 3 })).id;
+  id.erEntry = (await make(`/er/visits/${id.er}/entries`, { text: "Splint applied" })).id;
   id.erCharge = (await make(`/er/visits/${id.er}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
 
   id.medicine = (await make("/medicines", { name: "Sweepol", genericName: "Paracetamol", pricePaise: 1_000 })).id;
@@ -196,6 +206,14 @@ const rows: Row[] = [
   ["PATCH /er/visits/:id/charges/:chargeId", "er,erCharge", "branch", () => ({ quantity: 2 })], ["POST /er/visits/:id/bill", "er", "branch", () => ({})], ["POST /er/visits/:id/act", "er", "branch", () => ({ action: "observe" })],
   ["GET /ot/surgeries/:id", "surgery", "branch"], ["GET /ot/surgeries/:id/charges", "surgery", "branch"], ["PATCH /ot/surgeries/:id", "surgery", "branch", () => ({ notes: "x" })], ["POST /ot/surgeries/:id/charges", "surgery", "branch", () => ({ items: [{ description: "Suture", unitPaise: 100 }] })],
   ["PATCH /ot/surgeries/:id/charges/:chargeId", "surgery,surgeryCharge", "branch", () => ({ quantity: 2 })], ["POST /ot/surgeries/:id/act", "surgery", "branch", () => ({ action: "complete", outcome: "Fine" })], ["POST /ot/surgeries/:id/bill", "surgery", "branch", () => ({})], ["PATCH /ot/theatres/:id", "theatre", "branch", () => ({ name: "OT Bee" })],
+  ["GET /ipd/admissions/:id/observations", "admission", "branch"], ["GET /ipd/admissions/:id/fluids", "admission", "branch"], ["GET /ipd/admissions/:id/handovers", "admission", "branch"], ["GET /ipd/admissions/:id/discharge-plan", "admission", "branch"], ["GET /ipd/admissions/:id/medicines", "admission", "branch"], ["GET /ipd/admissions/:id/medicine-chart.pdf", "admission", "branch"],
+  ["POST /ipd/admissions/:id/plan", "admission", "branch", () => ({ pregnant: false })], ["POST /ipd/admissions/:id/notes/:noteId/correct", "admission,wardNote", "branch", () => ({ withdraw: true, reason: "Other patient" })], ["POST /ipd/alerts/:id/acknowledge", "wardAlert", "branch", () => ({ action: "Seen" })],
+  ["POST /ipd/admissions/:id/fluids", "admission", "branch", () => ({ direction: "OUT", kind: "URINE", ml: 300 })], ["POST /ipd/fluids/:id/correct", "fluid", "branch", () => ({ ml: 250, reason: "Read again" })], ["POST /ipd/admissions/:id/handovers", "admission", "branch", () => ({ shift: "MORNING", situation: "Comfortable" })], ["POST /ipd/handovers/:id/take", "handover", "branch", () => ({})],
+  ["PUT /ipd/admissions/:id/discharge-plan", "admission", "branch", () => ({ version: 0, draft: { diagnosis: "Fever" } })], ["PUT /ipd/admissions/:id/ward-checks", "admission", "branch", () => ({ checks: { lines: true } })], ["POST /ipd/admissions/:id/take-home/check", "admission", "branch", () => ({ items: [{ name: "Paracetamol 500 mg" }] })],
+  ["POST /ipd/admissions/:id/medicines/check", "admission", "branch", () => ({ name: "Paracetamol 500 mg" })], ["POST /ipd/admissions/:id/medicines", "admission", "branch", () => ({ name: "Ondansetron 4 mg", dose: "4 mg", route: "IV", kind: "ONCE" })], ["POST /ipd/doses/:id/correct", "wardDose", "branch", () => ({ outcome: "NOT_DONE", why: "Wrong patient" })], ["POST /ipd/medicines/:id/doses", "wardMedicine", "branch", () => ({ outcome: "GIVEN" })],
+  ["POST /ipd/medicines/:id/change", "wardMedicine", "branch", () => ({ name: "Paracetamol 650 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "fever", prnMaxPerDay: 4, reason: "Higher dose" })], ["POST /ipd/medicines/:id/stop", "wardMedicine2", "branch", () => ({ reason: "Not needed" })],
+  ["POST /er/visits/:id/entries", "er", "branch", () => ({ text: "Dressing changed" })], ["POST /er/entries/:id/withdraw", "erEntry", "branch", () => ({ reason: "Other patient" })], ["POST /er/visits/:id/medicines/check", "er", "branch", () => ({ name: "Ondansetron 4 mg" })], ["POST /er/visits/:id/medicines", "er", "branch", () => ({ name: "Ondansetron 4 mg", dose: "4 mg", route: "IV" })],
+  ["POST /er/visits/:id/admit", "er", "branch", () => ({ patientId: id.patient, bedId: id.bed3, doctorId: T.doctor.id })], ["POST /ot/surgeries/:id/checks", "surgery", "branch", () => ({ phase: "SIGN_OUT", answers: { procedure: "YES", counts: "YES", specimen: "NA", equipment: "YES", recovery: "YES" } })],
   ["GET /ipd/admissions/:id", "admission", "branch"], ["GET /ipd/admissions/:id/charges", "admission", "branch"], ["GET /ipd/admissions/:id/summary.pdf", "admission", "branch"], ["POST /ipd/admissions/:id/notes", "admission", "branch", () => ({ kind: "NOTE", text: "Sleeping" })],
   ["POST /ipd/admissions/:id/charges", "admission", "branch", () => ({ items: [{ feeItemId: id.fee }] })], ["POST /ipd/admissions/:id/charges/:chargeId/waive", "admission,admissionCharge", "branch", () => ({ reason: "Staff family" })],
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],

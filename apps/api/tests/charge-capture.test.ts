@@ -93,7 +93,7 @@ describe("theatre", () => {
   const operate = async (patientId: string, body: object) => {
     const theatreId = (await inTenant((tx) => tx.theatre.findFirst()))?.id ?? (await call(adm, "POST", "/ot/theatres", { name: "OT 1" })).body.id;
     const start = new Date(Date.now() + ++hour * 3_600_000), s = (await call(adm, "POST", "/ot/surgeries", { theatreId, patientId, procedure: "Appendix", surgeonId: T.doctor.id, start, end: new Date(start.getTime() + 1_800_000) })).body.id as string;
-    await call(adm, "POST", `/ot/surgeries/${s}/act`, { action: "start" }); assert.equal((await call(adm, "POST", `/ot/surgeries/${s}/act`, { action: "complete", outcome: "Fine", ...body })).status, 200); return s;
+    await call(adm, "POST", `/ot/surgeries/${s}/act`, { action: "start", checklistReason: "Emergency" }); assert.equal((await call(adm, "POST", `/ot/surgeries/${s}/act`, { action: "complete", outcome: "Fine", ...body })).status, 200); return s;
   };
   it("an inpatient's operation goes on the stay, a day-care one on a bill", async () => {
     const items = [{ feeItemId: fee.OT_THEATRE }, { feeItemId: fee.OT_SURGEON }], p = await reg(), a = await admit(p);

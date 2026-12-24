@@ -66,6 +66,16 @@ export async function setAllergies(tx: TenantTx, o: { tenantId: string; patientI
 
 const medicineSelect = { select: { name: true, genericName: true, strength: true } } as const;
 
+/** What the patient is being given in a bed or in the emergency room now: regular and when-needed orders, and single doses of the last day. */
+async function wardLines(tx: TenantTx, patientId: string, exceptOrderIds: string[]): Promise<OtherLine[]> {
+  const now = new Date();
+  const rows = await tx.medicineOrder.findMany({
+    where: { id: { notIn: exceptOrderIds }, stoppedAt: null, OR: [{ admission: { patientId, status: "ADMITTED" } }, { erVisit: { patientId, status: { in: ["WAITING", "IN_TREATMENT", "OBSERVATION"] } } }], AND: [{ OR: [{ stopAt: null }, { stopAt: { gt: now } }] }, { OR: [{ kind: { not: "ONCE" } }, { startAt: { gt: new Date(now.getTime() - 86_400_000) } }] }] },
+    select: { name: true, medicine: medicineSelect }, take: 100,
+  });
+  return rows.map((r) => ({ name: r.name, medicine: r.medicine, from: "the hospital medicine chart" }));
+}
+
 /** Lines of the patient's other signed prescriptions whose course has not run out. A line without a number of days cannot be placed in time and is left out. */
 async function runningLines(tx: TenantTx, patientId: string, exceptConsultationId?: string): Promise<OtherLine[]> {
   const now = Date.now();
@@ -85,11 +95,11 @@ export interface CheckResult {
   checkedAt: string;
 }
 
-export async function runCheck(tx: TenantTx, o: { stage: "PRESCRIBE" | "DISPENSE"; patientId: string | null; consultationId?: string; lines: MedicineLine[] }): Promise<CheckResult> {
+export async function runCheck(tx: TenantTx, o: { stage: "PRESCRIBE" | "DISPENSE"; patientId: string | null; consultationId?: string; lines: MedicineLine[]; /** An order being changed is not compared with itself. */ exceptOrderIds?: string[]; /** Medicines to take home replace what was given in the bed. */ leavingWard?: boolean }): Promise<CheckResult> {
   // Holds the allergy list still until this transaction ends: an allergy added a moment later is caught by the next check, not lost between two.
   if (o.patientId) await tx.$queryRaw`SELECT id FROM hms.patients WHERE id = ${o.patientId}::uuid FOR SHARE`;
   const allergy = o.patientId ? await allergyView(tx, o.patientId) : null;
-  const others = o.patientId ? await runningLines(tx, o.patientId, o.consultationId) : [];
+  const others = o.patientId ? [...(await runningLines(tx, o.patientId, o.consultationId)), ...(o.leavingWard ? [] : await wardLines(tx, o.patientId, o.exceptOrderIds ?? []))] : [];
   const rules: InteractionRule[] = (await tx.interactionRule.findMany({ where: { active: true } })).map((r) => ({ id: r.id, a: r.a, b: r.b, aLabel: r.aLabel, bLabel: r.bLabel, severity: r.severity as Severity, advice: r.advice, source: r.source }));
   let alerts: SafetyAlert[];
   try {
@@ -102,7 +112,9 @@ export async function runCheck(tx: TenantTx, o: { stage: "PRESCRIBE" | "DISPENSE
   return { allergy, alerts, rules: rules.length, reference: REFERENCE_VERSION, checkedAt: new Date().toISOString() };
 }
 
-export type Acknowledgements = { key: string; reason?: string }[];
+export type Acknowledgements = { key: string; reason?: string; code?: string }[];
+/** Why someone goes ahead against a red alert, for counting later. The words they write beside it stay required. */
+export const OVERRIDE_CODES = ["TOLERATED_BEFORE", "RECORD_IS_WRONG", "NO_ALTERNATIVE", "BENEFIT_OUTWEIGHS", "DOSE_INTENDED", "OTHER"] as const;
 
 /** Refuses unless every alert that needs an answer has one: a written reason for a STOP, an acknowledgement for a CHECK. Returns the rows to keep. */
 export function requireAnswers(r: CheckResult, given: Acknowledgements, who: "sign" | "sell") {
@@ -113,7 +125,8 @@ export function requireAnswers(r: CheckResult, given: Acknowledgements, who: "si
     const short = open.find((a) => answers.has(a.key));
     throw httpError(409, short ? `${short.title}. ${reasonProblem(answers.get(short.key))}.` : `${open.length === 1 ? "A safety alert needs" : `${open.length} safety alerts need`} your answer before you can ${who === "sign" ? "sign" : "hand over"}`, { code: "SAFETY_ALERTS", ...view(r), unresolved: open.map((a) => a.key) });
   }
-  return asked.map((a) => ({ alertKey: a.key, kind: a.kind, level: a.level, title: a.title, detail: a.detail, medicine: a.medicine, allergy: a.allergy, source: a.source, reason: answers.get(a.key) ?? null }));
+  const codes = new Map(given.map((g) => [g.key, g.code]));
+  return asked.map((a) => ({ alertKey: a.key, kind: a.kind, level: a.level, title: a.title, detail: a.detail, medicine: a.medicine, allergy: a.allergy, source: a.source, reason: answers.get(a.key) ?? null, ...(codes.get(a.key) ? { reasonCode: codes.get(a.key) } : {}) }));
 }
 
 export const view = (r: CheckResult) => ({ allergy: r.allergy, alerts: r.alerts, rules: r.rules, reference: r.reference });
