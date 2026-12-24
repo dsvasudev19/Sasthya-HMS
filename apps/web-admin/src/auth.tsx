@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
 import { moneyUser } from './lib/money'
+import { forgetTyped } from './lib/typed'
 
 export interface Tenant {
   id: string
@@ -156,6 +157,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.setToken(null)
     session.setBranch(null)
     session.show(null)
+    forgetTyped()
     tabs.send({ type: 'signed-out' })
     setMe(null)
   }, [])

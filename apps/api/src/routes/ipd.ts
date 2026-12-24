@@ -120,8 +120,9 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return withTenant(db, staff(req).tid, async (tx) => {
       const b = await tx.bed.findFirst({ where: { id, ward: { ...inScope(req) } } });
       if (!b) throw httpError(404, "Bed not found");
-      if (b.status === "OCCUPIED") throw httpError(409, "A patient is in this bed");
-      return tx.bed.update({ where: { id }, data: input });
+      // Decided by the update itself: a patient may be put into the bed at the same moment.
+      if ((await tx.bed.updateMany({ where: { id, status: { not: "OCCUPIED" } }, data: input })).count !== 1) throw httpError(409, "A patient is in this bed");
+      return tx.bed.findUniqueOrThrow({ where: { id } });
     });
   });
 

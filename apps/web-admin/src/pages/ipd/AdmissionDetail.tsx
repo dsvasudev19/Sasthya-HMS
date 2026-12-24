@@ -1,266 +1,125 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ArrowLeft, CheckCheck, FileText, HeartPulse, LogOut, Printer, Repeat2, Sparkles } from 'lucide-react'
+import { ArrowLeft, FileText, HeartPulse, ReceiptText } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import { RunningCharges } from '../../components/Charges'
 import LabAlerts from '../../components/LabAlerts'
 import PatientPackages from '../../components/PatientPackages'
 import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
-import { Hold, MoneyNotice } from '../../components/Money'
 import Select from '../../components/Select'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
-import { RunningCharges } from '../../components/Charges'
-import { Load, Problem } from '../../components/States'
+import { Load, Pill, Problem, Tabs } from '../../components/States'
+import { Button, Fact, Field, inputCls, Modal, PageHeader, RowMenu, toast } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
-import { DOCTOR_ROUND_TEMPLATES, INPATIENT_ORDER_PRESETS } from '../../lib/ipdTemplates'
-import { fmtDate, rupees } from '../../lib/format'
-import { useMoney } from '../../lib/money'
-import type { AllergyStatus } from '../../lib/safety'
-import AccountPanel, { FinalBillModal } from './Account'
+import { ageText, fmtDate, fmtTime, rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
 import NewClaim from '../insurance/NewClaim'
+import AccountPanel, { FinalBillModal } from './Account'
+import { dayNo, dr, dueText, DUE_TONE, inWords, LEVEL, minutesFrom, post, refreshStay, ScoreBox, vitalsLine, when, type Adm } from './care'
+import Discharge, { outcomeName } from './Discharge'
+import Fluids from './Fluids'
+import Handover from './Handover'
+import Medicines, { GiveModal, type OrderRow, type ToGive } from './Medicines'
+import Notes from './Notes'
+import Observations, { AlertBar, ReadingsModal, useObservations } from './Observations'
 
-interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; /** When it was made; later than that it reached the hospital if it waited on a phone. */ recordedAt: string; sentLate: boolean; createdAt: string; author: string | null }
-interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
-interface Adm {
-  id: string; admissionNo: string; status: 'ADMITTED' | 'DISCHARGED' | 'CANCELLED'; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null
-  summary: { diagnosis: string } | null; invoiceId: string | null; doctorName: string | null; bed: { id: string; code: string; ward: string } | null; stays: Stay[]; bedChargesPaise: number; notes: Note[]
-  /** What this person may do on this page, from the server. */
-  may: { readNotes: boolean; nursingNotes: boolean; doctorNotes: boolean; summaryPdf: boolean }
-  patient: { id: string; fullName: string; patientNo: string; gender: string | null; dateOfBirth: string | null; phone: string | null; allergies: string[]; allergyStatus: AllergyStatus }
-}
 interface Ward { id: string; name: string; dailyRatePaise: number; active: boolean; beds: { id: string; code: string; status: string; active: boolean }[] }
-const TYPES = [['RECOVERED', 'Recovered'], ['REFERRED', 'Referred elsewhere'], ['LAMA', 'Left against medical advice'], ['ABSCONDED', 'Absconded'], ['DEATH', 'Death']] as const
-const VITALS = [['temperatureC', 'Temp °C', '37.0'], ['pulse', 'Pulse', '80'], ['systolic', 'BP sys', '120'], ['diastolic', 'BP dia', '80'], ['spo2', 'SpO₂ %', '98'], ['respRate', 'Resp', '18'], ['painScore', 'Pain 0-10', '0']] as const
-const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
-
-function VitalsForm({ id, onDone }: { id: string; onDone: () => void }) {
-  const [v, setV] = useState<Record<string, string>>({})
-  const save = useMutation({
-    mutationFn: () => api(`/ipd/admissions/${id}/notes`, { method: 'POST', body: JSON.stringify({ kind: 'VITALS', vitals: Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '').map(([k, x]) => [k, Number(x)])) }) }),
-    onSuccess: onDone,
-  })
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">{VITALS.map(([k, l, ph]) => <label key={k} className="text-xs font-semibold text-muted">{l}<input className={`${inputCls} mt-1 !px-2 !py-2 text-center`} inputMode="decimal" placeholder={ph} value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, '') })} /></label>)}</div>
-      {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-      <Button disabled={Object.values(v).every((x) => !x) || save.isPending} onClick={() => save.mutate()}>Record vitals</Button>
-    </div>
-  )
-}
 
 function TransferModal({ a, onClose }: { a: Adm; onClose: () => void }) {
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['ipd', 'overview-pick'], queryFn: () => api<{ wards: Ward[] }>('/ipd/overview') })
-  const [bedId, setBedId] = useState('')
-  const [reason, setReason] = useState('')
-  const go = useMutation({ mutationFn: () => api(`/ipd/admissions/${a.id}/transfer`, { method: 'POST', body: JSON.stringify({ bedId, reason }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['ipd'] }); onClose() } })
-  const opts = (data?.wards ?? []).filter((w) => w.active).flatMap((w) => w.beds.filter((b) => b.active && b.status === 'AVAILABLE').map((b) => ({ value: b.id, label: `${w.name} · ${b.code} (${rupees(w.dailyRatePaise)}/day)` })))
+  const q = useQuery({ queryKey: ['ipd', 'overview-pick'], queryFn: () => api<{ wards: Ward[] }>('/ipd/overview') })
+  const [bedId, setBedId] = useState(''), [reason, setReason] = useState('')
+  const opts = (q.data?.wards ?? []).filter((w) => w.active).flatMap((w) => w.beds.filter((b) => b.active && b.status === 'AVAILABLE').map((b) => ({ value: b.id, label: `${w.name}, bed ${b.code}`, hint: `${rupees(w.dailyRatePaise)} a day` })))
+  const go = useMutation({ mutationFn: () => post(`/ipd/admissions/${a.id}/transfer`, { bedId, reason }), onSuccess: () => { refreshStay(qc); toast(`Moved to ${opts.find((o) => o.value === bedId)?.label ?? 'the new bed'}. The old bed is waiting to be cleaned`); onClose() }, onError: () => void q.refetch() })
+  const ready = !!bedId && reason.trim().length >= 3 && !go.isPending
   return (
-    <Modal title="Move to another bed" onClose={onClose}>
-      <div className="space-y-4">
-        <Field label="New bed"><Select value={bedId} onChange={setBedId} placeholder="Choose a free bed" options={opts} /></Field>
-        <Field label="Reason"><input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Needs ICU monitoring" /></Field>
-        {go.error && <p className="text-sm text-red-600">{(go.error as Error).message}</p>}
-        <Button className="w-full" disabled={!bedId || reason.trim().length < 3 || go.isPending} onClick={() => go.mutate()}>Move patient</Button>
-      </div>
+    <Modal title={`Move ${a.patient.fullName} to another bed`} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (ready) go.mutate() }}>
+        {a.bed && <p className="text-sm text-muted">Now in {a.bed.ward}, bed {a.bed.code}. The new bed's price counts from today.</p>}
+        <Field label="New bed" group><Select value={bedId} onChange={setBedId} ariaLabel="New bed" placeholder={q.data && !opts.length ? 'No bed is free' : 'Choose a free bed'} options={opts} /></Field>
+        <Field label="Reason"><input className={inputCls} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Needs closer watching" /></Field>
+        <Problem error={go.error ?? q.error} />
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!ready}>{go.isPending ? 'Moving…' : 'Move patient'}</Button></div>
+      </form>
     </Modal>
   )
 }
 
-/** The clinical discharge: the outcome, the summary and a free bed. The money is settled apart, by whoever does the bills. */
-function DischargeModal({ a, onClose, onBill }: { a: Adm; onClose: () => void; onBill: () => void }) {
-  const { can } = useAuth()
-  const qc = useQueryClient()
-  const [type, setType] = useState<string>('RECOVERED')
-  const [f, setF] = useState({ diagnosis: a.provisionalDiagnosis ?? '', course: '', treatment: '', condition: '', medicines: '', advice: '', followUpOn: '' })
-  const [sure, setSure] = useState(false)
-  const go = useMoney<{ admission: { billStatus: string } }>({
-    scope: `discharge:${a.id}`, label: `Discharge of ${a.patient.fullName}`, path: `/ipd/admissions/${a.id}/discharge`,
-    body: () => ({ type, summary: Object.fromEntries(Object.entries(f).filter(([, v]) => v.trim())), billLater: true }),
-    onSuccess: () => { for (const k of ['ipd', 'inbox']) void qc.invalidateQueries({ queryKey: [k] }) },
-  })
-  if (go.data) return (
-    <Modal title="Discharged" onClose={onClose}>
-      <div className="space-y-3 text-sm"><p className="rounded-xl bg-brand-50 px-4 py-3 font-semibold text-brand-800">{a.patient.fullName} has been discharged and the bed is marked for cleaning.</p>
-        {go.data.admission.billStatus === 'PENDING' && <p>{can('billing:write') ? 'The final bill has not been raised yet.' : 'The billing desk now prepares the final bill.'}</p>}
-        <div className="flex flex-wrap gap-2">{can('billing:write') && go.data.admission.billStatus === 'PENDING' && <Button className="flex-1" onClick={onBill}><Printer size={15} /> Prepare the final bill</Button>}{a.may.summaryPdf && <Button variant="ghost" onClick={() => void openFile(`/ipd/admissions/${a.id}/summary.pdf`)}><FileText size={15} /> Discharge summary</Button>}<Button variant="ghost" onClick={onClose}>Close</Button></div></div>
-    </Modal>
-  )
-  const T = (k: keyof typeof f, label: string, rows = 2) => <Field label={label}><textarea className={inputCls} rows={rows} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></Field>
-  return (
-    <Modal title={`Discharge ${a.patient.fullName}`} onClose={onClose} size="lg">
-      <Hold m={go} className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2"><Field label="Outcome"><Select value={type} onChange={setType} ariaLabel="Outcome" options={TYPES.map(([value, label]) => ({ value, label }))} /></Field>
-          {type !== 'DEATH' && <Field label="Follow-up on"><input type="date" className={inputCls} value={f.followUpOn} onChange={(e) => setF({ ...f, followUpOn: e.target.value })} /></Field>}</div>
-        <Field label="Final diagnosis"><input className={inputCls} value={f.diagnosis} onChange={(e) => setF({ ...f, diagnosis: e.target.value })} /></Field>
-        {T('course', 'Course in hospital', 3)}
-        {T('treatment', 'Treatment given')}
-        {type !== 'DEATH' && <><div className="grid gap-3 sm:grid-cols-2">{T('condition', 'Condition at discharge')}{T('medicines', 'Medicines to take at home')}</div>
-          {T('advice', 'Advice to the patient')}</>}
-        {sure ? (
-          <div className="space-y-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">
-            <p>Discharge {a.patient.fullName} as “{TYPES.find(([k]) => k === type)?.[1]}”? The bed is released and the summary can no longer be changed. The final bill is raised after this.</p>
-            <div className="flex gap-2"><Button className="flex-1" onClick={() => go.send()}>{go.isPending ? 'Saving…' : 'Yes, discharge'}</Button><Button variant="ghost" onClick={() => setSure(false)}>Go back</Button></div>
-          </div>
-        ) : <Button className="w-full" disabled={f.diagnosis.trim().length < 3} onClick={() => setSure(true)}>Discharge</Button>}
-      </Hold>
-      <div className="mt-3 empty:hidden"><MoneyNotice m={go} /></div>
-    </Modal>
-  )
-}
+const Card = ({ title, go, children }: { title: string; go?: { label: string; open: () => void }; children: React.ReactNode }) => (
+  <section className="rounded-2xl p-4 text-sm ring-1 ring-line"><div className="mb-2 flex items-center gap-3"><h2 className="mr-auto font-semibold">{title}</h2>{go && <button className="text-xs font-semibold text-brand-700 hover:underline" onClick={go.open}>{go.label}</button>}</div>{children}</section>
+)
 
+type Tab = 'overview' | 'observations' | 'medicines' | 'fluids' | 'notes' | 'handover' | 'discharge' | 'record'
 export default function AdmissionDetail() {
   const { id = '' } = useParams()
-  const { can, canStart } = useAuth()
-  const qc = useQueryClient()
-  const [mode, setMode] = useState<null | 'transfer' | 'discharge' | 'bill' | 'claim'>(null)
-  const [tab, setTab] = useState<'care' | 'record'>('care')
-  const [note, setNote] = useState('')
-  const [chosen, setKind] = useState<'NOTE' | 'ROUND' | 'ORDER'>('NOTE')
-  const [showVitals, setShowVitals] = useState(false)
-  const q = useQuery({ queryKey: ['ipd', 'admission', id], queryFn: () => api<Adm>(`/ipd/admissions/${id}`) })
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['ipd'] }); setShowVitals(false) }
-  const add = useMutation({ mutationFn: (kind: string) => api(`/ipd/admissions/${id}/notes`, { method: 'POST', body: JSON.stringify({ kind, text: note }) }), onSuccess: () => { setNote(''); refresh() } })
-  const pdf = useMutation({ mutationFn: () => openFile(`/ipd/admissions/${id}/summary.pdf`) })
-  const markAdministered = useMutation({
-    mutationFn: (orderText: string) =>
-      api(`/ipd/admissions/${id}/notes`, {
-        method: 'POST',
-        body: JSON.stringify({
-          kind: 'NOTE',
-          text: `✓ ADMINISTERED: ${orderText} (Verified by nursing staff at ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })})`,
-        }),
-      }),
-    onSuccess: refresh,
-  })
-  const a = q.data
-  if (!a) return <Load q={q} what="This stay" />
-  const kinds = [...(a.may.nursingNotes || a.may.doctorNotes ? [{ value: 'NOTE' as const, label: a.may.nursingNotes ? 'Nursing note' : 'Note' }] : []), ...(a.may.doctorNotes ? [{ value: 'ROUND' as const, label: "Doctor's round" }, { value: 'ORDER' as const, label: 'Order / Rx' }] : [])]
-  const kind = kinds.some((k) => k.value === chosen) ? chosen : 'NOTE'
-  const open = a.status === 'ADMITTED'
-  const day = Math.max(1, Math.ceil(((a.dischargedAt ? new Date(a.dischargedAt) : new Date()).getTime() - new Date(a.admittedAt).getTime()) / 86_400_000))
-  const vitals = a.notes.filter((n) => n.kind === 'VITALS').slice(0, 6)
+  const q = useQuery({ queryKey: ['ipd', 'admission', id], queryFn: () => api<Adm>(`/ipd/admissions/${id}`), refetchInterval: 60_000 })
+  return q.data ? <Stay a={q.data} /> : <Load q={q} what="This stay" />
+}
+
+function Stay({ a }: { a: Adm }) {
+  const { can, canStart } = useAuth(), [params, setParams] = useSearchParams()
+  const [mode, setMode] = useState<null | 'transfer' | 'bill' | 'claim' | 'readings'>(null), [giving, setGiving] = useState<ToGive | null>(null)
+  const open = a.status === 'ADMITTED', clinical = a.may.readNotes
+  const obs = useObservations(a.id, 3, clinical), chart = useQuery({ queryKey: ['ipd', 'medicines', a.id, null], queryFn: () => api<{ orders: OrderRow[]; may: { give: boolean } }>(`/ipd/admissions/${a.id}/medicines`), enabled: clinical, refetchInterval: 60_000 })
+  const pdf = useMutation({ mutationFn: () => openFile(`/ipd/admissions/${a.id}/summary.pdf`) })
+  const w = obs.data?.watch, latest = w?.latest, due = open ? (chart.data?.orders ?? []).flatMap((o) => o.slots.filter((s) => s.state === 'DUE' || s.state === 'LATE').map((s) => ({ o, s }))).sort((x, y) => x.s.dueAt.localeCompare(y.s.dueAt)) : []
+  const tabs = ([['overview', 'Overview'], ['observations', 'Observations'], ['medicines', 'Medicines'], ['fluids', 'Fluids'], ['notes', 'Notes'], ['handover', 'Handover'], ['discharge', 'Discharge'], ['record', 'Medical record']] as [Tab, string][]).map(([key, label]) => ({ key, label, ...(key === 'medicines' && due.length ? { count: due.length, alert: true } : {}) }))
+  const asked = params.get('tab') as Tab | null, tab: Tab = clinical && tabs.some((t) => t.key === asked) ? asked! : 'overview'
+  const setTab = (t: Tab) => { setParams(t === 'overview' ? {} : { tab: t }, { replace: true }) }
+  const age = ageText(a.patient), sex = a.patient.gender ? a.patient.gender.toLowerCase() : null
+  const lastNote = a.notes.find((n) => n.kind !== 'VITALS')
   return (
-    <div className="space-y-5 pb-6">
-      <Link to="/ipd" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> Inpatients</Link>
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="mr-auto">
-          <h1 className="text-2xl font-bold tracking-tight">{a.patient.fullName} <span className={clsx('ml-2 rounded-full px-3 py-1 align-middle text-xs font-semibold', open ? 'bg-sky-100 text-sky-700' : 'bg-stone-200 text-stone-600')}>{open ? `Day ${day}` : 'Discharged'}</span></h1>
-          <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName?.replace(/^Dr\.?\s+/i, '') ?? '-'} · admitted {when(a.admittedAt)}</p>
-          <AllergyLine className="mt-1 text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
-        </div>
-        {open && can('ipd:write') && <Button variant="ghost" onClick={() => setMode('transfer')}><Repeat2 size={15} /> Move bed</Button>}
-        {open && can('ipd:discharge') && <Button onClick={() => setMode('discharge')}><LogOut size={15} /> Discharge</Button>}
-        {!open && <>{a.may.summaryPdf && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> Discharge summary</Button>}{a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
-      </div>
-      <Problem error={pdf.error ?? markAdministered.error} />
-      {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
-      {can('clinical:read') && <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>}
-      {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (
-        <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
-          <div className="space-y-5">
-            {open && kinds.length > 0 && (
-              <section className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-36"><Select value={kind} onChange={setKind} options={kinds} ariaLabel="Kind of note" /></div>
-                  {a.may.nursingNotes && <Button variant="ghost" className="ml-auto" aria-pressed={showVitals} onClick={() => setShowVitals(!showVitals)}><HeartPulse size={15} /> {showVitals ? 'Write a note' : 'Vitals'}</Button>}
-                </div>
-
-                {!showVitals && kind === 'ROUND' && (
-                  <div className="space-y-1 rounded-xl bg-surface p-2.5 border border-line">
-                    <p className="flex items-center gap-1 text-xs font-semibold text-brand-800 uppercase tracking-wide">
-                      <Sparkles size={12} className="text-brand-600" /> Ready-made round notes
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {DOCTOR_ROUND_TEMPLATES.map((tmpl) => (
-                        <button
-                          key={tmpl.title}
-                          type="button"
-                          onClick={() => setNote(tmpl.text)}
-                          className="rounded-lg border border-line bg-white px-2.5 py-1 text-xs text-slate-700 hover:border-brand-500 hover:bg-brand-50 transition"
-                        >
-                          + {tmpl.title}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!showVitals && kind === 'ORDER' && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">Orders here are free text. They are not checked against allergies or other medicines: compare them by hand.</p>}
-                {!showVitals && kind === 'ORDER' && (
-                  <div className="space-y-1 rounded-xl bg-surface p-2.5 border border-line">
-                    <p className="flex items-center gap-1 text-xs font-semibold text-brand-800 uppercase tracking-wide">
-                      <Sparkles size={12} className="text-brand-600" /> Common orders
-                    </p>
-                    <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pt-0.5">
-                      {INPATIENT_ORDER_PRESETS.map((orderPreset) => (
-                        <button
-                          key={orderPreset}
-                          type="button"
-                          onClick={() => setNote((cur) => (cur ? `${cur}\n• ${orderPreset}` : `• ${orderPreset}`))}
-                          className="rounded-lg border border-line bg-white px-2 py-0.5 text-xs text-slate-700 hover:border-brand-500 hover:bg-brand-50 transition text-left"
-                        >
-                          + {orderPreset}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {showVitals ? <VitalsForm id={id} onDone={refresh} /> : (
-                  <div className="flex gap-2"><textarea className={`${inputCls} flex-1`} rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'ORDER' ? 'Enter inpatient medication, IV fluids, or nursing orders...' : kind === 'ROUND' ? "Doctor's examination, progress findings, plan..." : 'Nursing notes, care provided...'} /><Button className="self-end font-bold" disabled={!note.trim() || add.isPending} onClick={() => add.mutate(kind)}>Save</Button></div>
-                )}
-                {add.error && <p className="text-sm text-red-600">{(add.error as Error).message}</p>}
-              </section>
-            )}
-            <section>
-              <h2 className="mb-2 text-sm font-semibold">Care chart</h2>
-              {!a.may.readNotes ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">What doctors and nurses write is part of the medical record, which your role does not include.</p> : a.notes.length === 0 ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">Nothing recorded yet.</p> : (
-                <ol className="space-y-2">{a.notes.map((n) => (
-                  <li key={n.id} className={clsx('rounded-xl p-3.5 text-sm ring-1 transition', n.kind === 'ORDER' ? 'ring-brand-300 bg-brand-50/20' : 'ring-line bg-white')}>
-                    <p className="flex justify-between text-xs text-muted">
-                      <span className={clsx('font-bold uppercase tracking-wider text-xs', n.kind === 'ORDER' ? 'text-brand-700' : n.kind === 'ROUND' ? 'text-sky-700' : 'text-slate-600')}>
-                        {n.kind === 'ROUND' ? "Doctor's round" : n.kind === 'ORDER' ? 'Order' : n.kind === 'VITALS' ? 'Vitals' : 'Note'}
-                      </span>
-                      <span title={n.sentLate ? `Reached the hospital at ${when(n.createdAt)}` : undefined}>{n.author} · {when(n.recordedAt)}{n.sentLate ? ' · sent later from a phone' : ''}</span>
-                    </p>
-                    {n.text && <p className="mt-1.5 whitespace-pre-wrap text-slate-800">{n.text}</p>}
-                    {n.vitals && <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-medium">{VITALS.filter(([k]) => n.vitals![k] !== undefined).map(([k, l]) => <span key={k}><span className="text-xs font-normal text-muted">{l} </span>{n.vitals![k]}</span>)}</p>}
-                    {n.kind === 'ORDER' && open && a.may.nursingNotes && (
-                      <div className="pt-2 border-t border-slate-100 mt-2">
-                        <button
-                          type="button"
-                          disabled={markAdministered.isPending}
-                          onClick={() => markAdministered.mutate(n.text || 'Medication/Order')}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-300 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
-                        >
-                          <CheckCheck size={13} className="text-emerald-700" /> Mark as given
-                        </button>
-                      </div>
-                    )}
-                  </li>))}</ol>)}
-            </section>
+    <div className="pb-6">
+      <PageHeader back={<Link to="/ipd" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Inpatients</Link>}
+        title={<>{a.patient.fullName} <Pill className={open ? 'bg-sky-100 text-sky-800' : 'bg-surface text-muted ring-1 ring-line'}>{open ? `Day ${dayNo(a.admittedAt)}` : `${outcomeName(a.dischargeType) || 'Discharged'}, ${fmtDate(a.dischargedAt)}`}</Pill></>}
+        sub={[[age, sex].filter(Boolean).join(', '), a.patient.patientNo, a.admissionNo].filter(Boolean).join(' · ')}>
+        {open && a.may.nursingNotes && <Button onClick={() => setMode('readings')}><HeartPulse size={16} /> Record observations</Button>}
+        {!open && a.may.summaryPdf && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> {pdf.isPending ? 'Opening…' : 'Discharge summary'}</Button>}
+        {!open && a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line hover:bg-surface"><ReceiptText size={15} /> Final bill</Link>}
+        <RowMenu label="More actions" items={[open && can('ipd:write') && { label: 'Move to another bed', onSelect: () => setMode('transfer') }, open && can('ipd:discharge') && clinical && { label: 'Prepare the discharge', onSelect: () => setTab('discharge') }, can('insurance:write') && canStart('insurance') && { label: 'Start an insurance claim', onSelect: () => setMode('claim') }]} />
+      </PageHeader>
+      <div className="space-y-4">
+        <Problem error={pdf.error} />
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Bed">{a.bed ? `${a.bed.ward}, ${a.bed.code}` : 'None'}</Fact><Fact label="Doctor">{dr(a.doctorName)}</Fact><Fact label="Admitted">{fmtDate(a.admittedAt)}, {fmtTime(a.admittedAt)}</Fact><Fact label="Expected to leave">{a.expectedDischargeOn ? fmtDate(a.expectedDischargeOn) : 'Not set'}</Fact></dl>
+        <AllergyLine className="text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
+        {open && w?.alert && <AlertBar a={a} alert={w.alert} points={latest?.score?.points} />}
+        {clinical && obs.error && !obs.data && <Problem error={obs.error} retry={() => void obs.refetch()} />}
+        {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
+        {clinical && <Tabs value={tab} onChange={setTab} tabs={tabs} />}
+        {tab === 'observations' && <Observations a={a} record={() => setMode('readings')} />}
+        {tab === 'medicines' && <Medicines a={a} />}
+        {tab === 'fluids' && <Fluids a={a} />}
+        {tab === 'notes' && <Notes a={a} />}
+        {tab === 'handover' && <Handover a={a} />}
+        {tab === 'discharge' && <Discharge a={a} openAccount={() => setTab('overview')} onBill={() => setMode('bill')} />}
+        {tab === 'record' && <PatientRecord patientId={a.patient.id} />}
+        {tab === 'overview' && (
+          <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
+            <div className="space-y-4">
+              <Card title="Why admitted"><p>{a.reason}</p>{a.provisionalDiagnosis && <p className="mt-1 text-muted">Provisional diagnosis: {a.provisionalDiagnosis}</p>}{a.summary && <p className="mt-1 font-medium">Final diagnosis: {a.summary.diagnosis}</p>}{a.emergency && can('er:read') && <p className="mt-2"><Link className="font-semibold text-brand-700 hover:underline" to={`/emergency?visit=${a.emergency.id}`}>Came through emergency, {a.emergency.arrivalNo}</Link></p>}</Card>
+              {clinical && <Card title="Observations" go={{ label: 'Trend and all readings', open: () => setTab('observations') }}>
+                {!w ? <Load q={obs} what="The observations" /> : <div className="flex items-center gap-4"><ScoreBox score={latest?.score} size="lg" /><div className="min-w-0"><p className="font-semibold">{!latest ? 'No observations yet' : latest.score && latest.score.total !== null ? LEVEL[latest.score.level] : 'Last readings'}</p>{latest && <p className="text-muted">{when(latest.at)}: {vitalsLine(latest.vitals)}</p>}{open && <p className={DUE_TONE[w.due.state]}>{dueText(w.due)}</p>}</div></div>}
+              </Card>}
+              {clinical && open && <Card title="Medicines due now" go={{ label: 'Whole chart', open: () => setTab('medicines') }}>
+                {!chart.data ? <Load q={chart} what="The medicine chart" /> : !due.length ? <p className="text-muted">{chart.data.orders.some((o) => o.active) ? 'Nothing is due at this moment.' : 'No medicines are ordered.'}</p> : (
+                  <ul className="divide-y divide-line">{due.map(({ o, s }) => <li key={`${o.id}-${s.dueAt}`} className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"><span className={clsx('w-20 shrink-0 font-semibold tabular-nums', s.state === 'LATE' ? 'text-red-700' : 'text-amber-800')}>{fmtTime(s.dueAt)}</span><span className="min-w-0 flex-1"><b>{o.name}</b> {o.dose}, {o.route.toLowerCase()}{s.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(s.dueAt))} late</span>}</span>{chart.data.may.give && <Button size="sm" variant="ghost" onClick={() => setGiving({ orderId: o.id, name: o.name, dose: o.dose, route: o.route, instructions: o.instructions, secondCheck: o.secondCheck, dueAt: s.dueAt })}>Give</Button>}</li>)}</ul>)}
+              </Card>}
+              {clinical && <Card title="Latest note" go={{ label: 'All notes', open: () => setTab('notes') }}>{lastNote ? <><p className="line-clamp-6 whitespace-pre-wrap">{lastNote.text}</p><p className="mt-1 text-xs text-muted">{lastNote.author}, {when(lastNote.recordedAt)}</p></> : <p className="text-muted">Nothing written yet.</p>}</Card>}
+            </div>
+            <aside className="space-y-4">
+              {can('billing:read') ? <AccountPanel stay={a} /> : <RunningCharges admissionId={a.id} open={open} />}
+              {can('billing:read') && <section className="rounded-2xl p-4 ring-1 ring-line"><PatientPackages patientId={a.patient.id} admissionId={a.id} /></section>}
+              {a.stays.length > 1 && <Card title="Beds during this stay"><ul className="space-y-1.5">{a.stays.map((s) => <li key={s.id} className="flex justify-between gap-3"><span>{s.ward}, {s.bed}</span><span className="text-right text-muted">{when(s.fromAt)}{s.toAt ? ` to ${when(s.toAt)}` : ', now'}</span></li>)}</ul></Card>}
+            </aside>
           </div>
-          <aside className="space-y-4">
-            <section className="rounded-2xl p-4 ring-1 ring-line text-sm">
-              <h2 className="mb-2 font-semibold">Why admitted</h2><p>{a.reason}</p>
-              {a.provisionalDiagnosis && <p className="mt-1 text-muted">Provisional: {a.provisionalDiagnosis}</p>}
-              {a.expectedDischargeOn && <p className="mt-1 text-muted">Expected discharge {fmtDate(a.expectedDischargeOn)}</p>}
-              {a.summary && <p className="mt-2 font-semibold">Final diagnosis: {a.summary.diagnosis}</p>}
-            </section>
-            {can('billing:read') ? <AccountPanel stay={a} /> : <RunningCharges admissionId={a.id} open={open} />}
-            {can('billing:read') && <section className="rounded-2xl p-4 ring-1 ring-line"><PatientPackages patientId={a.patient.id} admissionId={a.id} /></section>}
-            {can('insurance:write') && canStart('insurance') && <Button variant="ghost" className="w-full" onClick={() => setMode('claim')}>Start an insurance claim</Button>}
-            {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.recordedAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
-          </aside>
-        </div>
-      )}
-      {mode === 'claim' && <NewClaim initialPatient={a.patient as PatientRow} admissionId={a.id} onClose={() => setMode(null)} />}
+        )}
+      </div>
+      {mode === 'readings' && <ReadingsModal a={a} plan={w?.plan ?? null} onClose={() => setMode(null)} />}
+      {giving && <GiveModal who={a.patient.fullName} bed={a.bed?.code} allergies={{ status: a.patient.allergyStatus, list: a.patient.allergies }} t={giving} onClose={() => setGiving(null)} />}
+      {mode === 'claim' && <NewClaim initialPatient={a.patient as unknown as PatientRow} admissionId={a.id} onClose={() => setMode(null)} />}
       {mode === 'transfer' && <TransferModal a={a} onClose={() => setMode(null)} />}
-      {mode === 'discharge' && <DischargeModal a={a} onClose={() => setMode(null)} onBill={() => setMode('bill')} />}
       {mode === 'bill' && <FinalBillModal stay={a} onClose={() => setMode(null)} />}
     </div>
   )

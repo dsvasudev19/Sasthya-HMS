@@ -55,6 +55,14 @@ async function checkWords(tx: TenantTx, req: FastifyRequest, v: ErVisit, text: s
   return answers.length ? answers.map((a) => `${a.title}: ${a.reason ?? "checked"}`).join("\n") : undefined;
 }
 
+/** What was given before anyone knew who this was, read against the allergies in the record that has now been found. */
+async function givenBefore(tx: TenantTx, visitId: string, patientId: string): Promise<string[]> {
+  const given = await tx.medicineOrder.findMany({ where: { erVisitId: visitId }, include: { medicine: true } });
+  if (!given.length) return [];
+  const { alerts } = await runCheck(tx, { stage: "PRESCRIBE", patientId, lines: given.map((g) => ({ name: g.name, medicine: g.medicine })), exceptOrderIds: given.map((g) => g.id) });
+  return alerts.filter((a) => a.kind === "ALLERGY" || a.kind === "ALLERGY_RELATED").map((a) => `${a.title}. ${a.detail}`);
+}
+
 const SAID: Record<string, string> = { see: "", observe: "Kept for observation. ", discharge: "Sent home. ", refer: "Referred: ", lwbs: "Left without being seen. ", death: "Death recorded: ", admit: "" };
 
 /** Casualty: register fast, triage, see in order of danger, and watch the waits. Gated as the "emergency" feature. */
@@ -122,27 +130,23 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     return withTenant(db, tenantId, async (tx) => {
       const v = await locked(tx, req, id);
       OPEN(v);
-      let label = v.patientLabel;
+      let label = v.patientLabel, warnings: string[] = [];
       if (i.patientId && i.patientId !== v.patientId) {
         if (v.patientId) throw httpError(409, "This visit already has a patient record");
         const p = await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } });
         if (!p) throw httpError(404, "Patient not found");
         if (await tx.erVisit.count({ where: { patientId: p.id, status: { in: OPEN_ER } } })) throw httpError(409, "This patient is already in the emergency department");
         label = p.fullName;
-        await log(tx, req, v, { kind: "IDENTITY", text: `Identified as ${p.fullName}, ${p.patientNo}. Was: ${v.patientLabel}` });
+        warnings = await givenBefore(tx, id, p.id);
+        // Kept in the log as well: the person who links the record at the desk may not be the one who treats.
+        await log(tx, req, v, { kind: "IDENTITY", text: `Identified as ${p.fullName}, ${p.patientNo}. Was: ${v.patientLabel}`, reason: warnings.join("\n") || undefined });
       }
       if (i.notes && i.notes !== v.notes) await log(tx, req, v, { kind: "NOTE", text: i.notes, reason: await checkWords(tx, req, v, i.notes, i.overrides) });
       if (i.vitals && Object.keys(i.vitals).length) await log(tx, req, v, { kind: "READINGS", vitals: i.vitals });
       if (i.triage && (i.triage !== v.triage || !v.triagedAt)) await log(tx, req, v, { kind: "TRIAGE", text: v.triagedAt ? `Urgency changed from ${v.triage} to ${i.triage}` : `Triaged at level ${i.triage}` });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "er.update", entity: "er_visit", entityId: id, meta: { fields: Object.keys(i).filter((k) => k !== "overrides"), ...(i.triage && i.triage !== v.triage ? { triage: { from: v.triage, to: i.triage } } : {}) } } });
       const after = await tx.erVisit.update({ where: { id }, data: { ...(i.triage ? { triage: i.triage, triagedAt: new Date(), triagedBy: staff(req).sub } : {}), ...(i.complaint ? { complaint: i.complaint } : {}), ...(i.patientLabel && !v.patientId && !i.patientId ? { patientLabel: i.patientLabel } : {}), ...(i.vitals ? { vitals: i.vitals as never } : {}), ...(i.notes !== undefined ? { notes: i.notes } : {}), ...(i.patientId ? { patientId: i.patientId, patientLabel: label } : {}), ...(i.doctorId ? { doctorId: i.doctorId } : {}) } });
-      // Now that it is known who this is: was anything already given that they are allergic to?
-      let warnings: string[] = [];
-      if (i.patientId && i.patientId !== v.patientId && hasPermission(req, "er:treat")) {
-        const given = await tx.medicineOrder.findMany({ where: { erVisitId: id }, include: { medicine: true } });
-        if (given.length) warnings = (await runCheck(tx, { stage: "PRESCRIBE", patientId: i.patientId, lines: given.map((g) => ({ name: g.name, medicine: g.medicine })), exceptOrderIds: given.map((g) => g.id) })).alerts.filter((a) => a.kind === "ALLERGY" || a.kind === "ALLERGY_RELATED").map((a) => `${a.title}. ${a.detail}`);
-      }
-      return { ...visible(req, after), warnings };
+      return { ...visible(req, after), warnings: hasPermission(req, "er:treat") ? warnings : [] };
     });
   });
 
@@ -279,7 +283,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
       if (!patientId) throw httpError(409, "Find or register the patient first, so that the visit and the stay are about the same person", { code: "NEEDS_PATIENT" });
       if (v.patientId && i.patientId && i.patientId !== v.patientId) throw httpError(409, "This visit already has a patient record");
       const a = await admit(tx, req, { ...i, patientId, reason: i.reason ?? `From emergency: ${v.complaint}`.slice(0, 300) });
-      if (!v.patientId) await log(tx, req, v, { kind: "IDENTITY", text: `Identified when admitted. Was: ${v.patientLabel}` });
+      if (!v.patientId) await log(tx, req, v, { kind: "IDENTITY", text: `Identified when admitted. Was: ${v.patientLabel}`, reason: (await givenBefore(tx, id, patientId)).join("\n") || undefined });
       const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { fullName: true } });
       const closed = await tx.erVisit.update({ where: { id }, data: { status: "ADMITTED", admissionId: a.id, patientId, patientLabel: p.fullName, seenAt: v.seenAt ?? new Date(), closedAt: new Date() } });
       await addErDefaults(tx, req, closed);
