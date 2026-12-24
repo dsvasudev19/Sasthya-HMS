@@ -14,7 +14,7 @@ import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
 import { istDay } from "../billing";
 import { staff, staffGuard, todayIst } from "../guards";
-import { addDays, allocateFefo, restock, startOfToday, stockTotals } from "../stock";
+import { addDays, allocateFefo, lowStockCount, restock, startOfToday } from "../stock";
 import { addCredit } from "../credits";
 import { coverMedicines, recordMedicines, releaseUses } from "../packages";
 import { checkSale } from "../safety";
@@ -282,14 +282,12 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       const today = startOfToday();
       const sales = await tx.invoice.aggregate({ where: { source: "PHARMACY", status: { not: "VOID" }, createdAt: { gte: from, lt: to }, ...inScope(req) }, _sum: { totalPaise: true }, _count: { _all: true } });
       const returns = await tx.saleReturn.aggregate({ where: { createdAt: { gte: from, lt: to }, ...inScope(req) }, _sum: { amountPaise: true, creditPaise: true }, _count: { _all: true } });
-      const meds = await tx.medicine.findMany({ where: { active: true } });
-      const totals = await stockTotals(tx, req.access!.branchIds);
-      const low = meds.filter((m) => (totals.get(m.id)?.onHand ?? 0) <= m.reorderLevel).length;
+      const low = await lowStockCount(tx, req.access!.branchIds);
       const soon = await tx.stockBatch.count({ where: { ...inScope(req), qtyOnHand: { gt: 0 }, expiryDate: { gt: today, lte: addDays(today, 60) } } });
       const expired = await tx.stockBatch.count({ where: { ...inScope(req), qtyOnHand: { gt: 0 }, expiryDate: { lte: today } } });
       const waiting = await tx.consultation.count({ where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: { voidedAt: null } }, appointment: inScope(req) } });
       const top = await tx.dispenseLine.groupBy({ by: ["medicineId"], where: { dispense: { createdAt: { gte: from, lt: to }, voidedAt: null, ...inScope(req) } }, _sum: { qty: true, amountPaise: true }, orderBy: { _sum: { amountPaise: "desc" } }, take: 5 });
-      const names = new Map(meds.map((m) => [m.id, `${m.name}${m.strength ? ` ${m.strength}` : ""}`]));
+      const names = new Map((await tx.medicine.findMany({ where: { id: { in: top.map((t) => t.medicineId) } }, select: { id: true, name: true, strength: true } })).map((m) => [m.id, `${m.name}${m.strength ? ` ${m.strength}` : ""}`]));
       const shift = await tx.posShift.findFirst({ where: { branchId: req.access!.branchId, openedBy: staff(req).sub, closedAt: null } });
       return {
         salesPaise: sales._sum.totalPaise ?? 0, salesCount: sales._count._all, returnsPaise: (returns._sum.amountPaise ?? 0) + (returns._sum.creditPaise ?? 0), returnsCount: returns._count._all,

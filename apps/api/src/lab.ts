@@ -269,6 +269,11 @@ export async function withdrawResults(tx: TenantTx, o: { tenantId: string; order
 
 /** Orders that still need something done, newest first. The statuses are written into the query itself, because the small index on open orders is used only then. */
 export async function openLabOrders(tx: TenantTx, branchIds: string[], statuses: ("ORDERED" | "COLLECTED" | "RESULTED")[], o: { limit: number; before?: Before; oldestFirst?: boolean }): Promise<{ id: string }[]> {
-  return tx.$queryRaw`SELECT id FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND status::text = ANY (${statuses}::text[]) AND branch_id = ANY (${branchIds}::uuid[]) AND ${olderSql(o.before, Prisma.sql`lab_orders`)}
-    ORDER BY ${o.oldestFirst ? Prisma.sql`created_at` : Prisma.sql`created_at DESC, id DESC`} LIMIT ${o.limit}`;
+  // Branch by branch, so that the index gives them already in order and the reading stops at the limit. Asked for in one go, the database cannot tell how few
+  // are open (it may not look at the statuses of a table with row-level security) and reads every order there ever was.
+  const order = (t: Prisma.Sql) => (o.oldestFirst ? Prisma.sql`${t}.created_at` : Prisma.sql`${t}.created_at DESC, ${t}.id DESC`);
+  return tx.$queryRaw`SELECT f.id FROM unnest(${branchIds}::uuid[]) AS b(id) CROSS JOIN LATERAL (
+      SELECT l.id, l.created_at FROM hms.lab_orders l WHERE l.status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND l.status::text = ANY (${statuses}::text[]) AND l.branch_id = b.id AND ${olderSql(o.before, Prisma.sql`l`)}
+      ORDER BY ${order(Prisma.sql`l`)} LIMIT ${o.limit}) f
+    ORDER BY ${order(Prisma.sql`f`)} LIMIT ${o.limit}`;
 }
