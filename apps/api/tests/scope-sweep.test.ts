@@ -30,6 +30,7 @@ before(async () => {
   app = await makeApp();
   T = await makeTenant("sweep"); O = await makeTenant("sweep2");
   await admin.tenant.updateMany({ where: { id: { in: [T.tenantId, O.tenantId] } }, data: { planCode: "UNLIMITED" } });
+  await admin.tenantFeatureOverride.createMany({ data: [T, O].map((f) => ({ tenantId: f.tenantId, feature: "icu", enabled: true, setBy: f.doctor.id })) });
   boss = await staffToken(app, (await addStaff(T, "OWNER", "Boss")).phone);
   away = await staffToken(app, (await addStaff(O, "OWNER", "Away")).phone);
   await admin.tenantRole.create({ data: { tenantId: T.tenantId, key: "ONE_BRANCH", name: "One branch", permissions: ALL_PERMISSIONS.filter((p) => p !== "branches:all") } });
@@ -92,6 +93,18 @@ before(async () => {
   id.fluid = (await make(`/ipd/admissions/${id.admission}/fluids`, { direction: "IN", kind: "ORAL", ml: 200 })).id;
   id.handover = await inTenant(T, async (tx) => (await tx.shiftHandover.create({ data: { tenantId: T.tenantId, admissionId: id.admission!, shift: "NIGHT", shiftDate: new Date(day(0)), situation: "Slept well", givenBy: T.doctor.id } })).id);
   id.admissionCharge = (await make(`/ipd/admissions/${id.admission}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
+  // Intensive care: a marked bed, its patient, and one of everything on the chart.
+  assert.equal((await call(boss, "PUT", `/icu/beds/${beds[3]!.id}`, { intensive: true }, branchB)).status, 200);
+  id.icuBed = beds[1]!.id; id.icu = (await make("/ipd/admissions", { patientId: (await noKnownAllergies(T, (await make("/patients", { fullName: "Icu Person", dateOfBirth: "1970-05-01" })) as { id: string })).id, bedId: beds[3]!.id, doctorId: T.doctor.id, reason: "Sepsis" })).id;
+  await make(`/icu/admissions/${id.icu}/readings`, { values: { cvp: 8 } }); id.icuReading = (await inTenant(T, (tx) => tx.icuReading.findFirstOrThrow())).id;
+  id.icuOrder = (await make(`/ipd/admissions/${id.icu}/medicines`, { name: "Noradrenaline", dose: "0.05 to 0.2 mcg/kg/min", route: "IV", kind: "INFUSION" })).id;
+  id.icuInfusion = (await make(`/icu/admissions/${id.icu}/infusions`, { orderId: id.icuOrder, amount: 4, amountUnit: "mg", volumeMl: 50, doseUnit: "MCG_KG_MIN", weightKg: 60, rateMlH: 4 })).id;
+  id.icuRate = (await inTenant(T, (tx) => tx.icuInfusionRate.findFirstOrThrow())).id;
+  id.icuVent = (await make(`/icu/admissions/${id.icu}/ventilation`, { kind: "NIV" })).id; id.icuLine = (await make(`/icu/admissions/${id.icu}/lines`, { kind: "CENTRAL_LINE", site: "Right neck" })).id;
+  id.icuBundle = (await make("/icu/bundles", { name: "Lines", items: ["Hub cleaned"] })).id; await make(`/icu/admissions/${id.icu}/goals`, { goals: ["Wean the ventilator"] }); id.icuGoal = (await inTenant(T, (tx) => tx.icuGoal.findFirstOrThrow())).id;
+  id.icuDevice = (await make("/icu/devices", { name: "Monitor 1", kind: "MONITOR" })).device.id; id.icuDevice2 = (await make("/icu/devices", { name: "Monitor 2", kind: "MONITOR" })).device.id;
+  await make(`/icu/devices/${id.icuDevice}/bed`, { bedId: beds[3]!.id });
+  id.icuSent = await inTenant(T, async (tx) => (await tx.icuDeviceReading.create({ data: { tenantId: T.tenantId, deviceId: id.icuDevice!, bedId: beds[3]!.id, admissionId: id.icu!, field: "etco2", value: 38, observedAt: new Date(), slotAt: new Date() } })).id);
   id.theatre = (await make("/ot/theatres", { name: "OT B" })).id;
   id.surgery = (await make("/ot/surgeries", { theatreId: id.theatre, patientId: id.patient3, procedure: "Suturing", surgeonId: T.doctor.id, start: new Date(Date.now() + 1000).toISOString(), end: new Date(Date.now() + 3_600_000).toISOString() })).id;
   await make(`/ot/surgeries/${id.surgery}/act`, { action: "start", checklistReason: "Emergency" });
@@ -230,6 +243,13 @@ const rows: Row[] = [
   ["POST /ipd/medicines/:id/change", "wardMedicine", "branch", () => ({ name: "Paracetamol 650 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "fever", prnMaxPerDay: 4, reason: "Higher dose" })], ["POST /ipd/medicines/:id/stop", "wardMedicine2", "branch", () => ({ reason: "Not needed" })],
   ["POST /er/visits/:id/entries", "er", "branch", () => ({ text: "Dressing changed" })], ["POST /er/entries/:id/withdraw", "erEntry", "branch", () => ({ reason: "Other patient" })], ["POST /er/medicines/:id/not-given", "erMedicine", "branch", () => ({ reason: "Other patient" })], ["POST /er/visits/:id/medicines/check", "er", "branch", () => ({ name: "Ondansetron 4 mg" })], ["POST /er/visits/:id/medicines", "er", "branch", () => ({ name: "Ondansetron 4 mg", dose: "4 mg", route: "IV" })],
   ["POST /er/visits/:id/admit", "er", "branch", () => ({ patientId: id.patient, bedId: id.bed3, doctorId: T.doctor.id })], ["POST /ot/surgeries/:id/checks", "surgery", "branch", () => ({ phase: "SIGN_OUT", answers: { procedure: "YES", counts: "YES", specimen: "NA", equipment: "YES", recovery: "YES" } })],
+  ["GET /icu/admissions/:id", "icu", "branch"], ["GET /icu/admissions/:id/flowsheet", "icu", "branch"], ["GET /icu/admissions/:id/chart.pdf", "icu", "branch"], ["GET /icu/admissions/:id/sofa", "icu", "branch"], ["PUT /icu/beds/:id", "icuBed", "branch", () => ({ intensive: true })],
+  ["POST /icu/admissions/:id/readings", "icu", "branch", () => ({ values: { lactate: 2 } })], ["POST /icu/admissions/:id/readings/correct", "icu", "branch", () => ({ source: "ICU", id: id.icuReading, field: "cvp", value: 9, reason: "Read again" })], ["POST /icu/admissions/:id/device-readings", "icu", "branch", () => ({ action: "ACCEPT", ids: [id.icuSent] })],
+  ["POST /icu/admissions/:id/limits", "icu", "branch", () => ({ limits: [{ field: "map", low: 65 }], reason: "Septic shock" })], ["POST /icu/admissions/:id/infusions", "icu", "branch", () => ({ orderId: id.icuOrder, amount: 4, amountUnit: "mg", volumeMl: 50, doseUnit: "MCG_KG_MIN", weightKg: 60, rateMlH: 4 })],
+  ["POST /icu/infusions/:id/rates", "icuInfusion", "branch", () => ({ rateMlH: 5 })], ["POST /icu/infusion-rates/:id/correct", "icuRate", "branch", () => ({ rateMlH: 4.5, reason: "Read again" })], ["POST /icu/admissions/:id/ventilation", "icu", "branch", () => ({ kind: "INVASIVE" })], ["POST /icu/ventilation/:id/withdraw", "icuVent", "branch", () => ({ reason: "Other patient" })],
+  ["POST /icu/admissions/:id/lines", "icu", "branch", () => ({ kind: "ARTERIAL_LINE", site: "Left wrist" })], ["POST /icu/lines/:id/remove", "icuLine", "branch", () => ({ why: "Not needed" })], ["POST /icu/lines/:id/withdraw", "icuLine", "branch", () => ({ reason: "Other patient" })], ["PATCH /icu/bundles/:id", "icuBundle", "hospital", () => ({ name: "Line care" })],
+  ["POST /icu/admissions/:id/checks", "icu", "branch", () => ({ bundleId: id.icuBundle, shift: "MORNING", answers: [{ item: "Hub cleaned", answer: "DONE" }] })], ["POST /icu/admissions/:id/goals", "icu", "branch", () => ({ goals: ["Sit up"] })], ["POST /icu/goals/:id/close", "icuGoal", "branch", () => ({ outcome: "MET" })],
+  ["PATCH /icu/devices/:id", "icuDevice", "branch", () => ({ name: "Monitor A" })], ["POST /icu/devices/:id/key", "icuDevice", "branch", () => ({})], ["POST /icu/devices/:id/bed", "icuDevice", "branch", () => ({ bedId: null })], ["DELETE /icu/devices/:id", "icuDevice2", "branch"],
   ["GET /ipd/admissions/:id", "admission", "branch"], ["GET /ipd/admissions/:id/charges", "admission", "branch"], ["GET /ipd/admissions/:id/summary.pdf", "admission", "branch"], ["POST /ipd/admissions/:id/notes", "admission", "branch", () => ({ kind: "NOTE", text: "Sleeping" })],
   ["POST /ipd/admissions/:id/charges", "admission", "branch", () => ({ items: [{ feeItemId: id.fee }] })], ["POST /ipd/admissions/:id/charges/:chargeId/waive", "admission,admissionCharge", "branch", () => ({ reason: "Staff family" })],
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],
@@ -278,6 +298,7 @@ const rows: Row[] = [
 ];
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
+  "POST /icu/ventilation/:id/end": "one is running at a time, and the sweep takes it out; icu.test.ts", "POST /icu/admissions/:id/sofa": "carries the score that was seen; icu-score.test.ts",
   "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
   "GET /exports/patient-data/:set": "names a list, not a record", "GET /exports/:report": "names a report; branch scope is in chairman.test.ts",
   "GET /patients/:id/packages": "a list that is empty for a stranger, below", "GET /pos/patients/:id/packages": "a list that is empty for a stranger, below",

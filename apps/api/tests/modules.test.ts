@@ -32,6 +32,7 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   emergency: { page: "/emergency", starts: [["POST", "/er/visits", { complaint: "Fever", triage: 3, patientLabel: "Someone" }]] },
   workforce: { page: null, starts: [["POST", "/roster/shifts", {}], ["POST", "/attendance/punch", {}], ["POST", "/leave", {}], ["PUT", "/payouts/shares", {}]] },
   abdm: { page: null, starts: [["PUT", "/abdm/facility-config", {}]] },
+  icu: { page: "/icu", starts: [["PUT", `/icu/beds/${NONE}`, {}], ["POST", "/icu/bundles", {}], ["PUT", "/icu/settings", {}], ["POST", "/icu/devices", {}], ["POST", `/icu/admissions/${NONE}/readings`, {}], ["POST", `/icu/admissions/${NONE}/lines`, {}]] },
   feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
 };
 const KEYS = FEATURE_CATALOG.map((f) => f.key);
@@ -73,7 +74,7 @@ describe("what a plan names", () => {
 
   it("promises nothing that is not built, in the catalogue, the permissions and the menu", () => {
     const words = [...FEATURE_CATALOG.flatMap((f) => [f.key, f.label, f.description]), ...PERMISSION_CATALOG.flatMap((p) => [p.key, p.label]), ...[...web("lib/nav.tsx").matchAll(/label: '([^']+)'/g)].map((m) => m[1]!), web("pages/Signup.tsx"), web("pages/NotFound.tsx"), web("lib/signup.ts")].join("\n");
-    for (const later of [/radiolog/i, /\bicu\b/i, /blood bank/i, /\bdiet/i, /ambulance/i, /payroll/i, /medical records? department|\bMRD\b/i, /whatsapp/i, /API access/i, /roadmap|coming soon/i, /complian|certified|HIPAA|NABH/i]) assert.doesNotMatch(words, later);
+    for (const later of [/radiolog/i, /blood bank/i, /\bdiet/i, /ambulance/i, /payroll/i, /medical records? department|\bMRD\b/i, /whatsapp/i, /API access/i, /roadmap|coming soon/i, /complian|certified|HIPAA|NABH/i]) assert.doesNotMatch(words, later);
   });
 
   it("ignores a switch kept from an earlier version", () => {

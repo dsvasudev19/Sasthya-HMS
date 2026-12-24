@@ -21,7 +21,7 @@ const HAS: Record<string, string> = {
   "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
   "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
   "messages:read": "OAR", "messages:write": "OAR",
-  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "icu:read": "OADN", "icu:chart": "OADN", "icu:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
   "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "insurance:writeoff": "OA", "packages:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
   "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
   "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
@@ -71,6 +71,14 @@ const ROUTES: Record<string, string> = {
   "ot:write|billing:write": "POST /ot/surgeries/:id/charges, PATCH /ot/surgeries/:id/charges/:chargeId",
   "ipd:read": "GET /ipd/overview, GET /ipd/admissions, GET /ipd/admissions/:id, GET /ipd/admissions/:id/charges, GET /ipd/admissions/:id/packages, GET /ipd/settings",
   "ipd:read & clinical:read": "GET /ipd/admissions/:id/observations, GET /ipd/alerts, GET /ipd/round, GET /ipd/admissions/:id/fluids, GET /ipd/admissions/:id/handovers, GET /ipd/admissions/:id/discharge-plan, GET /ipd/admissions/:id/medicines, GET /ipd/admissions/:id/medicine-chart.pdf",
+  "icu:read & clinical:read": "GET /icu/board, GET /icu/admissions/:id, GET /icu/admissions/:id/flowsheet, GET /icu/admissions/:id/chart.pdf, GET /icu/admissions/:id/sofa",
+  "icu:read|icu:manage": "GET /icu/settings, GET /icu/devices/at-beds",
+  "icu:chart": "POST /icu/admissions/:id/readings, POST /icu/admissions/:id/readings/correct, POST /icu/admissions/:id/device-readings, POST /icu/admissions/:id/ventilation, POST /icu/ventilation/:id/end, POST /icu/ventilation/:id/withdraw, POST /icu/admissions/:id/lines, POST /icu/lines/:id/remove, POST /icu/lines/:id/withdraw, POST /icu/admissions/:id/checks",
+  "icu:chart & ipd:medicines": "POST /icu/admissions/:id/infusions, POST /icu/infusions/:id/rates, POST /icu/infusion-rates/:id/correct",
+  "icu:read & clinical:write": "POST /icu/admissions/:id/limits, POST /icu/admissions/:id/goals, POST /icu/admissions/:id/sofa",
+  "icu:chart|clinical:write": "POST /icu/goals/:id/close",
+  "icu:chart|icu:manage": "POST /icu/devices/:id/bed",
+  "icu:manage": "PUT /icu/settings, PUT /icu/beds/:id, POST /icu/bundles, PATCH /icu/bundles/:id, GET /icu/devices, POST /icu/devices, PATCH /icu/devices/:id, POST /icu/devices/:id/key, DELETE /icu/devices/:id",
   "ipd:read & clinical:write": "POST /ipd/admissions/:id/medicines, POST /ipd/admissions/:id/medicines/check, POST /ipd/medicines/:id/stop, POST /ipd/medicines/:id/change",
   "ipd:medicines": "POST /ipd/medicines/:id/doses, POST /ipd/doses/:id/correct",
   "ipd:medicines|er:treat": "GET /ipd/second-people, POST /ipd/second-check",
@@ -140,6 +148,7 @@ before(async () => {
   T = await makeTenant("matrix");
   await admin.tenant.update({ where: { id: T.tenantId }, data: { planCode: "UNLIMITED" } });
   await admin.tenantFeatureOverride.create({ data: { tenantId: T.tenantId, feature: "abdm", enabled: true, setBy: T.doctor.id } }); // in no plan: switched on per hospital
+  await admin.tenantFeatureOverride.create({ data: { tenantId: T.tenantId, feature: "icu", enabled: true, setBy: T.doctor.id } });
   for (const [letter, role] of Object.entries(ROLE)) tokens[letter] = await staffToken(app, (await addStaff(T, role, `Test ${role}`)).phone);
 });
 after(async () => { await cleanupTenant(T); await cleanupIdentities([phone]); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
