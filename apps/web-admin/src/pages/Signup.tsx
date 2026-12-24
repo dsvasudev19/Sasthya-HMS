@@ -6,23 +6,32 @@ import { useAuth, type Me } from '../auth'
 import Select from '../components/Select'
 import { Button, Field, inputCls } from '../components/ui'
 import { api } from '../lib/api'
+import { fmtDate, rupees } from '../lib/format'
 
-const PLANS = [
-  { value: 'PAY_PER_PATIENT', label: 'Pay per patient', hint: '₹200 for each new patient, once. Up to 3 staff.' },
-  { value: 'STARTER', label: 'Starter', hint: '₹10,000 a month. Pharmacy, lab, messages. 10 staff.' },
-  { value: 'UNLIMITED', label: 'Unlimited', hint: '₹20,000 a month. Everything, unlimited staff.' },
-] as const
+type Code = 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED'
+interface Offer { pricePaise: number; monthlyPaise: number; months: number; billing: 'MONTHLY' | 'UPFRONT'; openUntil: string | null }
+interface PlanInfo { code: Code; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; offer: Offer | null }
+interface Plans { gstPercent: number; trialDays: number; plans: PlanInfo[] }
+const HAS: Record<Code, string> = { PAY_PER_PATIENT: 'Registration, visits and billing', STARTER: 'Pharmacy, lab and messages', UNLIMITED: 'Every module' }
+const perMonth = (p: PlanInfo) => `${rupees(p.monthlyPaise)} a month`
+const first = (o: Offer) => (o.months === 1 ? 'the first month' : `the first ${o.months} months`)
+const price = (p: PlanInfo) => p.offer ? (p.offer.billing === 'UPFRONT' ? `${rupees(p.offer.pricePaise)} for ${first(p.offer)}, then ${perMonth(p)}` : `${rupees(p.offer.monthlyPaise)} a month for ${first(p.offer)}, then ${perMonth(p)}`) : p.monthlyPaise ? perMonth(p) : `${rupees(p.perPatientPaise)} for each new patient, once`
+const gives = (p: PlanInfo) => `${HAS[p.code]}. ${p.seats >= 1000 ? 'Any number of staff.' : `Up to ${p.seats} staff.`}`
+/** One short line in the list; the whole of it is under the box once the plan is chosen. */
+const hint = (p: PlanInfo) => (p.offer ? price(p).replace(/ a month$/, '') : price(p))
 
 export default function Signup() {
   const { me, apply, completeMfa } = useAuth()
   const opt = useLoad(() => api<{ codes: boolean; emailCodes: boolean }>('/auth/options'))
+  const plans = useLoad(() => api<Plans>('/public/plans'))
   const withEmail = !!opt.data?.emailCodes // an address nobody can confirm is not asked for
   const [challenge, setChallenge] = useState<string | null>(null)
   const [second, setSecond] = useState('')
-  const [f, setF] = useState({ hospitalName: '', kind: 'HOSPITAL' as 'HOSPITAL' | 'CLINIC' | 'PHARMACY', ownerName: '', email: '', phone: '', planCode: 'STARTER' as (typeof PLANS)[number]['value'], code: '', emailCode: '', password: '' })
+  const [f, setF] = useState({ hospitalName: '', kind: 'HOSPITAL' as 'HOSPITAL' | 'CLINIC' | 'PHARMACY', ownerName: '', email: '', phone: '', planCode: 'STARTER' as Code, code: '', emailCode: '', password: '' })
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const chosen = plans.data?.plans.find((p) => p.code === f.planCode), offer = chosen?.offer, gst = plans.data?.gstPercent
   if (me) return <Navigate to="/" replace />
 
   const sendCode = async () => {
@@ -44,19 +53,23 @@ export default function Signup() {
       if ('mfaRequired' in r) setChallenge(r.challenge); else apply(r)
     } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
   }
-  const ready = f.hospitalName.length >= 3 && f.ownerName.length >= 2 && (!f.email || f.email.includes('@')) && f.phone.length === 10
+  const ready = !!plans.data && f.hospitalName.length >= 3 && f.ownerName.length >= 2 && (!f.email || f.email.includes('@')) && f.phone.length === 10
 
   return (
     <div className="h-full min-h-screen overflow-auto bg-gradient-to-br from-[#0b1a33] via-[#10294f] to-[#0d4a4b] p-4">
       <form onSubmit={submit} className="mx-auto my-6 w-full max-w-md space-y-4 rounded-2xl bg-white p-8 shadow-2xl ring-1 ring-white/10">
         <div className="flex items-center gap-2 text-2xl"><HeartPulse className="text-brand-800" size={28} strokeWidth={2.5} /><span className="font-bold tracking-tight text-ink">Swasthya</span></div>
-        <div><h1 className="text-xl font-semibold">Start your free 30-day trial</h1><p className="mt-1 text-sm text-muted">Every feature unlocked. No card needed.</p></div>
+        <div><h1 className="text-xl font-semibold">Start your free {plans.data?.trialDays ?? 30}-day trial</h1><p className="mt-1 text-sm text-muted">Every feature unlocked. No card needed.</p></div>
         <Field label="Hospital or clinic name"><input className={inputCls} value={f.hospitalName} onChange={(e) => setF({ ...f, hospitalName: e.target.value })} disabled={sent} autoFocus /></Field>
         <Field label="We are a"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} disabled={sent} options={[{ value: 'HOSPITAL', label: 'Hospital (several staff)' }, { value: 'CLINIC', label: 'Clinic (a doctor on their own)' }, { value: 'PHARMACY', label: 'Medical store / pharmacy only' }]} /></Field>
         <Field label="Your name"><input className={inputCls} value={f.ownerName} onChange={(e) => setF({ ...f, ownerName: e.target.value })} disabled={sent} /></Field>
         {withEmail && <Field label="Your email (optional, to sign in with as well)"><input className={inputCls} type="email" autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value.trim() })} disabled={sent} /></Field>}
         <Field label="Your mobile number (you sign in with this)"><input className={inputCls} inputMode="numeric" maxLength={10} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} disabled={sent} /></Field>
-        <Field label="Plan after the trial"><Select value={f.planCode} onChange={(v) => setF({ ...f, planCode: v })} disabled={sent} options={PLANS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} /></Field>
+        {plans.data ? (
+          <Field label="Plan after the trial" hint={chosen && (
+            <>{gives(chosen)} {price(chosen)}.{offer && ` ${offer.months === 1 ? 'That month begins' : `The ${offer.months} months begin`} when the free trial ends${offer.billing === 'UPFRONT' ? ', with one invoice for all of it' : ''}.`}{offer?.openUntil && ` For hospitals that sign up or choose this plan by ${fmtDate(offer.openUntil)}.`} {gst ? `Prices are before ${gst}% GST. ` : ''}You can change the plan during the trial.</>
+          )}><Select value={f.planCode} onChange={(v) => setF({ ...f, planCode: v })} disabled={sent} options={plans.data.plans.map((p) => ({ value: p.code, label: p.label, hint: hint(p) }))} /></Field>
+        ) : plans.error ? <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">The plans could not be loaded.<button type="button" className="font-semibold underline underline-offset-2" onClick={plans.reload}>Try again</button></p> : <p role="status" className="text-sm text-muted">Loading the plans…</p>}
         {sent && (
           <>
             <Field label="Code sent to your phone"><input className={inputCls} inputMode="numeric" maxLength={6} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.replace(/\D/g, '') })} /></Field>

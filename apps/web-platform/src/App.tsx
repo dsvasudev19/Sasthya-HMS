@@ -13,6 +13,7 @@ import System from './pages/System'
 import Hospitals from './pages/Hospitals'
 import Invoices from './pages/Invoices'
 import Login from './pages/Login'
+import Offers from './pages/Offers'
 import Onboard from './pages/Onboard'
 import Overview from './pages/Overview'
 import Security from './pages/Security'
@@ -50,6 +51,7 @@ export default function App() {
               <Route path="system" element={<System />} />
               <Route path="security" element={<Security />} />
               <Route path="invoices" element={<Invoices />} />
+              <Route path="offers" element={<Offers />} />
               <Route path="tax" element={<Tax />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

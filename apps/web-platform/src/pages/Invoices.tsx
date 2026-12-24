@@ -6,9 +6,11 @@ import { api, openFile } from '../lib/api'
 import { daysTo, fmtDate, fmtMonth, many, rupees, ymd } from '../lib/format'
 import { INVOICE } from '../lib/words'
 
-export interface Inv { id: string; invoiceNo: string; periodStart: string; docType: string; gstPercent: number | null; igstPaise: number; subtotalPaise: number; gstPaise: number; totalPaise: number; status: keyof typeof INVOICE; dueDate: string; paidAt: string | null; paymentRef: string | null; tenant?: { id: string; name: string }; lines: { description: string; quantity: number; amountPaise: number }[] }
+export interface Inv { id: string; invoiceNo: string; kind: 'MONTH' | 'TERM'; periodStart: string; periodEnd: string; docType: string; gstPercent: number | null; igstPaise: number; subtotalPaise: number; gstPaise: number; totalPaise: number; status: keyof typeof INVOICE; dueDate: string; paidAt: string | null; paymentRef: string | null; tenant?: { id: string; name: string }; lines: { description: string; quantity: number; amountPaise: number }[] }
+/** The month, or both dates of a period paid ahead. */
+export const invoicePeriod = (i: Inv) => (i.kind === 'TERM' ? `${fmtDate(i.periodStart)} to ${fmtDate(i.periodEnd)}` : fmtMonth(i.periodStart))
 const lastMonths = Array.from({ length: 12 }, (_, i) => { const d = new Date(`${ymd().slice(0, 7)}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - i - 1); return d.toISOString().slice(0, 7) })
-const refreshAll = (qc: ReturnType<typeof useQueryClient>) => { for (const k of ['p-invoices', 'overview', 'hospitals', 'hospital', 'audit']) void qc.invalidateQueries({ queryKey: [k] }) }
+const refreshAll = (qc: ReturnType<typeof useQueryClient>) => { for (const k of ['p-invoices', 'offers', 'overview', 'hospitals', 'hospital', 'audit']) void qc.invalidateQueries({ queryKey: [k] }) }
 
 function RecordPayment({ i, name, onClose }: { i: Inv; name: string; onClose: () => void }) {
   const qc = useQueryClient(), [ref, setRef] = useState('')
@@ -30,7 +32,7 @@ function Details({ i, name, onClose }: { i: Inv; name: string; onClose: () => vo
   return (
     <Modal title={`${i.docType === 'TAX_INVOICE' ? 'Tax invoice' : 'Invoice'} ${i.invoiceNo}`} onClose={onClose}>
       <div className="space-y-4 text-sm">
-        <p><b>{name}</b> · {fmtMonth(i.periodStart)} · <Pill className={INVOICE[i.status].cls}>{INVOICE[i.status].label}</Pill></p>
+        <p><b>{name}</b> · {invoicePeriod(i)} · <Pill className={INVOICE[i.status].cls}>{INVOICE[i.status].label}</Pill></p>
         <ul className="divide-y divide-line">{i.lines.map((l, k) => <li key={k} className="flex justify-between gap-4 py-2"><span>{l.description}{l.quantity > 1 && <span className="text-muted"> × {l.quantity.toLocaleString('en-IN')}</span>}</span><span className="tabular-nums">{rupees(l.amountPaise)}</span></li>)}</ul>
         <div className="space-y-1 border-t border-line pt-3">{row('Before GST', rupees(i.subtotalPaise))}{i.gstPaise > 0 ? row(`${i.igstPaise > 0 ? 'IGST' : 'GST'}${i.gstPercent ? ` at ${i.gstPercent}%` : ''}`, rupees(i.gstPaise)) : <p className="text-muted">No GST on this invoice.</p>}{row('Total', rupees(i.totalPaise), true)}</div>
         <p className="text-muted">{i.status === 'PAID' ? `Paid on ${fmtDate(i.paidAt)}, reference ${i.paymentRef}` : i.status === 'DUE' ? `To be paid by ${fmtDate(i.dueDate)}` : 'Cancelled. Nothing is owed on it.'}</p>
@@ -54,7 +56,7 @@ export function InvoiceTable({ rows, hospital }: { rows: Inv[]; hospital?: strin
           <tr key={i.id}>
             <td><button type="button" className="whitespace-nowrap font-semibold text-brand-700 hover:underline" onClick={() => setOpen({ what: 'see', i })}>{i.invoiceNo}</button></td>
             {!hospital && <td>{i.tenant && <Link className="hover:underline" to={`/hospitals/${i.tenant.id}`}>{i.tenant.name}</Link>}</td>}
-            <td className="whitespace-nowrap">{fmtMonth(i.periodStart)}</td><td className={`${numCls} font-semibold`}>{rupees(i.totalPaise)}</td>
+            <td className="whitespace-nowrap">{invoicePeriod(i)}</td><td className={`${numCls} font-semibold`}>{rupees(i.totalPaise)}</td>
             <td><Pill className={late(i) ? 'bg-red-100 text-red-700' : INVOICE[i.status].cls}>{late(i) ? 'Overdue' : INVOICE[i.status].label}</Pill><span className="mt-1 block text-xs text-muted">{i.status === 'PAID' ? `${fmtDate(i.paidAt)} · ${i.paymentRef}` : i.status === 'DUE' ? `by ${fmtDate(i.dueDate)}` : ''}</span></td>
             <td className="text-right"><span className="inline-flex items-center gap-1">{i.status === 'DUE' && <Button size="sm" variant="ghost" onClick={() => setOpen({ what: 'pay', i })}>Record payment</Button>}
               <RowMenu label={`Actions for ${i.invoiceNo}`} items={[{ label: 'See what it is for', onSelect: () => setOpen({ what: 'see', i }) }, { label: 'Open the PDF', disabled: pdf.isPending, onSelect: () => pdf.mutate(i.id) }, i.status === 'DUE' && { label: 'Cancel this invoice', danger: true, onSelect: () => setOpen({ what: 'void', i }) }]} /></span></td>
@@ -63,7 +65,7 @@ export function InvoiceTable({ rows, hospital }: { rows: Inv[]; hospital?: strin
       </Table>
       {open?.what === 'see' && <Details i={open.i} name={name(open.i)} onClose={() => setOpen(null)} />}
       {open?.what === 'pay' && <RecordPayment i={open.i} name={name(open.i)} onClose={() => setOpen(null)} />}
-      {open?.what === 'void' && <ConfirmModal title={`Cancel ${open.i.invoiceNo}?`} action="Cancel the invoice" danger reason="Reason (kept in the audit)" onClose={() => setOpen(null)} onConfirm={(reason) => api(`/platform/invoices/${open.i.id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }).then(() => { toast(`${open.i.invoiceNo} cancelled`); refreshAll(qc) })}><p>{name(open.i)} no longer owes {rupees(open.i.totalPaise)}. This cannot be undone.</p>{open.i.gstPaise > 0 && <p>It carries GST, so give the hospital a credit note from your own accounts.</p>}</ConfirmModal>}
+      {open?.what === 'void' && <ConfirmModal title={`Cancel ${open.i.invoiceNo}?`} action="Cancel the invoice" danger reason="Reason (kept in the audit)" onClose={() => setOpen(null)} onConfirm={(reason) => api(`/platform/invoices/${open.i.id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }).then(() => { toast(`${open.i.invoiceNo} cancelled`); refreshAll(qc) })}><p>{name(open.i)} no longer owes {rupees(open.i.totalPaise)}. This cannot be undone.</p>{open.i.kind === 'TERM' && <p>It is the invoice for a period paid ahead. Nothing else is charged for that period, so make a new one on the page of the hospital if they still have to pay.</p>}{open.i.gstPaise > 0 && <p>It carries GST, so give the hospital a credit note from your own accounts.</p>}</ConfirmModal>}
     </>
   )
 }
