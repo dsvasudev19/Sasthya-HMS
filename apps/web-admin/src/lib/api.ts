@@ -8,6 +8,7 @@ export const session = {
   setToken: (t: string | null) => { accessToken = t },
   /** A branch id, or 'all' for a combined view. Sent with every request so the server scopes the data. */
   setBranch: (b: string | null) => { branchHeader = b },
+  branch: () => branchHeader,
   onLogout: (fn: () => void) => { logoutHandler = fn },
 }
 

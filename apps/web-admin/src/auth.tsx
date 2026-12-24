@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, ApiError, refreshSession, session } from './lib/api'
+import { moneyUser } from './lib/money'
 
 export interface Tenant {
   id: string
@@ -69,6 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const apply = useCallback((r: Me & { token: string }) => {
     session.setToken(r.token)
+    moneyUser(r.user.id)
     const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword }
     setMe(next)
     choose(next.branches, next.permissions, read())

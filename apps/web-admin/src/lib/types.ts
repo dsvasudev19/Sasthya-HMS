@@ -29,7 +29,7 @@ export interface AppointmentRow {
   patient: PatientRow
   doctor: { id: string; fullName: string | null } | null
   feeWaived: boolean
-  invoice: { id: string; invoiceNo: string; status: InvoiceStatus; totalPaise: number; paidPaise: number } | null
+  invoice: { id: string; invoiceNo: string; status: InvoiceStatus; totalPaise: number; paidPaise: number; creditedPaise?: number } | null
 }
 
 export interface CardPlan {
@@ -81,6 +81,8 @@ export interface InvoiceRow {
   status: InvoiceStatus
   totalPaise: number
   paidPaise: number
+  /** Value of returned medicines taken off what was still owed. */
+  creditedPaise: number
   createdAt: string
   customerName?: string | null
   customerPhone?: string | null
@@ -95,31 +97,53 @@ export interface InvoiceDetail extends InvoiceRow {
   hospital: { legalName: string; address: string; phone: string; gstin: string; upiVpa: string }
   taxBreakup: { gstPercent: number; taxablePaise: number; cgstPaise: number; sgstPaise: number }[]
   gatewayEnabled: boolean
-  refunds: { id: string; amountPaise: number; method: 'CASH' | 'UPI' | 'CARD'; reason: string; createdAt: string }[]
+  refunds: { id: string; amountPaise: number; method: string; /** TO_ADVANCE went back onto the patient's deposit. */ kind: 'PAID_OUT' | 'TO_ADVANCE'; reason: string; otherMethodReason: string | null; createdAt: string }[]
   note: string | null
+  discountReason: string | null
+  voidReason: string | null
+  voidedAt: string | null
+  /** Which deposits paid for this bill, and what went back onto them. */
+  allocations: { id: string; amountPaise: number; paymentId: string | null; refundId: string | null; advance: { id: string; receiptNo: string; method: string } }[]
   patient: (NonNullable<InvoiceRow['patient']> & { phone: string | null }) | null
   lines: { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number }[]
-  payments: { id: string; amountPaise: number; method: string; reference: string | null; receivedAt: string }[]
+  payments: InvoicePayment[]
 }
+export interface InvoicePayment { id: string; amountPaise: number; method: string; /** ADVANCE used a deposit: no money moved. */ kind: 'RECEIVED' | 'ADVANCE'; reference: string | null; receivedAt: string; chequeStatus: 'PENDING' | 'CLEARED' | 'BOUNCED' | null; reversesId: string | null }
 export interface Collections {
   date: string
   collectedPaise: number
   refundedPaise: number
   byMethod: Record<string, number>
+  byKind: Record<string, number>
+  depositsUsedPaise: number
   paymentCount: number
   invoicesIssued: number
   billedPaise: number
   outstandingPaise: number
-  closing: { expectedCashPaise: number; countedCashPaise: number; notes: string | null } | null
+  openShifts: number
+  closing: Closing | null
+  /** The day that money taken now counts for. Null in the combined view. */
+  postingTo: string | null
 }
 export interface Closing {
   id: string
   date: string
+  /** PAYMENTS_ONLY: closed before deposits and refunds were part of the count. */
+  basis: string
   expectedCashPaise: number
   countedCashPaise: number
   differencePaise: number
   totalCollectedPaise: number
+  expected: Record<string, number> | null
+  counted: Record<string, number> | null
+  openShifts: number
   notes: string | null
+  closedAt: string
+  closedByName?: string | null
+  reopenedAt: string | null
+  reopenedByName?: string | null
+  reopenReason: string | null
+  branch?: { code: string; name: string }
 }
 
 export interface PatientAdvance {
@@ -128,6 +152,9 @@ export interface PatientAdvance {
   patientId: string
   amountPaise: number
   balancePaise: number
+  appliedPaise: number
+  refundedPaise: number
+  chequeStatus: 'PENDING' | 'CLEARED' | 'BOUNCED' | null
   method: string
   reference?: string | null
   notes?: string | null
@@ -187,7 +214,7 @@ export interface LabOrder {
   collectedAt: string | null
   releasedAt: string | null
   patient: { id: string; fullName: string; patientNo: string; phone: string | null; dateOfBirth: string | null; gender: string | null }
-  invoice: { id: string; invoiceNo: string; status: InvoiceStatus; totalPaise: number; paidPaise: number } | null
+  invoice: { id: string; invoiceNo: string; status: InvoiceStatus; totalPaise: number; paidPaise: number; creditedPaise?: number } | null
   items: LabItem[]
   /** 0 until released; more than 1 means the report was amended. */
   reportVersion: number
