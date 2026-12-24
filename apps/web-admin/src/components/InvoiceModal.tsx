@@ -3,12 +3,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileDown, Link2, Printer, ReceiptText, Undo2, Wallet } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api, ApiError, openFile, printPdf } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 import { taxText } from '../lib/tax'
-import { dueOf, inWords, methodLabel, onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
+import { inWords, methodLabel, onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
 import type { InvoiceDetail, InvoicePayment, InvoiceStatus, PatientAdvance } from '../lib/types'
+import { CompanyBillModal } from './CompanyShare'
 import { Hold, MoneyNotice } from './Money'
 import { paidWays, RefundHowFields, useRefundHow } from './RefundHow'
 import Select from './Select'
@@ -81,7 +83,8 @@ function VoidForm({ inv, onDone, onCancel }: { inv: InvoiceDetail; onDone: (d: I
 
 export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
   const qc = useQueryClient()
-  const { can } = useAuth()
+  const { can, canStart } = useAuth()
+  const [toCompany, setToCompany] = useState(false)
   const q = useQuery({ queryKey: ['invoice', invoiceId], queryFn: () => api<InvoiceDetail>(`/invoices/${invoiceId}`) })
   const inv = q.data
   const patientId = inv?.patient?.id
@@ -107,7 +110,8 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   const link = payLink.data
 
   if (!inv) return <Modal title="Bill" onClose={onClose}><Load q={q} what="This bill">{() => null}</Load></Modal>
-  const balance = dueOf(inv)
+  // The patient is only ever asked for their own part.
+  const { company, claim, credits, patientDuePaise: balance } = inv.payers
   const open = balance > 0
   const mayTake = open && can('billing:write')
   const canVoid = can('billing:close') && inv.paidPaise === 0 && inv.status !== 'VOID'
@@ -152,9 +156,10 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
             </div>
           )}
           <div className="flex justify-between text-muted"><span>Paid</span><span>{rupees(inv.paidPaise)}</span></div>
+          {credits.map((c) => <div key={c.id} className="flex justify-between text-muted"><span>{c.kind === 'TDS' ? 'Tax deducted by the payer' : c.kind === 'RETURN' ? 'Medicines returned, taken off the bill' : 'Written off'}{c.reference ? `, ${c.reference}` : ''}</span><span>−{rupees(c.amountPaise)}</span></div>)}
           {inv.refundedPaise > 0 && <div className="flex justify-between text-muted"><span>Refunded</span><span>−{rupees(inv.refundedPaise)}</span></div>}
-          {inv.creditedPaise > 0 && <div className="flex justify-between text-muted"><span>Medicines returned, taken off the bill</span><span>−{rupees(inv.creditedPaise)}</span></div>}
-          {open && <div className="flex justify-between font-semibold text-red-600"><span>Balance due</span><span>{rupees(balance)}</span></div>}
+          {company && company.duePaise > 0 && <div className="flex justify-between text-muted"><span>{company.name} to pay{company.statement ? `, on ${company.statement.no}` : ''}</span><span>{rupees(company.duePaise)}</span></div>}
+          {open && <div className="flex justify-between font-semibold text-red-600"><span>{company ? 'Patient to pay' : 'Balance due'}</span><span>{rupees(balance)}</span></div>}
         </div>
         {inv.status === 'VOID' && <p className="rounded-xl bg-stone-100 px-3 py-2 text-xs text-stone-700">Voided{inv.voidedAt ? ` on ${at(inv.voidedAt)}` : ''}{inv.voidReason ? `: ${inv.voidReason}` : '.'}</p>}
         {(inv.payments.length > 0 || inv.refunds.length > 0) && (
@@ -176,6 +181,9 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
         {open && h.upiVpa && <div className="flex items-center gap-3 rounded-xl bg-surface p-3 print:hidden"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={84} /><p className="text-xs text-muted">Scan with any UPI app to pay <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. Then record the payment below with the UPI reference.</p></div>}
       </div>
 
+      {(claim || company) && <p className="mt-3 rounded-xl bg-surface p-3 text-sm ring-1 ring-line print:hidden">{claim ? <>On claim {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/claims/${claim.id}`} onClick={onClose}>{claim.claimNo}</Link> : claim.claimNo} with {claim.payer}{claim.payTo === 'PATIENT' ? ', which pays the patient' : claim.expectedPaise > 0 ? `, which is expected to pay ${rupees(claim.expectedPaise)}` : ''}.</> : company && <>{rupees(company.sharePaise)} of this bill is on {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/companies/${company.accountId}`} onClick={onClose}>{company.name}&rsquo;s account</Link> : `${company.name}'s account`}{company.receivedPaise ? `, ${rupees(company.receivedPaise)} received` : ''}.</>}</p>}
+      {open && !company && !claim && inv.patient && can('billing:write') && can('insurance:read') && canStart('insurance') && <button className="mt-3 text-sm font-semibold text-brand-700 hover:underline print:hidden" onClick={() => setToCompany(true)}>Bill this to a company</button>}
+      {toCompany && inv.patient && <CompanyBillModal invoiceId={invoiceId} patientId={inv.patient.id} openPaise={balance} onClose={() => setToCompany(false)} />}
       {mayTake && mode === null && (
         <div className="mt-5 space-y-3 print:hidden">
           <Hold m={pay} className="space-y-3">

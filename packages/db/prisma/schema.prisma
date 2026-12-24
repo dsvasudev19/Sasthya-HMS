@@ -149,11 +149,32 @@ model Tenant {
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
   interactionRules       InteractionRule[]
-  advanceRefunds     AdvanceRefund[]
-  advanceAllocations AdvanceAllocation[]
-  idempotencyKeys    IdempotencyKey[]
-  discountApprovals  DiscountApproval[]
-  unmatchedPayments  UnmatchedPayment[]
+  eligibilityChecks      EligibilityCheck[]
+  claimQueries           ClaimQuery[]
+  claimDocuments         ClaimDocument[]
+  payerRemittances       PayerRemittance[]
+  claimSettlements       ClaimSettlement[]
+  claimDeductions        ClaimDeduction[]
+  claimAppeals           ClaimAppeal[]
+  invoiceCredits         InvoiceCredit[]
+  companyAccounts        CompanyAccount[]
+  companyRates           CompanyRate[]
+  companyMembers         CompanyMember[]
+  companyCharges         CompanyCharge[]
+  companyStatements      CompanyStatement[]
+  companyStatementLines  CompanyStatementLine[]
+  companyReceipts        CompanyReceipt[]
+  companyAllocations     CompanyAllocation[]
+  carePackages           CarePackage[]
+  carePackageItems       CarePackageItem[]
+  patientPackages        PatientPackage[]
+  patientPackageItems    PatientPackageItem[]
+  packageUses            PackageUse[]
+  advanceRefunds         AdvanceRefund[]
+  advanceAllocations     AdvanceAllocation[]
+  idempotencyKeys        IdempotencyKey[]
+  discountApprovals      DiscountApproval[]
+  unmatchedPayments      UnmatchedPayment[]
   sessions               Session[]
   staffInvites           StaffInvite[]
   patientMerges          PatientMerge[]
@@ -261,36 +282,40 @@ model Patient {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         Tenant                @relation(fields: [tenantId], references: [id])
-  documents      PatientDocument[]
-  tasks          Task[]
-  admissions     Admission[]
-  policies       PatientPolicy[]
-  claims         Claim[]
-  surgeries      Surgery[]
-  erVisits       ErVisit[]
-  feedback       Feedback[]
-  appointments   Appointment[]
-  ownedCards     HealthCard[]          @relation("CardOwner")
-  cardMembership HealthCardMember?
-  benefitUsage   BenefitUsage[]
-  invoices       Invoice[]
-  consultations  Consultation[]
-  dispenses      Dispense[]
-  labOrders      LabOrder[]
-  labAlerts      LabResultAlert[]
-  messages       Message[]
-  careContexts   AbdmCareContext[]
-  consents       AbdmConsentArtifact[]
-  advances       PatientAdvance[]
-  allergyRecords PatientAllergy[]
-  overrides      SafetyOverride[]
+  tenant            Tenant                @relation(fields: [tenantId], references: [id])
+  documents         PatientDocument[]
+  tasks             Task[]
+  admissions        Admission[]
+  policies          PatientPolicy[]
+  claims            Claim[]
+  surgeries         Surgery[]
+  erVisits          ErVisit[]
+  feedback          Feedback[]
+  appointments      Appointment[]
+  ownedCards        HealthCard[]          @relation("CardOwner")
+  cardMembership    HealthCardMember?
+  benefitUsage      BenefitUsage[]
+  invoices          Invoice[]
+  consultations     Consultation[]
+  dispenses         Dispense[]
+  labOrders         LabOrder[]
+  labAlerts         LabResultAlert[]
+  messages          Message[]
+  careContexts      AbdmCareContext[]
+  consents          AbdmConsentArtifact[]
+  advances          PatientAdvance[]
+  allergyRecords    PatientAllergy[]
+  overrides         SafetyOverride[]
+  eligibilityChecks EligibilityCheck[]
+  companyMembers    CompanyMember[]
+  companyCharges    CompanyCharge[]
+  packages          PatientPackage[]
   discountApprovals DiscountApproval[]
   unmatchedPayments UnmatchedPayment[]
-  mergedInto     Patient?              @relation("MergedPatient", fields: [tenantId, mergedIntoId], references: [tenantId, id])
-  formerRecords  Patient[]             @relation("MergedPatient")
-  mergesKept     PatientMerge[]        @relation("MergeKept")
-  mergesRetired  PatientMerge[]        @relation("MergeRetired")
+  mergedInto        Patient?              @relation("MergedPatient", fields: [tenantId, mergedIntoId], references: [tenantId, id])
+  formerRecords     Patient[]             @relation("MergedPatient")
+  mergesKept        PatientMerge[]        @relation("MergeKept")
+  mergesRetired     PatientMerge[]        @relation("MergeRetired")
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -364,6 +389,7 @@ model Appointment {
   patient      Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
   doctor       Identity?         @relation(fields: [doctorId], references: [id])
   branch       Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  packageUses  PackageUse[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, scheduledAt])
@@ -560,6 +586,7 @@ enum InvoiceSource {
   HEALTH_CARD
   PHARMACY
   LAB
+  PACKAGE
   ER
   OT
 
@@ -580,23 +607,26 @@ enum LineKind {
 
 // Price list per hospital (paise). Consultation fees come from here.
 model FeeItem {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
-  code       String
-  name       String
-  kind       LineKind
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  code        String
+  name        String
+  kind        LineKind
   // CONSULTATION, EMERGENCY, THEATRE, WARD, PROCEDURE, CONSUMABLE, OTHER
-  category   String   @default("OTHER")
+  category    String   @default("OTHER")
   // 0 means the hospital has not set a price: nothing is charged for it by itself.
-  pricePaise Int      @map("price_paise")
+  pricePaise  Int      @map("price_paise")
   taxCategory String   @default("UNSPECIFIED") @map("tax_category")
   gstPercent  Int      @default(0) @map("gst_percent")
   sacCode     String?  @map("sac_code")
-  active     Boolean  @default(true)
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  tenant           Tenant               @relation(fields: [tenantId], references: [id])
+  companyRates     CompanyRate[]
+  packageItems     CarePackageItem[]
+  soldPackageItems PatientPackageItem[]
   careCharges      CareCharge[]
   admissionCharges AdmissionCharge[]
 
@@ -620,47 +650,48 @@ model Counter {
 }
 
 model Invoice {
-  id            String        @id @default(uuid(7)) @db.Uuid
-  tenantId      String        @map("tenant_id") @db.Uuid
-  branchId      String        @map("branch_id") @db.Uuid
-  invoiceNo     String        @map("invoice_no")
+  id                 String        @id @default(uuid(7)) @db.Uuid
+  tenantId           String        @map("tenant_id") @db.Uuid
+  branchId           String        @map("branch_id") @db.Uuid
+  invoiceNo          String        @map("invoice_no")
   // TAX_INVOICE, BILL_OF_SUPPLY, INVOICE_CUM_BILL_OF_SUPPLY, RECEIPT (not registered for GST), or INVOICE (made before they were told apart).
-  docType         String        @default("INVOICE") @map("doc_type")
+  docType            String        @default("INVOICE") @map("doc_type")
   // Name, address, GSTIN and licence as they were when the bill was issued.
-  seller          Json?
-  customerGstin   String?       @map("customer_gstin")
-  customerAddress String?       @map("customer_address")
+  seller             Json?
+  customerGstin      String?       @map("customer_gstin")
+  customerAddress    String?       @map("customer_address")
   // State code, only on an inter-state sale of goods.
-  placeOfSupply   String?       @map("place_of_supply")
+  placeOfSupply      String?       @map("place_of_supply")
   // Optional: a counter sale to a walk-in customer has no patient record.
-  patientId     String?       @map("patient_id") @db.Uuid
-  customerName  String?       @map("customer_name")
-  customerPhone String?       @map("customer_phone")
-  appointmentId String?       @map("appointment_id") @db.Uuid
-  source        InvoiceSource @default(MANUAL)
-  status        InvoiceStatus @default(UNPAID)
-  subtotalPaise Int           @map("subtotal_paise")
-  discountPaise Int           @default(0) @map("discount_paise")
-  totalPaise    Int           @map("total_paise")
+  patientId          String?       @map("patient_id") @db.Uuid
+  customerName       String?       @map("customer_name")
+  customerPhone      String?       @map("customer_phone")
+  appointmentId      String?       @map("appointment_id") @db.Uuid
+  source             InvoiceSource @default(MANUAL)
+  status             InvoiceStatus @default(UNPAID)
+  subtotalPaise      Int           @map("subtotal_paise")
+  discountPaise      Int           @default(0) @map("discount_paise")
+  totalPaise         Int           @map("total_paise")
   // GST contained in the total (prices are tax-inclusive).
-  taxPaise      Int           @default(0) @map("tax_paise")
-  paidPaise     Int           @default(0) @map("paid_paise")
-  refundedPaise Int           @default(0) @map("refunded_paise")
-  note          String?
-  createdBy     String?       @map("created_by") @db.Uuid
-  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(3)
+  taxPaise           Int           @default(0) @map("tax_paise")
+  paidPaise          Int           @default(0) @map("paid_paise")
+  refundedPaise      Int           @default(0) @map("refunded_paise")
+  note               String?
+  createdBy          String?       @map("created_by") @db.Uuid
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  voidedAt           DateTime?     @map("voided_at") @db.Timestamptz(3)
   /// Value of returned goods taken off what was still owed. Due = total - credited - paid.
-  creditedPaise      Int     @default(0) @map("credited_paise")
-  discountReason     String? @map("discount_reason")
-  discountApprovedBy String? @map("discount_approved_by") @db.Uuid
-  voidedBy   String? @map("voided_by") @db.Uuid
-  voidReason String? @map("void_reason")
+  creditedPaise      Int           @default(0) @map("credited_paise")
+  discountReason     String?       @map("discount_reason")
+  discountApprovedBy String?       @map("discount_approved_by") @db.Uuid
+  agreedPaise        Int           @default(0) @map("agreed_paise") // of the discount: a health card or a package, not decided at the desk
+  voidedBy           String?       @map("voided_by") @db.Uuid
+  voidReason         String?       @map("void_reason")
 
-  tenant           Tenant            @relation(fields: [tenantId], references: [id])
-  branch           Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient          Patient?          @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  appointment      Appointment?      @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  tenant           Tenant              @relation(fields: [tenantId], references: [id])
+  branch           Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient          Patient?            @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  appointment      Appointment?        @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
   lines            InvoiceLine[]
   payments         Payment[]
   refunds          Refund[]
@@ -668,9 +699,13 @@ model Invoice {
   paymentLinks     PaymentLink[]
   dispense         Dispense?
   labOrder         LabOrder?
-  allocations AdvanceAllocation[]
-  approvals   DiscountApproval[]
-  unmatched   UnmatchedPayment[]
+  credits          InvoiceCredit[]
+  companyCharges   CompanyCharge[]
+  packageSales     PatientPackage[]
+  packageUses      PackageUse[]
+  allocations      AdvanceAllocation[]
+  approvals        DiscountApproval[]
+  unmatched        UnmatchedPayment[]
   careCharges      CareCharge[]
   admissionCharges AdmissionCharge[]
   creditNotes      CreditNote[]
@@ -685,15 +720,15 @@ model Invoice {
 }
 
 model InvoiceLine {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  invoiceId   String   @map("invoice_id") @db.Uuid
-  kind        LineKind
-  description String
-  quantity    Int      @default(1)
-  unitPaise   Int      @map("unit_paise")
-  amountPaise Int      @map("amount_paise")
-  gstPercent  Int      @default(0) @map("gst_percent")
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  invoiceId     String   @map("invoice_id") @db.Uuid
+  kind          LineKind
+  description   String
+  quantity      Int      @default(1)
+  unitPaise     Int      @map("unit_paise")
+  amountPaise   Int      @map("amount_paise")
+  gstPercent    Int      @default(0) @map("gst_percent")
   taxCategory   String   @default("UNSPECIFIED") @map("tax_category")
   hsnSac        String?  @map("hsn_sac")
   unitLabel     String?  @map("unit_label")
@@ -705,8 +740,8 @@ model InvoiceLine {
   sgstPaise     Int      @default(0) @map("sgst_paise")
   igstPaise     Int      @default(0) @map("igst_paise")
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant      Tenant           @relation(fields: [tenantId], references: [id])
+  invoice     Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   medicine    Medicine?        @relation(fields: [tenantId, medicineId], references: [tenantId, id])
   creditLines CreditNoteLine[]
 
@@ -717,40 +752,42 @@ model InvoiceLine {
 }
 
 model Payment {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  tenantId    String        @map("tenant_id") @db.Uuid
-  invoiceId   String        @map("invoice_id") @db.Uuid
-  amountPaise Int           @map("amount_paise")
-  method      PaymentMethod
-  reference   String?
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @map("tenant_id") @db.Uuid
+  invoiceId       String        @map("invoice_id") @db.Uuid
+  amountPaise     Int           @map("amount_paise")
+  method          PaymentMethod
+  reference       String?
   // Id from the payment gateway; makes webhook deliveries idempotent.
-  externalId  String?       @map("external_id")
-  receivedBy  String?       @map("received_by") @db.Uuid
-  receivedAt  DateTime      @default(now()) @map("received_at") @db.Timestamptz(3)
+  externalId      String?       @map("external_id")
+  receivedBy      String?       @map("received_by") @db.Uuid
+  receivedAt      DateTime      @default(now()) @map("received_at") @db.Timestamptz(3)
   /// RECEIVED: money came in. ADVANCE: a deposit was used; the money was counted on the day the deposit was received.
-  kind            String    @default("RECEIVED")
-  branchId        String    @map("branch_id") @db.Uuid
+  kind            String        @default("RECEIVED")
+  branchId        String        @map("branch_id") @db.Uuid
   /// The day this counts towards. The database moves it to the next open day when the branch has already closed.
-  businessDate    DateTime  @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  businessDate    DateTime      @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
   /// The counter shift whose drawer it went into.
-  shiftId         String?   @map("shift_id") @db.Uuid
+  shiftId         String?       @map("shift_id") @db.Uuid
   /// A returned cheque: this row cancels that one, with the opposite amount.
-  reversesId      String?   @map("reverses_id") @db.Uuid
+  reversesId      String?       @map("reverses_id") @db.Uuid
   /// Cheques only: PENDING, CLEARED or BOUNCED. Null on a cheque taken before this was tracked.
-  chequeStatus    String?   @map("cheque_status")
-  chequeDecidedBy String?   @map("cheque_decided_by") @db.Uuid
-  chequeDecidedAt DateTime? @map("cheque_decided_at") @db.Timestamptz(3)
+  chequeStatus    String?       @map("cheque_status")
+  chequeDecidedBy String?       @map("cheque_decided_by") @db.Uuid
+  chequeDecidedAt DateTime?     @map("cheque_decided_at") @db.Timestamptz(3)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant      Tenant              @relation(fields: [tenantId], references: [id])
+  invoice     Invoice             @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
   shift       PosShift?           @relation(fields: [tenantId, shiftId], references: [tenantId, id])
   reverses    Payment?            @relation("Reversal", fields: [tenantId, reversesId], references: [tenantId, id])
   reversedBy  Payment?            @relation("Reversal")
   allocations AdvanceAllocation[]
   unmatched   UnmatchedPayment[]
-  @@unique([tenantId, id])
 
+  companyAllocations CompanyAllocation[]
+
+  @@unique([tenantId, id])
   @@unique([tenantId, externalId])
   @@unique([tenantId, reversesId])
   @@index([tenantId, branchId, businessDate])
@@ -763,30 +800,30 @@ model Payment {
 
 // End-of-day cash reconciliation: what the system expected versus what was counted.
 model DailyClosing {
-  id                  String   @id @default(uuid(7)) @db.Uuid
-  tenantId            String   @map("tenant_id") @db.Uuid
-  branchId            String   @map("branch_id") @db.Uuid
-  date                DateTime @db.Date
-  expectedCashPaise   Int      @map("expected_cash_paise")
-  countedCashPaise    Int      @map("counted_cash_paise")
-  totalCollectedPaise Int      @map("total_collected_paise")
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  branchId            String    @map("branch_id") @db.Uuid
+  date                DateTime  @db.Date
+  expectedCashPaise   Int       @map("expected_cash_paise")
+  countedCashPaise    Int       @map("counted_cash_paise")
+  totalCollectedPaise Int       @map("total_collected_paise")
   notes               String?
-  closedBy            String?  @map("closed_by") @db.Uuid
-  closedAt            DateTime @default(now()) @map("closed_at") @db.Timestamptz(3)
+  closedBy            String?   @map("closed_by") @db.Uuid
+  closedAt            DateTime  @default(now()) @map("closed_at") @db.Timestamptz(3)
   /// ALL_MONEY counts bills, deposits and refunds. PAYMENTS_ONLY: closed before deposits were part of the day.
-  basis        String    @default("PAYMENTS_ONLY")
-  expected     Json?
-  counted      Json?
-  openShifts   Int       @default(0) @map("open_shifts")
-  reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
-  reopenedBy   String?   @map("reopened_by") @db.Uuid
-  reopenReason String?   @map("reopen_reason")
+  basis               String    @default("PAYMENTS_ONLY")
+  expected            Json?
+  counted             Json?
+  openShifts          Int       @default(0) @map("open_shifts")
+  reopenedAt          DateTime? @map("reopened_at") @db.Timestamptz(3)
+  reopenedBy          String?   @map("reopened_by") @db.Uuid
+  reopenReason        String?   @map("reopen_reason")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
   branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
   // One closing in force per day: a partial unique index in the migration (reopened ones stay on record).
   @@index([tenantId, branchId, date])
-
   @@map("daily_closings")
   @@schema("hms")
 }
@@ -963,34 +1000,34 @@ enum StockMoveType {
 }
 
 model Medicine {
-  id           String       @id @default(uuid(7)) @db.Uuid
-  tenantId     String       @map("tenant_id") @db.Uuid
-  name         String
-  genericName  String?      @map("generic_name")
-  form         MedicineForm @default(TABLET)
-  strength     String?
-  unitLabel    String       @default("tablet") @map("unit_label")
+  id             String       @id @default(uuid(7)) @db.Uuid
+  tenantId       String       @map("tenant_id") @db.Uuid
+  name           String
+  genericName    String?      @map("generic_name")
+  form           MedicineForm @default(TABLET)
+  strength       String?
+  unitLabel      String       @default("tablet") @map("unit_label")
   // Units in one pack (10 tablets to a strip). Stock and price are per unit; the counter can sell whole packs or loose units.
-  packSize     Int          @default(1) @map("pack_size")
-  packLabel    String       @default("strip") @map("pack_label")
-  pricePaise   Int          @map("price_paise")
-  reorderLevel Int          @default(10) @map("reorder_level")
+  packSize       Int          @default(1) @map("pack_size")
+  packLabel      String       @default("strip") @map("pack_label")
+  pricePaise     Int          @map("price_paise")
+  reorderLevel   Int          @default(10) @map("reorder_level")
   gstPercent     Int          @default(0) @map("gst_percent")
   // TAXABLE, NIL, EXEMPT, or UNSPECIFIED until someone chooses. The rate must be one in force (platform.gst_rules).
   taxCategory    String       @default("UNSPECIFIED") @map("tax_category")
   taxConfirmedBy String?      @map("tax_confirmed_by") @db.Uuid
   taxConfirmedAt DateTime?    @map("tax_confirmed_at") @db.Timestamptz(3)
-  barcode      String?
-  manufacturer String?
-  hsnCode      String?      @map("hsn_code")
-  rack         String?
+  barcode        String?
+  manufacturer   String?
+  hsnCode        String?      @map("hsn_code")
+  rack           String?
   // Schedule H / H1 drugs: the counter must record the prescriber.
-  scheduleDrug Boolean      @default(false) @map("schedule_drug")
+  scheduleDrug   Boolean      @default(false) @map("schedule_drug")
   // NONE, H, H1, X, or UNCLASSIFIED (ticked as scheduled before classes existed). Set by the pharmacist.
   scheduleClass  String       @default("NONE") @map("schedule_class")
-  active       Boolean      @default(true)
-  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  active         Boolean      @default(true)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant             Tenant              @relation(fields: [tenantId], references: [id])
   batches            StockBatch[]
@@ -1060,26 +1097,26 @@ model StockMovement {
 }
 
 model Dispense {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  tenantId       String   @map("tenant_id") @db.Uuid
-  branchId       String   @map("branch_id") @db.Uuid
-  patientId      String?  @map("patient_id") @db.Uuid
-  customerName   String?  @map("customer_name")
-  customerPhone  String?  @map("customer_phone")
-  customerAddress   String?  @map("customer_address")
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  branchId          String    @map("branch_id") @db.Uuid
+  patientId         String?   @map("patient_id") @db.Uuid
+  customerName      String?   @map("customer_name")
+  customerPhone     String?   @map("customer_phone")
+  customerAddress   String?   @map("customer_address")
   // Rule 65 of the Drugs Rules 1945: who prescribed it, with the address.
-  prescriberName    String?  @map("prescriber_name")
-  prescriberAddress String?  @map("prescriber_address")
-  prescriberRegNo   String?  @map("prescriber_reg_no")
-  shiftId        String?  @map("shift_id") @db.Uuid
-  consultationId String?  @map("consultation_id") @db.Uuid
-  invoiceId      String?  @map("invoice_id") @db.Uuid
-  safetyCheck    Json?    @map("safety_check")
-  createdBy      String?  @map("created_by") @db.Uuid
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  prescriberName    String?   @map("prescriber_name")
+  prescriberAddress String?   @map("prescriber_address")
+  prescriberRegNo   String?   @map("prescriber_reg_no")
+  shiftId           String?   @map("shift_id") @db.Uuid
+  consultationId    String?   @map("consultation_id") @db.Uuid
+  invoiceId         String?   @map("invoice_id") @db.Uuid
+  safetyCheck       Json?     @map("safety_check")
+  createdBy         String?   @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   /// Set when the bill was voided and the medicines went back on the shelf.
-  voidedAt DateTime? @map("voided_at") @db.Timestamptz(3)
-  voidedBy String?   @map("voided_by") @db.Uuid
+  voidedAt          DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedBy          String?   @map("voided_by") @db.Uuid
 
   tenant       Tenant           @relation(fields: [tenantId], references: [id])
   branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -1099,14 +1136,14 @@ model Dispense {
 }
 
 model DispenseLine {
-  id          String @id @default(uuid(7)) @db.Uuid
-  tenantId    String @map("tenant_id") @db.Uuid
-  dispenseId  String @map("dispense_id") @db.Uuid
-  medicineId  String @map("medicine_id") @db.Uuid
-  batchId     String @map("batch_id") @db.Uuid
-  qty         Int
-  unitPaise   Int    @map("unit_paise")
-  amountPaise Int    @map("amount_paise")
+  id            String  @id @default(uuid(7)) @db.Uuid
+  tenantId      String  @map("tenant_id") @db.Uuid
+  dispenseId    String  @map("dispense_id") @db.Uuid
+  medicineId    String  @map("medicine_id") @db.Uuid
+  batchId       String  @map("batch_id") @db.Uuid
+  qty           Int
+  unitPaise     Int     @map("unit_paise")
+  amountPaise   Int     @map("amount_paise")
   // The schedule the medicine was in when it was sold.
   scheduleClass String? @map("schedule_class")
 
@@ -1173,9 +1210,11 @@ model LabTest {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant         @relation(fields: [tenantId], references: [id])
-  items  LabOrderItem[]
-  ranges LabTestRange[]
+  tenant           Tenant               @relation(fields: [tenantId], references: [id])
+  items            LabOrderItem[]
+  ranges           LabTestRange[]
+  packageItems     CarePackageItem[]
+  soldPackageItems PatientPackageItem[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1217,6 +1256,7 @@ model LabOrder {
   revisions    LabResultRevision[]
   versions     LabReportVersion[]
   alerts       LabResultAlert[]
+  packageUses  PackageUse[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, orderNo])
@@ -1390,32 +1430,32 @@ model LabResultAlert {
 }
 
 model PatientAdvance {
-  id           String        @id @default(uuid(7)) @db.Uuid
-  tenantId     String        @map("tenant_id") @db.Uuid
-  receiptNo    String        @map("receipt_no")
-  patientId    String        @map("patient_id") @db.Uuid
-  amountPaise  Int           @map("amount_paise")
-  balancePaise Int           @map("balance_paise")
-  method       PaymentMethod
-  reference    String?
-  notes        String?
-  receivedBy   String?       @map("received_by") @db.Uuid
-  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @map("tenant_id") @db.Uuid
+  receiptNo       String        @map("receipt_no")
+  patientId       String        @map("patient_id") @db.Uuid
+  amountPaise     Int           @map("amount_paise")
+  balancePaise    Int           @map("balance_paise")
+  method          PaymentMethod
+  reference       String?
+  notes           String?
+  receivedBy      String?       @map("received_by") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   /// Used on bills, and given back. balance = amount - applied - refunded, checked by the database.
-  appliedPaise  Int     @default(0) @map("applied_paise")
-  refundedPaise Int     @default(0) @map("refunded_paise")
-  branchId      String  @map("branch_id") @db.Uuid
-  admissionId   String? @map("admission_id") @db.Uuid
-  businessDate    DateTime  @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  appliedPaise    Int           @default(0) @map("applied_paise")
+  refundedPaise   Int           @default(0) @map("refunded_paise")
+  branchId        String        @map("branch_id") @db.Uuid
+  admissionId     String?       @map("admission_id") @db.Uuid
+  businessDate    DateTime      @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
   /// Id from the payment gateway, when an online payment that no bill could take was kept as a deposit.
-  externalId      String?   @map("external_id")
+  externalId      String?       @map("external_id")
   /// Cheques only: PENDING, CLEARED or BOUNCED. Null on a cheque taken before this was tracked.
-  chequeStatus    String?   @map("cheque_status")
-  chequeDecidedBy String?   @map("cheque_decided_by") @db.Uuid
-  chequeDecidedAt DateTime? @map("cheque_decided_at") @db.Timestamptz(3)
+  chequeStatus    String?       @map("cheque_status")
+  chequeDecidedBy String?       @map("cheque_decided_by") @db.Uuid
+  chequeDecidedAt DateTime?     @map("cheque_decided_at") @db.Timestamptz(3)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  tenant      Tenant              @relation(fields: [tenantId], references: [id])
+  patient     Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id])
   branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
   admission   Admission?          @relation(fields: [tenantId, admissionId], references: [tenantId, id])
   allocations AdvanceAllocation[]
@@ -1687,31 +1727,31 @@ model RefreshToken {
 
 // Append-only: a refund is never edited or removed.
 model Refund {
-  id          String        @id @default(uuid(7)) @db.Uuid
-  tenantId    String        @map("tenant_id") @db.Uuid
-  invoiceId   String        @map("invoice_id") @db.Uuid
-  amountPaise Int           @map("amount_paise")
-  method      PaymentMethod
-  reason      String
-  createdBy   String?       @map("created_by") @db.Uuid
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  invoiceId         String        @map("invoice_id") @db.Uuid
+  amountPaise       Int           @map("amount_paise")
+  method            PaymentMethod
+  reason            String
+  createdBy         String?       @map("created_by") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   /// PAID_OUT: money was handed back. TO_ADVANCE: it went back onto the deposit the bill was paid from.
-  kind              String   @default("PAID_OUT")
-  branchId          String   @map("branch_id") @db.Uuid
-  businessDate      DateTime @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
-  shiftId           String?  @map("shift_id") @db.Uuid
+  kind              String        @default("PAID_OUT")
+  branchId          String        @map("branch_id") @db.Uuid
+  businessDate      DateTime      @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  shiftId           String?       @map("shift_id") @db.Uuid
   /// Why the money was not returned the way it was paid.
-  otherMethodReason String?  @map("other_method_reason")
+  otherMethodReason String?       @map("other_method_reason")
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant      Tenant              @relation(fields: [tenantId], references: [id])
+  invoice     Invoice             @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
   shift       PosShift?           @relation(fields: [tenantId, shiftId], references: [tenantId, id])
   allocations AdvanceAllocation[]
+
   @@unique([tenantId, id])
   @@index([tenantId, branchId, businessDate])
   @@index([tenantId, shiftId])
-
   @@index([tenantId, createdAt])
   @@index([tenantId, invoiceId])
   @@map("refunds")
@@ -1818,50 +1858,55 @@ model StaffBranch {
 // ───────────── hms: branches, doctors ─────────────
 
 model Branch {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  tenantId  String   @map("tenant_id") @db.Uuid
-  code      String
-  name      String
-  address   String?
-  phone     String?
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  code          String
+  name          String
+  address       String?
+  phone         String?
   // Only when it differs from the hospital's own registration (another state).
   gstin         String?
   drugLicence   String?  @map("drug_licence")
   // 1 to 3 letters or digits that start this branch's bill numbers. Given on the first bill.
   invoiceSeries String?  @map("invoice_series")
-  isMain    Boolean  @default(false) @map("is_main")
-  active    Boolean  @default(true)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  isMain        Boolean  @default(false) @map("is_main")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant          Tenant           @relation(fields: [tenantId], references: [id])
-  appointments    Appointment[]
-  invoices        Invoice[]
-  dailyClosings   DailyClosing[]
-  stockBatches    StockBatch[]
-  stockMovements  StockMovement[]
-  dispenses       Dispense[]
-  labOrders       LabOrder[]
-  labAlerts       LabResultAlert[]
-  staffBranches   StaffBranch[]
-  doctorSchedules DoctorSchedule[]
-  purchaseOrders  PurchaseOrder[]
-  goodsReceipts   GoodsReceipt[]
-  saleReturns     SaleReturn[]
-  posShifts       PosShift[]
-  wards           Ward[]
-  admissions      Admission[]
-  theatres        Theatre[]
-  surgeries       Surgery[]
-  erVisits        ErVisit[]
-  claims          Claim[]
+  tenant            Tenant             @relation(fields: [tenantId], references: [id])
+  appointments      Appointment[]
+  invoices          Invoice[]
+  dailyClosings     DailyClosing[]
+  stockBatches      StockBatch[]
+  stockMovements    StockMovement[]
+  dispenses         Dispense[]
+  labOrders         LabOrder[]
+  labAlerts         LabResultAlert[]
+  staffBranches     StaffBranch[]
+  doctorSchedules   DoctorSchedule[]
+  purchaseOrders    PurchaseOrder[]
+  goodsReceipts     GoodsReceipt[]
+  saleReturns       SaleReturn[]
+  posShifts         PosShift[]
+  wards             Ward[]
+  admissions        Admission[]
+  theatres          Theatre[]
+  surgeries         Surgery[]
+  erVisits          ErVisit[]
+  claims            Claim[]
+  remittances       PayerRemittance[]
+  companyCharges    CompanyCharge[]
+  companyStatements CompanyStatement[]
+  companyReceipts   CompanyReceipt[]
+  packageSales      PatientPackage[]
   payments          Payment[]
   refunds           Refund[]
   advances          PatientAdvance[]
   advanceRefunds    AdvanceRefund[]
   discountApprovals DiscountApproval[]
   unmatchedPayments UnmatchedPayment[]
-  careCharges     CareCharge[]
-  creditNotes     CreditNote[]
+  careCharges       CareCharge[]
+  creditNotes       CreditNote[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2100,12 +2145,12 @@ model SaleReturn {
   createdBy    String?       @map("created_by") @db.Uuid
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   /// The part of the return that lowered what the customer owed. amountPaise is the money handed back.
-  creditPaise Int @default(0) @map("credit_paise")
+  creditPaise  Int           @default(0) @map("credit_paise")
 
-  tenant   Tenant           @relation(fields: [tenantId], references: [id])
-  branch   Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  dispense Dispense         @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
-  lines    SaleReturnLine[]
+  tenant      Tenant           @relation(fields: [tenantId], references: [id])
+  branch      Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  dispense    Dispense         @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
+  lines       SaleReturnLine[]
   creditNotes CreditNote[]
 
   @@unique([tenantId, id])
@@ -2148,8 +2193,8 @@ model PosShift {
   tenant    Tenant     @relation(fields: [tenantId], references: [id])
   branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id])
   dispenses Dispense[]
-  payments Payment[]
-  refunds  Refund[]
+  payments  Payment[]
+  refunds   Refund[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, openedAt])
@@ -2175,29 +2220,32 @@ enum DocumentKind {
 // A file in a patient's record (a scanned prescription, an outside report). The bytes live in the file store, encrypted;
 // this row says whose it is and who added it. Records are never hard-deleted: "deleting" hides one and is audited.
 model PatientDocument {
-  id               String       @id @default(uuid(7)) @db.Uuid
-  tenantId         String       @map("tenant_id") @db.Uuid
-  patientId        String       @map("patient_id") @db.Uuid
-  appointmentId    String?      @map("appointment_id") @db.Uuid
-  consultationId   String?      @map("consultation_id") @db.Uuid
+  id               String          @id @default(uuid(7)) @db.Uuid
+  tenantId         String          @map("tenant_id") @db.Uuid
+  patientId        String          @map("patient_id") @db.Uuid
+  appointmentId    String?         @map("appointment_id") @db.Uuid
+  consultationId   String?         @map("consultation_id") @db.Uuid
   kind             DocumentKind
   title            String
   note             String?
-  fileName         String       @map("file_name")
-  mimeType         String       @map("mime_type")
-  sizeBytes        Int          @map("size_bytes")
+  fileName         String          @map("file_name")
+  mimeType         String          @map("mime_type")
+  sizeBytes        Int             @map("size_bytes")
   sha256           String
-  storageKey       String       @map("storage_key")
-  visibleToPatient Boolean      @default(true) @map("visible_to_patient")
-  uploadedBy       String       @map("uploaded_by") @db.Uuid
-  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  removedAt        DateTime?    @map("removed_at") @db.Timestamptz(3)
-  removedBy        String?      @map("removed_by") @db.Uuid
+  storageKey       String          @map("storage_key")
+  visibleToPatient Boolean         @default(true) @map("visible_to_patient")
+  uploadedBy       String          @map("uploaded_by") @db.Uuid
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  removedAt        DateTime?       @map("removed_at") @db.Timestamptz(3)
+  removedBy        String?         @map("removed_by") @db.Uuid
+  policyCards      PatientPolicy[]
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  patient      Patient       @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  appointment  Appointment?  @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
-  consultation Consultation? @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  patient        Patient         @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  appointment    Appointment?    @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  consultation   Consultation?   @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  claimDocuments ClaimDocument[]
+  companyLetters CompanyCharge[]
 
   @@unique([tenantId, id])
   @@index([tenantId, patientId, createdAt])
@@ -2304,8 +2352,9 @@ model Task {
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant  Tenant   @relation(fields: [tenantId], references: [id])
-  patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  patient      Patient?     @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  claimQueries ClaimQuery[]
 
   @@unique([tenantId, id])
   @@index([tenantId, status, dueAt])
@@ -2584,19 +2633,21 @@ model Admission {
   createdBy            String          @map("created_by") @db.Uuid
   createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   /// OPEN, PENDING (discharged, final bill not raised), BILLED or NOTHING_TO_BILL.
-  billStatus String @default("OPEN") @map("bill_status")
+  billStatus           String          @default("OPEN") @map("bill_status")
 
-  tenant    Tenant            @relation(fields: [tenantId], references: [id])
-  branch    Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient   Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  bed       Bed?              @relation(fields: [tenantId, bedId], references: [tenantId, id])
-  stays     BedStay[]
-  notes     AdmissionNote[]
-  claims    Claim[]
-  surgeries Surgery[]
-  erVisit   ErVisit[]
-  charges   AdmissionCharge[]
-  advances PatientAdvance[]
+  tenant       Tenant            @relation(fields: [tenantId], references: [id])
+  branch       Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient      Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  bed          Bed?              @relation(fields: [tenantId, bedId], references: [tenantId, id])
+  stays        BedStay[]
+  notes        AdmissionNote[]
+  claims       Claim[]
+  surgeries    Surgery[]
+  erVisit      ErVisit[]
+  packageSales PatientPackage[]
+  packageUses  PackageUse[]
+  charges      AdmissionCharge[]
+  advances     PatientAdvance[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, admissionNo])
@@ -2658,12 +2709,17 @@ model Payer {
   contactEmail String?  @map("contact_email")
   contactPhone String?  @map("contact_phone")
   creditDays   Int      @default(30) @map("credit_days")
+  // The papers this payer wants, written by the hospital: [{ key, label, stage, required }].
+  checklist    Json     @default("[]")
+  queryDays    Int?     @map("query_days")
   active       Boolean  @default(true)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant   Tenant          @relation(fields: [tenantId], references: [id])
-  policies PatientPolicy[]
-  claims   Claim[]
+  tenant         Tenant            @relation(fields: [tenantId], references: [id])
+  policies       PatientPolicy[]
+  claims         Claim[]
+  remittances    PayerRemittance[]
+  companyAccount CompanyAccount?
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -2672,24 +2728,40 @@ model Payer {
 }
 
 model PatientPolicy {
-  id              String    @id @default(uuid(7)) @db.Uuid
-  tenantId        String    @map("tenant_id") @db.Uuid
-  patientId       String    @map("patient_id") @db.Uuid
-  payerId         String    @map("payer_id") @db.Uuid
-  policyNo        String    @map("policy_no")
-  memberId        String?   @map("member_id")
-  validUntil      DateTime? @map("valid_until") @db.Date
-  sumInsuredPaise Int?      @map("sum_insured_paise")
-  active          Boolean   @default(true)
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  patientId          String    @map("patient_id") @db.Uuid
+  payerId            String    @map("payer_id") @db.Uuid
+  policyNo           String    @map("policy_no")
+  memberId           String?   @map("member_id")
+  validUntil         DateTime? @map("valid_until") @db.Date
+  sumInsuredPaise    Int?      @map("sum_insured_paise")
+  insurerName        String?   @map("insurer_name")
+  holderName         String?   @map("holder_name")
+  relationship       String?
+  validFrom          DateTime? @map("valid_from") @db.Date
+  // One sum insured shared by everybody on the same policy number.
+  floater            Boolean   @default(false)
+  roomRentLimitPaise Int?      @map("room_rent_limit_paise")
+  copayPercent       Int?      @map("copay_percent")
+  deductiblePaise    Int?      @map("deductible_paise")
+  subLimits          Json      @default("[]") @map("sub_limits")
+  waitingNote        String?   @map("waiting_note")
+  cardDocumentId     String?   @map("card_document_id") @db.Uuid
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant  Tenant  @relation(fields: [tenantId], references: [id])
-  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  payer   Payer   @relation(fields: [tenantId, payerId], references: [tenantId, id])
-  claims  Claim[]
+  tenant       Tenant             @relation(fields: [tenantId], references: [id])
+  patient      Patient            @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  payer        Payer              @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  cardDocument PatientDocument?   @relation(fields: [tenantId, cardDocumentId], references: [tenantId, id])
+  claims       Claim[]
+  checks       EligibilityCheck[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientId, payerId, policyNo])
+  @@index([tenantId, payerId, policyNo])
   @@map("patient_policies")
   @@schema("hms")
 }
@@ -2706,7 +2778,7 @@ model Claim {
   admissionId           String?   @map("admission_id") @db.Uuid
   invoiceId             String?   @map("invoice_id") @db.Uuid
   kind                  String // CASHLESS, REIMBURSEMENT
-  status                String    @default("DRAFT") // DRAFT, PREAUTH_PENDING, PREAUTH_APPROVED, PREAUTH_REJECTED, SUBMITTED, QUERY, APPROVED, SETTLED, REJECTED, CLOSED
+  status                String    @default("DRAFT") // the allowed moves between statuses are in the API, src/claims.ts
   diagnosis             String?
   preauthRequestedPaise Int       @default(0) @map("preauth_requested_paise")
   preauthApprovedPaise  Int       @default(0) @map("preauth_approved_paise")
@@ -2716,24 +2788,44 @@ model Claim {
   disallowedPaise       Int       @default(0) @map("disallowed_paise")
   submittedAt           DateTime? @map("submitted_at") @db.Timestamptz(3)
   closedAt              DateTime? @map("closed_at") @db.Timestamptz(3)
+  payTo                 String    @default("HOSPITAL") @map("pay_to") // or PATIENT, on a reimbursement the insurer pays straight to the patient
+  serviceDate           DateTime  @default(dbgenerated("CURRENT_DATE")) @map("service_date") @db.Date // the day the policy has to cover
+  claimedPaise          Int       @default(0) @map("claimed_paise")
+  tdsPaise              Int       @default(0) @map("tds_paise")
+  payerClaimNo          String?   @map("payer_claim_no")
+  preauthNo             String?   @map("preauth_no")
+  packageCode           String?   @map("package_code")
+  overLimit             Boolean   @default(false) @map("over_limit")
+  overrideReason        String?   @map("override_reason")
+  overrideBy            String?   @map("override_by") @db.Uuid
+  preauthRequestedAt    DateTime? @map("preauth_requested_at") @db.Timestamptz(3)
+  preauthDecidedAt      DateTime? @map("preauth_decided_at") @db.Timestamptz(3)
+  decidedAt             DateTime? @map("decided_at") @db.Timestamptz(3)
   notes                 String?
   createdBy             String    @map("created_by") @db.Uuid
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant    Tenant         @relation(fields: [tenantId], references: [id])
-  branch    Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient   Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  payer     Payer          @relation(fields: [tenantId, payerId], references: [tenantId, id])
-  policy    PatientPolicy? @relation(fields: [tenantId, policyId], references: [tenantId, id])
-  admission Admission?     @relation(fields: [tenantId, admissionId], references: [tenantId, id])
-  invoice   Invoice?       @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
-  events    ClaimEvent[]
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+  branch      Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient     Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  payer       Payer             @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  policy      PatientPolicy?    @relation(fields: [tenantId, policyId], references: [tenantId, id])
+  admission   Admission?        @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  invoice     Invoice?          @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  events      ClaimEvent[]
+  queries     ClaimQuery[]
+  documents   ClaimDocument[]
+  settlements ClaimSettlement[]
+  deductions  ClaimDeduction[]
+  appeals     ClaimAppeal[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, claimNo])
   @@index([tenantId, status, createdAt(sort: Desc)])
   @@index([tenantId, payerId, status])
+  @@index([tenantId, policyId])
+  @@index([tenantId, invoiceId])
   @@map("claims")
   @@schema("hms")
 }
@@ -3468,5 +3560,601 @@ model UnmatchedPayment {
   @@unique([tenantId, gatewayPaymentId])
   @@index([tenantId, branchId, status])
   @@map("unmatched_payments")
+  @@schema("hms")
+}
+
+// What someone at the desk found out about a policy, and how. Append-only; there is no live connection to any payer.
+model EligibilityCheck {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  patientId      String   @map("patient_id") @db.Uuid
+  policyId       String   @map("policy_id") @db.Uuid
+  method         String
+  reference      String?
+  checkedOn      DateTime @map("checked_on") @db.Date
+  result         String
+  availablePaise Int?     @map("available_paise")
+  note           String?
+  byId           String   @map("by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  patient Patient       @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  policy  PatientPolicy @relation(fields: [tenantId, policyId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, policyId, createdAt])
+  @@map("eligibility_checks")
+  @@schema("hms")
+}
+
+// A question from the payer. One open at a time; answering it moves the claim on.
+model ClaimQuery {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  claimId    String    @map("claim_id") @db.Uuid
+  stage      String
+  question   String
+  dueOn      DateTime? @map("due_on") @db.Date
+  taskId     String?   @map("task_id") @db.Uuid
+  raisedBy   String    @map("raised_by") @db.Uuid
+  raisedAt   DateTime  @default(now()) @map("raised_at") @db.Timestamptz(3)
+  answer     String?
+  answeredBy String?   @map("answered_by") @db.Uuid
+  answeredAt DateTime? @map("answered_at") @db.Timestamptz(3)
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id])
+  claim     Claim           @relation(fields: [tenantId, claimId], references: [tenantId, id])
+  task      Task?           @relation(fields: [tenantId, taskId], references: [tenantId, id])
+  documents ClaimDocument[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, claimId])
+  @@index([tenantId, dueOn])
+  @@map("claim_queries")
+  @@schema("hms")
+}
+
+// A paper from the patient record that goes with a claim.
+model ClaimDocument {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  claimId      String    @map("claim_id") @db.Uuid
+  documentId   String    @map("document_id") @db.Uuid
+  queryId      String?   @map("query_id") @db.Uuid
+  checklistKey String?   @map("checklist_key")
+  addedBy      String    @map("added_by") @db.Uuid
+  addedAt      DateTime  @default(now()) @map("added_at") @db.Timestamptz(3)
+  removedBy    String?   @map("removed_by") @db.Uuid
+  removedAt    DateTime? @map("removed_at") @db.Timestamptz(3)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  claim    Claim           @relation(fields: [tenantId, claimId], references: [tenantId, id])
+  document PatientDocument @relation(fields: [tenantId, documentId], references: [tenantId, id])
+  query    ClaimQuery?     @relation(fields: [tenantId, queryId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, claimId])
+  @@map("claim_documents")
+  @@schema("hms")
+}
+
+// One amount received from a payer that covers many claims.
+model PayerRemittance {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  branchId        String   @map("branch_id") @db.Uuid
+  payerId         String   @map("payer_id") @db.Uuid
+  reference       String
+  receivedOn      DateTime @map("received_on") @db.Date
+  amountPaise     Int      @map("amount_paise")
+  tdsPaise        Int      @default(0) @map("tds_paise")
+  matchedPaise    Int      @default(0) @map("matched_paise")
+  matchedTdsPaise Int      @default(0) @map("matched_tds_paise")
+  note            String?
+  createdBy       String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+  branch      Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  payer       Payer             @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  settlements ClaimSettlement[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, payerId, reference])
+  @@index([tenantId, branchId, receivedOn])
+  @@map("payer_remittances")
+  @@schema("hms")
+}
+
+// Money received on one claim. The reference is unique per claim, so recording the same UTR twice changes nothing.
+model ClaimSettlement {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  claimId      String   @map("claim_id") @db.Uuid
+  remittanceId String?  @map("remittance_id") @db.Uuid
+  reference    String // the payer's UTR or cheque number: the same one twice on a claim is a repeat, not more money
+  amountPaise  Int      @map("amount_paise")
+  tdsPaise     Int      @default(0) @map("tds_paise")
+  advancePaise Int      @default(0) @map("advance_paise") // the part that went to the patient's deposit because the patient had already paid it
+  receivedOn   DateTime @map("received_on") @db.Date
+  byId         String   @map("by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  claim      Claim            @relation(fields: [tenantId, claimId], references: [tenantId, id])
+  remittance PayerRemittance? @relation(fields: [tenantId, remittanceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, claimId, reference])
+  @@index([tenantId, remittanceId])
+  @@map("claim_settlements")
+  @@schema("hms")
+}
+
+// What the payer did not pay, why, and who bears it.
+model ClaimDeduction {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  claimId         String    @map("claim_id") @db.Uuid
+  kind            String
+  amountPaise     Int       @map("amount_paise")
+  reason          String
+  patientPaise    Int       @default(0) @map("patient_paise")
+  writtenOffPaise Int       @default(0) @map("written_off_paise")
+  recoveredPaise  Int       @default(0) @map("recovered_paise")
+  decidedBy       String?   @map("decided_by") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  claim  Claim  @relation(fields: [tenantId, claimId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, claimId])
+  @@map("claim_deductions")
+  @@schema("hms")
+}
+
+// Each time the hospital went back to the payer, with its own outcome.
+model ClaimAppeal {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  claimId      String    @map("claim_id") @db.Uuid
+  round        Int
+  kind         String
+  fromStatus   String    @map("from_status")
+  soughtPaise  Int       @map("sought_paise")
+  reason       String
+  filedBy      String    @map("filed_by") @db.Uuid
+  filedAt      DateTime  @default(now()) @map("filed_at") @db.Timestamptz(3)
+  outcome      String?
+  allowedPaise Int?      @map("allowed_paise")
+  outcomeNote  String?   @map("outcome_note")
+  closedBy     String?   @map("closed_by") @db.Uuid
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  claim  Claim  @relation(fields: [tenantId, claimId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, claimId, round])
+  @@map("claim_appeals")
+  @@schema("hms")
+}
+
+// Settles part of a bill without money arriving: tax the payer deducted, or an amount written off. Never counted as a collection.
+model InvoiceCredit {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  invoiceId   String   @map("invoice_id") @db.Uuid
+  kind        String
+  amountPaise Int      @map("amount_paise")
+  reason      String
+  reference   String?
+  byId        String   @map("by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, invoiceId])
+  @@map("invoice_credits")
+  @@schema("hms")
+}
+
+// ── Company credit ──
+// A company that pays for its people: the terms on top of a Payer of kind CORPORATE.
+model CompanyAccount {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  payerId          String    @map("payer_id") @db.Uuid
+  gstin            String?
+  address          String?
+  contactName      String?   @map("contact_name")
+  contractFrom     DateTime? @map("contract_from") @db.Date
+  contractTo       DateTime? @map("contract_to") @db.Date
+  creditLimitPaise Int?      @map("credit_limit_paise") // empty: no limit agreed
+  companyPercent   Int       @default(100) @map("company_percent")
+  needsLetter      Boolean   @default(false) @map("needs_letter")
+  coversDependants Boolean   @default(true) @map("covers_dependants")
+  note             String?
+  createdBy        String?   @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant             @relation(fields: [tenantId], references: [id])
+  payer      Payer              @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  rates      CompanyRate[]
+  members    CompanyMember[]
+  charges    CompanyCharge[]
+  statements CompanyStatement[]
+  receipts   CompanyReceipt[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, payerId])
+  @@map("company_accounts")
+  @@schema("hms")
+}
+
+// A price agreed with a company, for one price list item or a whole kind of charge.
+model CompanyRate {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  accountId       String    @map("account_id") @db.Uuid
+  feeItemId       String?   @map("fee_item_id") @db.Uuid
+  lineKind        LineKind? @map("line_kind")
+  fixedPaise      Int?      @map("fixed_paise")
+  discountPercent Int?      @map("discount_percent")
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  account CompanyAccount @relation(fields: [tenantId, accountId], references: [tenantId, id])
+  feeItem FeeItem?       @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, accountId, feeItemId])
+  @@unique([tenantId, accountId, lineKind])
+  @@map("company_rates")
+  @@schema("hms")
+}
+
+// An employee or a dependant a company covers.
+model CompanyMember {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  accountId      String    @map("account_id") @db.Uuid
+  employeeNo     String    @map("employee_no")
+  fullName       String    @map("full_name")
+  relationship   String    @default("SELF")
+  employeeId     String?   @map("employee_id") @db.Uuid // set on a dependant: whose dependant
+  patientId      String?   @map("patient_id") @db.Uuid
+  entitlement    String?
+  companyPercent Int?      @map("company_percent")
+  validUntil     DateTime? @map("valid_until") @db.Date
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant     Tenant          @relation(fields: [tenantId], references: [id])
+  account    CompanyAccount  @relation(fields: [tenantId, accountId], references: [tenantId, id])
+  employee   CompanyMember?  @relation("Dependants", fields: [tenantId, employeeId], references: [tenantId, id])
+  patient    Patient?        @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  dependants CompanyMember[] @relation("Dependants")
+  charges    CompanyCharge[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, accountId, employeeNo, fullName])
+  @@index([tenantId, patientId])
+  @@map("company_members")
+  @@schema("hms")
+}
+
+// The part of one bill that a company owes. The bill stays the only record of revenue.
+model CompanyCharge {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  branchId         String    @map("branch_id") @db.Uuid
+  accountId        String    @map("account_id") @db.Uuid
+  memberId         String?   @map("member_id") @db.Uuid
+  patientId        String    @map("patient_id") @db.Uuid
+  invoiceId        String    @map("invoice_id") @db.Uuid
+  sharePaise       Int       @map("share_paise")
+  receivedPaise    Int       @default(0) @map("received_paise") // money and deducted tax together
+  writtenOffPaise  Int       @default(0) @map("written_off_paise")
+  buyerName        String    @map("buyer_name") // the company's name and GSTIN as they were when the bill was raised
+  buyerGstin       String?   @map("buyer_gstin")
+  letterNo         String?   @map("letter_no")
+  letterDocumentId String?   @map("letter_document_id") @db.Uuid
+  overLimit        Boolean   @default(false) @map("over_limit")
+  overrideReason   String?   @map("override_reason")
+  status           String    @default("OPEN")
+  createdBy        String    @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  cancelledBy      String?   @map("cancelled_by") @db.Uuid
+  cancelledAt      DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason     String?   @map("cancel_reason")
+
+  tenant         Tenant                 @relation(fields: [tenantId], references: [id])
+  branch         Branch                 @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  account        CompanyAccount         @relation(fields: [tenantId, accountId], references: [tenantId, id])
+  member         CompanyMember?         @relation(fields: [tenantId, memberId], references: [tenantId, id])
+  patient        Patient                @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  invoice        Invoice                @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  letterDocument PatientDocument?       @relation(fields: [tenantId, letterDocumentId], references: [tenantId, id])
+  statementLines CompanyStatementLine[]
+  allocations    CompanyAllocation[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, invoiceId])
+  @@index([tenantId, accountId, createdAt])
+  @@map("company_charges")
+  @@schema("hms")
+}
+
+// One consolidated bill for a period: a list of bills already raised, never new revenue.
+model CompanyStatement {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  branchId     String    @map("branch_id") @db.Uuid
+  accountId    String    @map("account_id") @db.Uuid
+  statementNo  String    @map("statement_no")
+  fromDate     DateTime  @map("from_date") @db.Date
+  toDate       DateTime  @map("to_date") @db.Date
+  dueOn        DateTime  @map("due_on") @db.Date
+  totalPaise   Int       @map("total_paise")
+  status       String    @default("ISSUED")
+  issuedBy     String    @map("issued_by") @db.Uuid
+  issuedAt     DateTime  @default(now()) @map("issued_at") @db.Timestamptz(3)
+  cancelledBy  String?   @map("cancelled_by") @db.Uuid
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  cancelReason String?   @map("cancel_reason")
+
+  tenant  Tenant                 @relation(fields: [tenantId], references: [id])
+  branch  Branch                 @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  account CompanyAccount         @relation(fields: [tenantId, accountId], references: [tenantId, id])
+  lines   CompanyStatementLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, statementNo])
+  @@index([tenantId, accountId, issuedAt])
+  @@map("company_statements")
+  @@schema("hms")
+}
+
+model CompanyStatementLine {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  tenantId    String  @map("tenant_id") @db.Uuid
+  statementId String  @map("statement_id") @db.Uuid
+  chargeId    String  @map("charge_id") @db.Uuid
+  amountPaise Int     @map("amount_paise")
+  live        Boolean @default(true) // false once the statement is cancelled, which frees the bill for another one
+
+  tenant    Tenant           @relation(fields: [tenantId], references: [id])
+  statement CompanyStatement @relation(fields: [tenantId, statementId], references: [tenantId, id])
+  charge    CompanyCharge    @relation(fields: [tenantId, chargeId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, statementId])
+  @@map("company_statement_lines")
+  @@schema("hms")
+}
+
+// Money received from a company, spread over its oldest bills first.
+model CompanyReceipt {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  tenantId        String        @map("tenant_id") @db.Uuid
+  branchId        String        @map("branch_id") @db.Uuid
+  accountId       String        @map("account_id") @db.Uuid
+  method          PaymentMethod
+  reference       String
+  receivedOn      DateTime      @map("received_on") @db.Date
+  amountPaise     Int           @map("amount_paise")
+  tdsPaise        Int           @default(0) @map("tds_paise")
+  matchedPaise    Int           @default(0) @map("matched_paise")
+  matchedTdsPaise Int           @default(0) @map("matched_tds_paise")
+  note            String?
+  chequeStatus    String?       @map("cheque_status")
+  chequeDecidedBy String?       @map("cheque_decided_by") @db.Uuid
+  chequeDecidedAt DateTime?     @map("cheque_decided_at") @db.Timestamptz(3)
+  createdBy       String        @map("created_by") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant              @relation(fields: [tenantId], references: [id])
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  account     CompanyAccount      @relation(fields: [tenantId, accountId], references: [tenantId, id])
+  allocations CompanyAllocation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, accountId, reference])
+  @@map("company_receipts")
+  @@schema("hms")
+}
+
+model CompanyAllocation {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  receiptId   String   @map("receipt_id") @db.Uuid
+  chargeId    String   @map("charge_id") @db.Uuid
+  paymentId   String?  @map("payment_id") @db.Uuid
+  amountPaise Int      @map("amount_paise")
+  tdsPaise    Int      @default(0) @map("tds_paise")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  receipt CompanyReceipt @relation(fields: [tenantId, receiptId], references: [tenantId, id])
+  payment Payment?       @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+  charge  CompanyCharge  @relation(fields: [tenantId, chargeId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, receiptId])
+  @@index([tenantId, chargeId])
+  @@index([tenantId, paymentId])
+  @@map("company_allocations")
+  @@schema("hms")
+}
+
+// ── Procedure and health-check packages ──
+// A procedure or health-check package: a price for a fixed list of items. Separate from health cards.
+model CarePackage {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  code             String
+  name             String
+  kind             String
+  pricePaise       Int       @map("price_paise")
+  gstPercent       Int       @default(0) @map("gst_percent")
+  taxCategory      String    @default("UNSPECIFIED") @map("tax_category")
+  sacCode          String?   @map("sac_code")
+  validDays        Int       @default(30) @map("valid_days")
+  onSaleFrom       DateTime? @map("on_sale_from") @db.Date
+  onSaleUntil      DateTime? @map("on_sale_until") @db.Date
+  branchIds        String[]  @default([]) @map("branch_ids") @db.Uuid // empty: every branch
+  cancelFeePercent Int       @default(0) @map("cancel_fee_percent")
+  terms            String?
+  active           Boolean   @default(true)
+  createdBy        String    @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant            @relation(fields: [tenantId], references: [id])
+  items  CarePackageItem[]
+  sales  PatientPackage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("care_packages")
+  @@schema("hms")
+}
+
+model CarePackageItem {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  packageId  String  @map("package_id") @db.Uuid
+  kind       String
+  feeItemId  String? @map("fee_item_id") @db.Uuid
+  labTestId  String? @map("lab_test_id") @db.Uuid
+  wardKind   String? @map("ward_kind")
+  quantity   Int     @default(1)
+  limitPaise Int?    @map("limit_paise")
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id])
+  package CarePackage @relation(fields: [tenantId, packageId], references: [tenantId, id])
+  feeItem FeeItem?    @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+  labTest LabTest?    @relation(fields: [tenantId, labTestId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, packageId])
+  @@map("care_package_items")
+  @@schema("hms")
+}
+
+// A package one patient bought, with everything copied so later changes to the package never change what was sold.
+model PatientPackage {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  branchId         String    @map("branch_id") @db.Uuid
+  patientId        String    @map("patient_id") @db.Uuid
+  packageId        String    @map("package_id") @db.Uuid
+  saleNo           String    @map("sale_no")
+  name             String
+  kind             String
+  pricePaise       Int       @map("price_paise")
+  gstPercent       Int       @default(0) @map("gst_percent")
+  taxCategory      String    @default("UNSPECIFIED") @map("tax_category")
+  sacCode          String?   @map("sac_code")
+  cancelFeePercent Int       @default(0) @map("cancel_fee_percent")
+  branchIds        String[]  @default([]) @map("branch_ids") @db.Uuid
+  billing          String // NOW: billed when sold. AT_DISCHARGE: a line on the inpatient bill
+  invoiceId        String?   @map("invoice_id") @db.Uuid
+  admissionId      String?   @map("admission_id") @db.Uuid
+  status           String    @default("ACTIVE")
+  expiresOn        DateTime  @map("expires_on") @db.Date
+  soldBy           String    @map("sold_by") @db.Uuid
+  soldAt           DateTime  @default(now()) @map("sold_at") @db.Timestamptz(3)
+  closedBy         String?   @map("closed_by") @db.Uuid
+  closedAt         DateTime? @map("closed_at") @db.Timestamptz(3)
+  closeReason      String?   @map("close_reason")
+  refundPaise      Int       @default(0) @map("refund_paise")
+  cancelFeePaise   Int       @default(0) @map("cancel_fee_paise")
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id])
+  branch    Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient   Patient              @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  package   CarePackage          @relation(fields: [tenantId, packageId], references: [tenantId, id])
+  invoice   Invoice?             @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  admission Admission?           @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  items     PatientPackageItem[]
+  uses      PackageUse[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, saleNo])
+  @@index([tenantId, patientId, status])
+  @@index([tenantId, branchId, soldAt])
+  @@map("patient_packages")
+  @@schema("hms")
+}
+
+model PatientPackageItem {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  tenantId   String  @map("tenant_id") @db.Uuid
+  saleId     String  @map("sale_id") @db.Uuid
+  kind       String
+  feeItemId  String? @map("fee_item_id") @db.Uuid
+  labTestId  String? @map("lab_test_id") @db.Uuid
+  wardKind   String? @map("ward_kind")
+  label      String
+  quantity   Int
+  listPaise  Int     @default(0) @map("list_paise") // price list value of one unit on the day of sale
+  limitPaise Int?    @map("limit_paise")
+  usedQty    Int     @default(0) @map("used_qty")
+  usedPaise  Int     @default(0) @map("used_paise")
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  sale    PatientPackage @relation(fields: [tenantId, saleId], references: [tenantId, id])
+  feeItem FeeItem?       @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+  labTest LabTest?       @relation(fields: [tenantId, labTestId], references: [tenantId, id])
+  uses    PackageUse[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, saleId])
+  @@map("patient_package_items")
+  @@schema("hms")
+}
+
+// One use of a package item, tied to the order, visit or admission it was used on.
+model PackageUse {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  saleId        String    @map("sale_id") @db.Uuid
+  itemId        String    @map("item_id") @db.Uuid
+  quantity      Int
+  valuePaise    Int       @map("value_paise") // what it would have cost on the price list
+  labOrderId    String?   @map("lab_order_id") @db.Uuid
+  appointmentId String?   @map("appointment_id") @db.Uuid
+  admissionId   String?   @map("admission_id") @db.Uuid
+  invoiceId     String?   @map("invoice_id") @db.Uuid
+  note          String?
+  byId          String    @map("by_id") @db.Uuid
+  usedAt        DateTime  @default(now()) @map("used_at") @db.Timestamptz(3)
+  reversedBy    String?   @map("reversed_by") @db.Uuid
+  reversedAt    DateTime? @map("reversed_at") @db.Timestamptz(3)
+  reverseReason String?   @map("reverse_reason")
+
+  tenant      Tenant             @relation(fields: [tenantId], references: [id])
+  sale        PatientPackage     @relation(fields: [tenantId, saleId], references: [tenantId, id])
+  item        PatientPackageItem @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  labOrder    LabOrder?          @relation(fields: [tenantId, labOrderId], references: [tenantId, id])
+  appointment Appointment?       @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  admission   Admission?         @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  invoice     Invoice?           @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, saleId])
+  @@index([tenantId, labOrderId])
+  @@index([tenantId, appointmentId])
+  @@map("package_uses")
   @@schema("hms")
 }

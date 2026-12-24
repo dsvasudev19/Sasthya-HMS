@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import LabAlerts from '../../components/LabAlerts'
+import PatientPackages from '../../components/PatientPackages'
 import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
 import { Hold, MoneyNotice } from '../../components/Money'
@@ -18,6 +19,8 @@ import { fmtDate, rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
 import type { AllergyStatus } from '../../lib/safety'
 import AccountPanel, { FinalBillModal } from './Account'
+import type { PatientRow } from '../../lib/types'
+import NewClaim from '../insurance/NewClaim'
 
 interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; createdAt: string; author: string | null }
 interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
@@ -111,9 +114,9 @@ function DischargeModal({ a, onClose, onBill }: { a: Adm; onClose: () => void; o
 
 export default function AdmissionDetail() {
   const { id = '' } = useParams()
-  const { can } = useAuth()
+  const { can, canStart } = useAuth()
   const qc = useQueryClient()
-  const [mode, setMode] = useState<null | 'transfer' | 'discharge' | 'bill'>(null)
+  const [mode, setMode] = useState<null | 'transfer' | 'discharge' | 'bill' | 'claim'>(null)
   const [tab, setTab] = useState<'care' | 'record'>('care')
   const [note, setNote] = useState('')
   const [chosen, setKind] = useState<'NOTE' | 'ROUND' | 'ORDER'>('NOTE')
@@ -249,10 +252,13 @@ export default function AdmissionDetail() {
               {a.summary && <p className="mt-2 font-semibold">Final diagnosis: {a.summary.diagnosis}</p>}
             </section>
             {can('billing:read') ? <AccountPanel stay={a} /> : <RunningCharges admissionId={a.id} open={open} />}
+            {can('billing:read') && <section className="rounded-2xl p-4 ring-1 ring-line"><PatientPackages patientId={a.patient.id} admissionId={a.id} /></section>}
+            {can('insurance:write') && canStart('insurance') && <Button variant="ghost" className="w-full" onClick={() => setMode('claim')}>Start an insurance claim</Button>}
             {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.createdAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
           </aside>
         </div>
       )}
+      {mode === 'claim' && <NewClaim initialPatient={a.patient as PatientRow} admissionId={a.id} onClose={() => setMode(null)} />}
       {mode === 'transfer' && <TransferModal a={a} onClose={() => setMode(null)} />}
       {mode === 'discharge' && <DischargeModal a={a} onClose={() => setMode(null)} onBill={() => setMode('bill')} />}
       {mode === 'bill' && <FinalBillModal stay={a} onClose={() => setMode(null)} />}

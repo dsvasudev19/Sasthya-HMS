@@ -1,6 +1,8 @@
 import { type TaxCategory } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
+import { releaseForVoid, trimCompanyShare } from "./credits";
 import { checkCash, lockPatientMoney } from "./money";
+import { cover, recordUse, releaseUses } from "./packages";
 import { issueCreditNote, paperNumber, taxDocument } from "./tax";
 import { httpError } from "./util";
 
@@ -33,9 +35,11 @@ export interface NewInvoice {
   /** State code of the customer, when goods go to another State. */
   customerState?: string;
   appointmentId?: string;
-  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT";
+  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT" | "PACKAGE";
   lines: LineInput[];
   discountPaise?: number;
+  /** The part of the discount that a health card or a package gives, which nobody decided at the desk. */
+  agreedPaise?: number;
   /** Needed with any discount; who may give how much is decided in discounts.ts before this is called. */
   discountReason?: string;
   discountApprovedBy?: string;
@@ -76,6 +80,7 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
       taxPaise: doc.taxPaise,
       note: inv.note,
       createdBy: inv.createdBy,
+      agreedPaise: Math.min(discount, inv.agreedPaise ?? 0),
       discountReason: discount > 0 ? inv.discountReason!.trim() : null,
       discountApprovedBy: discount > 0 ? inv.discountApprovedBy : null,
     },
@@ -126,7 +131,7 @@ export async function recordPayment(tx: TenantTx, tenantId: string, invoiceId: s
 }
 
 /**
- * What is still owed on a bill: its total, less what came off it (returned goods), less what was paid. The only place this is worked out; screens,
+ * What is still owed on a bill: its total, less what came off it without money (goods returned, tax a payer deducted, a write-off: invoice_credits), less what was paid. The only place this is worked out; screens,
  * papers, reports and reminders all use it. A refund never makes a debt: the value of the bill goes down by the same amount, with a credit note. A
  * bill that was voided, or refunded in full, is closed and owes nothing.
  */
@@ -137,8 +142,11 @@ export async function voidIfUnpaid(tx: TenantTx, where: { appointmentId: string;
   const reason = where.reason ?? "Visit cancelled";
   // Checked and voided in one step, so a payment taken at the desk at the same moment is not lost.
   const [done] = await tx.invoice.updateManyAndReturn({ where: { appointmentId: where.appointmentId, status: { not: "VOID" }, paidPaise: 0, dispense: null }, data: { status: "VOID", voidedAt: new Date(), voidedBy: where.by, voidReason: reason }, select: { id: true, tenantId: true } });
+  if (done) await releaseForVoid(tx, { invoiceId: done.id, by: where.by });
   if (done) await issueCreditNote(tx, { tenantId: done.tenantId, invoiceId: done.id, kind: "VOID", reason, by: where.by });
   const inv = await tx.invoice.findFirst({ where: { appointmentId: where.appointmentId }, select: { status: true } });
+  // The visit did not happen, so a package that covered it has it back.
+  if (!inv || inv.status === "VOID") await releaseUses(tx, { appointmentId: where.appointmentId }, where.by, reason);
   return !inv || inv.status === "VOID";
 }
 
@@ -159,6 +167,9 @@ export async function consultationInvoice(
   const doctor = a.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId: a.tenantId, identityId: a.doctorId } } }) : null;
   const own = a.channel === "TELE" ? doctor?.feeTelePaise : doctor?.feeInPersonPaise;
   const price = own ?? fee?.pricePaise ?? 0;
+  // A package that includes this kind of visit covers it, unless a health card already did.
+  const included = fee && !opts.feeWaived ? await cover(tx, { patientId: a.patientId, branchId: a.branchId, kind: "FEE", ref: fee.id, quantity: 1 }) : [];
+  await recordUse(tx, a.tenantId, opts.createdBy, included, { appointmentId: a.id });
   return createInvoice(tx, {
     tenantId: a.tenantId,
     tenantPrefix: opts.tenantPrefix,
@@ -166,8 +177,8 @@ export async function consultationInvoice(
     patientId: a.patientId,
     appointmentId: a.id,
     source: "CONSULTATION",
-    lines: [{ kind: "CONSULTATION", description: doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation", quantity: 1, unitPaise: price, ...feeTax(fee) }],
-    discountPaise: opts.feeWaived ? price : 0,
+    lines: [{ kind: "CONSULTATION", description: `${doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation"}${included[0] ? ` (in package ${included[0].saleNo})` : ""}`, quantity: 1, unitPaise: included[0] ? 0 : price, ...feeTax(fee) }],
+    discountPaise: opts.feeWaived ? price : 0, agreedPaise: opts.feeWaived ? price : 0,
     discountReason: opts.feeWaived ? "Covered by health card" : undefined,
     note: opts.feeWaived ? "Covered by health card" : undefined,
     createdBy: opts.createdBy,
@@ -214,7 +225,8 @@ async function moneyOn(tx: TenantTx, invoiceId: string) {
 /**
  * Refunds a bill. Atomic: the cap (never more than was paid and not yet refunded) is part of the update, so two cashiers cannot refund the
  * same money twice. A full refund of everything paid closes the invoice as REFUNDED. The credit note is written here, in the same transaction,
- * so no way of giving money back can miss it.
+ * so no way of giving money back can miss it. What an insurer or a company paid goes back to them, not to the patient. Tax they deducted and
+ * amounts written off were never received, so they cannot be handed back at all.
  */
 export async function refundInvoice(tx: TenantTx, o: NewRefund) {
   const at = await tx.invoice.findUnique({ where: { id: o.invoiceId }, select: { branchId: true, patientId: true } });
@@ -232,6 +244,9 @@ export async function refundInvoice(tx: TenantTx, o: NewRefund) {
   } else {
     if (!o.method) throw httpError(400, "Choose how the money is returned");
     const insurer = Math.max(0, m.left["INSURANCE"] ?? 0);
+    const company = o.method === "INSURANCE" ? null : await tx.companyCharge.findFirst({ where: { invoiceId: o.invoiceId, status: "OPEN" }, select: { buyerName: true, allocations: { where: { receipt: { OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] } }, select: { amountPaise: true } } } });
+    const paidByCompany = company?.allocations.reduce((a, x) => a + x.amountPaise, 0) ?? 0;
+    if (paidByCompany > 0 && o.amountPaise > refundable - insurer - paidByCompany) throw httpError(409, `${company!.buyerName} paid ${rs(paidByCompany)} of this bill. That part is settled with the company; the patient can get ${rs(Math.max(0, refundable - insurer - paidByCompany))}.`);
     if (o.method === "INSURANCE" ? o.amountPaise > insurer : o.amountPaise > refundable - insurer)
       throw httpError(409, o.method === "INSURANCE" ? `The insurer paid ${rs(insurer)} of this bill` : `The insurer paid ${rs(insurer)} of this bill. That part goes back to the insurer; the patient can get ${rs(refundable - insurer)}.`);
     const same = Math.max(0, m.left[o.method] ?? 0) + Math.max(0, m.untraced);
@@ -268,6 +283,7 @@ export async function refundInvoice(tx: TenantTx, o: NewRefund) {
     }
     if (left > 0) throw httpError(409, "The deposit this bill was paid from could not be found");
   }
+  await trimCompanyShare(tx, o.invoiceId);
   // Closing the bill also drops what was never paid, so the credit note then covers all that is left of it.
   if (!o.ownCreditNote) await issueCreditNote(tx, { tenantId: o.tenantId, invoiceId: o.invoiceId, kind: "REFUND", reason: o.reason, by: o.by, ...(o.amountPaise === inv.paidPaise - inv.refundedPaise ? {} : { amountPaise: o.amountPaise }) });
   return refund;

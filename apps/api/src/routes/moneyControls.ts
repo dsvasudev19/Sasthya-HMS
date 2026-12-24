@@ -5,7 +5,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { ceilingFor, DEFAULT_CEILING, getMoneySettings, saveMoneySettings } from "@hms/db/money";
 import { authorize, hasPermission, inScope, need } from "../authz";
 import { createPatientAdvance, dueOn, istDay, recordPayment } from "../billing";
-import { decideCheque, refundAdvance } from "../deposits";
+import { companyRef, decideCheque, refundAdvance } from "../deposits";
 import { percentOff } from "../discounts";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
@@ -92,14 +92,17 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
     if (from > to) throw httpError(400, "The start date must not be after the end date");
     const range = { gte: istDay(from).from, lt: istDay(to).to };
     const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({
-      rows: await tx.invoice.findMany({ where: { ...inScope(req), createdAt: range, discountPaise: { gt: 0 }, status: { not: "VOID" } }, select: { id: true, invoiceNo: true, createdAt: true, source: true, subtotalPaise: true, discountPaise: true, discountReason: true, createdBy: true, discountApprovedBy: true, customerName: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 500 }),
-      total: await tx.invoice.aggregate({ where: { ...inScope(req), createdAt: range, status: { not: "VOID" } }, _sum: { subtotalPaise: true, discountPaise: true } }),
+      rows: await tx.invoice.findMany({ where: { ...inScope(req), createdAt: range, discountPaise: { gt: tx.invoice.fields.agreedPaise }, status: { not: "VOID" } }, select: { id: true, invoiceNo: true, createdAt: true, source: true, subtotalPaise: true, discountPaise: true, agreedPaise: true, discountReason: true, createdBy: true, discountApprovedBy: true, customerName: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 500 }),
+      total: await tx.invoice.aggregate({ where: { ...inScope(req), createdAt: range, status: { not: "VOID" } }, _sum: { subtotalPaise: true, discountPaise: true, agreedPaise: true } }),
     }));
+    // What a health card or a package takes off was agreed when it was sold; it is nobody's decision at the desk.
+    for (const r of rows) r.discountPaise -= r.agreedPaise;
+    const given = (total._sum.discountPaise ?? 0) - (total._sum.agreedPaise ?? 0);
     const who = await names(rows.flatMap((r) => [r.createdBy, r.discountApprovedBy]));
     const by = new Map<string, { name: string; bills: number; discountPaise: number }>();
     for (const r of rows) { const k = r.createdBy ?? ""; const e = by.get(k) ?? { name: who.get(k) ?? "Not recorded", bills: 0, discountPaise: 0 }; e.bills++; e.discountPaise += r.discountPaise; by.set(k, e); }
     return {
-      from, to, billedPaise: total._sum.subtotalPaise ?? 0, discountPaise: total._sum.discountPaise ?? 0, percent: percentOff(total._sum.discountPaise ?? 0, total._sum.subtotalPaise ?? 0),
+      from, to, billedPaise: total._sum.subtotalPaise ?? 0, discountPaise: given, percent: percentOff(given, total._sum.subtotalPaise ?? 0),
       byPerson: [...by.values()].sort((a, b) => b.discountPaise - a.discountPaise),
       rows: rows.map((r) => ({ id: r.id, invoiceNo: r.invoiceNo, createdAt: r.createdAt, source: r.source, customer: r.patient?.fullName ?? r.customerName ?? "Walk-in", subtotalPaise: r.subtotalPaise, discountPaise: r.discountPaise, percent: percentOff(r.discountPaise, r.subtotalPaise), reason: r.discountReason, givenBy: who.get(r.createdBy ?? "") ?? null, approvedBy: who.get(r.discountApprovedBy ?? "") ?? null })),
     };
@@ -134,16 +137,18 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
   // ── cheques waiting for the bank ──
   app.get("/billing/cheques", { preHandler: staffGuard("billing:read") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
-      const pays = await tx.payment.findMany({ where: { ...inScope(req), chequeStatus: "PENDING" }, include: { invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { receivedAt: "asc" }, take: 200 });
-      const adv = await tx.patientAdvance.findMany({ where: { ...inScope(req), chequeStatus: "PENDING" }, include: { patient: { select: { fullName: true } } }, orderBy: { createdAt: "asc" }, take: 200 });
+      const firms = await tx.companyReceipt.findMany({ where: { ...inScope(req), chequeStatus: "PENDING" }, include: { account: { include: { payer: { select: { name: true } } } } }, orderBy: { createdAt: "asc" }, take: 200 });
+      const pays = await tx.payment.findMany({ where: { ...inScope(req), chequeStatus: "PENDING", companyAllocations: { none: {} } }, include: { invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { receivedAt: "asc" }, take: 200 });
+      const adv = await tx.patientAdvance.findMany({ where: { ...inScope(req), chequeStatus: "PENDING", OR: [{ reference: null }, { reference: { notIn: firms.map(companyRef) } }] }, include: { patient: { select: { fullName: true } } }, orderBy: { createdAt: "asc" }, take: 200 });
       return [
+        ...firms.map((f) => ({ kind: "company" as const, id: f.id, amountPaise: f.amountPaise, reference: f.reference as string | null, receivedAt: f.createdAt, number: "Company bills", invoiceId: null as string | null, customer: f.account.payer.name })),
         ...pays.map((p) => ({ kind: "payment" as const, id: p.id, amountPaise: p.amountPaise, reference: p.reference, receivedAt: p.receivedAt, number: p.invoice.invoiceNo, invoiceId: p.invoice.id as string | null, customer: p.invoice.patient?.fullName ?? p.invoice.customerName ?? "Walk-in" })),
         ...adv.map((a) => ({ kind: "deposit" as const, id: a.id, amountPaise: a.amountPaise, reference: a.reference, receivedAt: a.createdAt, number: a.receiptNo, invoiceId: null, customer: a.patient.fullName })),
       ].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
     }),
   );
   app.post("/billing/cheques/:kind/:id", { config: { care: "always" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
-    const { kind, id } = z.object({ kind: z.enum(["payment", "deposit"]), id: z.string().uuid() }).parse(req.params);
+    const { kind, id } = z.object({ kind: z.enum(["payment", "deposit", "company"]), id: z.string().uuid() }).parse(req.params);
     const input = chequeInput.parse(req.body);
     return once(db, req, reply, 200, (tx) => decideCheque(tx, { tenantId: staff(req).tid, kind, id, branchIds: req.access!.branchIds, ...input, by: staff(req).sub }));
   });

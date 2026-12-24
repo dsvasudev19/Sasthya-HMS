@@ -4,6 +4,7 @@ import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
 import { moneyBetween } from "../money";
+import { receivable } from "../claims";
 
 const DAY = 86_400_000;
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
@@ -66,9 +67,9 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
       const overdue = await tx.admission.count({ where: { branchId: { in: ids }, status: "ADMITTED", expectedDischargeOn: { lt: new Date(`${today}T00:00:00Z`) } } });
       const [stock] = await tx.$queryRaw<{ expired: bigint; value: bigint }[]>`SELECT count(*) FILTER (WHERE expiry_date <= ${todayIst()}::date AND qty_on_hand > 0) AS expired, COALESCE(sum(qty_on_hand * COALESCE(cost_paise, 0)) FILTER (WHERE expiry_date <= ${todayIst()}::date), 0) AS value FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[])`;
       // the newer departments: all read as zero where a hospital does not use them
-      const claims = await tx.claim.findMany({ where: { branchId: { in: ids } }, select: { status: true, approvedPaise: true, settledPaise: true, submittedAt: true, payer: { select: { creditDays: true } } } });
-      const owed = claims.filter((c) => c.status === "APPROVED");
-      const insurance = { openClaims: claims.filter((c) => !["SETTLED", "CLOSED", "REJECTED", "PREAUTH_REJECTED"].includes(c.status)).length, receivablePaise: owed.reduce((a, c) => a + c.approvedPaise - c.settledPaise, 0), overduePaise: owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > c.payer.creditDays * DAY).reduce((a, c) => a + c.approvedPaise - c.settledPaise, 0), rejectedMtd: await tx.claim.count({ where: { branchId: { in: ids }, status: "REJECTED", updatedAt: { gte: A } } }) };
+      const claims = await tx.claim.findMany({ where: { branchId: { in: ids } }, select: { status: true, payTo: true, approvedPaise: true, settledPaise: true, tdsPaise: true, submittedAt: true, payer: { select: { creditDays: true } } } });
+      const owed = claims.filter((c) => receivable(c) > 0);
+      const insurance = { openClaims: claims.filter((c) => !["SETTLED", "CLOSED", "REJECTED", "PREAUTH_REJECTED"].includes(c.status)).length, receivablePaise: owed.reduce((a, c) => a + receivable(c), 0), overduePaise: owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > c.payer.creditDays * DAY).reduce((a, c) => a + receivable(c), 0), rejectedMtd: await tx.claim.count({ where: { branchId: { in: ids }, status: "REJECTED", updatedAt: { gte: A } } }) };
       const surg = await tx.surgery.findMany({ where: { branchId: { in: ids }, scheduledStart: { gte: d30, lte: new Date() } }, select: { status: true, startedAt: true, endedAt: true } });
       const theatres = await tx.theatre.count({ where: { branchId: { in: ids }, active: true } });
       const usedH = surg.filter((x) => x.status === "COMPLETED" && x.startedAt && x.endedAt).reduce((a, x) => a + (x.endedAt!.getTime() - x.startedAt!.getTime()) / 3_600_000, 0);

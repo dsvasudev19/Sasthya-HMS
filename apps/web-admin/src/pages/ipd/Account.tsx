@@ -6,6 +6,7 @@ import { useAuth } from '../../auth'
 import { DiscountPanel, useDiscount } from '../../components/Discount'
 import InvoiceModal from '../../components/InvoiceModal'
 import { AddToStay, useGiveUp } from '../../components/Charges'
+import { ShareFields, useShare } from '../../components/CompanyShare'
 import { Hold, MoneyNotice } from '../../components/Money'
 import NewAdvanceModal from '../../components/NewAdvanceModal'
 import Select from '../../components/Select'
@@ -16,23 +17,26 @@ import { fmtDate, rupees } from '../../lib/format'
 import { methodLabel, onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../../lib/money'
 import type { PatientRow } from '../../lib/types'
 
-interface Bed { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number }
+interface Bed { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; /** Part of it that a package of the patient includes. */ inPackage: { quantity: number; saleNo: string } | null }
 interface Charge extends Bed { chargedOn: string; source: string; /** On the stay's own list. The rest is still with the theatre or the emergency department and comes over with the bill. */ onStay: boolean }
 export interface Account {
   billStatus: 'OPEN' | 'PENDING' | 'BILLED' | 'NOTHING_TO_BILL'; invoiceId: string | null
-  beds: Bed[]; charges: Charge[]; theatreUnpriced: { surgeryId: string; procedure: string; on: string }[]
+  beds: Bed[]; charges: Charge[]; packages: { id: string; amountPaise: number; line: { description: string } }[]; insurer: { claimId: string; claimNo: string; payer: string; status: string; expectedPaise: number } | null; theatreUnpriced: { surgeryId: string; procedure: string; on: string }[]
   otherBills: { id: string; invoiceNo: string; source: string; createdAt: string; totalPaise: number; duePaise: number; items: string[]; duringStay: boolean }[]
   deposits: { id: string; receiptNo: string; amountPaise: number; balancePaise: number; method: string; chequeStatus: string | null }[]
+  /** The same stay at a company's prices, when one was asked for. */ forCompanyPaise: number | null
   stayPaise: number; otherPaise: number; depositPaise: number; toPayPaise: number; toReturnPaise: number
 }
 interface Stay { id: string; patient: { id: string; fullName: string } }
 const FROM: Record<string, string> = { ER: 'Emergency', OT: 'Operation theatre', LAB: 'Laboratory' }
 
 const KEYS = ['ipd', 'invoices', 'invoice', 'advances', 'patient-advances', 'collections', 'inbox', 'patient', 'unbilled']
-export const useAccount = (id: string, on = true) => useQuery({ queryKey: ['ipd', 'account', id], queryFn: () => api<Account>(`/ipd/admissions/${id}/account`), enabled: on })
+export const useAccount = (id: string, companyId = '') => useQuery({ queryKey: ['ipd', 'account', id, companyId], queryFn: () => api<Account>(`/ipd/admissions/${id}/account${companyId ? `?companyId=${companyId}` : ''}`), placeholderData: (d) => d })
 const useRefresh = () => { const qc = useQueryClient(); return () => { for (const k of KEYS) void qc.invalidateQueries({ queryKey: [k] }) } }
 
 const Row = ({ l, r, sub, strong }: { l: React.ReactNode; r: React.ReactNode; sub?: React.ReactNode; strong?: boolean }) => <div className={strong ? 'font-bold' : ''}><p className="flex justify-between gap-3"><span className="min-w-0">{l}</span><span className="shrink-0">{r}</span></p>{sub && <p className="text-xs font-normal text-muted">{sub}</p>}</div>
+/** What a package takes off a line, said in words. */
+const inside = (x: Bed) => (x.inPackage ? ` · ${x.inPackage.quantity === x.quantity ? 'all' : x.inPackage.quantity} in package ${x.inPackage.saleNo}` : '')
 const Head = ({ children }: { children: React.ReactNode }) => <h3 className="text-xs font-semibold text-muted">{children}</h3>
 
 /** Everything the stay has cost so far, line by line, so nothing is found missing after the patient has gone home. */
@@ -43,10 +47,11 @@ function Lines({ stay, a, editable }: { stay: Stay; a: Account; editable: boolea
   const during = a.otherBills.filter((b) => b.duringStay), before = a.otherBills.filter((b) => !b.duringStay)
   return (
     <div className="space-y-4">
-      <div className="space-y-2"><Head>Bed</Head>{a.beds.map((b) => <Row key={b.id} l={b.description} r={rupees(b.amountPaise)} sub={`${rupees(b.unitPaise)} a day`} />)}</div>
+      <div className="space-y-2"><Head>Bed</Head>{a.beds.map((b) => <Row key={b.id} l={b.description} r={rupees(b.amountPaise)} sub={`${rupees(b.unitPaise)} a day${inside(b)}`} />)}</div>
+      {a.packages.length > 0 && <div className="space-y-2"><Head>Packages billed at discharge</Head>{a.packages.map((p) => <Row key={p.id} l={p.line.description} r={rupees(p.amountPaise)} />)}</div>}
       <div className="space-y-2">
         <Head>Charges noted during the stay</Head>
-        {a.charges.map((c) => <Row key={c.id} l={<>{c.description}{c.quantity > 1 ? ` × ${c.quantity}` : ''}</>} r={rupees(c.amountPaise)} sub={<>{fmtDate(c.chargedOn)}{FROM[c.source] ? ` · ${FROM[c.source]}` : ''}{editable && c.onStay && can('billing:close') && <button className="ml-2 font-semibold text-red-700 underline underline-offset-2" onClick={() => giveUp(c)}>Do not charge</button>}</>} />)}
+        {a.charges.map((c) => <Row key={c.id} l={<>{c.description}{c.quantity > 1 ? ` × ${c.quantity}` : ''}</>} r={rupees(c.amountPaise)} sub={<>{fmtDate(c.chargedOn)}{FROM[c.source] ? ` · ${FROM[c.source]}` : ''}{inside(c)}{editable && c.onStay && can('billing:close') && <button className="ml-2 font-semibold text-red-700 underline underline-offset-2" onClick={() => giveUp(c)}>Do not charge</button>}</>} />)}
         {a.charges.length === 0 && <p className="text-xs text-muted">None yet.</p>}
       </div>
       {a.theatreUnpriced.length > 0 && (
@@ -67,7 +72,10 @@ function Lines({ stay, a, editable }: { stay: Stay; a: Account; editable: boolea
 /** The one final bill of a stay: what goes on it, what else is open, what the deposits cover, and what is left to collect. */
 export function FinalBillModal({ stay, onClose }: { stay: Stay; onClose: () => void }) {
   const refresh = useRefresh()
-  const q = useAccount(stay.id)
+  const { can, canStart } = useAuth()
+  const [toCompany, setToCompany] = useState(false)
+  const [companyId, setCompanyId] = useState('')
+  const q = useAccount(stay.id, toCompany ? companyId : '')
   const a = q.data
   const [discount, setDiscount] = useState('')
   const [useDeposits, setUseDeposits] = useState(true)
@@ -78,15 +86,21 @@ export function FinalBillModal({ stay, onClose }: { stay: Stay; onClose: () => v
   const [address, setAddress] = useState('')
   const [open, setOpen] = useState<string | null>(null)
 
-  const off = Math.min(a?.stayPaise ?? 0, paiseOf(discount))
-  const d = useDiscount({ context: 'IPD', subtotalPaise: a?.stayPaise ?? 0, offPaise: off, patientId: stay.patient.id })
-  const total = (a?.stayPaise ?? 0) - off, all = total + (a?.otherPaise ?? 0)
+  const base = toCompany && companyId ? a?.forCompanyPaise ?? a?.stayPaise ?? 0 : a?.stayPaise ?? 0
+  const off = Math.min(base, paiseOf(discount))
+  const d = useDiscount({ context: 'IPD', subtotalPaise: base, offPaise: off, patientId: stay.patient.id })
+  const total = base - off
+  const share = useShare(stay.patient.id, total, toCompany)
+  if (share.f.accountId !== companyId) setCompanyId(share.f.accountId)
+  // The deposits and the money at the desk are for the patient's own part only.
+  const byCompany = toCompany && share.company ? share.sharePaise : 0, byInsurer = Math.min(total - byCompany, a?.insurer?.expectedPaise ?? 0)
+  const all = Math.max(0, total - byCompany - byInsurer) + (a?.otherPaise ?? 0)
   const fromDeposits = useDeposits ? Math.min(a?.depositPaise ?? 0, all) : 0
   const toPay = all - fromDeposits
   const paying = method === 'NONE' ? 0 : amount === '' ? toPay : paiseOf(amount)
   const bill = useMoney<{ invoice: { id: string; invoiceNo: string; totalPaise: number; taxWarnings?: string[] } | null; settled: { invoiceId: string; invoiceNo: string; fromDepositPaise: number; paidPaise: number }[]; outstandingPaise: number }>({
     scope: `final-bill:${stay.id}`, label: `Final bill of ${stay.patient.fullName}`, path: `/ipd/admissions/${stay.id}/bill`,
-    body: () => ({ discountPaise: off, ...d.body, useDeposits, theatreUnbilledOk: leaveOff, customerAddress: address.trim() || undefined, payment: method !== 'NONE' && paying > 0 ? { method, amountPaise: paying, reference: reference.trim() || undefined } : undefined }),
+    body: () => ({ discountPaise: off, ...d.body, useDeposits, theatreUnbilledOk: leaveOff, company: toCompany ? { accountId: companyId, ...share.body } : undefined, customerAddress: address.trim() || undefined, payment: method !== 'NONE' && paying > 0 ? { method, amountPaise: paying, reference: reference.trim() || undefined } : undefined }),
     onSuccess: refresh,
   })
   const code = bill.error instanceof ApiError ? bill.error.code : undefined
@@ -120,9 +134,13 @@ export function FinalBillModal({ stay, onClose }: { stay: Stay; onClose: () => v
           {a.theatreUnpriced.length > 0 && <label className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-amber-900 ring-1 ring-amber-200"><input type="checkbox" className="mt-0.5 size-4" checked={leaveOff} onChange={(e) => setLeaveOff(e.target.checked)} /><span>Leave the operations without a charge off this bill. This is written in the audit trail.</span></label>}
           {a.stayPaise > 0 && <div className="grid gap-3 sm:grid-cols-2"><Field label="Discount on the final bill (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(onlyAmount(e.target.value))} /></Field></div>}
           <DiscountPanel d={d} offPaise={off} />
+          {base > 0 && can('insurance:read') && canStart('insurance') && <label className="flex items-center gap-2"><input type="checkbox" className="size-4" checked={toCompany} onChange={(e) => { bill.reset(); setToCompany(e.target.checked) }} /> A company pays for this patient</label>}
+          {toCompany && <ShareFields s={share} totalPaise={total} error={bill.error} />}
           {a.depositPaise > 0 && <label className="flex items-center gap-2"><input type="checkbox" className="size-4" checked={useDeposits} onChange={(e) => setUseDeposits(e.target.checked)} /> Use the deposits ({rupees(a.depositPaise)}) for this stay's bills</label>}
           <div className="space-y-1.5 rounded-xl bg-surface p-4">
-            <Row l="Final bill" r={rupees(total)} sub={off > 0 ? `after ${rupees(off)} discount` : undefined} />
+            <Row l="Final bill" r={rupees(total)} sub={[off > 0 ? `after ${rupees(off)} discount` : '', base !== a.stayPaise ? `at the prices agreed with ${share.company?.name ?? 'the company'}` : ''].filter(Boolean).join(', ') || undefined} />
+            {byCompany > 0 && <Row l={`${share.company!.name} pays`} r={`−${rupees(byCompany)}`} />}
+            {byInsurer > 0 && <Row l={`${a.insurer!.payer} is expected to pay`} r={`−${rupees(byInsurer)}`} sub={`Claim ${a.insurer!.claimNo}. If they pay less, the patient owes the rest.`} />}
             {a.otherPaise > 0 && <Row l="Other bills from this stay" r={rupees(a.otherPaise)} />}
             {fromDeposits > 0 && <Row l="Paid from deposits" r={`−${rupees(fromDeposits)}`} />}
             <Row strong l="Left to collect" r={rupees(toPay)} />
@@ -137,7 +155,7 @@ export function FinalBillModal({ stay, onClose }: { stay: Stay; onClose: () => v
           )}
           {total >= NAME_AND_ADDRESS_FROM_PAISE && <Field label="Patient's address on the bill (needed when taxable items come to ₹50,000 or more)"><input className={inputCls} maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} /></Field>}
           {paying > toPay && <p className="text-red-600">Only {rupees(toPay)} is left to collect. Take more as a deposit instead.</p>}
-          <Button className="w-full" disabled={!d.ready || paying > toPay || (a.theatreUnpriced.length > 0 && !leaveOff)} onClick={() => bill.send()}>
+          <Button className="w-full" disabled={!d.ready || (toCompany && (!share.ready || q.isFetching)) || paying > toPay || (a.theatreUnpriced.length > 0 && !leaveOff)} onClick={() => bill.send()}>
             {bill.isPending ? 'Saving…' : a.theatreUnpriced.length > 0 && !leaveOff ? 'Enter the charge for the operations first' : d.missing ?? (a.stayPaise > 0 ? `Raise the final bill${paying > 0 ? ` and collect ${rupees(paying)}` : ''}` : 'Close the stay without a bill')}
           </Button>
         </Hold>
@@ -167,6 +185,7 @@ export default function AccountPanel({ stay }: { stay: Stay }) {
           <Lines stay={stay} a={a} editable={write} />
           <div className="space-y-1.5 border-t border-line pt-3">
             <Row l="This stay so far" r={rupees(a.stayPaise)} />
+            {!!a.insurer?.expectedPaise && <Row l={`${a.insurer.payer} is expected to pay`} r={`−${rupees(Math.min(a.stayPaise, a.insurer.expectedPaise))}`} sub={`Claim ${a.insurer.claimNo}`} />}
             {a.otherPaise > 0 && <Row l="Other bills from this stay" r={rupees(a.otherPaise)} />}
             {a.depositPaise > 0 && <Row l="Deposits" r={`−${rupees(a.depositPaise)}`} />}
             {a.toReturnPaise > 0 ? <Row strong l="More deposit than charges" r={rupees(a.toReturnPaise)} /> : <Row strong l="To pay" r={rupees(a.toPayPaise)} />}

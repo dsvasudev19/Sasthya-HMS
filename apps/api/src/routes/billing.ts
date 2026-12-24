@@ -13,6 +13,7 @@ import { checkRate, getProfile, gstRules, issuerOf, taxBreakup } from "../tax";
 import { barcodePng } from "../codes";
 import { a4BillPdf, advanceReceiptPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
 import { allowDiscount, belowList, usedOn } from "../discounts";
+import { assertPatientPart, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { moneyBetween, postingDay } from "../money";
@@ -72,7 +73,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     return withTenant(db, staff(req).tid, async (tx) => {
       const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { ...invoiceInclude, creditNotes: { select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, createdAt: true, withinTime: true }, orderBy: { createdAt: "asc" } } } });
       const { seller } = await issuerOf(tx, tenant.id, inv.branchId);
-      return { ...inv, duePaise: dueOn(inv), title: DOC_TITLE[inv.docType as DocType | "INVOICE"], seller: inv.seller ?? seller, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway };
+      return { ...inv, duePaise: dueOn(inv), title: DOC_TITLE[inv.docType as DocType | "INVOICE"], seller: inv.seller ?? seller, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway, payers: await whoPays(tx, inv) };
     });
   });
 
@@ -139,6 +140,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
       if (!inv) throw httpError(404, "Invoice not found");
       authorize(req, "billing:write", { amountPaise: input.amountPaise });
+      await assertPatientPart(tx, inv, input.amountPaise);
 
       if (input.method === "ADVANCE") {
         if (!inv.patientId) throw httpError(400, "Cannot pay from advance for walk-in customer without patient profile");
@@ -303,7 +305,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     return once(db, req, reply, 201, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
       if (!inv) throw httpError(404, "Invoice not found");
-      const due = dueOn(inv);
+      const due = (await whoPays(tx, inv)).patientDuePaise;
       if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this invoice");
       const link = await gateway.createPaymentLink({
         amountPaise: due, reference: inv.id, description: `${tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName ?? inv.customerName ?? undefined,

@@ -26,7 +26,7 @@ export const verifyNobody = async (password: string): Promise<false> => { await 
 /** A role key. Built-in keys (OWNER, ADMIN, ...) exist in every hospital; hospitals can define more. */
 export type Role = string;
 
-export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST"];
+export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST", "INSURANCE_DESK"];
 export const primaryRole = (roles: Role[]): Role => ROLE_ORDER.find((r) => roles.includes(r)) ?? roles[0]!;
 
 /** Hospital staff token: tied to one hospital. A person can hold several roles there (for example owner and doctor). */
@@ -114,6 +114,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "billing:reopen", group: "Billing", label: "Reopen a day that was closed" },
   { key: "billing:discount_approve", group: "Billing", label: "Approve someone else's discount above their ceiling" },
   { key: "billing:controls", group: "Billing", label: "Set the cash limit and the discount ceilings" },
+  { key: "packages:manage", group: "Billing", label: "Set up procedure and health-check packages" },
   { key: "pharmacy:read", group: "Pharmacy", label: "View medicines and stock" },
   { key: "pharmacy:write", group: "Pharmacy", label: "Manage medicines and adjust stock" },
   { key: "pharmacy:pos", group: "Pharmacy", label: "Sell at the counter (POS)" },
@@ -142,7 +143,8 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "ipd:manage", group: "Inpatient", label: "Set up wards and beds" },
   { key: "insurance:read", group: "Insurance", label: "View claims and payers" },
   { key: "insurance:write", group: "Insurance", label: "Raise claims, pre-authorisations and record settlements" },
-  { key: "insurance:manage", group: "Insurance", label: "Set up payers" },
+  { key: "insurance:manage", group: "Insurance", label: "Set up payers and companies; approve going past a limit" },
+  { key: "insurance:writeoff", group: "Insurance", label: "Write off what an insurer or company did not pay" },
   { key: "ot:read", group: "Operation theatre", label: "View the theatre schedule" },
   { key: "ot:write", group: "Operation theatre", label: "Book and record surgeries" },
   { key: "ot:manage", group: "Operation theatre", label: "Set up theatres" },
@@ -179,6 +181,7 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
   { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
+  { key: "INSURANCE_DESK", name: "Insurance desk", description: "Policies, claims, company bills and what payers owe", permissions: ["insurance:read", "insurance:write", "patients:read", "appointments:read", "ipd:read", "billing:read", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
   { key: "CASHIER", name: "Pharmacy cashier", description: "Sells at the counter and takes returns, nothing else", permissions: ["patients:read", "pharmacy:read", "pharmacy:pos", "pharmacy:returns"] },
   { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "lab:catalogue", "documents:read"] },

@@ -13,6 +13,8 @@ import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permission
 import { consultationInvoice, createInvoice, dueOn, voidIfUnpaid } from "../billing";
 import { once } from "../idempotency";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
+import { companyDue } from "../credits";
+import { releaseUses } from "../packages";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { bookTele } from "../charges";
 import { listDoctors } from "../doctorList";
@@ -94,8 +96,9 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
         seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true } }) : [],
       ]);
       const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + dueOn(i), 0);
+      const company = [...(await companyDue(tx, invoices.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
       await noteView(tx, req, "patient.view", "patient", id);
-      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? owed : null, sees: { visits: seesVisits, bills: seesBills } };
+      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? Math.max(0, owed - company) : null, companyDuePaise: company, sees: { visits: seesVisits, bills: seesBills } };
     });
   });
 
@@ -204,6 +207,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
       if (status === "CANCELLED" || status === "NO_SHOW") {
         await releaseCoverage(tx, appt.id);
+        await releaseUses(tx, { appointmentId: appt.id }, staff(req).sub, "The visit did not happen");
         feeWaived = false;
         // An invoice with money already taken stays open for a manual refund; an unpaid one is voided.
         moneyHeld = !(await voidIfUnpaid(tx, { appointmentId: appt.id, by: staff(req).sub, reason: status === "NO_SHOW" ? "Patient did not come" : "Visit cancelled" }));

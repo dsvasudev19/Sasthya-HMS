@@ -25,6 +25,9 @@ export async function refundAdvance(tx: TenantTx, o: { tenantId: string; advance
   return tx.advanceRefund.create({ data: { tenantId: o.tenantId, voucherNo: await paperNumber(tx, o.tenantId, "DR"), advanceId: a.id, branchId: a.branchId, amountPaise: o.amountPaise, method: o.method, reason: o.reason, otherMethodReason: o.otherMethodReason || null, reference: o.reference, createdBy: o.by } });
 }
 
+/** How a company's payment is named on the bills and deposits it reached. */
+export const companyRef = (r: { reference: string; account: { payer: { name: string } } }) => `${r.account.payer.name} ${r.reference}`;
+
 /** Takes an amount off a bill again. The first payment stays as it was; a second row with the opposite amount cancels it. */
 async function reverse(tx: TenantTx, p: { id: string; tenantId: string; invoiceId: string; branchId: string; amountPaise: number; method: string; kind: string; reference: string | null }, by: string, why: string) {
   const rows = await tx.$executeRaw`UPDATE hms.invoices SET paid_paise = paid_paise - ${p.amountPaise},
@@ -38,7 +41,7 @@ async function reverse(tx: TenantTx, p: { id: string; tenantId: string; invoiceI
  * What the bank said about a cheque. Cleared: only the mark changes. Returned unpaid: the money never came, so the bill is due again, today's
  * collections go down by the amount, and a deposit made with it is emptied, bills it had paid included.
  */
-export async function decideCheque(tx: TenantTx, o: { tenantId: string; kind: "payment" | "deposit"; id: string; branchIds: string[]; outcome: "CLEARED" | "BOUNCED"; note?: string; by: string }) {
+export async function decideCheque(tx: TenantTx, o: { tenantId: string; kind: "payment" | "deposit" | "company"; id: string; branchIds: string[]; outcome: "CLEARED" | "BOUNCED"; note?: string; by: string }) {
   if (o.outcome === "BOUNCED" && (o.note?.length ?? 0) < 3) throw httpError(400, "Write what the bank said");
   const why = `Cheque returned: ${o.note}`;
   const mark = { chequeStatus: o.outcome, chequeDecidedBy: o.by, chequeDecidedAt: new Date() };
@@ -47,6 +50,7 @@ export async function decideCheque(tx: TenantTx, o: { tenantId: string; kind: "p
   if (o.kind === "payment") {
     const at = await tx.payment.findFirst({ where: { id: o.id, branchId: { in: o.branchIds } }, include: { invoice: { select: { patientId: true } } } });
     if (!at) throw httpError(404, "Payment not found");
+    if (await tx.companyAllocation.count({ where: { paymentId: o.id } })) throw httpError(409, "This is part of a company's cheque. Decide the whole cheque, not one bill of it.");
     await lockPatientMoney(tx, o.tenantId, at.invoice.patientId);
     await tx.$queryRaw`SELECT id FROM hms.invoices WHERE id = ${at.invoiceId}::uuid FOR NO KEY UPDATE`;
     const p = await tx.payment.findUniqueOrThrow({ where: { id: o.id } });
@@ -54,6 +58,25 @@ export async function decideCheque(tx: TenantTx, o: { tenantId: string; kind: "p
     amountPaise = p.amountPaise;
     await tx.payment.update({ where: { id: p.id }, data: mark });
     if (o.outcome === "BOUNCED") await reverse(tx, p, o.by, why);
+  } else if (o.kind === "company") {
+    // One cheque from a company, on any number of bills, with what was left over on patients' deposits.
+    await tx.$queryRaw`SELECT id FROM hms.company_receipts WHERE id = ${o.id}::uuid AND branch_id = ANY(${o.branchIds}::uuid[]) FOR UPDATE`;
+    const r = await tx.companyReceipt.findFirst({ where: { id: o.id, branchId: { in: o.branchIds } }, include: { account: { include: { payer: true } }, allocations: { include: { payment: { include: { invoice: { select: { patientId: true } } } } } } } });
+    if (!r) throw httpError(404, "Payment not found");
+    open(r.chequeStatus);
+    amountPaise = r.amountPaise;
+    const pays = r.allocations.flatMap((a) => (a.payment ? [{ ...a.payment, chargeId: a.chargeId }] : [])).sort((a, b) => (a.invoice.patientId ?? "").localeCompare(b.invoice.patientId ?? ""));
+    for (const p of pays) await lockPatientMoney(tx, o.tenantId, p.invoice.patientId);
+    await tx.$queryRaw`SELECT id FROM hms.company_accounts WHERE id = ${r.accountId}::uuid FOR UPDATE`;
+    for (const p of pays) {
+      await tx.payment.update({ where: { id: p.id }, data: mark });
+      if (o.outcome !== "BOUNCED") continue;
+      await reverse(tx, p, o.by, why);
+      // The company owes this much again. Tax it deducted stays on the bill: the next cheque comes without it.
+      await tx.$executeRaw`UPDATE hms.company_charges SET received_paise = received_paise - ${p.amountPaise} WHERE id = ${p.chargeId}::uuid`;
+    }
+    await tx.companyReceipt.update({ where: { id: r.id }, data: { ...mark, ...(o.outcome === "BOUNCED" ? { matchedPaise: 0 } : {}) } });
+    for (const d of await tx.patientAdvance.findMany({ where: { branchId: r.branchId, method: "CHEQUE", chequeStatus: "PENDING", reference: companyRef(r) }, select: { id: true } })) await decideCheque(tx, { ...o, kind: "deposit", id: d.id });
   } else {
     const a = await lockAdvance(tx, o.tenantId, o.id, o.branchIds);
     open(a.chequeStatus);
@@ -77,6 +100,6 @@ export async function decideCheque(tx: TenantTx, o: { tenantId: string; kind: "p
       await tx.advanceRefund.create({ data: { tenantId: o.tenantId, voucherNo: await paperNumber(tx, o.tenantId, "DR"), advanceId: a.id, branchId: a.branchId, kind: "CHEQUE_RETURNED", amountPaise: a.amountPaise, method: "CHEQUE", reason: why, createdBy: o.by } });
     }
   }
-  await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: `cheque.${o.outcome.toLowerCase()}`, entity: o.kind === "payment" ? "payment" : "patient_advance", entityId: o.id, meta: { amountPaise, note: o.note ?? null } } });
+  await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: `cheque.${o.outcome.toLowerCase()}`, entity: { payment: "payment", deposit: "patient_advance", company: "company_receipt" }[o.kind], entityId: o.id, meta: { amountPaise, note: o.note ?? null } } });
   return { id: o.id, outcome: o.outcome, amountPaise };
 }

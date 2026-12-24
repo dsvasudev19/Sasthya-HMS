@@ -121,16 +121,36 @@ describe("a request sent twice has one effect", () => {
     const test = (await h.call(h.adm, "GET", "/lab/tests")).body[0];
     await twice(h.adm, "/lab/orders", { patientId: p.id, testIds: [test.id], payment: { method: "CASH" } });
     const payer = (await h.call(h.adm, "POST", "/insurance/payers", { name: "Idem Insurance", kind: "INSURER" })).body;
+    const policy = (await h.call(h.adm, "POST", `/patients/${p.id}/policies`, { payerId: payer.id, policyNo: "IDEM-1" })).body;
     const insured = await h.bill(p.id, 500);
-    const claim = (await h.call(h.adm, "POST", "/insurance/claims", { patientId: p.id, payerId: payer.id, invoiceId: insured.id, kind: "REIMBURSEMENT" })).body;
+    const claim = (await h.call(h.adm, "POST", "/insurance/claims", { patientId: p.id, payerId: payer.id, policyId: policy.id, invoiceId: insured.id, kind: "CASHLESS", preauthRequestedPaise: 50_000 })).body;
+    await h.call(h.adm, "POST", `/insurance/claims/${claim.id}/act`, { action: "approve_preauth", amountPaise: 50_000 });
     await h.call(h.adm, "POST", `/insurance/claims/${claim.id}/act`, { action: "submit" });
     await h.call(h.adm, "POST", `/insurance/claims/${claim.id}/act`, { action: "approve", amountPaise: 50_000 });
-    await twice(h.adm, `/insurance/claims/${claim.id}/act`, { action: "settle", amountPaise: 20_000 });
+    await twice(h.adm, `/insurance/claims/${claim.id}/act`, { action: "settle", amountPaise: 20_000, reference: "UTR-IDEM-1" });
+    await twice(h.adm, "/insurance/remittances", { payerId: payer.id, reference: "UTR-IDEM-2", amountPaise: 10_000, receivedOn: inDays(0), lines: [{ claimId: claim.id, amountPaise: 10_000 }] });
+    // A company: a bill it pays for, the statement, the money, and a bill taken off it.
+    const works = (await h.call(h.adm, "POST", "/companies", { name: "Idem Works" })).body;
+    await h.call(h.adm, "POST", `/companies/${works.id}/members`, { members: [{ employeeNo: "E1", fullName: "All Actions", patientId: p.id }] });
+    const memberId = (await h.call(h.adm, "GET", `/companies/${works.id}`)).body.members[0].id;
+    const forWorks = { patientId: p.id, memberId, lines: [{ description: "Health check", unitPaise: 10_000 }] };
+    await twice(h.adm, `/companies/${works.id}/bills`, forWorks);
+    await twice(h.adm, `/companies/${works.id}/statements`, { from: inDays(0), to: inDays(0) });
+    await twice(h.adm, `/companies/${works.id}/receipts`, { method: "BANK_TRANSFER", reference: "UTR-IDEM-3", receivedOn: inDays(0), amountPaise: 5_000 });
+    const plain = await h.bill(p.id, 100);
+    const charge = await twice(h.adm, `/invoices/${plain.id}/company`, { accountId: works.id, memberId });
+    void charge;
+    // A package: sold, used, cancelled with its refund.
+    const fee = (await h.call(h.adm, "POST", "/price-list", { name: "Idem dressing", category: "PROCEDURE", pricePaise: 10_000 })).body;
+    const pack = (await h.call(h.adm, "POST", "/packages", { code: "IDM", name: "Idem Package", kind: "PROCEDURE", pricePaise: 50_000, cancelFeePercent: 0, items: [{ kind: "FEE", feeItemId: fee.id, quantity: 5 }] })).body;
+    const sold = await twice(h.adm, `/patients/${p.id}/packages`, { packageId: pack.id, payment: { method: "CASH" } });
+    await twice(h.adm, `/package-sales/${sold.id}/uses`, { itemId: sold.items[0].id });
+    await twice(h.adm, `/package-sales/${sold.id}/cancel`, { reason: "Going to another town", method: "CASH" });
     const shift = (await h.call(h.pharm, "GET", "/pos/shift")).body.shift;
     await twice(h.pharm, `/pos/shifts/${shift.id}/close`, { countedCashPaise: 0 });
     await twice(h.pharm, "/pos/shifts/open", { openingCashPaise: 100 });
     const total = await h.raw((tx) => tx.payment.count({ where: { invoice: { claims: { some: {} } } } }));
-    assert.equal(total, 1, "one settlement");
+    assert.equal(total, 2, "one settlement, and one from the insurer's list");
     await h.ledgerHolds();
   });
 

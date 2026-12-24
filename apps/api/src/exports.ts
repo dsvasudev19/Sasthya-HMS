@@ -1,6 +1,7 @@
 import { withTenant, type PrismaClient } from "@hms/db";
 import { taxOf, splitTax } from "@hms/billing-core";
 import { dueOn, istDay } from "./billing";
+import { receivable } from "./claims";
 import { gstLedger, gstSummary } from "./gstReports";
 import { MOVES } from "./money";
 import { doctorStatement } from "./payouts";
@@ -68,9 +69,9 @@ export async function buildReport(db: PrismaClient, tenantId: string, report: Re
         return { header: ["Date", "Branch", "Bill or receipt", "Patient no", "Patient", "Source", "Type", "Method", "Reference", "Amount (Rs)"], rows: p.map((x) => [x.day.toISOString().slice(0, 10), x.code, x.no, x.patient_no ?? "", x.name ?? "Walk-in", x.source ?? "", KIND[x.kind] ?? x.kind, x.method, x.reference ?? "", rs(x.amount)]) };
       }
       case "DISCOUNTS": {
-        const i = await tx.invoice.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z }, discountPaise: { gt: 0 } }, include: { patient: { select: { fullName: true } }, branch: { select: { code: true } } }, orderBy: { createdAt: "asc" } });
+        const i = await tx.invoice.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z }, discountPaise: { gt: tx.invoice.fields.agreedPaise } }, include: { patient: { select: { fullName: true } }, branch: { select: { code: true } } }, orderBy: { createdAt: "asc" } });
         const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(i.flatMap((x) => [x.createdBy, x.discountApprovedBy]).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((x) => [x.id, x.fullName]));
-        return { header: ["Date", "Branch", "Invoice", "Customer", "Source", "Status", "Bill (Rs)", "Discount (Rs)", "Discount %", "Reason", "Given by", "Approved by"], rows: i.map((x) => [d(x.createdAt), x.branch.code, x.invoiceNo, x.patient?.fullName ?? x.customerName ?? "Walk-in", x.source, x.status, rs(x.subtotalPaise), rs(x.discountPaise), Math.round((x.discountPaise / x.subtotalPaise) * 10_000) / 100, x.discountReason ?? "", who.get(x.createdBy ?? "") ?? "", who.get(x.discountApprovedBy ?? "") ?? ""]) };
+        return { header: ["Date", "Branch", "Invoice", "Customer", "Source", "Status", "Bill (Rs)", "Discount (Rs)", "Discount %", "Reason", "Given by", "Approved by"], rows: i.map((x) => [d(x.createdAt), x.branch.code, x.invoiceNo, x.patient?.fullName ?? x.customerName ?? "Walk-in", x.source, x.status, rs(x.subtotalPaise), rs(x.discountPaise - x.agreedPaise), Math.round(((x.discountPaise - x.agreedPaise) / x.subtotalPaise) * 10_000) / 100, x.discountReason ?? "", who.get(x.createdBy ?? "") ?? "", who.get(x.discountApprovedBy ?? "") ?? ""]) };
       }
       case "RECEIVABLES": {
         const i = await tx.invoice.findMany({ where: { ...scope, status: { in: ["UNPAID", "PARTIAL"] } }, include: { patient: { select: { fullName: true, phone: true } } }, orderBy: { createdAt: "asc" } });
@@ -78,7 +79,7 @@ export async function buildReport(db: PrismaClient, tenantId: string, report: Re
       }
       case "CLAIMS": {
         const c = await tx.claim.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z } }, include: { patient: { select: { fullName: true } }, payer: { select: { name: true } } }, orderBy: { createdAt: "asc" } });
-        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(Math.max(0, x.approvedPaise - x.settledPaise)), rs(x.disallowedPaise), d(x.submittedAt)]) };
+        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted", "Tax deducted (Rs)", "Claimed (Rs)", "Insurer's claim no", "Paid to"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(receivable(x)), rs(x.disallowedPaise), d(x.submittedAt), rs(x.tdsPaise), rs(x.claimedPaise), x.payerClaimNo ?? "", x.payTo === "PATIENT" ? "Patient" : "Hospital"]) };
       }
       case "GST_PURCHASES": {
         const g = await tx.goodsReceipt.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z } }, include: { supplier: { select: { name: true, gstin: true } }, branch: { select: { code: true } }, lines: { include: { medicine: { select: { name: true, strength: true, hsnCode: true } } } } }, orderBy: { createdAt: "asc" } });

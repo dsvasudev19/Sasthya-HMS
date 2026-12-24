@@ -5,13 +5,13 @@ import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { ymdSchema } from "@hms/contracts";
 import { hasPermission, inScope, may, need } from "../authz";
-import { dueOn } from "../billing";
+import { withPatientDue } from "../credits";
 import { admissionCare } from "../care";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { interimBillPdf } from "../interimBillPdf";
-import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays } from "../ipdBill";
+import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays, stayForCompany } from "../ipdBill";
 import { lockPatientMoney } from "../money";
 import { inUse, noteView } from "../patients";
 import { dischargeSummaryPdf } from "../pdf";
@@ -225,7 +225,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const { id } = idParam.parse(req.params);
     const input = z.object({ type: z.enum(["RECOVERED", "REFERRED", "LAMA", "ABSCONDED", "DEATH"]), summary, billLater: z.boolean().default(false) }).and(finalBillInput).parse(req.body);
     const mayBill = hasPermission(req, "billing:write");
-    if (!mayBill && (input.extraCharges.length || input.discountPaise || input.payment)) throw httpError(403, "Charges, discounts and payments are added by the billing desk. Discharge the patient without them; the desk will prepare the final bill.");
+    if (!mayBill && (input.extraCharges.length || input.discountPaise || input.payment || input.company)) throw httpError(403, "Charges, discounts and payments are added by the billing desk. Discharge the patient without them; the desk will prepare the final bill.");
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true, name: true } });
     return once(db, req, reply, 200, async (tx) => {
@@ -252,7 +252,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       return { admission: await tx.admission.findUniqueOrThrow({ where: { id } }), invoice: bill?.invoice ?? null, settled: bill?.settled ?? [], outstandingPaise: await owed(tx, a.patientId) };
     });
   });
-  const owed = async (tx: TenantTx, patientId: string) => (await tx.invoice.findMany({ where: { patientId, status: { in: ["UNPAID", "PARTIAL"] } }, select: { totalPaise: true, paidPaise: true, creditedPaise: true } })).reduce((n, i) => n + dueOn(i), 0);
+  const owed = async (tx: TenantTx, patientId: string) => (await withPatientDue(tx, await tx.invoice.findMany({ where: { patientId, status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, totalPaise: true, paidPaise: true, creditedPaise: true } }))).reduce((n, i) => n + i.duePaise, 0);
 
   // ── the money side of a stay ──
   const bill = { preHandler: [gate, staffGuard("billing:write")], config: { care: "always" as const } };
@@ -260,9 +260,10 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
 
   app.get("/ipd/admissions/:id/account", { preHandler: [gate, staffGuard("billing:read")] }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { a, account } = await withTenant(db, staff(req).tid, (tx) => stayView(tx, id, req));
+    const { companyId } = z.object({ companyId: z.string().uuid().optional() }).parse(req.query);
+    const { a, account, forCompanyPaise } = await withTenant(db, staff(req).tid, async (tx) => { const v = await stayView(tx, id, req); return { ...v, forCompanyPaise: companyId ? await stayForCompany(tx, companyId, v.account) : null }; });
     const who = await names(account.charges.map((c) => c.createdBy));
-    return { admissionId: a.id, billStatus: a.billStatus, invoiceId: a.invoiceId, ...account, charges: account.charges.map((c) => ({ ...c, by: who.get(c.createdBy) ?? null })) };
+    return { admissionId: a.id, billStatus: a.billStatus, invoiceId: a.invoiceId, forCompanyPaise, ...account, charges: account.charges.map((c) => ({ ...c, by: who.get(c.createdBy) ?? null })) };
   });
 
   app.get("/ipd/admissions/:id/interim-bill.pdf", { preHandler: [gate, staffGuard("billing:read")] }, async (req, reply: FastifyReply) => {

@@ -149,8 +149,8 @@ export function CareChargesModal({ base, title, first, onClose }: { base: string
   )
 }
 
-interface StayCharge { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; status: 'PENDING' | 'BILLED' | 'WAIVED'; reason: string | null; sourceType: string; createdAt: string; byName: string | null; invoice: { invoiceNo: string } | null; /** Noted in the emergency department or the theatre, and changed there until the final bill. */ waiting: boolean }
-interface Running { charges: StayCharge[]; beds: { ward: string; bed: string; days: number; unitPaise: number; amountPaise: number }[]; bedPaise: number; pendingPaise: number; totalSoFarPaise: number; billStatus: 'OPEN' | 'PENDING' | 'BILLED' | 'NOTHING_TO_BILL' }
+interface StayCharge { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; status: 'PENDING' | 'BILLED' | 'WAIVED'; reason: string | null; sourceType: string; createdAt: string; byName: string | null; inPackage: number; invoice: { invoiceNo: string } | null; /** Noted in the emergency department or the theatre, and changed there until the final bill. */ waiting: boolean }
+interface Running { charges: StayCharge[]; beds: { ward: string; bed: string; days: number; unitPaise: number; amountPaise: number; inPackage: number }[]; bedPaise: number; pendingPaise: number; totalSoFarPaise: number; billStatus: 'OPEN' | 'PENDING' | 'BILLED' | 'NOTHING_TO_BILL' }
 
 /** Adds to the bill of a stay, or to one operation of it. */
 export function AddToStay({ admissionId, surgery, onClose }: { admissionId: string; surgery?: { id: string; procedure: string }; onClose: () => void }) {
@@ -191,11 +191,11 @@ export function RunningCharges({ admissionId, open }: { admissionId: string; ope
     <section className="rounded-2xl p-4 text-sm ring-1 ring-line" aria-label="Charges">
       <div className="mb-2 flex items-center gap-2"><h2 className="mr-auto font-semibold">Charges {open ? 'so far' : ''}</h2>{!billed && can('ipd:write', 'billing:write') && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setAdding(true)}><Plus size={13} /> Add</Button>}</div>
       <ul className="space-y-2">
-        {d.beds.map((b, i) => <li key={i}><p className="flex justify-between gap-3"><span className="font-medium">{b.ward}, bed {b.bed}</span><span>{rupees(b.amountPaise)}</span></p><p className="text-xs text-muted">{b.days} day{b.days > 1 ? 's' : ''} × {rupees(b.unitPaise)}</p></li>)}
+        {d.beds.map((b, i) => <li key={i}><p className="flex justify-between gap-3"><span className="font-medium">{b.ward}, bed {b.bed}</span><span>{rupees(b.amountPaise)}</span></p><p className="text-xs text-muted">{b.days} day{b.days > 1 ? 's' : ''} × {rupees(b.unitPaise)}{b.inPackage > 0 && `, ${b.inPackage} in the package`}</p></li>)}
         {d.charges.map((c) => (
           <li key={c.id}>
             <p className="flex justify-between gap-3"><span className="font-medium">{c.description}{c.quantity > 1 ? ` × ${c.quantity}` : ''}</span><span className={clsx(c.status === 'WAIVED' && 'text-muted line-through')}>{rupees(c.amountPaise)}</span></p>
-            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><span>{new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{c.byName ? ` · ${c.byName}` : ''}{c.status === 'BILLED' ? ` · on bill ${c.invoice?.invoiceNo ?? ''}` : c.status === 'WAIVED' ? ` · not charged: ${c.reason}` : ''}</span>
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><span>{new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{c.byName ? ` · ${c.byName}` : ''}{c.inPackage > 0 ? ` · ${c.inPackage === c.quantity ? '' : `${c.inPackage} `}in the package` : ''}{c.status === 'BILLED' ? ` · on bill ${c.invoice?.invoiceNo ?? ''}` : c.status === 'WAIVED' ? ` · not charged: ${c.reason}` : ''}</span>
               {c.status === 'PENDING' && !c.waiting && can('billing:close') && <button className="rounded font-semibold text-red-600 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => giveUp(c)}>Do not charge</button>}</p>
           </li>
         ))}

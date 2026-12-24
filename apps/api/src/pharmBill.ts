@@ -1,6 +1,7 @@
 import { DOC_TITLE, GST_STATES, linesWithTax, stateTaxName, taxOf, type DocType } from "@hms/billing-core";
 import type { PrismaClient, TenantTx } from "@hms/db";
 import { dueOn, invoiceInclude } from "./billing";
+import { rupees, whoPays } from "./credits";
 import { SCHEDULE_LABEL } from "./rule65";
 import { issuerOf, taxBreakup, type Seller } from "./tax";
 import type { Bill, BillLine, CreditNotePaper } from "./taxPdf";
@@ -25,14 +26,18 @@ async function billOf(db: PrismaClient, tx: TenantTx, tenant: Tenant, inv: Await
     name: l.description, details: [], hsn: l.hsnSac ?? l.medicine?.hsnCode ?? null, qty: l.quantity, unit: l.unitLabel, ratePaise: l.unitPaise, discountPaise: l.discountPaise,
     valuePaise: l.valuePaise, gstPercent: l.gstPercent, category: l.taxCategory, taxPaise: taxOf(l), amountPaise: l.netPaise,
   }));
+  const who = await whoPays(tx, inv), of = (k: string) => who.credits.filter((c) => c.kind === k).reduce((a, c) => a + c.amountPaise, 0);
+  const credits = [["RETURN", "Returned goods"], ["TDS", "Tax deducted by payer"], ["WRITE_OFF", "Written off"]].map(([k, label]) => ({ label: label!, amountPaise: of(k!) })).filter((c) => c.amountPaise > 0);
+  // The patient is the customer on the bill even when somebody else pays part of it; the payer is named as the payer.
+  const payer = who.company?.duePaise ? { name: who.company.name, paise: who.company.duePaise } : null;
   const gst = old ? inv.taxPaise > 0 : inv.docType !== "RECEIPT";
   return {
     title: old && inv.taxPaise > 0 && seller.gstin ? DOC_TITLE.TAX_INVOICE : DOC_TITLE[inv.docType as DocType | "INVOICE"], number: inv.invoiceNo, date: inv.createdAt, seller, gst, taxed: inv.taxPaise > 0,
     buyer: { name: inv.patient?.fullName ?? inv.customerName ?? "Walk-in customer", lines: [inv.patient ? `Patient no. ${inv.patient.patientNo}` : "", inv.patient?.phone ?? inv.customerPhone ?? "", inv.customerAddress ?? "", inv.customerGstin ? `GSTIN ${inv.customerGstin}` : ""].filter(Boolean) },
     meta: [...(inv.placeOfSupply ? ([["Place of supply", stateText(inv.placeOfSupply)!]] as [string, string][]) : []), ...(by ? ([["Billed by", by]] as [string, string][]) : [])],
     lines, taxRows: taxBreakup(inv), stateTax: stateTaxName(seller.stateCode), subtotalPaise: inv.subtotalPaise, discountPaise: inv.discountPaise, totalPaise: inv.totalPaise, taxPaise: inv.taxPaise,
-    payments: inv.payments.map((p) => ({ method: p.method, amountPaise: p.amountPaise })), creditedPaise: inv.creditedPaise, refundedPaise: inv.refundedPaise, duePaise: dueOn(inv), status: inv.status,
-    notes: inv.note && !/^Prescriber: /.test(inv.note) ? [inv.note] : [], pharmacy: false, scheduled: false,
+    payments: inv.payments.map((p) => ({ method: p.method, amountPaise: p.amountPaise })), credits, payer: payer ? { label: payer.name, paise: payer.paise } : null, refundedPaise: inv.refundedPaise, duePaise: dueOn(inv), status: inv.status,
+    notes: [...(inv.note && !/^Prescriber: /.test(inv.note) ? [inv.note] : []), ...(who.company ? [`${rupees(who.company.sharePaise)} of this bill is for ${who.company.name}${who.company.gstin ? `, GSTIN ${who.company.gstin},` : ""} to pay`] : [])], pharmacy: false, scheduled: false,
   };
 }
 

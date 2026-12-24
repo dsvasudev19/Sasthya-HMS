@@ -518,7 +518,7 @@ export const payPlatformInvoiceInput = z.object({ paymentRef: z.string().trim().
 
 // ── refunds, profile, payment links ──
 /** Paying money back. Which way it goes is always said, never guessed. */
-const refundFields = {
+export const refundFields = {
   amountPaise: z.number().int().min(1).max(100_000_000),
   reason: z.string().trim().min(3).max(200),
   /** Why it is not returned the way it was paid (paid by card, returned in cash). */
@@ -671,6 +671,8 @@ export const posSaleInput = z.object({
   discountPaise: money.optional(),
   ...discountFields,
   acknowledgements: safetyAcknowledgements,
+  /** A package this patient bought that pays for medicines up to a limit. */
+  packageSaleId: z.string().uuid().optional(),
   payments: z.array(z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() })).max(4).default([]),
 });
 export const shiftOpenInput = z.object({ openingCashPaise: money });

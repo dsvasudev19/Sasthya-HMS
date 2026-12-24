@@ -37,13 +37,16 @@ export function interimBillPdf(d: { hospital: { name: string; address?: string |
     };
     const a = d.account;
     head("This stay so far");
-    for (const b of a.beds) row(`${b.description} at ${rupees(b.unitPaise)} a day`, rupees(b.amountPaise));
-    for (const c of a.charges) row(`${c.description}${c.quantity > 1 ? ` x ${c.quantity}` : ""}  (${date(c.chargedOn)})`, rupees(c.amountPaise));
+    const inside = (p: { quantity: number; saleNo: string } | null) => (p ? `, ${p.quantity} in package ${p.saleNo}` : "");
+    for (const b of a.beds) row(`${b.description} at ${rupees(b.unitPaise)} a day${inside(b.inPackage)}`, rupees(b.amountPaise));
+    for (const c of a.charges) row(`${c.description}${c.quantity > 1 ? ` x ${c.quantity}` : ""}  (${date(c.chargedOn)})${inside(c.inPackage)}`, rupees(c.amountPaise));
+    for (const p of a.packages) row(p.line.description, rupees(p.amountPaise));
     for (const t of a.theatreUnpriced) row(`${t.procedure}, theatre (${date(t.on)})`, "to be added");
     row("Total for the stay", rupees(a.stayPaise), true);
     const during = a.otherBills.filter((b) => b.duringStay), before = a.otherBills.filter((b) => !b.duringStay);
     if (during.length) { head("Billed separately during this stay and still unpaid"); for (const b of during) row(`${b.invoiceNo} (${date(b.createdAt)}): ${b.items.join(", ")}`, rupees(b.duePaise)); row("Total", rupees(a.otherPaise), true); }
     if (a.deposits.length) { head("Deposits not yet used"); for (const r of a.deposits) row(`${r.receiptNo} (${date(r.createdAt)})${r.chequeStatus === "PENDING" ? ", cheque not cleared yet" : ""}`, `- ${rupees(r.balancePaise)}`); }
+    if (a.insurer?.expectedPaise) { head(`${a.insurer.payer}, claim ${a.insurer.claimNo}`); row("Expected from the insurer", `- ${rupees(Math.min(a.stayPaise, a.insurer.expectedPaise))}`); }
     y += 4; room(50); rule();
     row(a.toReturnPaise > 0 ? "Deposit left over so far" : "To pay so far", rupees(a.toReturnPaise > 0 ? a.toReturnPaise : a.toPayPaise), true);
     if (before.length) { pdf.font("Helvetica").fontSize(9).fillColor("#6b7280"); room(30); pdf.text(`Also unpaid from before this stay: ${before.map((b) => `${b.invoiceNo} ${rupees(b.duePaise)}`).join(", ")}`, L + 6, y, { width: W - 12 }); y = pdf.y + 6; }

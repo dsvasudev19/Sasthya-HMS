@@ -3,6 +3,7 @@ import { nextSeq, type TenantTx } from "@hms/db";
 import { createInvoice, type BranchRef } from "./billing";
 import { activeAdmission } from "./charges";
 import { istYear } from "./guards";
+import { cover, recordUse, type Covered } from "./packages";
 import { httpError } from "./util";
 
 type Num = { toNumber(): number } | number | null | undefined;
@@ -97,12 +98,16 @@ export async function createLabOrder(
   if (tests.length !== ids.length) throw httpError(404, "One or more tests were not found");
   const patient = await tx.patient.findUniqueOrThrow({ where: { id: o.patientId }, select: { gender: true, dateOfBirth: true } });
 
+  // Tests the patient's package includes cost nothing here; the package's own bill carries them. Any other test is billed as usual.
+  const included = new Map<string, Covered>();
+  for (const id of [...ids].sort()) { const [c] = await cover(tx, { patientId: o.patientId, branchId: o.branch.id, kind: "LAB_TEST", ref: id, quantity: 1 }); if (c) included.set(id, c); }
+
   const year = istYear();
   const seq = await nextSeq(tx, o.tenantId, `lab:${year}`);
   const admission = o.payment ? null : await activeAdmission(tx, o.patientId);
   const invoice = admission ? null : await createInvoice(tx, {
     tenantId: o.tenantId, tenantPrefix: o.prefix, branch: o.branch, patientId: o.patientId, source: "LAB", createdBy: o.orderedBy, payment: o.payment,
-    lines: tests.map((t) => ({ kind: "LAB" as const, description: t.name, quantity: 1, unitPaise: t.pricePaise })),
+    lines: tests.map((t) => ({ kind: "LAB" as const, description: included.has(t.id) ? `${t.name} (in package ${included.get(t.id)!.saleNo})` : t.name, quantity: 1, unitPaise: included.has(t.id) ? 0 : t.pricePaise })),
   });
   const order = await tx.labOrder.create({
     data: { tenantId: o.tenantId, branchId: o.branch.id, orderNo: `LAB-${year}-${String(seq).padStart(5, "0")}`, patientId: o.patientId, consultationId: o.consultationId, invoiceId: invoice?.id, orderedBy: o.orderedBy, sampleBarcode: o.sampleBarcode, clinicalNotes: o.clinicalNotes },
@@ -114,10 +119,12 @@ export async function createLabOrder(
     }),
   });
   if (admission) {
-    const items = await tx.labOrderItem.findMany({ where: { orderId: order.id }, select: { id: true, testName: true, pricePaise: true } });
+    const items = await tx.labOrderItem.findMany({ where: { orderId: order.id }, select: { id: true, testId: true, testName: true, pricePaise: true } });
     const by = o.orderedBy ?? (await tx.admission.findUniqueOrThrow({ where: { id: admission.id }, select: { createdBy: true } })).createdBy;
-    await tx.admissionCharge.createMany({ data: items.map((i) => ({ tenantId: o.tenantId, admissionId: admission.id, sourceType: "LAB", sourceId: i.id, description: `Lab: ${i.testName} (${order.orderNo})`, unitPaise: i.pricePaise, createdBy: by })) });
+    const pack = (i: (typeof items)[number]) => included.get(i.testId ?? "")?.saleNo;
+    await tx.admissionCharge.createMany({ data: items.map((i) => ({ tenantId: o.tenantId, admissionId: admission.id, sourceType: "LAB", sourceId: i.id, description: `Lab: ${i.testName} (${pack(i) ? `in package ${pack(i)}` : order.orderNo})`, unitPaise: pack(i) ? 0 : i.pricePaise, createdBy: by })) });
   }
+  if (included.size) await recordUse(tx, o.tenantId, o.orderedBy ?? [...included.values()][0]!.soldBy, [...included.values()], { labOrderId: order.id, admissionId: admission?.id });
   return tx.labOrder.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
 }
 

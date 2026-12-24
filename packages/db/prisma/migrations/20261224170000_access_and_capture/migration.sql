@@ -152,6 +152,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, hms AS $$
 DECLARE
   tid uuid := hms.current_tenant_id();
   r record;
+  ref record;
   n bigint;
   moved jsonb := '{}'::jsonb;
 BEGIN
@@ -167,7 +168,12 @@ BEGIN
   DELETE FROM hms.health_card_members m WHERE m.tenant_id = tid AND m.patient_id = retired
     AND EXISTS (SELECT 1 FROM hms.health_card_members k WHERE k.tenant_id = tid AND k.patient_id = kept AND k.card_id = m.card_id);
   FOR r IN SELECT p.id AS old_id, k.id AS new_id FROM hms.patient_policies p JOIN hms.patient_policies k ON k.tenant_id = tid AND k.patient_id = kept AND k.payer_id = p.payer_id AND k.policy_no = p.policy_no WHERE p.tenant_id = tid AND p.patient_id = retired LOOP
-    UPDATE hms.claims SET policy_id = r.new_id WHERE tenant_id = tid AND policy_id = r.old_id;
+    FOR ref IN
+      SELECT t.relname AS tbl, a.attname AS col FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) AND a.attname <> 'tenant_id'
+       WHERE k.contype = 'f' AND k.confrelid = 'hms.patient_policies'::regclass ORDER BY 1, 2
+    LOOP
+      EXECUTE format('UPDATE hms.%I SET %I = $1 WHERE tenant_id = $2 AND %I = $3', ref.tbl, ref.col, ref.col) USING r.new_id, tid, r.old_id;
+    END LOOP;
     DELETE FROM hms.patient_policies WHERE tenant_id = tid AND id = r.old_id;
   END LOOP;
 

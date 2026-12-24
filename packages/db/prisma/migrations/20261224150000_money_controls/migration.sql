@@ -29,10 +29,15 @@ ALTER TABLE "hms"."pos_shifts" NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE "hms"."payment_links" NO FORCE ROW LEVEL SECURITY;
 
 -- ═════════ Invoices ═════════
--- Value of returned goods taken off what was still owed. Money handed back stays in refunded_paise. Due = total - credited - paid.
+-- What came off a bill without money arriving: goods returned before they were paid for, tax the payer deducted, an amount written off (one row
+-- each in invoice_credits). Money handed back stays in refunded_paise. Due = total - credited - paid.
 ALTER TABLE "hms"."invoices" ADD COLUMN "credited_paise" INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE "hms"."invoices" ADD COLUMN "discount_reason" TEXT;
 ALTER TABLE "hms"."invoices" ADD COLUMN "discount_approved_by" UUID;
+-- The part of the discount nobody decided at the desk: a health card, a package. Reports on discounts leave it out.
+ALTER TABLE "hms"."invoices" ADD COLUMN "agreed_paise" INTEGER NOT NULL DEFAULT 0;
+UPDATE "hms"."invoices" SET "agreed_paise" = "discount_paise" WHERE "note" = 'Covered by health card' AND "discount_paise" > 0;
+ALTER TABLE "hms"."invoices" ADD CONSTRAINT "invoices_agreed_chk" CHECK ("agreed_paise" BETWEEN 0 AND "discount_paise");
 ALTER TABLE "hms"."invoices" ADD COLUMN "voided_by" UUID;
 ALTER TABLE "hms"."invoices" ADD COLUMN "void_reason" TEXT;
 UPDATE "hms"."invoices" SET "discount_reason" = CASE WHEN "note" = 'Covered by health card' THEN "note" ELSE 'Given before reasons were recorded' END WHERE "discount_paise" > 0;

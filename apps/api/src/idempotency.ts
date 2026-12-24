@@ -24,7 +24,7 @@ const collided = (e: unknown) => (e as { code?: string }).code === "P2034" || /4
  * again returns the first answer and changes nothing. Two copies arriving together take turns on the key. The same key with different content
  * is refused. An error is never kept: the change did not happen, so trying again is a fresh attempt.
  */
-export async function once<T>(db: PrismaClient, req: FastifyRequest, reply: FastifyReply, status: number, fn: (tx: TenantTx) => Promise<T>, opts: { timeout?: number } = {}): Promise<FastifyReply> {
+export async function once<T>(db: PrismaClient, req: FastifyRequest, reply: FastifyReply, status: number | ((result: T) => number), fn: (tx: TenantTx) => Promise<T>, opts: { timeout?: number } = {}): Promise<FastifyReply> {
   const { tid: tenantId, sub: actorId } = staff(req);
   const header = req.headers["idempotency-key"];
   const key = typeof header === "string" ? header.trim() : undefined;
@@ -45,9 +45,9 @@ export async function once<T>(db: PrismaClient, req: FastifyRequest, reply: Fast
         return { status: first.status!, body: first.response, replayed: true };
       }
     }
-    const body = await fn(tx);
-    if (key) await tx.idempotencyKey.update({ where: { tenantId_key: { tenantId, key } }, data: { status, response: JSON.parse(JSON.stringify(body ?? null)) } });
-    return { status, body, replayed: false };
+    const body = await fn(tx), code = typeof status === "function" ? status(body) : status;
+    if (key) await tx.idempotencyKey.update({ where: { tenantId_key: { tenantId, key } }, data: { status: code, response: JSON.parse(JSON.stringify(body ?? null)) } });
+    return { status: code, body, replayed: false };
   }, { timeout: opts.timeout ?? 20_000, maxWait: 10_000 });
 
   for (let left = 3; ; left--) {

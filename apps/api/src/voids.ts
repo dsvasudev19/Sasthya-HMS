@@ -1,4 +1,5 @@
 import type { TenantTx } from "@hms/db";
+import { releaseForVoid } from "./credits";
 import { lockPatientMoney } from "./money";
 import { restock } from "./stock";
 import { issueCreditNote } from "./tax";
@@ -14,11 +15,11 @@ export async function voidInvoice(tx: TenantTx, o: { tenantId: string; invoiceId
   const at = await tx.invoice.findUniqueOrThrow({ where: { id: o.invoiceId }, select: { patientId: true } });
   await lockPatientMoney(tx, o.tenantId, at.patientId);
   await tx.$queryRaw`SELECT id FROM hms.invoices WHERE id = ${o.invoiceId}::uuid FOR NO KEY UPDATE`;
-  const inv = await tx.invoice.findUniqueOrThrow({ where: { id: o.invoiceId }, include: { labOrder: { select: { orderNo: true, status: true } }, claims: { where: { status: { notIn: ["CLOSED", "REJECTED", "PREAUTH_REJECTED"] } }, select: { claimNo: true } } } });
+  const inv = await tx.invoice.findUniqueOrThrow({ where: { id: o.invoiceId }, include: { labOrder: { select: { orderNo: true, status: true } } } });
   if (inv.status === "VOID") throw httpError(409, "Already void");
   if (inv.paidPaise > 0) throw httpError(409, "Money has been collected on this invoice, so it cannot be voided");
   if (inv.labOrder && ["ORDERED", "COLLECTED"].includes(inv.labOrder.status)) throw httpError(409, `This bill belongs to lab order ${inv.labOrder.orderNo}. Cancel the order in the laboratory; its bill is voided with it.`);
-  if (inv.claims[0]) throw httpError(409, `Insurance claim ${inv.claims[0].claimNo} is open on this bill. Close the claim first.`);
+  await releaseForVoid(tx, { invoiceId: o.invoiceId, by: o.by });
 
   const sale = await tx.dispense.findFirst({ where: { invoiceId: o.invoiceId, voidedAt: null }, include: { lines: { include: { medicine: { select: { name: true, strength: true } }, batch: { select: { batchNo: true, expiryDate: true } } } }, returns: { include: { lines: true } } } });
   let back: { medicine: string; batchNo: string; qty: number; expired: boolean }[] = [];

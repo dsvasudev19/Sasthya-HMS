@@ -135,13 +135,15 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   type BillInput = z.infer<typeof billCareInput>;
   const billCare = async (req: FastifyRequest, reply: FastifyReply, kind: "ER" | "OT", id: string, i: BillInput) => {
     const tenantPrefix = await prefixOf(db, staff(req).tid);
-    return once(db, req, reply, 201, async (tx) => {
+    return once(db, req, reply, (r) => ((r as { invoice?: unknown }).invoice === null ? 200 : 201), async (tx) => {
       const c = await open(tx, req, kind, id);
       if (!c.done && kind === "OT") throw httpError(409, "This surgery has not taken place");
       if (i.items.length) await addCharges(tx, req, c.source, c.branchId, await priceLines(tx, req, i.items, i));
       if (c.visit) await addErDefaults(tx, req, c.visit);
-      const invoice = await billPending(tx, req, c.source, { patientId: c.patientId, label: c.label, branch: branchOf(req, c.branchId), tenantPrefix, note: c.note }, i.payment);
-      if (!invoice) throw httpError(409, "There is nothing to bill yet. Add what was done.", { code: "NOTHING_TO_BILL" });
+      const billed = await billPending(tx, req, c.source, { patientId: c.patientId, label: c.label, branch: branchOf(req, c.branchId), tenantPrefix, note: c.note }, i.payment);
+      if (!billed) throw httpError(409, "There is nothing to bill yet. Add what was done.", { code: "NOTHING_TO_BILL" });
+      const { invoice, included } = billed;
+      if (!invoice) { await audit(tx, req, "charge.included", "charge", id, { type: kind, packages: included }); return { invoice: null, included }; }
       authorize(req, "billing:write", { amountPaise: invoice.totalPaise });
       await audit(tx, req, "charge.bill", "invoice", invoice.id, { type: kind, sourceId: id });
       return invoice;
@@ -161,7 +163,7 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     const all = [...rows.map((r) => ({ ...r, waiting: false })), ...waiting];
     const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(all.map((r) => r.createdBy))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
     const bed = acc.beds.reduce((x, b) => x + b.amountPaise, 0);
-    return { charges: all.map((r) => ({ ...r, amountPaise: r.quantity * r.unitPaise, byName: who.get(r.createdBy) ?? null })), beds: acc.beds.map((b) => ({ ward: b.ward, bed: b.bed, days: b.quantity, unitPaise: b.unitPaise, amountPaise: b.amountPaise })), bedPaise: bed, pendingPaise: acc.stayPaise - bed, totalSoFarPaise: acc.stayPaise - (billed ? bed : 0), billStatus: a.billStatus };
+    return { charges: all.map((r) => ({ ...r, amountPaise: r.quantity * r.unitPaise, inPackage: acc.charges.find((c) => c.id === r.id)?.inPackage?.quantity ?? 0, byName: who.get(r.createdBy) ?? null })), beds: acc.beds.map((b) => ({ ward: b.ward, bed: b.bed, days: b.quantity, unitPaise: b.unitPaise, amountPaise: b.amountPaise, inPackage: b.inPackage?.quantity ?? 0 })), bedPaise: bed, pendingPaise: acc.stayPaise - bed, totalSoFarPaise: acc.stayPaise - (billed ? bed : 0), billStatus: a.billStatus };
   };
   app.get("/ipd/admissions/:id/charges", { preHandler: [ipd, staffGuard("ipd:read")] }, async (req) => {
     const { id } = idParam.parse(req.params);

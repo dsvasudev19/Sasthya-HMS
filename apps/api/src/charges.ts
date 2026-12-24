@@ -7,6 +7,7 @@ import { consultationInvoice, createInvoice, feeTax, type BranchRef } from "./bi
 import { applyCoverage } from "./cards";
 import { allowDiscount, belowList } from "./discounts";
 import { staff } from "./guards";
+import { type Covered, cover, recordUse } from "./packages";
 import { httpError } from "./util";
 
 // ───────────── settings ─────────────
@@ -85,17 +86,34 @@ async function lockPending(tx: TenantTx, source: CareSource): Promise<PendingCha
 const by = (req: FastifyRequest) => ({ decidedBy: staff(req).sub, decidedAt: new Date() });
 
 export interface BillTo { patientId: string | null; label: string; branch: BranchRef; tenantPrefix: string; note: string }
-/** Puts whatever is pending on one bill. Null when there is nothing to bill. The bill may stay unpaid. */
+/**
+ * Puts whatever is pending on one bill, which may stay unpaid. What a running package of the patient includes is used up and left off; if that was
+ * everything, there is no bill and `included` says so. Null when there was nothing to bill.
+ */
 export async function billPending(tx: TenantTx, req: FastifyRequest, source: CareSource, to: BillTo, payment?: { method: PaymentMethod; amountPaise?: number; reference?: string }) {
   const rows = await lockPending(tx, source);
   if (rows.length === 0) return null;
+  const { tid: tenantId, sub } = staff(req), used: Covered[] = [];
+  const left: { row: PendingCharge; quantity: number; saleNo?: string }[] = [];
+  for (const row of rows) {
+    const c = to.patientId && row.feeItemId && row.unitPaise > 0 ? await cover(tx, { patientId: to.patientId, branchId: to.branch.id, kind: "FEE", ref: row.feeItemId, quantity: row.quantity }) : [];
+    used.push(...c);
+    left.push({ row, quantity: row.quantity - c.reduce((a, x) => a + x.quantity, 0), saleNo: c[0]?.saleNo });
+  }
+  const bill = left.filter((l) => l.quantity > 0);
+  if (bill.length === 0) {
+    await recordUse(tx, tenantId, sub, used, { note: to.note });
+    await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "WAIVED", reason: "Included in the patient's package", ...by(req) } });
+    return { invoice: null, included: [...new Set(used.map((u) => u.saleNo))] };
+  }
   const invoice = await createInvoice(tx, {
-    tenantId: staff(req).tid, tenantPrefix: to.tenantPrefix, branch: to.branch, source: source.kind, createdBy: staff(req).sub, note: to.note, payment,
+    tenantId, tenantPrefix: to.tenantPrefix, branch: to.branch, source: source.kind, createdBy: sub, note: to.note, payment,
     ...(to.patientId ? { patientId: to.patientId } : { customerName: to.label }),
-    lines: rows.map((r) => ({ kind: "SERVICE" as const, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, ...careTax(r) })),
+    lines: bill.map(({ row: r, quantity, saleNo }) => ({ kind: "SERVICE" as const, description: saleNo ? `${r.description} (${r.quantity - quantity} more in package ${saleNo})` : r.description, quantity, unitPaise: r.unitPaise, ...careTax(r) })),
   });
+  await recordUse(tx, tenantId, sub, used, { invoiceId: invoice.id, note: to.note });
   await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "BILLED", invoiceId: invoice.id, ...by(req) } });
-  return invoice;
+  return { invoice, included: [...new Set(used.map((u) => u.saleNo))] };
 }
 
 /** Hands the pending rows to the patient's running inpatient charges. */

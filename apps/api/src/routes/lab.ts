@@ -14,7 +14,9 @@ import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { inUse, noteView } from "../patients";
 import { reportReady } from "../notify";
+import { releaseForVoid } from "../credits";
 import { once } from "../idempotency";
+import { releaseUses } from "../packages";
 import { issueCreditNote } from "../tax";
 import { httpError, prefixOf } from "../util";
 
@@ -260,12 +262,14 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date(), voidedBy: staff(req).sub, voidReason: reason || "Lab order cancelled" } });
         // A bill that was paid and then refunded in full is settled already.
         if (voided.count === 0 && (await tx.invoice.count({ where: { id: o.invoice.id, status: "REFUNDED" } })) === 0) throw httpError(409, "This order has been paid for. Refund the bill first (owner or admin), then cancel the order.");
+        if (voided.count) await releaseForVoid(tx, { invoiceId: o.invoice.id, by: staff(req).sub });
         if (voided.count) await issueCreditNote(tx, { tenantId: staff(req).tid, invoiceId: o.invoice.id, kind: "VOID", reason: reason || "Lab order cancelled", by: staff(req).sub });
       }
       // For an inpatient the tests are on the running charges instead of a bill of their own.
       const onStay = { sourceType: "LAB", sourceId: { in: o.items.map((i) => i.id) } };
       if (await tx.admissionCharge.count({ where: { ...onStay, status: "BILLED" } })) throw httpError(409, "These tests are already on the final inpatient bill; ask the owner to handle the refund");
       await tx.admissionCharge.updateMany({ where: { ...onStay, status: "PENDING" }, data: { status: "WAIVED", reason: "Lab order cancelled", decidedBy: staff(req).sub, decidedAt: new Date() } });
+      await releaseUses(tx, { labOrderId: o.id }, staff(req).sub, "The test order was cancelled");
       await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });
     });

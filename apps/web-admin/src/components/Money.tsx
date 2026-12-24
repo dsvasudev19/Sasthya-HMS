@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, WifiOff } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { forgetSent, NotConfirmed, sendAgain, useOrphans, type MoneySend, type Sent } from '../lib/money'
-import { Button } from './ui'
+import { Button, Field, inputCls, Modal } from './ui'
 
 const time = (at: number) => new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
 
@@ -32,6 +32,23 @@ export function MoneyNotice({ m, hide }: { m: MoneySend; /** The form explains t
 /** The fields of a form that is being saved, or whose answer has not come: what is on screen stays what was sent. */
 export function Hold({ m, children, className = 'contents' }: { m: Pick<MoneySend, 'unsure' | 'isPending'>; children: ReactNode; className?: string }) {
   return <fieldset disabled={m.unsure || m.isPending} className={className}>{children}</fieldset>
+}
+
+/** Asks why, then moves money or takes something back. The same question as ConfirmModal, for a send whose answer may not come. */
+export function MoneyModal({ m, title, action, ready = true, onSend, onClose, children, why = 'Reason (kept on the record)' }: { m: MoneySend; title: string; action: string; ready?: boolean; onSend: (reason: string) => void; onClose: () => void; children?: ReactNode; why?: string }) {
+  const [reason, setReason] = useState('')
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="space-y-4 text-sm" onSubmit={(e) => { e.preventDefault(); onSend(reason.trim()) }}>
+        <Hold m={m} className="space-y-4">
+          {children}
+          <Field label={why}><input className={inputCls} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+          <div className="flex flex-wrap justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Go back</Button><Button type="submit" disabled={!ready || reason.trim().length < 3}>{m.isPending ? 'Saving…' : action}</Button></div>
+        </Hold>
+        <MoneyNotice m={m} />
+      </form>
+    </Modal>
+  )
 }
 
 /** For sends whose form has been closed: they wait here, on every page, until somebody finds out what became of them. */

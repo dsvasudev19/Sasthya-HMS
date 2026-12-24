@@ -102,7 +102,27 @@ before(async () => {
   id.saleReturn = (await make("/pos/returns", { dispenseId: back.saleId, items: [{ dispenseLineId: backLine, qty: 1 }], reason: "Not needed", refundMethod: "CASH" })).id;
 
   id.payer = (await make("/insurance/payers", { name: "Sweep Insurer", kind: "INSURER" })).id;
-  id.claim = (await make("/insurance/claims", { patientId: id.patient, payerId: id.payer, kind: "REIMBURSEMENT", invoiceId: id.invoice })).id;
+  id.insurancePolicy = (await make(`/patients/${id.patient}/policies`, { payerId: id.payer, policyNo: "SW-1" })).id;
+  id.claim = (await make("/insurance/claims", { patientId: id.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT", invoiceId: id.invoice })).id;
+  // A part of the claim nobody has decided, and a list of settlements.
+  id.deduction = await inTenant(T, async (tx) => (await tx.claimDeduction.create({ data: { tenantId: T.tenantId, claimId: id.claim!, kind: "DISALLOWED", amountPaise: 100, reason: "Food", createdBy: T.doctor.id } })).id);
+  id.remittance = (await make("/insurance/remittances", { payerId: id.payer, reference: "UTR-SWEEP", amountPaise: 10_000, receivedOn: day(0) })).id;
+  // A company, its employee, two bills it pays for, a statement and a payment.
+  id.company = (await make("/companies", { name: "Sweep Works" })).id;
+  const people = (await make(`/companies/${id.company}/members`, { members: [{ employeeNo: "E1", fullName: "Sweep Patient" }] })); void people;
+  id.member = (await inTenant(T, (tx) => tx.companyMember.findFirstOrThrow({ where: { accountId: id.company } }))).id;
+  const works = () => make(`/companies/${id.company}/bills`, { patientId: id.patient, memberId: id.member, lines: [{ description: "Health check", unitPaise: 10_000 }] });
+  await works();
+  id.statement = (await make(`/companies/${id.company}/statements`, { from: day(0), to: day(0) })).id;
+  id.receipt = (await make(`/companies/${id.company}/receipts`, { method: "UPI", reference: "UPI-1", receivedOn: day(0), amountPaise: 1_000 })).id;
+  await works();
+  id.companyCharge = (await inTenant(T, (tx) => tx.companyCharge.findFirstOrThrow({ where: { statementLines: { none: {} } } }))).id;
+  // A package and two patients on it.
+  id.package = (await make("/packages", { code: "SWC", name: "Sweep Check-up", kind: "CHECKUP", pricePaise: 50_000, items: [{ kind: "FEE", feeItemId: id.fee, quantity: 3 }, { kind: "LAB_TEST", labTestId: test.id, quantity: 1 }] })).id;
+  id.packageSale = (await make(`/patients/${id.patient2}/packages`, { packageId: id.package, orderTests: false })).id;
+  id.packageItem = (await inTenant(T, (tx) => tx.patientPackageItem.findFirstOrThrow({ where: { saleId: id.packageSale, kind: "FEE" } }))).id;
+  await make(`/package-sales/${id.packageSale}/uses`, { itemId: id.packageItem });
+  id.packageUse = (await inTenant(T, (tx) => tx.packageUse.findFirstOrThrow({ where: { saleId: id.packageSale } }))).id;
   id.rosterShift = (await make("/roster/shifts", { identityId: T.doctor.id, date: day(2), startTime: "09:00", endTime: "17:00" })).id;
   id.leave = (await make("/leave", { fromDate: day(50), toDate: day(51), kind: "CASUAL" }, doctor)).id;
   await call(boss, "PUT", "/payouts/shares", { doctorId: T.doctor.id, source: "CONSULTATION", percent: 30, effectiveFrom: "2020-01-01" });
@@ -117,6 +137,8 @@ before(async () => {
   const b = "----s", pdf = Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="kind"\r\n\r\nCONSENT\r\n--${b}\r\nContent-Disposition: form-data; name="file"; filename="c.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 x\r\n--${b}--\r\n`);
   const up = await app.inject({ method: "POST", url: `/patients/${id.patient}/documents`, headers: { ...auth(boss), "content-type": `multipart/form-data; boundary=${b}` }, payload: pdf }); assert.equal(up.statusCode, 201, up.body);
   id.document = up.json().id;
+  await make(`/insurance/claims/${id.claim}/documents`, { documentIds: [id.document] });
+  id.claimPaper = (await inTenant(T, (tx) => tx.claimDocument.findFirstOrThrow({ where: { claimId: id.claim } }))).id;
 
   // The other hospital's own people and places, for forms that carry ids.
   foreign.patient = (await call(away, "POST", "/patients", { fullName: "Foreign Patient" })).body.id;
@@ -170,7 +192,7 @@ const rows: Row[] = [
   ["GET /ipd/admissions/:id", "admission", "branch"], ["GET /ipd/admissions/:id/charges", "admission", "branch"], ["GET /ipd/admissions/:id/summary.pdf", "admission", "branch"], ["POST /ipd/admissions/:id/notes", "admission", "branch", () => ({ kind: "NOTE", text: "Sleeping" })],
   ["POST /ipd/admissions/:id/charges", "admission", "branch", () => ({ items: [{ feeItemId: id.fee }] })], ["POST /ipd/admissions/:id/charges/:chargeId/waive", "admission,admissionCharge", "branch", () => ({ reason: "Staff family" })],
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],
-  ["GET /ipd/admissions/:id/account", "admission", "branch"], ["GET /ipd/admissions/:id/interim-bill.pdf", "admission", "branch"],
+  ["POST /package-sales/:id/admission", "packageSale", "branch", () => ({ admissionId: id.admission })], ["GET /ipd/admissions/:id/account", "admission", "branch"], ["GET /ipd/admissions/:id/interim-bill.pdf", "admission", "branch"],
   ["POST /ipd/admissions/:id/discharge", "admission", "branch", () => ({ type: "RECOVERED", summary: { diagnosis: "Fever, better" } })], ["POST /ipd/admissions/:id/bill", "admission", "branch", () => ({})],
   // laboratory
   ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
@@ -185,6 +207,22 @@ const rows: Row[] = [
   ["GET /suppliers/:id/ledger", "supplier", "hospital"], ["PATCH /suppliers/:id", "supplier", "hospital", () => ({ phone: "1" })], ["POST /suppliers/:id/payments", "supplier", "hospital", () => ({ amountPaise: 1, method: "CASH" })],
   // insurance
   ["GET /insurance/claims/:id", "claim", "branch"], ["POST /insurance/claims/:id/act", "claim", "branch", () => ({ action: "submit" })], ["PATCH /insurance/payers/:id", "payer", "hospital", () => ({ creditDays: 20 })],
+  ["PATCH /insurance/claims/:id", "claim", "branch", () => ({ notes: "Rang the insurer" })], ["GET /insurance/claims/:id/summary.pdf", "claim", "branch"], ["GET /insurance/claims/:id/preauth.pdf", "claim", "branch"],
+  ["POST /insurance/claims/:id/documents", "claim", "branch", () => ({ documentIds: [id.document] })], ["POST /insurance/claims/:id/documents/:linkId/remove", "claim,claimPaper", "branch", () => ({})], ["POST /insurance/claims/:id/deductions/:deductionId/decide", "claim,deduction", "branch", () => ({ bearer: "PATIENT", reason: "Not covered" })],
+  ["PATCH /insurance/policies/:id", "insurancePolicy", "hospital", () => ({ policyNo: "SW-2" })], ["POST /insurance/policies/:id/checks", "insurancePolicy", "hospital", () => ({ method: "PHONE", result: "ELIGIBLE" })],
+  ["GET /insurance/remittances/:id", "remittance", "branch"], ["POST /insurance/remittances/:id/lines", "remittance", "branch", () => ({ lines: [{ claimId: id.claim, amountPaise: 1 }] })],
+  // companies: the contract is the hospital's, the bills, statements and money are a branch's
+  ["GET /companies/:id", "company", "hospital"], ["PATCH /companies/:id", "company", "hospital", () => ({ note: "Rang them" })], ["PUT /companies/:id/rates", "company", "hospital", () => ({ rates: [{ feeItemId: id.fee, discountPercent: 5 }] })],
+  ["POST /companies/:id/members", "company", "hospital", () => ({ members: [{ employeeNo: "E2", fullName: "Second Person" }] })], ["PATCH /companies/:id/members/:memberId", "company,member", "hospital", () => ({ entitlement: "Annual check" })],
+  ["POST /companies/:id/quote", "company", "hospital", () => ({ lines: [{ description: "Dressing", unitPaise: 100 }] })], ["POST /companies/:id/bills", "company", "hospital", () => ({ patientId: id.patient, memberId: id.member, lines: [{ description: "Dressing", unitPaise: 100 }] })],
+  ["POST /invoices/:id/company", "invoice", "branch", () => ({ accountId: id.company, memberId: id.member })], ["POST /companies/charges/:id/cancel", "companyCharge", "branch", () => ({ reason: "Wrong person" })], ["POST /companies/charges/:id/short", "companyCharge", "branch", () => ({ bearer: "PATIENT", amountPaise: 1, reason: "Not in the contract" })],
+  ["POST /companies/:id/statements", "company", "hospital", () => ({ from: day(0), to: day(0) })], ["GET /companies/statements/:id", "statement", "branch"], ["GET /companies/statements/:id/pdf", "statement", "branch"], ["GET /companies/statements/:id/csv", "statement", "branch"],
+  ["POST /companies/:id/receipts", "company", "hospital", () => ({ method: "UPI", reference: "UPI-2", receivedOn: day(0), amountPaise: 1_000 })], ["POST /companies/receipts/:id/match", "receipt", "branch", () => ({ allocations: [] })], ["POST /companies/statements/:id/cancel", "statement", "branch", () => ({ reason: "Wrong dates" })],
+  // packages: the list is the hospital's, a sale belongs to the branch that made it
+  ["PATCH /packages/:id", "package", "hospital", () => ({ note: "Popular" })], ["POST /patients/:id/packages", "patient", "hospital", () => ({ packageId: id.package, orderTests: false })], ["GET /package-sales/:id", "packageSale", "branch"],
+  ["GET /ipd/admissions/:id/packages", "admission", "branch"], ["POST /package-sales/:id/lab-orders", "packageSale", "branch", () => ({ testIds: [id.labTest] })],
+  ["POST /package-sales/:id/uses", "packageSale", "branch", () => ({ itemId: id.packageItem })], ["POST /package-sales/:id/uses/:useId/reverse", "packageSale,packageUse", "branch", () => ({ reason: "Pressed twice" })], ["POST /package-sales/:id/bill", "packageSale", "branch", () => ({})],
+  ["POST /package-sales/:id/complete", "packageSale", "branch", () => ({})], ["POST /package-sales/:id/cancel", "packageSale", "branch", () => ({ reason: "Changed their mind", method: "CASH" })],
   // people and set-up
   ["DELETE /roster/shifts/:id", "rosterShift", "branch"], ["POST /leave/:id/decide", "leave", "hospital", () => ({ approve: true })], ["POST /leave/:id/cancel", "leave", "hospital", () => ({}), "doctor"], ["POST /payouts/:id/pay", "payout", "hospital", () => ({ reference: "UTR-1" })],
   ["PUT /doctor-profiles/:id", "profile", "hospital", () => ({ displayName: "Dr Sweep" })], ["PUT /doctor-profiles/:id/schedule", "profile", "hospital", () => ({ branchId: branchB, slots: [] })], ["POST /doctor-profiles/:id/leaves", "profile", "hospital", () => ({ fromDate: day(310), toDate: day(311) })], ["DELETE /doctor-leaves/:id", "doctorLeave", "hospital"],
@@ -199,6 +237,7 @@ const rows: Row[] = [
 const ELSEWHERE: Record<string, string> = {
   "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
   "GET /exports/patient-data/:set": "names a list, not a record", "GET /exports/:report": "names a report; branch scope is in chairman.test.ts",
+  "GET /patients/:id/packages": "a list that is empty for a stranger, below", "GET /pos/patients/:id/packages": "a list that is empty for a stranger, below",
   "GET /patients/:id/policies": "a list that is empty for a stranger, below", "GET /patients/:id/advances": "a list that is empty for a stranger, below", "GET /medicines/:id/batches": "a list that is empty elsewhere, below",
   "POST /patients/:id/documents": "a file upload, below", "POST /patients/:id/merge": "patient-merge.test.ts", "POST /pharmacy/receivables/:patientId/collect": "nothing is owed to a stranger, below",
   "POST /invoices/:id/payment-link": "needs a payment gateway; money.test.ts", "POST /subscription/invoices/:id/pay-link": "needs a payment gateway; accounts.test.ts", "GET /subscription/invoices/:id/pdf": "invoices-pdf.test.ts",
@@ -233,7 +272,7 @@ describe("a record is found only where it belongs", () => {
   });
 
   it("lists about somebody else's patient are empty, and nothing can be added to them", async () => {
-    for (const u of [`/patients/${id.patient}/policies`, `/patients/${id.patient}/advances`]) { const r = await call(away, "GET", u); assert.ok(r.status === 404 || (Array.isArray(r.body) ? r.body : Object.values(r.body).flat()).filter((x: unknown) => typeof x === "object" && x !== null).length === 0, `${u} ${JSON.stringify(r.body)}`); }
+    for (const u of [`/patients/${id.patient}/policies`, `/patients/${id.patient}/advances`, `/patients/${id.patient}/packages`, `/pos/patients/${id.patient}/packages`]) { const r = await call(away, "GET", u); assert.ok(r.status === 404 || (Array.isArray(r.body) ? r.body : Object.values(r.body).flat()).filter((x: unknown) => typeof x === "object" && x !== null).length === 0, `${u} ${JSON.stringify(r.body)}`); }
     assert.deepEqual((await call(away, "GET", `/medicines/${id.medicine}/batches`)).body, { batches: [], movements: [] });
     assert.deepEqual((await call(here, "GET", `/medicines/${id.medicine}/batches`)).body.batches, [], "another branch's shelf");
     assert.ok([404, 409].includes((await call(away, "POST", `/pharmacy/receivables/${id.patient}/collect`, { amountPaise: 1, method: "CASH" })).status));
@@ -259,7 +298,10 @@ describe("a record is found only where it belongs", () => {
       ["POST", "/purchase-orders", { supplierId: foreign.supplier, lines: [line] }], ["POST", "/purchase-orders", { supplierId: id.supplier, lines: [{ ...line, medicineId: foreign.medicine }] }], ["POST", "/goods-receipts", { supplierId: foreign.supplier, lines: [{ ...line, batchNo: "F", expiryDate: day(300) }] }],
       ["POST", "/pharmacy/receipts", { medicineId: foreign.medicine, batchNo: "F", expiryDate: day(300), qty: 1 }], ["POST", "/pharmacy/transfers", { toBranchId: foreign.branch, items: [{ batchId: id.batch, qty: 1 }] }], ["POST", "/pharmacy/dispense", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }],
       ["POST", "/pos/sales", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }], ["POST", "/pos/sales", { items: [{ medicineId: foreign.medicine, qty: 1 }] }],
-      ["POST", `/patients/${id.patient}/policies`, { payerId: foreign.payer, policyNo: "F-1" }], ["POST", "/insurance/claims", { patientId: foreign.patient, payerId: id.payer, kind: "REIMBURSEMENT" }], ["POST", "/insurance/claims", { patientId: id.patient, payerId: foreign.payer, kind: "REIMBURSEMENT" }],
+      ["POST", `/patients/${id.patient}/policies`, { payerId: foreign.payer, policyNo: "F-1" }], ["POST", "/insurance/claims", { patientId: foreign.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }], ["POST", "/insurance/claims", { patientId: id.patient, payerId: foreign.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }],
+      ["POST", "/insurance/remittances", { payerId: foreign.payer, reference: "UTR-F", amountPaise: 1, receivedOn: day(0) }], ["POST", `/companies/${id.company}/bills`, { patientId: foreign.patient, memberId: id.member, lines: [{ description: "x", unitPaise: 1 }] }], ["PUT", `/companies/${id.company}/rates`, { rates: [{ feeItemId: foreign.fee, discountPercent: 5 }] }],
+      ["POST", `/companies/${id.company}/members`, { members: [{ employeeNo: "F1", fullName: "Foreign", patientId: foreign.patient }] }], ["POST", "/packages", { code: "FGN", name: "Foreign package", kind: "CHECKUP", pricePaise: 1, items: [{ kind: "FEE", feeItemId: foreign.fee }] }], ["POST", "/packages", { code: "FGN", name: "Foreign package", kind: "CHECKUP", pricePaise: 1, items: [{ kind: "LAB_TEST", labTestId: foreign.labTest }] }],
+      ["POST", `/patients/${foreign.patient}/packages`, { packageId: id.package }],
       ["POST", "/feedback/requests", { patientId: foreign.patient }], ["POST", "/feedback/requests", { patientId: id.patient, doctorId: foreign.doctor }], ["POST", "/messages", { patientId: foreign.patient, text: "Hello" }],
       ["POST", "/tasks", { title: "Call", patientId: foreign.patient }], ["POST", "/tasks", { title: "Call", assignedTo: foreign.doctor }], ["PATCH", `/tasks/${id.task}`, { assignedTo: foreign.doctor }],
       ["POST", "/roster/shifts", { identityId: foreign.doctor, date: day(3), startTime: "09:00", endTime: "17:00" }], ["PUT", "/payouts/shares", { doctorId: foreign.doctor, source: "CONSULTATION", percent: 10, effectiveFrom: "2026-01-01" }],

@@ -127,6 +127,13 @@ export interface InvoiceDetail extends InvoiceRow {
   hospital: { legalName: string; address: string; phone: string; gstin: string; upiVpa: string }
   taxBreakup: { gstPercent: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number }[]
   gatewayEnabled: boolean
+  /** Who else pays. The patient owes patientDuePaise, never the company's part. */
+  payers: {
+    company: { chargeId: string; accountId: string; name: string; gstin: string | null; sharePaise: number; receivedPaise: number; duePaise: number; statement: { id: string; no: string } | null } | null
+    claim: { id: string; claimNo: string; payer: string; status: string; payTo: 'HOSPITAL' | 'PATIENT'; expectedPaise: number } | null
+    credits: { id: string; kind: string; amountPaise: number; reason: string; reference: string | null; createdAt: string }[]
+    patientDuePaise: number
+  }
   refunds: { id: string; amountPaise: number; method: string; /** TO_ADVANCE went back onto the patient's deposit. */ kind: 'PAID_OUT' | 'TO_ADVANCE'; reason: string; otherMethodReason: string | null; createdAt: string }[]
   note: string | null
   discountReason: string | null

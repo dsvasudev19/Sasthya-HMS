@@ -24,7 +24,9 @@ function BillModal({ item, onClose, onBilled }: { item: Item; onClose: () => voi
   const qc = useQueryClient()
   const [lines, setLines] = useState<Line[]>([])
   const adds = item.type === 'ER' || item.type === 'OT'
-  const bill = useMoney<{ id: string }>({ scope: `unbilled:${item.id}`, label: `Bill for ${item.patient.name}`, path: `/billing/unbilled/${item.type}/${item.id}/bill`, body: () => ({ items: lines }), onSuccess: (r) => { for (const k of ['unbilled', 'invoices', 'patient']) void qc.invalidateQueries({ queryKey: [k] }); onBilled(r.id) } })
+  const [included, setIncluded] = useState<string[] | null>(null)
+  const bill = useMoney<{ id: string; invoice?: null; included?: string[] }>({ scope: `unbilled:${item.id}`, label: `Bill for ${item.patient.name}`, path: `/billing/unbilled/${item.type}/${item.id}/bill`, body: () => ({ items: lines }), onSuccess: (r) => { for (const k of ['unbilled', 'invoices', 'patient']) void qc.invalidateQueries({ queryKey: [k] }); if (r.invoice === null) setIncluded(r.included ?? []); else onBilled(r.id) } })
+  if (included) return <Modal title="Nothing to bill" onClose={onClose}><p className="text-sm">Everything done for {item.patient.name} is included in {included.length ? `package ${included.join(', ')}` : 'their package'}.</p><Button className="mt-4 w-full" onClick={onClose}>Close</Button></Modal>
   return (
     <Modal title={`Bill ${item.patient.name}`} onClose={onClose} size={adds ? 'lg' : 'md'}>
       <div className="space-y-4 text-sm">

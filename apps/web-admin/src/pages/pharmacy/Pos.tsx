@@ -94,6 +94,7 @@ export default function Pos() {
   const [script, setScript] = useState<Script>(NO_SCRIPT)
   const [buyer, setBuyer] = useState<Buyer>(NO_BUYER)
   const [rxId, setRxId] = useState<string | null>(null)
+  const [packId, setPackId] = useState('')
   const [discount, setDiscount] = useState('')
   const [discountMode, setDiscountMode] = useState<'PERCENT' | 'RUPEES'>('PERCENT')
   const [pays, setPays] = useState<PayRow[]>([{ method: 'CASH', amount: '', reference: '' }])
@@ -120,9 +121,13 @@ export default function Pos() {
   // ── cart maths (the server recalculates; this is for the cashier's eye) ──
   const subtotal = lines.reduce((s, l) => s + l.qty * l.m.pricePaise, 0)
   const discountPaise = Math.min(subtotal, discountMode === 'PERCENT' ? Math.round((subtotal * Math.min(100, Number(discount || 0))) / 100) : Math.round(Number(discount || 0) * 100))
-  const total = subtotal - discountPaise
+  // A package the patient bought may include medicines up to a limit. The cashier chooses it; the server takes the amount off.
+  const packs = useQuery({ queryKey: ['pos-packages', patient?.id], queryFn: () => api<{ id: string; name: string; saleNo: string; leftPaise: number }[]>(`/pos/patients/${patient!.id}/packages`), enabled: !!patient })
+  const pack = patient ? packs.data?.find((p) => p.id === packId) : undefined
+  const packPaise = Math.min(pack?.leftPaise ?? 0, subtotal - discountPaise)
+  const total = subtotal - discountPaise - packPaise
   // The same sums the server does, so the figure here is the one on the bill.
-  const gst = registered ? taxBill(lines.map((l) => ({ amountPaise: l.qty * l.m.pricePaise, category: l.m.taxCategory, gstPercent: l.m.gstPercent, goods: true })), discountPaise, { status: 'REGISTERED' }).reduce((s, t) => s + taxOf(t), 0) : 0
+  const gst = registered ? taxBill(lines.map((l) => ({ amountPaise: l.qty * l.m.pricePaise, category: l.m.taxCategory, gstPercent: l.m.gstPercent, goods: true })), discountPaise + packPaise, { status: 'REGISTERED' }).reduce((s, t) => s + taxOf(t), 0) : 0
   const cents = paiseOf
   const entered = pays.reduce((s, p) => s + cents(p.amount), 0)
   const cashRow = pays.find((p) => p.method === 'CASH')
@@ -206,7 +211,7 @@ export default function Pos() {
     if (id && rxs.data) { const rx = rxs.data.find((r) => r.id === id); if (rx) { loadRx(rx); setParams({}, { replace: true }) } }
   }, [params, rxs.data, loadRx, setParams])
 
-  const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setScript(NO_SCRIPT); setBuyer(NO_BUYER); setRxId(null); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null); safety.clear(); d.clear() }
+  const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setScript(NO_SCRIPT); setBuyer(NO_BUYER); setRxId(null); setPackId(''); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null); safety.clear(); d.clear() }
   const holdRef = useRef<() => void>(() => undefined)
   const hold = () => {
     if (!lines.length || lockedRef.current) return
@@ -240,11 +245,11 @@ export default function Pos() {
         customerGstin: buyer.gstin || undefined, customerAddress: buyer.address.trim() || undefined, customerState: buyer.gstin ? buyer.gstin.slice(0, 2) : buyer.state || undefined,
         items: lines.map((l) => ({ medicineId: l.m.id, qty: l.qty })),
         ...(discountMode === 'PERCENT' ? { discountPercent: Math.min(100, Number(discount || 0)) } : { discountPaise }), ...d.body,
-        payments, acknowledgements: safety.acknowledgements,
+        payments, acknowledgements: safety.acknowledgements, packageSaleId: pack?.id,
       }
     },
     onSuccess: (r) => {
-      for (const k of ['medicines', 'pharmacy-rx', 'pharmacy-alerts', 'pharmacy-dashboard', 'pos-shift', 'pos-sales', 'invoices', 'collections']) void qc.invalidateQueries({ queryKey: [k] })
+      for (const k of ['medicines', 'pharmacy-rx', 'pharmacy-alerts', 'pharmacy-dashboard', 'pos-shift', 'pos-sales', 'pos-packages', 'invoices', 'collections']) void qc.invalidateQueries({ queryKey: [k] })
       setReceipt({ id: r.saleId, change: given.current, warnings: r.warnings })
       if (autoPrint) void printPdf(`/pos/sales/${r.saleId}/receipt.pdf?format=thermal`).catch(() => undefined)
       reset()
@@ -431,9 +436,11 @@ export default function Pos() {
               </div>
               <DiscountPanel d={d} offPaise={discountPaise} />
 
+              {packs.data?.map((p) => <label key={p.id} className="flex items-center gap-2 rounded-xl bg-brand-50 p-3 text-sm ring-1 ring-brand-200"><input type="checkbox" className="size-4" checked={packId === p.id} onChange={(e) => setPackId(e.target.checked ? p.id : '')} /><span>Use package <b>{p.name}</b>, {rupees(p.leftPaise)} left for medicines</span></label>)}
               <div className="space-y-1.5 rounded-xl bg-white p-4 text-sm ring-1 ring-line">
                 <div className="flex justify-between text-muted"><span>Subtotal</span><span>{rupees(subtotal)}</span></div>
                 {discountPaise > 0 && <div className="flex justify-between text-muted"><span>Discount</span><span>− {rupees(discountPaise)}</span></div>}
+                {packPaise > 0 && <div className="flex justify-between text-muted"><span>In {pack?.name}</span><span>− {rupees(packPaise)}</span></div>}
                 {gst > 0 && <div className="flex justify-between text-muted"><span>GST included</span><span>{rupees(gst)}</span></div>}
                 <div className="flex justify-between border-t border-line pt-2 text-lg font-bold"><span>Total</span><span>{rupees(total)}</span></div>
               </div>
