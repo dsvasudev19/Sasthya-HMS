@@ -16,6 +16,7 @@ import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays, s
 import { lockPatientMoney } from "../money";
 import { inUse, noteView } from "../patients";
 import { dischargeSummaryPdf } from "../pdf";
+import { headOf } from "../tax";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -273,12 +274,11 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   app.get("/ipd/admissions/:id/interim-bill.pdf", { preHandler: [gate, staffGuard("billing:read")] }, async (req, reply: FastifyReply) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
-    const { a, account, profile } = await withTenant(db, tenantId, async (tx) => ({ ...(await stayView(tx, id, req)), profile: (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }))?.value as { legalName?: string; address?: string; phone?: string } | undefined }));
+    const { a, account, hospital } = await withTenant(db, tenantId, async (tx) => { const v = await stayView(tx, id, req); return { ...v, hospital: await headOf(tx, tenantId, v.a.branchId) }; });
     if (a.invoiceId) throw httpError(409, "The final bill has been raised. Print that instead.");
     const who = await names([a.doctorId]);
     const bytes = await interimBillPdf({
-      hospital: { name: profile?.legalName || tenant.name, address: profile?.address, phone: profile?.phone }, patient: { name: a.patient.fullName, patientNo: a.patient.patientNo }, admissionNo: a.admissionNo, admittedAt: a.admittedAt,
+      hospital, patient: { name: a.patient.fullName, patientNo: a.patient.patientNo }, admissionNo: a.admissionNo, admittedAt: a.admittedAt,
       ward: a.bed ? `${a.bed.ward.name}, bed ${a.bed.code}` : "", doctor: who.get(a.doctorId) ?? "", at: new Date(), account,
     });
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${a.admissionNo}-interim-bill.pdf"`).header("cache-control", "private, no-store").send(bytes);

@@ -7,7 +7,8 @@ import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday, stockTotals } from "../stock";
-import { gstRules } from "../tax";
+import { orderPdf } from "../payerPdf";
+import { gstRules, headOf, issuerOf } from "../tax";
 import { financialYear, inForce } from "@hms/billing-core";
 import { httpError } from "../util";
 
@@ -113,6 +114,20 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const v = poView(po);
       return { ...v, lines: v.lines.map((l) => ({ ...l, medicine: meds.find((m) => m.id === l.medicineId) })) };
     });
+  });
+
+  // The order as a paper to send to the supplier.
+  app.get("/purchase-orders/:id/pdf", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const tenantId = staff(req).tid;
+    const { paper, head } = await withTenant(db, tenantId, async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) }, include: { supplier: true, lines: { orderBy: { id: "asc" } } } });
+      if (!po) throw httpError(404, "Purchase order not found");
+      const meds = new Map((await tx.medicine.findMany({ where: { id: { in: po.lines.map((l) => l.medicineId) } }, select: { id: true, name: true, strength: true } })).map((m) => [m.id, [m.name, m.strength].filter(Boolean).join(" ")]));
+      const { seller } = await issuerOf(tx, tenantId, po.branchId);
+      return { head: await headOf(tx, tenantId, po.branchId), paper: { ...po, lines: po.lines.map((l) => ({ name: meds.get(l.medicineId) ?? "Medicine", qty: l.qty, costPaise: l.costPaise })), deliverTo: seller.branch || seller.name, drugLicence: seller.drugLicence } };
+    });
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="${paper.poNo}.pdf"`).send(await orderPdf(paper, head));
   });
 
   app.post("/purchase-orders", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {

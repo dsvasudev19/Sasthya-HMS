@@ -587,6 +587,8 @@ export const CASH_LIMIT_PAISE = 20_000_000;
 export const moneySettingsInput = z.object({
   cashLimitOn: z.boolean(), cashLimitPaise: z.number().int().min(100_000).max(CASH_LIMIT_PAISE),
   discountCeilings: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{1,30}$/), z.number().min(0).max(100)),
+  /** Left as it is when a form does not send it. */
+  collectionTargetPercent: z.number().int().min(1).max(100).nullable().optional(),
   reason: z.string().trim().max(300).optional(),
 });
 export const profileInput = z.object({
@@ -615,6 +617,9 @@ export const profileInput = z.object({
   if ((v.gstStatus === "REGISTERED" || v.gstStatus === "COMPOSITION") && !v.gstin) ctx.addIssue({ code: "custom", path: ["gstin"], message: "Enter the GSTIN" });
   if (v.gstin && v.stateCode && v.gstin.slice(0, 2) !== v.stateCode) ctx.addIssue({ code: "custom", path: ["stateCode"], message: "The State does not match the GSTIN" });
 });
+
+/** A picture small enough to travel with every bill. Its first bytes must be those of the format it says it is. */
+export const logoInput = z.object({ image: z.string().max(280_000, "This picture is too large. Choose one under 200 KB.").regex(/^data:image\/(png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+={0,2}$/, "Choose a PNG or JPEG picture").nullable() });
 
 // ── branches, doctors, access control ──
 export const branchInput = z.object({

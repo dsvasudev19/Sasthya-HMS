@@ -6,7 +6,9 @@ import { hasPermission, inScope } from "../authz";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { payoutPdf } from "../payerPdf";
 import { doctorStatement } from "../payouts";
+import { headOf } from "../tax";
 import { once } from "../idempotency";
 import { httpError } from "../util";
 
@@ -167,6 +169,14 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     const tenantId = staff(req).tid;
     const approved = await withTenant(db, tenantId, (tx) => tx.doctorPayout.findMany({ where: { period: p } }));
     return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => ({ ...s, payout: (() => { const a = approved.find((x) => x.doctorId === s.doctorId); return a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference } : null; })() })) };
+  });
+  app.get("/payouts/statement.pdf", { ...pRead, config: { care: "commercial" } }, async (req, reply) => {
+    const q = z.object({ period, doctorId: z.string().uuid() }).parse(req.query);
+    const tenantId = staff(req).tid;
+    const s = (await doctorStatement(db, tenantId, q.period)).find((x) => x.doctorId === q.doctorId);
+    if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    const { payout, head } = await withTenant(db, tenantId, async (tx) => ({ payout: await tx.doctorPayout.findFirst({ where: { period: q.period, doctorId: q.doctorId } }), head: await headOf(tx, tenantId, req.access!.branchId) }));
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="payout-${q.period}.pdf"`).send(await payoutPdf({ ...s, doctor: s.doctor ?? "Doctor", payout }, head));
   });
   app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);

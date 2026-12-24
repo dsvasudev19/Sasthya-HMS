@@ -1,63 +1,7 @@
-import PDFDocument from "pdfkit";
+import { calendarDay, dayOf, Letter, rs, type Letterhead } from "./letter";
 import { rupeesInWords } from "./taxPdf";
 
-const rs = (p: number) => `Rs ${(p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const date = (d: Date | string | null | undefined, tz = "Asia/Kolkata") => (d ? new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: tz }) : "-");
-/** A calendar day (a policy's start, a statement's end) has no time zone to shift it. */
-const day = (d: Date | string | null | undefined) => date(d, "UTC");
-/** The built-in PDF font has no arrow or rupee sign. */
-const plain = (s: string) => s.replace(/→/g, "to").replace(/₹/g, "Rs ");
-const GREEN = "#0f5a5b", MUTE = "#6b7280", L = 44, W = 507;
-
-export interface Letterhead { name: string; address?: string | null; phone?: string | null; gstin?: string | null }
-type Pdf = InstanceType<typeof PDFDocument>;
-
-function page(h: Letterhead, title: string, no: string, draw: (pdf: Pdf, at: { y: number }) => void, footer: string): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margins: { top: 44, left: L, right: 44, bottom: 20 }, bufferPages: true, info: { Title: `${title} ${no}`, Producer: "Swasthya HMS" } });
-    const chunks: Buffer[] = [];
-    pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
-    pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(16).text(h.name, L, 40, { width: 280 });
-    pdf.fillColor("#444").font("Helvetica").fontSize(9);
-    for (const l of [h.address, h.phone ? `Phone ${h.phone}` : "", h.gstin ? `GSTIN ${h.gstin}` : ""].filter(Boolean) as string[]) pdf.text(l, L, pdf.y, { width: 280 });
-    const left = pdf.y;
-    pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(14).text(title, 330, 42, { width: 221, align: "right" });
-    pdf.fillColor("#444").font("Helvetica").fontSize(9).text(`No. ${no}`, 330, pdf.y + 2, { width: 221, align: "right" }).text(`Printed ${date(new Date())}`, { width: 221, align: "right" });
-    const at = { y: Math.max(left, pdf.y, 92) + 8 };
-    pdf.moveTo(L, at.y).lineTo(L + W, at.y).lineWidth(1).strokeColor(GREEN).stroke(); at.y += 12;
-    draw(pdf, at);
-    const n = pdf.bufferedPageRange().count;
-    for (let i = 0; i < n; i++) { pdf.switchToPage(i); pdf.font("Helvetica").fontSize(7.5).fillColor(MUTE).text(`${footer}   Page ${i + 1} of ${n}`, L, 806, { width: W, align: "center", lineBreak: false }); }
-    pdf.end();
-  });
-}
-const room = (pdf: Pdf, at: { y: number }, h: number) => { if (at.y + h > 780) { pdf.addPage(); at.y = 50; } };
-const heading = (pdf: Pdf, at: { y: number }, t: string) => { room(pdf, at, 40); pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(10).text(t, L, at.y); at.y = pdf.y + 4; };
-/** Label and value, two pairs to a row. */
-function facts(pdf: Pdf, at: { y: number }, rows: [string, string | null | undefined][]) {
-  const f = rows.filter((r): r is [string, string] => !!r[1]);
-  for (let i = 0; i < f.length; i += 2) {
-    const pair = f.slice(i, i + 2);
-    pdf.font("Helvetica").fontSize(9);
-    const h = Math.max(...pair.map(([, v]) => pdf.heightOfString(plain(v), { width: 150 })));
-    room(pdf, at, h + 6);
-    pair.forEach(([k, v], j) => { const x = L + j * 256; pdf.fillColor(MUTE).text(k, x, at.y, { width: 95 }); pdf.fillColor("#111").text(plain(v), x + 98, at.y, { width: 150 }); });
-    at.y += h + 5;
-  }
-  at.y += 6;
-}
-function table(pdf: Pdf, at: { y: number }, cols: { label: string; w: number; right?: boolean }[], rows: string[][]) {
-  const head = () => { pdf.rect(L, at.y, W, 18).fill("#e6f4f3"); pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(8.5); let x = L + 4; for (const c of cols) { pdf.text(c.label, x, at.y + 5, { width: c.w - 6, align: c.right ? "right" : "left" }); x += c.w; } at.y += 22; pdf.font("Helvetica").fontSize(8.5).fillColor("#111"); };
-  room(pdf, at, 50); head();
-  for (const r of rows) {
-    const h = Math.max(...r.map((v, i) => pdf.heightOfString(plain(v), { width: cols[i]!.w - 6 })));
-    if (at.y + h > 780) { pdf.addPage(); at.y = 50; head(); }
-    let x = L + 4;
-    r.forEach((v, i) => { pdf.text(plain(v), x, at.y, { width: cols[i]!.w - 6, align: cols[i]!.right ? "right" : "left" }); x += cols[i]!.w; });
-    at.y += h + 5; pdf.moveTo(L, at.y - 2).lineTo(L + W, at.y - 2).lineWidth(0.5).strokeColor("#e5e7eb").stroke();
-  }
-  at.y += 6;
-}
+const printed = () => `Printed ${dayOf(new Date())}`;
 
 export interface ClaimPaper {
   claimNo: string; kind: string; payTo: string; diagnosis: string | null; serviceDate: Date; preauthRequestedPaise: number; preauthApprovedPaise: number; billedPaise: number; claimedPaise: number; preauthNo: string | null; payerClaimNo: string | null; packageCode: string | null; notes: string | null;
@@ -70,30 +14,23 @@ const REL: Record<string, string> = { SELF: "Self", SPOUSE: "Spouse", CHILD: "Ch
 
 /** The covering letter with a claim, or the pre-authorisation request, laid out in a plain format of our own: it copies no insurer's, TPA's or regulator's form. */
 export function claimPdf(kind: "summary" | "preauth", c: ClaimPaper, h: Letterhead): Promise<Buffer> {
-  const pre = kind === "preauth";
-  return page(h, pre ? "Pre-authorisation request" : "Claim summary", c.claimNo, (pdf, at) => {
-    pdf.fillColor("#111").font("Helvetica").fontSize(9.5).text(`To: ${c.payer.name}${c.policy?.insurerName ? ` (for ${c.policy.insurerName})` : ""}`, L, at.y);
-    pdf.moveDown(0.6).text(pre ? `We request pre-authorisation of ${rs(c.preauthRequestedPaise)} for cashless treatment of the patient named below.` : `Please find our claim of ${rs(c.claimedPaise)} for the treatment of the patient named below, with the papers listed.`, { width: W });
-    at.y = pdf.y + 12;
-    heading(pdf, at, "Patient");
-    facts(pdf, at, [["Name", c.patient.fullName], ["Hospital no.", c.patient.patientNo], ["Date of birth", c.patient.dateOfBirth ? day(c.patient.dateOfBirth) : null], ["Sex", c.patient.gender ? c.patient.gender[0] + c.patient.gender.slice(1).toLowerCase() : null], ["Phone", c.patient.phone]]);
-    if (c.policy) { heading(pdf, at, "Policy"); facts(pdf, at, [["Policy no.", c.policy.policyNo], ["Member ID", c.policy.memberId], ["Policy holder", c.policy.holderName], ["Relationship", c.policy.relationship ? REL[c.policy.relationship]! : null], ["Valid", c.policy.validFrom || c.policy.validUntil ? `${day(c.policy.validFrom)} to ${day(c.policy.validUntil)}` : null], ["Sum insured", c.policy.sumInsuredPaise ? rs(c.policy.sumInsuredPaise) : null]]); }
-    heading(pdf, at, "Treatment");
-    facts(pdf, at, [["Diagnosis", c.diagnosis], ["Reason for admission", c.admission?.reason], ["Doctor", c.admission?.doctor], ["Admission no.", c.admission?.admissionNo], [c.admission ? "Admitted" : "Date of treatment", c.admission ? date(c.admission.admittedAt) : day(c.serviceDate)], ["Discharged", c.admission?.dischargedAt ? date(c.admission.dischargedAt) : null], ["Room", c.admission?.room], ["Room rate", c.admission?.roomRatePaise ? `${rs(c.admission.roomRatePaise)} a day` : null], ["Package code", c.packageCode], ["Pre-auth no.", c.preauthNo], ["Your claim no.", c.payerClaimNo]]);
-    if (pre) facts(pdf, at, [["Amount requested", rs(c.preauthRequestedPaise)], ["Notes", c.notes]]);
-    if (!pre && c.invoice) {
-      heading(pdf, at, `Final bill ${c.invoice.invoiceNo}, ${date(c.invoice.createdAt)}`);
-      table(pdf, at, [{ label: "Particulars", w: 390 }, { label: "Amount", w: 117, right: true }], [...c.invoice.lines.map((l) => [l.description, rs(l.amountPaise)]), ["Total of the bill", rs(c.invoice.totalPaise)], ["Pre-authorised", rs(c.preauthApprovedPaise)], ["Amount claimed", rs(c.claimedPaise)]]);
-      pdf.font("Helvetica-Oblique").fontSize(9).text(`Amount claimed in words: ${rupeesInWords(c.claimedPaise)}`, L, at.y, { width: W }); at.y = pdf.y + 10;
-    }
-    heading(pdf, at, "Papers enclosed");
-    pdf.font("Helvetica").fontSize(9).fillColor("#111");
-    if (!c.documents.length) { pdf.text("None listed.", L, at.y); at.y = pdf.y + 6; }
-    c.documents.forEach((d, i) => { room(pdf, at, 16); pdf.text(`${i + 1}. ${plain(d.document.title)} (added ${date(d.document.createdAt)})`, L, at.y, { width: W }); at.y = pdf.y + 3; });
-    room(pdf, at, 90); at.y += 46;
-    pdf.moveTo(L, at.y).lineTo(L + 190, at.y).moveTo(L + 300, at.y).lineTo(L + W, at.y).lineWidth(0.7).strokeColor("#111").stroke();
-    pdf.fontSize(8.5).fillColor(MUTE).text(pre ? "Treating doctor: name, registration no. and signature" : "Patient or relative: signature", L, at.y + 4, { width: 220 }).text("For the hospital: name, signature and seal", L + 300, at.y + 4, { width: 207 });
-  }, "Hospital's own format. If your insurer or TPA has a form of its own, attach that too.");
+  const pre = kind === "preauth", d = new Letter(h, pre ? "Pre-authorisation request" : "Claim summary", c.claimNo, [printed()]);
+  d.para(`To: ${c.payer.name}${c.policy?.insurerName ? ` (for ${c.policy.insurerName})` : ""}`, { bold: true, size: 9.5 });
+  d.para(pre ? `We request pre-authorisation of ${rs(c.preauthRequestedPaise)} for cashless treatment of the patient named below.` : `Please find our claim of ${rs(c.claimedPaise)} for the treatment of the patient named below, with the papers listed.`, { size: 9.5 }).gap(6);
+  d.heading("Patient").facts([["Name", c.patient.fullName], ["Hospital no.", c.patient.patientNo], ["Date of birth", c.patient.dateOfBirth ? calendarDay(c.patient.dateOfBirth) : null], ["Sex", c.patient.gender ? c.patient.gender[0] + c.patient.gender.slice(1).toLowerCase() : null], ["Phone", c.patient.phone]]);
+  if (c.policy) d.heading("Policy").facts([["Policy no.", c.policy.policyNo], ["Member ID", c.policy.memberId], ["Policy holder", c.policy.holderName], ["Relationship", c.policy.relationship ? REL[c.policy.relationship]! : null], ["Valid", c.policy.validFrom || c.policy.validUntil ? `${calendarDay(c.policy.validFrom)} to ${calendarDay(c.policy.validUntil)}` : null], ["Sum insured", c.policy.sumInsuredPaise ? rs(c.policy.sumInsuredPaise) : null]]);
+  d.heading("Treatment").facts([["Diagnosis", c.diagnosis], ["Admitted for", c.admission?.reason], ["Doctor", c.admission?.doctor], ["Admission no.", c.admission?.admissionNo], [c.admission ? "Admitted" : "Treated on", c.admission ? dayOf(c.admission.admittedAt) : calendarDay(c.serviceDate)], ["Discharged", c.admission?.dischargedAt ? dayOf(c.admission.dischargedAt) : null], ["Room", c.admission?.room], ["Room rate", c.admission?.roomRatePaise ? `${rs(c.admission.roomRatePaise)} a day` : null], ["Package code", c.packageCode], ["Pre-auth no.", c.preauthNo], ["Your claim no.", c.payerClaimNo]]);
+  if (pre) { d.totals([["Amount requested", rs(c.preauthRequestedPaise), true]]).para(rupeesInWords(c.preauthRequestedPaise), { bold: true }); if (c.notes) d.para(c.notes); d.gap(6); }
+  if (!pre && c.invoice) {
+    d.heading(`Final bill ${c.invoice.invoiceNo}, ${dayOf(c.invoice.createdAt)}`);
+    d.table([{ label: "Particulars", w: 390 }, { label: "Amount", w: 117, right: true }], c.invoice.lines.map((l) => [l.description, rs(l.amountPaise)]));
+    d.totals([["Total of the bill", rs(c.invoice.totalPaise)], ["Pre-authorised", rs(c.preauthApprovedPaise)], ["Amount claimed", rs(c.claimedPaise), true]]).para(rupeesInWords(c.claimedPaise), { bold: true }).gap(6);
+  }
+  d.heading("Papers enclosed");
+  if (!c.documents.length) d.para("None listed.");
+  c.documents.forEach((x, i) => d.para(`${i + 1}. ${x.document.title} (added ${dayOf(x.document.createdAt)})`));
+  d.sign([pre ? "Treating doctor: name, registration no. and signature" : "Patient or relative: signature", `For ${h.name}: name, signature and seal`]);
+  return d.finish("The hospital's own format. If the insurer or TPA has a form of its own, attach that too.");
 }
 
 export interface StatementPaper {
@@ -103,16 +40,44 @@ export interface StatementPaper {
   receipts: { reference: string; receivedOn: Date; amountPaise: number; tdsPaise: number }[];
 }
 /** One consolidated bill to a company. It lists bills already raised; it is not a further tax invoice. */
-export const statementPdf = (s: StatementPaper, h: Letterhead) => page(h, s.status === "CANCELLED" ? "Statement (cancelled)" : "Consolidated statement", s.statementNo, (pdf, at) => {
-  pdf.fillColor("#111").font("Helvetica-Bold").fontSize(10).text(`Billed to ${s.company.name}`, L, at.y, { width: 280 });
-  pdf.font("Helvetica").fontSize(9);
-  for (const l of [s.company.address, s.company.gstin ? `GSTIN ${s.company.gstin}` : "", s.company.contactName ? `Attention: ${s.company.contactName}` : ""].filter(Boolean) as string[]) pdf.text(l, L, pdf.y, { width: 280 });
-  const left = pdf.y;
-  pdf.text(`Bills from ${day(s.fromDate)} to ${day(s.toDate)}`, 330, at.y, { width: 221, align: "right" }).text(`Issued ${date(s.issuedAt)}`, { width: 221, align: "right" }).text(`Please pay by ${day(s.dueOn)}`, { width: 221, align: "right" });
-  at.y = Math.max(left, pdf.y) + 14;
-  table(pdf, at, [{ label: "Date", w: 62 }, { label: "Bill no.", w: 92 }, { label: "Patient", w: 128 }, { label: "Employee / letter", w: 85 }, { label: "Bill total", w: 70, right: true }, { label: "Your share", w: 70, right: true }], s.lines.map((l) => [date(l.date), l.invoiceNo, l.patient, [l.employeeNo, l.letterNo].filter(Boolean).join(" / ") || "-", rs(l.billPaise), rs(l.amountPaise)]));
-  room(pdf, at, 90);
-  for (const [k, v, b] of [["Total of this statement", s.totalPaise, true], ["Received or adjusted", s.totalPaise - s.duePaise, false], ["Balance to pay", s.duePaise, true]] as const) { pdf.font(b ? "Helvetica-Bold" : "Helvetica").fontSize(b ? 10.5 : 9).fillColor("#111").text(k, 300, at.y, { width: 150, align: "right" }).text(rs(v), 455, at.y, { width: 96, align: "right" }); at.y += b ? 17 : 14; }
-  pdf.font("Helvetica-Oblique").fontSize(9).text(`Total in words: ${rupeesInWords(s.totalPaise)}`, L, at.y + 4, { width: W }); at.y = pdf.y + 12;
-  if (s.receipts.length) { heading(pdf, at, "Received against these bills"); table(pdf, at, [{ label: "Date", w: 90 }, { label: "Reference", w: 217 }, { label: "Amount", w: 100, right: true }, { label: "Tax deducted", w: 100, right: true }], s.receipts.map((r) => [day(r.receivedOn), r.reference, rs(r.amountPaise), rs(r.tdsPaise)])); }
-}, "A list of bills already issued to the patients named. It is not a further tax invoice.");
+export function statementPdf(s: StatementPaper, h: Letterhead): Promise<Buffer> {
+  const d = new Letter(h, s.status === "CANCELLED" ? "Statement (cancelled)" : "Statement of bills", s.statementNo, [`Issued ${dayOf(s.issuedAt)}`]);
+  d.sides({ title: "Billed to", name: s.company.name, lines: [s.company.address, s.company.gstin && `GSTIN ${s.company.gstin}`, s.company.contactName && `Attention: ${s.company.contactName}`] }, [`Bills from ${calendarDay(s.fromDate)} to ${calendarDay(s.toDate)}`, `Please pay by ${calendarDay(s.dueOn)}`]);
+  d.table([{ label: "#", w: 20 }, { label: "Date", w: 60 }, { label: "Bill no.", w: 96 }, { label: "Patient", w: 128 }, { label: "Employee / letter", w: 80 }, { label: "Bill total", w: 70, right: true }, { label: "Your share", w: 70, right: true }], s.lines.map((l, i) => [String(i + 1), dayOf(l.date), l.invoiceNo, l.patient, [l.employeeNo, l.letterNo].filter(Boolean).join(" / ") || "-", rs(l.billPaise), rs(l.amountPaise)]));
+  d.totals([["Total of this statement", rs(s.totalPaise), true], ["Received or adjusted", rs(s.totalPaise - s.duePaise)], ["Balance to pay", rs(s.duePaise), true]]).para(rupeesInWords(s.totalPaise), { bold: true }).gap(8);
+  if (s.receipts.length) d.heading("Received against these bills").table([{ label: "Date", w: 90 }, { label: "Reference", w: 217 }, { label: "Amount", w: 100, right: true }, { label: "Tax deducted", w: 100, right: true }], s.receipts.map((r) => [calendarDay(r.receivedOn), r.reference, rs(r.amountPaise), rs(r.tdsPaise)]));
+  d.sign([`For ${h.name}`]);
+  return d.finish("A list of bills already issued to the patients named. It is not a further tax invoice.");
+}
+
+export interface OrderPaper {
+  poNo: string; status: string; orderedAt: Date | null; createdAt: Date; notes: string | null; supplier: { name: string; address: string | null; phone: string | null; gstin: string | null };
+  lines: { name: string; qty: number; costPaise: number }[]; deliverTo: string; drugLicence: string;
+}
+/** What the pharmacy sends to a supplier. */
+export function orderPdf(o: OrderPaper, h: Letterhead): Promise<Buffer> {
+  const draft = o.status === "DRAFT", d = new Letter(h, draft ? "Purchase order (draft)" : o.status === "CANCELLED" ? "Purchase order (cancelled)" : "Purchase order", o.poNo, [`Date ${dayOf(o.orderedAt ?? o.createdAt)}`]);
+  d.sides({ title: "To", name: o.supplier.name, lines: [o.supplier.address, o.supplier.phone && `Phone ${o.supplier.phone}`, o.supplier.gstin && `GSTIN ${o.supplier.gstin}`] }, [`Deliver to ${o.deliverTo}`, ...(o.drugLicence ? [`Our drug licence ${o.drugLicence}`] : [])]);
+  const total = o.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
+  d.table([{ label: "#", w: 22 }, { label: "Item", w: 270 }, { label: "Quantity", w: 60, right: true }, { label: "Expected cost", w: 80, right: true }, { label: "Amount", w: 90, right: true }], o.lines.map((l, i) => [String(i + 1), l.name, l.qty.toLocaleString("en-IN"), l.costPaise ? rs(l.costPaise) : "-", l.costPaise ? rs(l.qty * l.costPaise) : "-"]));
+  if (total) d.totals([["Expected total", rs(total), true]]);
+  if (o.notes) d.para(o.notes);
+  d.para("Quantities are in single units. Please print batch number, expiry, HSN and GST on your bill, and quote this order number.", { muted: true, size: 8 });
+  d.sign([`For ${h.name}`]);
+  return d.finish(`Purchase order ${o.poNo}`);
+}
+
+export interface PayoutPaper { doctor: string; period: string; grossPaise: number; sharePaise: number; lines: { source: string; bills: number; receivedPaise: number; refundedPaise: number; netPaise: number; percent: number; sharePaise: number }[]; payout: { status: string; sharePaise: number; paidAt: Date | null; reference: string | null } | null }
+/** What a doctor earned in a month and how it was worked out. */
+export function payoutPdf(s: PayoutPaper, h: Letterhead): Promise<Buffer> {
+  const month = new Date(`${s.period}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const d = new Letter(h, "Doctor payout statement", null, [month, printed()]);
+  d.sides({ title: "Doctor", name: s.doctor, lines: [] }, [s.payout?.status === "PAID" ? `Paid ${dayOf(s.payout.paidAt)}${s.payout.reference ? `, reference ${s.payout.reference}` : ""}` : s.payout ? "Approved, not paid yet" : "Not approved yet, the figures may still change"]);
+  d.table([{ label: "For", w: 120 }, { label: "Bills", w: 40, right: true }, { label: "Received", w: 80, right: true }, { label: "Refunded", w: 80, right: true }, { label: "Net", w: 80, right: true }, { label: "Share", w: 45, right: true }, { label: "Amount", w: 80, right: true }], s.lines.map((l) => [l.source === "IPD" ? "Inpatient stays" : "Consultations", String(l.bills), rs(l.receivedPaise), rs(l.refundedPaise), rs(l.netPaise), `${l.percent}%`, rs(l.sharePaise)]));
+  const share = s.payout?.sharePaise ?? s.sharePaise;
+  d.totals([["Net received", rs(s.grossPaise)], ["Doctor's share", rs(share), true]]).para(rupeesInWords(Math.max(0, share)), { bold: true });
+  if (s.payout && s.payout.sharePaise !== s.sharePaise) d.para("The share was fixed when the month was approved. Money received or refunded since then for that month is not in it.", { muted: true, size: 8 });
+  d.para("Worked out on money received in the month for this doctor's bills, less refunds made in the month. No tax has been deducted here.", { muted: true, size: 8 });
+  d.sign([`For ${h.name}`]);
+  return d.finish(`Doctor payout statement, ${s.doctor}, ${month}`);
+}
