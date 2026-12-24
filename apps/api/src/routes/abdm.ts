@@ -6,6 +6,7 @@ import { buildFhirDocumentBundle } from "../abdm/fhir";
 import { recordAbha } from "../abha";
 import { inScope } from "../authz";
 import { staff, staffGuard } from "../guards";
+import { IN_ORDER } from "../safety";
 import { seal } from "../sealed";
 import { httpError } from "../util";
 
@@ -43,7 +44,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db, secret, gat
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
     const out = await withTenant(db, tenantId, async (tx) => {
-      const c = await tx.consultation.findFirst({ where: { id, appointment: inScope(req) }, include: { appointment: true, patient: true, doctor: { select: { fullName: true } }, items: true } });
+      const c = await tx.consultation.findFirst({ where: { id, appointment: inScope(req) }, include: { appointment: true, patient: true, doctor: { select: { fullName: true } }, items: { orderBy: IN_ORDER } } });
       if (!c) throw httpError(404, "Consultation not found");
       const config = await tx.abdmFacilityConfig.findUnique({ where: { tenantId }, select: { hfrFacilityId: true } });
       const dp = c.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: c.doctorId } } }) : null;

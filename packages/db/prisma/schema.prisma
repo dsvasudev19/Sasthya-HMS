@@ -150,6 +150,8 @@ model Tenant {
   tenantLimits           TenantLimits[]
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
+  consultationAmendments ConsultationAmendment[]
+  doctorShortcuts        DoctorShortcut[]
   interactionRules       InteractionRule[]
   eligibilityChecks      EligibilityCheck[]
   claimQueries           ClaimQuery[]
@@ -208,6 +210,7 @@ model Identity {
   appointments        Appointment[]
   patientLinks        PatientLink[]
   consultations       Consultation[]
+  shortcuts           DoctorShortcut[]
   platformAdmins      PlatformAdmin[]
   refreshTokens       RefreshToken[]
   sessions            Session[]
@@ -854,6 +857,8 @@ model Consultation {
   patientId     String    @map("patient_id") @db.Uuid
   doctorId      String?   @map("doctor_id") @db.Uuid
   complaints    String?
+  // What the doctor found on examination, apart from what the patient said.
+  findings      String?
   // { bpSystolic, bpDiastolic, pulse, tempC, spo2, weightKg, heightCm }, validated in the API.
   vitals        Json?
   // When the vitals were taken and by whom. An older reading that arrives late does not replace a newer one.
@@ -868,14 +873,23 @@ model Consultation {
   rxCode        String?   @unique @map("rx_code")
   // What the safety check found at signing: the allergy status and list as they were, and every alert. Frozen with the prescription.
   safetyCheck   Json?     @map("safety_check")
+  // Goes up with every save of the draft. A save says which one it started from, so nobody writes over words they have not seen.
+  draftRev      Int       @default(0) @map("draft_rev")
+  savedAt       DateTime? @map("saved_at") @db.Timestamptz(3)
+  savedBy       String?   @map("saved_by") @db.Uuid
+  // 1 when signed; one more for each correction after that.
+  noteVersion   Int       @default(1) @map("note_version")
+  // The note version in which the medicines last changed. The safety answers that count are the ones given for it.
+  rxVersion     Int       @default(1) @map("rx_version")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant             @relation(fields: [tenantId], references: [id])
+  tenant      Tenant                  @relation(fields: [tenantId], references: [id])
+  amendments  ConsultationAmendment[]
   documents   PatientDocument[]
-  appointment Appointment        @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
-  patient     Patient            @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  doctor      Identity?          @relation(fields: [doctorId], references: [id])
+  appointment Appointment             @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  patient     Patient                 @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  doctor      Identity?               @relation(fields: [doctorId], references: [id])
   items       PrescriptionItem[]
   dispenses   Dispense[]
   labOrders   LabOrder[]
@@ -886,9 +900,53 @@ model Consultation {
   @@unique([tenantId, rxNo])
   @@index([tenantId, patientId, createdAt])
   @@index([tenantId, completedAt])
+  @@index([tenantId, doctorId, completedAt])
   @@index([tenantId, followUpOn])
   @@index([appointmentId])
   @@map("consultations")
+  @@schema("hms")
+}
+
+// One correction of a signed note, holding the whole note as it stood before. Written once.
+model ConsultationAmendment {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  consultationId String   @map("consultation_id") @db.Uuid
+  // The version this correction made; "before" is the version one lower.
+  version        Int
+  reason         String
+  changed        String[]
+  before         Json
+  amendedBy      String   @map("amended_by") @db.Uuid
+  amendedAt      DateTime @default(now()) @map("amended_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  consultation Consultation @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, consultationId, version])
+  @@map("consultation_amendments")
+  @@schema("hms")
+}
+
+// A doctor's own favourite medicine, set of medicines or note template. The shape of "body" is in packages/contracts (shortcutInput).
+model DoctorShortcut {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  // MEDICINE, SET or NOTE.
+  kind      String
+  name      String
+  body      Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant   @relation(fields: [tenantId], references: [id])
+  owner  Identity @relation(fields: [ownerId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, ownerId, kind, name])
+  @@map("doctor_shortcuts")
   @@schema("hms")
 }
 
@@ -903,6 +961,8 @@ model PrescriptionItem {
   durationDays   Int?    @map("duration_days")
   instructions   String?
   quantity       Int     @default(1)
+  // The order the doctor wrote them in. Safety alerts name a line by its place.
+  position       Int     @default(0)
 
   tenant       Tenant       @relation(fields: [tenantId], references: [id])
   consultation Consultation @relation(fields: [tenantId, consultationId], references: [tenantId, id])
@@ -955,6 +1015,10 @@ model SafetyOverride {
   allergy        String?
   source         String?
   reason         String?
+  // The reason chosen from the list (OVERRIDE_REASONS in packages/contracts). Empty on answers given before the list existed.
+  reasonCode     String?  @map("reason_code")
+  // For PRESCRIBE: which version of the prescription this was answered for.
+  rxVersion      Int      @default(1) @map("rx_version")
   createdBy      String   @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -2289,6 +2353,7 @@ model PatientDocument {
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   removedAt        DateTime?       @map("removed_at") @db.Timestamptz(3)
   removedBy        String?         @map("removed_by") @db.Uuid
+  removedReason    String?         @map("removed_reason")
   policyCards      PatientPolicy[]
 
   tenant         Tenant          @relation(fields: [tenantId], references: [id])
@@ -2324,6 +2389,8 @@ model TeleSession {
   appointmentId   String     @map("appointment_id") @db.Uuid
   room            String
   status          TeleStatus @default(WAITING)
+  // VIDEO, or PHONE when the doctor rang the patient instead.
+  mode            String     @default("VIDEO")
   patientJoinedAt DateTime?  @map("patient_joined_at") @db.Timestamptz(3)
   doctorJoinedAt  DateTime?  @map("doctor_joined_at") @db.Timestamptz(3)
   startedAt       DateTime?  @map("started_at") @db.Timestamptz(3)

@@ -12,7 +12,7 @@ import { limit, throttleKey } from "../throttle";
 import { audit, KIND_TITLE, readUpload, uploadLimits } from "./documents";
 import { buildPrescription } from "./rx";
 import { ensureTeleSession } from "./tele";
-import { joinWindow, teleJoinUrl } from "../tele";
+import { joinWindow, noVideo, teleJoinUrl, videoService } from "../tele";
 import type { FileStore } from "../storage";
 import { httpError } from "../util";
 
@@ -118,11 +118,13 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
       if (!a || !(await mayOpen(tx, me, self.patientId, a.patientId))) throw httpError(404, "Appointment not found");
       if (a.channel !== "TELE") throw httpError(409, "This is not a video appointment");
       if (!["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"].includes(a.status)) throw httpError(409, "This appointment is no longer open");
+      if (videoService() === "NONE") throw noVideo("Video is not set up at this hospital. Please ring the hospital and ask how the doctor will speak to you.");
       const w = joinWindow(a.scheduledAt);
       const now = new Date();
       if (now < w.from) throw httpError(409, `You can join from ${w.from.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}, 15 minutes before your appointment.`);
       if (now > w.to) throw httpError(410, "This appointment time has passed.");
       let s = await ensureTeleSession(tx, tenantId, id);
+      if (s.mode === "PHONE" && s.status === "LIVE") throw httpError(409, "The doctor is doing this visit by phone. Keep your phone with you.", { code: "BY_PHONE" });
       if (!s.patientJoinedAt) s = await tx.teleSession.update({ where: { id: s.id }, data: { patientJoinedAt: now } });
       if (a.status === "SCHEDULED") await tx.appointment.update({ where: { id }, data: { status: "CHECKED_IN" } });
       return { url: teleJoinUrl({ room: s.room, name: a.patient.fullName, moderator: false }), doctorPresent: s.status === "LIVE", doctor: a.doctor?.fullName ?? null };

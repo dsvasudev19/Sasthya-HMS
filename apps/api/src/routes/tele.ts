@@ -6,7 +6,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
-import { joinWindow, newRoom, teleJoinUrl } from "../tele";
+import { joinWindow, newRoom, noVideo, teleJoinUrl, videoService } from "../tele";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -30,9 +30,14 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     return a;
   };
 
-  // The doctor opens the room: marks them present, lets the patient in, and nudges the patient by SMS once.
+  app.get("/tele/service", { preHandler: staffGuard("appointments:read") }, async () => ({ video: videoService() }));
+
+  // The doctor opens the room: marks them present, lets the patient in, and nudges the patient by SMS once. Or says that the visit is done by phone,
+  // because the patient cannot connect or there is no video here: the visit starts the same way, without a room and without a message.
   app.post("/appointments/:id/tele/start", { config: { care: "always" }, preHandler: staffGuard("tele:conduct") }, async (req) => {
     const { id } = idParam.parse(req.params);
+    const { by } = z.object({ by: z.enum(["VIDEO", "PHONE"]).default("VIDEO") }).parse(req.body ?? {});
+    if (by === "VIDEO" && videoService() === "NONE") throw noVideo("Video is not set up for this hospital yet. Ring the patient and carry on by phone.");
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const me = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub } });
@@ -42,23 +47,23 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
       const now = new Date();
       if (now < w.from) throw httpError(409, "Too early. The room opens 15 minutes before the appointment.");
       let s = await ensureTeleSession(tx, tenantId, id);
-      s = await tx.teleSession.update({ where: { id: s.id }, data: { doctorJoinedAt: s.doctorJoinedAt ?? now, startedAt: s.startedAt ?? now, status: "LIVE", endedAt: null } });
+      s = await tx.teleSession.update({ where: { id: s.id }, data: { doctorJoinedAt: s.doctorJoinedAt ?? now, startedAt: s.startedAt ?? now, status: "LIVE", mode: by, endedAt: null } });
       // Starting the call is the check-in of a video visit: the health card is used or the bill is raised, unless that happened at booking.
       if (a.status === "SCHEDULED") await checkIn(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: req.access!.allowed.find((b) => b.id === a.branchId)!, createdBy: staff(req).sub });
-      if (hasFeature(effectivePlan(tenant), "messaging")) {
+      if (by === "VIDEO" && hasFeature(effectivePlan(tenant), "messaging")) {
         await enqueue(tx, { tenantId, patientId: a.patientId, template: "TELE_READY", dedupeKey: `tele-ready:${s.id}`, vars: () => ({ hospital: tenant.name, doctor: (a.doctor?.fullName ?? me.fullName ?? "the doctor").replace(/^Dr\.?\s+/i, "") }) });
       }
-      return { sessionId: s.id, status: s.status, url: teleJoinUrl({ room: s.room, name: `Dr ${(me.fullName ?? "Doctor").replace(/^Dr\.?\s+/i, "")}`, moderator: true }), patientWaiting: !!s.patientJoinedAt };
+      return { sessionId: s.id, status: s.status, url: by === "PHONE" ? null : teleJoinUrl({ room: s.room, name: `Dr ${(me.fullName ?? "Doctor").replace(/^Dr\.?\s+/i, "")}`, moderator: true }), patientWaiting: !!s.patientJoinedAt };
     });
   });
 
   app.get("/appointments/:id/tele", { preHandler: staffGuard("appointments:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const a = await tx.appointment.findFirst({ where: { id, branchId: { in: req.access!.branchIds } }, select: { id: true, channel: true, scheduledAt: true } });
+      const a = await tx.appointment.findFirst({ where: { id, branchId: { in: req.access!.branchIds } }, select: { id: true, channel: true, scheduledAt: true, patient: { select: { phone: true } } } });
       if (!a) throw httpError(404, "Appointment not found");
-      const s = await tx.teleSession.findUnique({ where: { tenantId_appointmentId: { tenantId: staff(req).tid, appointmentId: id } }, select: { status: true, patientJoinedAt: true, doctorJoinedAt: true, startedAt: true, endedAt: true } });
-      return { channel: a.channel, window: joinWindow(a.scheduledAt), session: s };
+      const s = await tx.teleSession.findUnique({ where: { tenantId_appointmentId: { tenantId: staff(req).tid, appointmentId: id } }, select: { status: true, mode: true, patientJoinedAt: true, doctorJoinedAt: true, startedAt: true, endedAt: true } });
+      return { channel: a.channel, window: joinWindow(a.scheduledAt), session: s, video: videoService(), phone: a.patient.phone };
     });
   });
 
@@ -83,7 +88,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     return withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.appointment.findMany({
         where: { channel: "TELE", branchId: { in: req.access!.branchIds }, scheduledAt: { gte: from, lte: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } },
-        include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, patientJoinedAt: true, doctorJoinedAt: true } } },
+        include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, mode: true, patientJoinedAt: true, doctorJoinedAt: true } } },
         orderBy: { scheduledAt: "asc" }, take: 100,
       });
       const now = Date.now();

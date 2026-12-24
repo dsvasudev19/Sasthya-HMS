@@ -257,6 +257,7 @@ describe("tele join links", () => {
     const { createHmac } = await import("node:crypto");
     const [h, b, sig] = new URL(doctor).searchParams.get("jwt")!.split(".");
     assert.equal(sig, createHmac("sha256", env.TELE_JWT_SECRET).update(`${h}.${b}`).digest("base64url"), "the signature verifies with the shared secret");
-    assert.ok(!teleJoinUrl({ room: "r", name: "x", moderator: false, env: {} }).includes("jwt="), "without a secret it falls back to a plain room link");
+    assert.ok(!teleJoinUrl({ room: "r", name: "x", moderator: false, env: { TELE_BASE_URL: "https://video.example.org" } }).includes("jwt="), "without a secret it is a plain room link");
+    assert.throws(() => teleJoinUrl({ room: "r", name: "x", moderator: false, env: {} }), /not set up/, "with no server named there is no room to send anyone to");
   });
 });
