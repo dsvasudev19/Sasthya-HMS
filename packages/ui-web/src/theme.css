@@ -19,7 +19,7 @@
   --color-mint: #a6ece6;
 
   --color-ink: #0b1b33;
-  --color-muted: #64748b;
+  --color-muted: #5f6f87;
   --color-line: #e2e8f0;
   --color-surface: #f6f8fb;
 
@@ -30,6 +30,10 @@
   --radius-card: 1rem;
   --shadow-glow: 0 0 0 4px rgb(60 194 187 / 0.25);
 }
+
+/* What charts are drawn in: told apart from one another and from the page, in both modes. */
+:root { --chart-card: #ffffff; --chart-1: #0f706f; --chart-2: #3b82f6; --chart-3: #d97706; --chart-4: #8b5cf6; --chart-5: #be4a7b; --chart-6: #5b8c2a; --chart-7: #64748b; }
+.dark { --chart-card: #0e1a2e; --chart-1: #2bb5af; --chart-2: #6aa5f8; --chart-3: #e0a030; --chart-4: #a78bfa; --chart-5: #e184ac; --chart-6: #93c45a; --chart-7: #93a4bd; }
 
 html, body, #root { height: 100%; }
 body {
@@ -83,6 +87,12 @@ body {
 .dark .bg-white\/90 { background-color: color-mix(in srgb, var(--color-card) 90%, transparent); }
 .dark .bg-white\/70 { background-color: color-mix(in srgb, var(--color-card) 70%, transparent); }
 .dark .bg-white\/60 { background-color: color-mix(in srgb, var(--color-card) 60%, transparent); }
+/* teal words on a dark or a tinted ground */
+.dark .text-brand-700, .dark .text-brand-800 { color: #4fcfc7; }
+/* a filled button keeps its white words readable: the lighter teal and red are for text and lines */
+.dark .bg-brand-600, .dark .bg-brand-700 { background-color: #127070; }
+.dark .bg-brand-800, .dark .hover\:bg-brand-800:hover { background-color: #14787a; }
+.dark .bg-red-600, .dark .bg-red-700, .dark .hover\:bg-red-700:hover { background-color: #b91c1c; }
 .dark .ring-white { --tw-ring-color: var(--color-card); }
 
 /* ── accessibility ── */

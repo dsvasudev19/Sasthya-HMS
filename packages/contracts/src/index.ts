@@ -731,7 +731,8 @@ export const saleReturnInput = z.object({
   unclearedOk: z.boolean().optional(),
 });
 export const supplierInput = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20).optional(), gstin: gstinSchema.optional(), address: z.string().trim().max(300).optional() });
-export const supplierPatch = supplierInput.partial().extend({ active: z.boolean().optional() });
+// Null takes a detail off again.
+export const supplierPatch = supplierInput.partial().extend({ phone: supplierInput.shape.phone.nullable(), gstin: supplierInput.shape.gstin.nullable(), address: supplierInput.shape.address.nullable(), active: z.boolean().optional() });
 export const purchaseOrderInput = z.object({
   supplierId: z.string().uuid(),
   notes: z.string().trim().max(300).optional(),
@@ -746,6 +747,8 @@ export const goodsReceiptInput = z.object({
   billDate: ymdSchema.refine((d) => d <= istDate(), "The supplier's bill cannot be dated in the future").refine((d) => d >= addDaysTo(istDate(), -366), "The supplier's bill is more than a year old. Check the date.").optional(),
   /** More than was ordered has arrived, within the allowed margin, and the person receiving it has seen that. */
   acceptExtra: z.boolean().default(false),
+  /** This supplier's bill number is already in the books, and the person receiving the goods has seen that. */
+  acceptSameBill: z.boolean().default(false),
   lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money,
     // As printed on the supplier's bill; the cost per unit includes the tax.
     gstPercent: gstRate.optional(), hsnCode: hsnSchema.optional() })).min(1).max(100),

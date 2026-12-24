@@ -8,11 +8,13 @@ import type { Medicine } from '../lib/types'
 import Floating from './Floating'
 
 /** Medicine picker over the pharmacy catalogue, showing stock and price. `allowFreeText` lets a doctor type a drug that is not stocked. */
-export default function MedicineSearch({ onPick, onFreeText, placeholder = 'Search medicine', autoFocus }: {
+export default function MedicineSearch({ onPick, onFreeText, placeholder = 'Search medicine', autoFocus, quiet }: {
   onPick: (m: Medicine) => void
   onFreeText?: (text: string) => void
   placeholder?: string
   autoFocus?: boolean
+  /** The list opens once something is typed, not as soon as the box is reached: for a page the hands move through. */
+  quiet?: boolean
 }) {
   const [q, setQ] = useState('')
   const [debounced, setDebounced] = useState('')
@@ -37,7 +39,7 @@ export default function MedicineSearch({ onPick, onFreeText, placeholder = 'Sear
     <>
       <div ref={box} className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
         <Pill size={18} className="shrink-0 text-muted" />
-        <input autoFocus={autoFocus} value={q} onChange={(e) => { setQ(e.target.value); setActive(0); setOpen(true) }} onFocus={() => setOpen(true)} onKeyDown={onKey} placeholder={placeholder} role="combobox" aria-expanded={open} className="w-full bg-transparent text-sm outline-none" />
+        <input autoFocus={autoFocus} value={q} onChange={(e) => { setQ(e.target.value); setActive(0); setOpen(!quiet || !!e.target.value) }} onFocus={() => setOpen(!quiet || !!q)} onKeyDown={onKey} placeholder={placeholder} role="combobox" aria-expanded={open} className="w-full bg-transparent text-sm outline-none" />
       </div>
       <Floating anchor={box} open={open} onClose={close} minWidth={340}>
         <ul role="listbox">

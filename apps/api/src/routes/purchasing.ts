@@ -80,7 +80,9 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       if (!supplier) throw httpError(404, "Supplier not found");
       const grns = await tx.goodsReceipt.findMany({ where: { supplierId: id }, orderBy: { createdAt: "desc" }, take: 50 });
       const payments = await tx.supplierPayment.findMany({ where: { supplierId: id }, orderBy: { paidAt: "desc" }, take: 50 });
-      return { supplier, grns, payments, duePaise: grns.reduce((a, g) => a + g.totalPaise - g.paidPaise, 0) };
+      // Over every bill, not only the ones listed.
+      const all = await tx.goodsReceipt.aggregate({ where: { supplierId: id }, _sum: { totalPaise: true, paidPaise: true }, _count: { _all: true } });
+      return { supplier, grns, payments, bills: all._count._all, duePaise: (all._sum.totalPaise ?? 0) - (all._sum.paidPaise ?? 0) };
     });
   });
 
@@ -204,6 +206,12 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     const { branchId, branchCode } = req.access!;
     return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.supplier.findFirst({ where: { id: input.supplierId, active: true } }))) throw httpError(404, "Supplier not found");
+      // The same bill booked in twice doubles the stock and what the hospital owes. Two people entering it at once are looked at one after the other.
+      if (input.billNo && !input.acceptSameBill) {
+        await tx.$queryRaw`SELECT id FROM hms.suppliers WHERE id = ${input.supplierId}::uuid FOR NO KEY UPDATE`;
+        const same = await tx.goodsReceipt.findFirst({ where: { supplierId: input.supplierId, billNo: { equals: input.billNo, mode: "insensitive" } }, orderBy: { createdAt: "desc" } });
+        if (same) throw httpError(409, `Bill ${same.billNo} from this supplier was already received as ${same.grnNo}.`, { code: "SAME_BILL", grnNo: same.grnNo, receivedAt: same.createdAt, totalPaise: same.totalPaise });
+      }
       // Stock goes to the branch being worked in, so the order must be that branch's.
       const po = input.poId ? await lockPo(tx, input.poId, [branchId]) : null;
       if (input.poId && (!po || po.supplierId !== input.supplierId)) throw httpError(404, "Purchase order not found for this supplier in this branch");

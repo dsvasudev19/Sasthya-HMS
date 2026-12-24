@@ -10,12 +10,12 @@ export const REFERENCE: Record<Tender, string> = { CASH: '', UPI: 'UPI reference
 export interface Paid { amountPaise: number; method: Tender | 'ADVANCE'; reference?: string }
 
 /** How the money came, as buttons, none of them chosen beforehand: a payment booked as cash that came by UPI is only found at the end of the day. */
-export function TenderPick({ value, onChange, label = 'How they pay', more, wide }: { value: Tender | null; onChange: (t: Tender) => void; label?: string; /** A further choice beside the ways of paying. */ more?: { on: boolean; label: string; onPick: () => void }; /** All in one row, for a wide form. */ wide?: boolean }) {
+export function TenderPick({ value, onChange, label = 'How they pay', more, wide, only }: { value: Tender | null; onChange: (t: Tender) => void; label?: string; /** A further choice beside the ways of paying. */ more?: { on: boolean; label: string; onPick: () => void }; /** All in one row, for a wide form. */ wide?: boolean; /** The ways this place can take. */ only?: Tender[] }) {
   const cls = (on: boolean) => clsx('flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold outline-none ring-1 transition focus-visible:ring-4 focus-visible:ring-brand-200', on ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-ink ring-line hover:bg-surface')
   return (
     <Field label={label} group>
       <div className={clsx('grid grid-cols-2 gap-2', wide && 'sm:grid-cols-3')}>
-        {TENDERS.map((t) => { const Icon = ICON[t.value]; return <button key={t.value} type="button" aria-pressed={value === t.value} onClick={() => onChange(t.value)} className={cls(value === t.value)}><Icon size={16} />{t.label}</button> })}
+        {TENDERS.filter((t) => !only || only.includes(t.value)).map((t) => { const Icon = ICON[t.value]; return <button key={t.value} type="button" aria-pressed={value === t.value} onClick={() => onChange(t.value)} className={cls(value === t.value)}><Icon size={16} />{t.label}</button> })}
         {more && <button type="button" aria-pressed={more.on} onClick={more.onPick} className={cls(more.on)}>{more.label}</button>}
       </div>
     </Field>

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
+import { forgetDrafts } from './lib/drafts'
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
 import { moneyUser } from './lib/money'
 
@@ -83,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.setToken(r.token)
     moneyUser(r.user.id)
     const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
+    if (meRef.current && whoKey(meRef.current) !== whoKey(next)) forgetDrafts()
     session.show(whoKey(next))
     session.setLocked(false)
     session.noteIdle(false)
@@ -112,9 +114,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Tabs share one sign-in: locking, signing out or signing in on one of them applies to all.
   useEffect(() => tabs.listen((m) => {
     if (m.type === 'locked') cover(m.why, false, false)
-    if (m.type === 'signed-out' && meRef.current) window.location.assign('/login')
+    if (m.type === 'signed-out' && meRef.current) { forgetDrafts(); window.location.assign('/login') }
     if (m.type === 'signed-in') {
-      if (meRef.current && whoKey(meRef.current) !== m.who) return window.location.assign('/')
+      if (meRef.current && whoKey(meRef.current) !== m.who) { forgetDrafts(); return window.location.assign('/') }
       session.setLocked(false)
       void refreshSession<Me & { token: string }>().then((r) => { if (r) apply(r); else session.setLocked(lockedRef.current) })
     }
@@ -157,6 +159,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.setBranch(null)
     session.show(null)
     tabs.send({ type: 'signed-out' })
+    forgetDrafts()
     setMe(null)
   }, [])
 
