@@ -1,4 +1,4 @@
-import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
+import { labFlagFor, type LabFlagName, type LabLimits, type LabResultRow, type PaymentMethod } from "@hms/contracts";
 import { nextSeq, Prisma, type TenantTx } from "@hms/db";
 import { olderSql, type Before } from "./older";
 import { labSupervisors } from "@hms/db/lab";
@@ -13,19 +13,11 @@ import { httpError } from "./util";
 type Num = { toNumber(): number } | number | null | undefined;
 const n = (v: Num) => (v === null || v === undefined ? null : typeof v === "number" ? v : v.toNumber());
 
-export type Flag = "NORMAL" | "LOW" | "HIGH" | "CRITICAL_LOW" | "CRITICAL_HIGH";
+export type Flag = LabFlagName;
 export const isCritical = (f: string | null | undefined) => f === "CRITICAL_LOW" || f === "CRITICAL_HIGH";
 export interface Limits { refLow: Num; refHigh: Num; critLow: Num; critHigh: Num }
 
-/** Compares a numeric result with its reference and critical limits. Null when there is no reference range: nothing says it is normal. */
-export function flagFor(value: number, t: Limits): Flag | null {
-  const [cl, rl, rh, ch] = [n(t.critLow), n(t.refLow), n(t.refHigh), n(t.critHigh)];
-  if (cl !== null && value <= cl) return "CRITICAL_LOW";
-  if (ch !== null && value >= ch) return "CRITICAL_HIGH";
-  if (rl !== null && value < rl) return "LOW";
-  if (rh !== null && value > rh) return "HIGH";
-  return rl === null && rh === null ? null : "NORMAL";
-}
+export const flagFor = (value: number, t: Limits): Flag | null => labFlagFor(value, limitsOf(t));
 
 const BEYOND = /^([<>≤≥]=?)\s*(\d+(?:\.\d+)?)$/;
 /** An analyser that runs out of scale prints "> 600". Judged by the number it did print, because the real value is at least that far out. */
@@ -94,7 +86,7 @@ export function limitsFor(test: Limits & { ranges?: Band[] }, patient: { gender:
 }
 
 export const orderInclude = {
-  items: { orderBy: { testName: "asc" as const } },
+  items: { orderBy: { testName: "asc" as const }, include: { test: { select: { turnaroundHours: true, sampleType: true } } } },
   patient: { select: { id: true, fullName: true, patientNo: true, phone: true, dateOfBirth: true, dobEstimated: true, gender: true } },
   invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } },
   versions: { orderBy: { version: "asc" as const }, select: { version: true, reason: true, verification: true, issuedAt: true, issuedBy: true } },
@@ -147,8 +139,14 @@ export async function createLabOrder(
 /** Marks the sample as taken. The order must be locked, so of two people scanning the same tube only one collects it. */
 export async function collectSample(tx: TenantTx, o: { tenantId: string; order: LockedOrder; by: string; sampleBarcode?: string; via?: string }) {
   if (o.order.status !== "ORDERED") throw httpError(409, `Order is already ${o.order.status.toLowerCase()}`);
-  await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "lab.collect", entity: "lab_order", entityId: o.order.id, meta: { via: o.via ?? "lab", sampleBarcode: o.sampleBarcode ?? o.order.sampleBarcode } } });
-  return tx.labOrder.update({ where: { id: o.order.id }, data: { status: "COLLECTED", collectedAt: new Date(), sampleBarcode: o.sampleBarcode ?? o.order.sampleBarcode }, include: orderInclude });
+  // The number on the tube says whose blood it is. This order's own label may be on it; another order's, or a tube in use for someone else, may not.
+  const tube = o.sampleBarcode && o.sampleBarcode.toUpperCase() !== o.order.orderNo.toUpperCase() ? o.sampleBarcode : undefined;
+  if (tube) {
+    const [other] = await tx.$queryRaw<{ order_no: string }[]>`SELECT order_no FROM hms.lab_orders WHERE tenant_id = ${o.tenantId}::uuid AND id <> ${o.order.id}::uuid AND (order_no = upper(${tube}) OR (upper(sample_barcode) = upper(${tube}) AND status IN ('COLLECTED', 'RESULTED') AND patient_id <> ${o.order.patientId}::uuid)) LIMIT 1`;
+    if (other) throw httpError(409, `That tube belongs to order ${other.order_no}. Check the label and use the right tube.`, { code: "TUBE_IN_USE" });
+  }
+  await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "lab.collect", entity: "lab_order", entityId: o.order.id, meta: { via: o.via ?? "lab", sampleBarcode: tube ?? o.order.sampleBarcode } } });
+  return tx.labOrder.update({ where: { id: o.order.id }, data: { status: "COLLECTED", collectedAt: new Date(), sampleBarcode: tube ?? o.order.sampleBarcode }, include: orderInclude });
 }
 
 // ───────────── results ─────────────

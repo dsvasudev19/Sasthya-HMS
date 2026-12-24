@@ -1,10 +1,11 @@
 import type { useQueryClient } from '@tanstack/react-query'
-import type { LabFlag, LabItem, LabVerification } from './types'
+import { labFlagFor } from '@hms/contracts'
+import type { LabFlag, LabItem, LabLimits, LabOrder, LabVerification } from './types'
 
 export const FLAG_CLS: Record<LabFlag, string> = {
   NORMAL: 'text-brand-700', LOW: 'text-amber-700', HIGH: 'text-amber-700', CRITICAL_LOW: 'font-bold text-red-600', CRITICAL_HIGH: 'font-bold text-red-600',
 }
-export const FLAG_LABEL: Record<LabFlag, string> = { NORMAL: 'Normal', LOW: 'Low', HIGH: 'High', CRITICAL_LOW: 'CRITICAL LOW', CRITICAL_HIGH: 'CRITICAL HIGH' }
+export const FLAG_LABEL: Record<LabFlag, string> = { NORMAL: 'Normal', LOW: 'Low', HIGH: 'High', CRITICAL_LOW: 'Critical, low', CRITICAL_HIGH: 'Critical, high' }
 export const isCritical = (f: LabFlag | null) => f === 'CRITICAL_LOW' || f === 'CRITICAL_HIGH'
 
 /** How a released report was checked, in the same words the printed report uses. */
@@ -22,4 +23,18 @@ export const drName = (n: string) => `Dr ${n.replace(/^Dr\.?\s+/i, '')}`
 /** Everything on screen that shows a result, an alert or a count of either. */
 export const refreshLab = (qc: ReturnType<typeof useQueryClient>) => {
   for (const k of ['lab-orders', 'lab-stats', 'lab-alerts', 'lab-history', 'consult', 'patient-history', 'inbox', 'task-suggestions', 'invoices', 'collections']) void qc.invalidateQueries({ queryKey: [k] })
+}
+
+const num = (v: string | number | null | undefined) => (v === null || v === undefined || v === '' ? null : Number(v))
+/** The mark a number would get, by the limits copied onto the order. The server marks it again when it is saved. */
+export const flagOf = (value: number, i: LabLimits) => labFlagFor(value, { refLow: num(i.refLow), refHigh: num(i.refHigh), critLow: num(i.critLow), critHigh: num(i.critHigh) })
+
+const span = (ms: number) => { const m = Math.max(0, Math.round(ms / 60_000)), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 1 ? 'less than a minute' : m < 60 ? `${m} min` : h < 24 ? `${h} h${m % 60 && h < 6 ? ` ${m % 60} min` : ''}` : `${d} day${d === 1 ? '' : 's'}` }
+/** Where the order stands against the time its slowest test is meant to take, counted from when the sample was taken. */
+export function timing(o: Pick<LabOrder, 'status' | 'createdAt' | 'collectedAt' | 'releasedAt' | 'items'>, now = Date.now()): { text: string; late: boolean } {
+  if (o.status === 'ORDERED') return { text: `Ordered ${span(now - Date.parse(o.createdAt))} ago`, late: false }
+  if (!o.collectedAt || o.status === 'CANCELLED') return { text: '', late: false }
+  const taken = Date.parse(o.collectedAt), due = taken + Math.max(...o.items.map((i) => i.test?.turnaroundHours ?? 24)) * 3_600_000
+  if (o.status === 'RELEASED') { const end = o.releasedAt ? Date.parse(o.releasedAt) : null; return { text: end ? `Reported in ${span(end - taken)}` : '', late: !!end && end > due } }
+  return now > due ? { text: `Late by ${span(now - due)}`, late: true } : { text: `Due in ${span(due - now)}`, late: false }
 }

@@ -2,12 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { goodsReceiptInput, purchaseCloseInput, purchaseOrderInput, supplierInput, supplierPatch, supplierPaymentInput } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { authorize, inScope } from "../authz";
+import { authorize, inScope, need } from "../authz";
 import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday, stockTotals } from "../stock";
-import { gstRules } from "../tax";
+import { orderPdf } from "../payerPdf";
+import { gstRules, headOf, issuerOf } from "../tax";
 import { financialYear, inForce } from "@hms/billing-core";
 import { httpError } from "../util";
 
@@ -78,9 +79,10 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const supplier = await tx.supplier.findUnique({ where: { id } });
       if (!supplier) throw httpError(404, "Supplier not found");
       const grns = await tx.goodsReceipt.findMany({ where: { supplierId: id }, orderBy: { createdAt: "desc" }, take: 50 });
-      const all = await tx.goodsReceipt.aggregate({ where: { supplierId: id }, _sum: { totalPaise: true, paidPaise: true } }); // what is owed counts every bill, not only the ones listed
       const payments = await tx.supplierPayment.findMany({ where: { supplierId: id }, orderBy: { paidAt: "desc" }, take: 50 });
-      return { supplier, grns, payments, duePaise: (all._sum.totalPaise ?? 0) - (all._sum.paidPaise ?? 0) };
+      // Over every bill, not only the ones listed.
+      const all = await tx.goodsReceipt.aggregate({ where: { supplierId: id }, _sum: { totalPaise: true, paidPaise: true }, _count: { _all: true } });
+      return { supplier, grns, payments, bills: all._count._all, duePaise: (all._sum.totalPaise ?? 0) - (all._sum.paidPaise ?? 0) };
     });
   });
 
@@ -114,6 +116,20 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const v = poView(po);
       return { ...v, lines: v.lines.map((l) => ({ ...l, medicine: meds.find((m) => m.id === l.medicineId) })) };
     });
+  });
+
+  // The order as a paper to send to the supplier.
+  app.get("/purchase-orders/:id/pdf", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const tenantId = staff(req).tid;
+    const { paper, head } = await withTenant(db, tenantId, async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) }, include: { supplier: true, lines: { orderBy: { id: "asc" } } } });
+      if (!po) throw httpError(404, "Purchase order not found");
+      const meds = new Map((await tx.medicine.findMany({ where: { id: { in: po.lines.map((l) => l.medicineId) } }, select: { id: true, name: true, strength: true } })).map((m) => [m.id, [m.name, m.strength].filter(Boolean).join(" ")]));
+      const { seller } = await issuerOf(tx, tenantId, po.branchId);
+      return { head: await headOf(tx, tenantId, po.branchId), paper: { ...po, lines: po.lines.map((l) => ({ name: meds.get(l.medicineId) ?? "Medicine", qty: l.qty, costPaise: l.costPaise })), deliverTo: seller.branch || seller.name, drugLicence: seller.drugLicence } };
+    });
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="${paper.poNo}.pdf"`).send(await orderPdf(paper, head));
   });
 
   app.post("/purchase-orders", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
@@ -190,6 +206,12 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     const { branchId, branchCode } = req.access!;
     return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.supplier.findFirst({ where: { id: input.supplierId, active: true } }))) throw httpError(404, "Supplier not found");
+      // The same bill booked in twice doubles the stock and what the hospital owes. Two people entering it at once are looked at one after the other.
+      if (input.billNo && !input.acceptSameBill) {
+        await tx.$queryRaw`SELECT id FROM hms.suppliers WHERE id = ${input.supplierId}::uuid FOR NO KEY UPDATE`;
+        const same = await tx.goodsReceipt.findFirst({ where: { supplierId: input.supplierId, billNo: { equals: input.billNo, mode: "insensitive" } }, orderBy: { createdAt: "desc" } });
+        if (same) throw httpError(409, `Bill ${same.billNo} from this supplier was already received as ${same.grnNo}.`, { code: "SAME_BILL", grnNo: same.grnNo, receivedAt: same.createdAt, totalPaise: same.totalPaise });
+      }
       // Stock goes to the branch being worked in, so the order must be that branch's.
       const po = input.poId ? await lockPo(tx, input.poId, [branchId]) : null;
       if (input.poId && (!po || po.supplierId !== input.supplierId)) throw httpError(404, "Purchase order not found for this supplier in this branch");
@@ -216,6 +238,8 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const odd = input.lines.find((l) => l.gstPercent && !rates.has(l.gstPercent));
       if (odd) throw httpError(400, `${odd.gstPercent}% GST was not a rate in force on the bill's date. Check batch ${odd.batchNo}.`);
       const total = input.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
+      // Changing what a medicine is sold at takes the right to change the medicine itself.
+      if (input.lines.some((l) => l.setPrice && l.mrpPaise)) await need(req, "pharmacy:write");
       authorize(req, "pharmacy:purchase", { amountPaise: total });
       if (input.payment && input.payment.amountPaise > total) throw httpError(400, "The payment is more than the bill");
       const seq = await nextSeq(tx, tenantId, `grn:${year()}`);
@@ -223,8 +247,17 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
         data: { tenantId, branchId, supplierId: input.supplierId, poId: input.poId, grnNo: `GRN-${branchCode}-${year()}-${pad(seq)}`, billNo: input.billNo, billDate: input.billDate ? new Date(`${input.billDate}T00:00:00Z`) : undefined, totalPaise: total, receivedBy: staff(req).sub },
       });
       for (const l of input.lines) {
-        const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, by: staff(req).sub, refType: "grn", refId: g.id });
-        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
+        // Free goods are stock too. What was paid is spread over all of them, so the margin on this batch is the true one.
+        const all = l.qty + l.freeQty, unitCost = Math.round((l.qty * l.costPaise) / all);
+        const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: all, costPaise: unitCost, mrpPaise: l.mrpPaise, by: staff(req).sub, refType: "grn", refId: g.id });
+        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, freeQty: l.freeQty, costPaise: l.costPaise, mrpPaise: l.mrpPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
+        if (l.setPrice && l.mrpPaise) {
+          const was = await tx.medicine.findUniqueOrThrow({ where: { id: l.medicineId }, select: { pricePaise: true } });
+          if (was.pricePaise !== l.mrpPaise) {
+            await tx.medicine.update({ where: { id: l.medicineId }, data: { pricePaise: l.mrpPaise } });
+            await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "medicine.price", entity: "medicine", entityId: l.medicineId, meta: { from: was.pricePaise, to: l.mrpPaise, grnNo: g.grnNo, batchNo: l.batchNo } } });
+          }
+        }
       }
       if (po) {
         for (const medicineId of ids) await tx.purchaseOrderLine.update({ where: { id: po.lines.find((l) => l.medicineId === medicineId)!.id }, data: { receivedQty: { increment: input.lines.filter((l) => l.medicineId === medicineId).reduce((a, l) => a + l.qty, 0) } } });

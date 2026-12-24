@@ -69,6 +69,14 @@ export async function cover(tx: TenantTx, o: { patientId: string; branchId: stri
   }
   return out;
 }
+/** The running package that `cover` would use for one of these, without using it: for telling the desk before anything is saved. */
+export async function coveringPackage(tx: TenantTx, o: { patientId: string; branchId: string; feeItemId: string }): Promise<string | null> {
+  const [r] = await tx.$queryRaw<{ sale_no: string }[]>`
+    SELECT s.sale_no FROM hms.patient_package_items i JOIN hms.patient_packages s ON s.id = i.sale_id
+    WHERE s.patient_id = ${o.patientId}::uuid AND s.status = 'ACTIVE' AND s.expires_on >= ${todayIst()}::date AND (cardinality(s.branch_ids) = 0 OR ${o.branchId}::uuid = ANY(s.branch_ids))
+      AND i.kind = 'FEE' AND i.fee_item_id = ${o.feeItemId}::uuid AND i.used_qty < i.quantity ORDER BY s.expires_on LIMIT 1`;
+  return r?.sale_no ?? null;
+}
 export const recordUse = (tx: TenantTx, tenantId: string, by: string, used: Covered[], refs: Refs) =>
   used.length ? tx.packageUse.createMany({ data: used.map((u) => ({ tenantId, saleId: u.saleId, itemId: u.itemId, quantity: u.quantity, valuePaise: u.quantity * u.listPaise, byId: by, ...refs })) }) : undefined;
 

@@ -1,11 +1,16 @@
 import { AuthCard, CodeInput, isSignInFirst, NewPassword, passwordReady, PasswordInput, Problem, useAct, useLoad } from '@hms/ui-web'
-import clsx from 'clsx'
 import { useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import AuthAside from '../components/AuthAside'
+import ButtonLink from '../components/ButtonLink'
+import Choice from '../components/Choice'
 import { Button, Field, inputCls } from '../components/ui'
 import { api } from '../lib/api'
+import { fmtDate } from '../lib/format'
 
 interface Invite { hospital: string; name: string; roles: string[]; expiresAt: string; contacts: string[]; codeTo: { channel: 'PHONE' | 'EMAIL'; to: string }[] }
+/** The server answered, so trying again would not help. */
+const isRefusal = (e: unknown) => ((e as { status?: number }).status ?? 500) < 500
 const post = <T,>(path: string, body: object) => api<T>(path, { method: 'POST', body: JSON.stringify(body) })
 /** The cookie is set by now. Loading the app afresh leaves nothing of whoever used this browser before. */
 const enter = () => window.location.assign('/')
@@ -16,16 +21,19 @@ export default function Join() {
   const link = useLoad(() => post<Invite>('/auth/invites/view', { token }))
   const [mode, setMode] = useState<'new' | 'have'>('new')
   const [notice, setNotice] = useState('')
-  if (link.error) return <AuthCard title="This invitation cannot be used"><Problem error={link.error} /><Link to="/login" className="block text-center text-sm font-semibold text-brand-700 hover:underline">Go to sign in</Link></AuthCard>
+  if (link.error) return <AuthCard title="This invitation cannot be used"><Problem error={link.error} retry={isRefusal(link.error) ? undefined : () => void link.reload()} /><p className="text-sm text-muted">Invitations work once and for a few days. Ask the person who invited you to send a new one.</p><ButtonLink to="/login" variant="ghost" className="w-full">Go to sign in</ButtonLink></AuthCard>
   if (!link.data) return <AuthCard title="Your invitation"><p role="status" className="text-sm text-muted">Checking the link…</p></AuthCard>
   const i = link.data
+  const aside = (
+    <AuthAside title={`Welcome to ${i.hospital}.`} points={[
+      { title: 'Make your own sign-in', text: 'Your number or email and a password only you know. Nobody at the hospital can see it.' },
+      { title: 'Your first page is your work', text: 'You see the patients, tests, medicines or bills of your role, and nothing else.' },
+      { title: 'What you do carries your name', text: 'So never share your sign-in, and lock the screen when you step away.' },
+    ]} />
+  )
   return (
-    <AuthCard wide title={`Join ${i.hospital}`} sub={<>{i.name}, you are invited as <b>{i.roles.join(' and ')}</b>, for {i.contacts.join(' and ')}.</>}>
-      <div role="radiogroup" aria-label="Do you already use Swasthya?" className="grid grid-cols-2 gap-2">
-        {([['new', 'I am new here'], ['have', 'I already use Swasthya']] as const).map(([k, label]) => (
-          <button key={k} type="button" role="radio" aria-checked={mode === k} onClick={() => { setMode(k); setNotice('') }} className={clsx('rounded-xl px-3 py-2.5 text-sm font-semibold ring-1 transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-200', mode === k ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-ink ring-line hover:bg-surface')}>{label}</button>
-        ))}
-      </div>
+    <AuthCard wide aside={aside} title={`Join ${i.hospital}`} sub={<>{i.name}, you are invited as <b>{i.roles.join(' and ')}</b>, with {i.contacts.join(' and ')}. The invitation works until {fmtDate(i.expiresAt)}.</>}>
+      <Choice label="Do you already use Swasthya?" value={mode} onChange={(k) => { if (k) { setMode(k); setNotice('') } }} options={[{ value: 'new', label: 'I am new here' }, { value: 'have', label: 'I already use Swasthya' }]} />
       {notice && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900 ring-1 ring-amber-200">{notice}</p>}
       {mode === 'new' ? <NewPerson invite={i} token={token} onHasAccount={(m) => { setMode('have'); setNotice(m) }} /> : <ExistingPerson token={token} />}
     </AuthCard>

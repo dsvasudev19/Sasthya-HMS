@@ -11,6 +11,8 @@ const call = async (token: string, method: "GET" | "POST" | "PATCH" | "DELETE", 
   return { status: res.statusCode, body: res.json() };
 };
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+/** A time still to come and still today, also when the tests run late in the evening. */
+const laterToday = (part: number, atMostMinutes: number) => { const left = new Date(`${today()}T24:00:00+05:30`).getTime() - Date.now(); return new Date(Date.now() + Math.min(left * part, atMostMinutes * 60_000)).toISOString(); };
 
 before(async () => {
   app = await makeApp();
@@ -25,8 +27,8 @@ after(async () => { await cleanupTenant(T); await cleanupTenant(O); await app.cl
 describe("analytics", () => {
   it("adds up today's visits and money, and shows money only to people who may see billing", async () => {
     const p = (await call(rec, "POST", "/patients", { fullName: "Ana Patient", phone: newPhone() })).body;
-    const a1 = (await call(rec, "POST", "/appointments", { patientId: p.id, doctorId: T.doctor.id, scheduledAt: new Date(Date.now() + 3600_000).toISOString() })).body;
-    await call(rec, "POST", "/appointments", { patientId: p.id, scheduledAt: new Date(Date.now() + 7200_000).toISOString(), channel: "TELE" });
+    const a1 = (await call(rec, "POST", "/appointments", { patientId: p.id, doctorId: T.doctor.id, scheduledAt: laterToday(0.3, 60) })).body;
+    await call(rec, "POST", "/appointments", { patientId: p.id, scheduledAt: laterToday(0.6, 120), channel: "TELE" });
     await call(rec, "PATCH", `/appointments/${a1.id}`, { status: "CHECKED_IN" });
     const bill = (await call(rec, "POST", "/invoices", { patientId: p.id, lines: [{ kind: "OTHER", description: "Dressing", quantity: 1, unitPaise: 25_000 }] })).body;
     assert.equal((await call(rec, "POST", `/invoices/${bill.id}/payments`, { amountPaise: 10_000, method: "CASH" })).status, 201);
@@ -133,6 +135,9 @@ describe("organization overview for the admin", () => {
     assert.ok(o.people.total >= 3 && o.seats.used >= 3 && (o.seats.limit === null || o.seats.limit >= o.seats.used));
     assert.ok(o.access.roles.some((r: { key: string }) => r.key === "OWNER"));
     assert.ok(Array.isArray(o.branches) && o.branches.length >= 1 && Array.isArray(o.modules));
+    const b = o.branches[0], rep = (await call(adminTok, "GET", `/analytics/report?from=${o.from}&to=${o.to}`)).body;
+    assert.deepEqual([b.billedPaise, b.collectedPaise], [rep.money.billedPaise, rep.money.collectedPaise], "a branch's figures are the ones its report shows");
+    assert.equal((await call(adminTok, "GET", "/analytics/organization?from=2026-02-10&to=2026-02-01")).status, 400);
     assert.ok(!JSON.stringify(o).includes(T.receptionist.phone), "full phone numbers are not exposed");
     assert.equal((await call(nurse, "GET", "/analytics/organization")).status, 403);
     assert.equal((await call(other, "GET", "/analytics/organization")).status, 403, "and it is only ever this organization's own");

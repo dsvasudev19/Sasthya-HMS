@@ -16,6 +16,9 @@ const caller = (app: App) => async (token: string | null, method: "GET" | "POST"
 const audits = (tenantId: string, action: string) => withTenant(admin, tenantId, (tx) => tx.auditLog.findMany({ where: { action }, orderBy: { createdAt: "asc" } }));
 const abha = () => String(Math.floor(10_000_000_000_000 + Math.random() * 89_999_999_999_999));
 
+/** The connection is switched on for one hospital at a time by the operator. */
+const connect = (t: Fixture) => admin.tenantFeatureOverride.create({ data: { tenantId: t.tenantId, feature: "abdm", enabled: true, setBy: t.doctor.id } });
+
 describe("ABHA capture", () => {
   let app: App, call: ReturnType<typeof caller>, f: Fixture, desk: string, doc: string, pharm: string, p1: string, p2: string;
   before(async () => {
@@ -86,7 +89,7 @@ describe("ABDM settings", () => {
   let app: App, call: ReturnType<typeof caller>, f: Fixture, owner: string, doc: string;
   const secretText = "a-client-secret-for-tests";
   const stored = () => withTenant(admin, f.tenantId, (tx) => tx.abdmFacilityConfig.findUniqueOrThrow({ where: { tenantId: f.tenantId } }));
-  before(async () => { app = await makeApp(); call = caller(app); f = await makeTenant("abdmset"); owner = await staffToken(app, (await addStaff(f, "OWNER", "Owner")).phone); doc = await staffToken(app, f.doctor.phone); });
+  before(async () => { app = await makeApp(); call = caller(app); f = await makeTenant("abdmset"); await connect(f); owner = await staffToken(app, (await addStaff(f, "OWNER", "Owner")).phone); doc = await staffToken(app, f.doctor.phone); });
   after(async () => { await cleanupTenant(f); await app.close(); });
 
   it("stores the client secret sealed and never returns it", async () => {
@@ -172,7 +175,7 @@ describe("care-context discovery", () => {
       patient: { id: "someone@sbx", verifiedIdentifiers: [{ type: "MOBILE", value: `+91${phone}` }], unverifiedIdentifiers: [], name: "Rohan Sharma", gender: "M", yearOfBirth: 1992, ...o.patient }, ...o.body,
     }, { "x-hip-id": o.hip ?? HIP, ...o.headers });
   before(async () => {
-    app = await makeApp({ abdm: gateway }); call = caller(app); f = await makeTenant("disc"); g = await makeTenant("disc-b");
+    app = await makeApp({ abdm: gateway }); call = caller(app); f = await makeTenant("disc"); g = await makeTenant("disc-b"); await connect(f); await connect(g);
     desk = await staffToken(app, f.receptionist.phone); owner = await staffToken(app, (await addStaff(f, "OWNER", "Owner F")).phone); ownerG = await staffToken(app, (await addStaff(g, "OWNER", "Owner G")).phone);
     patient = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone })).body;
     // The same family phone, and the same person known to another hospital.

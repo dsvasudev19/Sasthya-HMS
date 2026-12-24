@@ -4,9 +4,9 @@ import { api } from '../lib/api'
 
 export default function ForgotPassword() {
   return (
-    <AuthCard title="Choose a new password" sub="We send a code to the number or email you sign in with.">
+    <AuthCard title="Forgot your password?" sub="Show that the account is yours with a code, then choose a new password.">
       <ForgotForm api={api} onDone={null} />
-      <p className="text-center text-sm"><Link to="/login" className="font-semibold text-brand-700 hover:underline">Go to sign in</Link></p>
+      <p className="border-t border-line pt-4 text-center text-sm"><Link to="/login" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">Back to sign in</Link></p>
     </AuthCard>
   )
 }

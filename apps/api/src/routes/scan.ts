@@ -157,7 +157,12 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         const pid = input.patientId ?? (await tx.appointment.findFirstOrThrow({ where: { id: input.appointmentId, ...inScope(req) } })).patientId;
         return arrive(req, tx, pid, { appointmentId: input.appointmentId, walkIn: input.action === "walkin", doctorId: input.doctorId });
       }
-      const hit = await identify(tx, input.code);
+      let hit = await identify(tx, input.code);
+      // In the laboratory the number may be the one printed on the tube itself. While the sample is being worked on it leads to its order.
+      if (!hit && input.action === "look" && hasPermission(req, "lab:read")) {
+        const tube = await tx.labOrder.findFirst({ where: { ...inScope(req), status: { in: ["COLLECTED", "RESULTED"] }, sampleBarcode: { equals: normaliseCode(input.code), mode: "insensitive" } }, orderBy: { collectedAt: "desc" }, select: { id: true } });
+        if (tube) hit = { kind: "LAB_ORDER", id: tube.id };
+      }
       // The sample screen asks what a label is before anything happens, so that a wristband scanned there by mistake does not check anyone in.
       if (input.action === "look" && hit && hit.kind !== "LAB_ORDER") return { kind: hit.kind, outcome: "NOT_FOUND", tone: "warning", title: "Not a sample label", message: "Scan the barcode on the sample label or the laboratory order." };
       const denied = (kind: Kind, title: string, message: string): ScanResult => ({ kind, outcome: "DENIED", tone: "error", title, message });

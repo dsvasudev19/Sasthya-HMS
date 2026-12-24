@@ -95,7 +95,7 @@ describe("operation theatres", () => {
 
     const id = first.body.id;
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete", outcome: "x" })).status, 409, "start first");
-    assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "start", anaesthesia: "General" })).body.status, "IN_PROGRESS");
+    assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "start", checklistReason: "Emergency", anaesthesia: "General" })).body.status, "IN_PROGRESS");
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete" })).status, 400, "outcome required");
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete", outcome: "Uneventful, appendix removed" })).body.status, "COMPLETED");
     assert.equal((await call(doc, "PATCH", `/ot/surgeries/${id}`, { start: at(1) })).status, 409, "finished surgeries do not move");

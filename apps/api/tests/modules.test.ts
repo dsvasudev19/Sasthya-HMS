@@ -3,17 +3,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { FEATURE_CATALOG, PLANS, resolveFeatures, type Feature } from "@hms/billing-core";
+import { FEATURE_CATALOG, OPTIONAL_FEATURES, PLANS, resolveFeatures, type Feature } from "@hms/billing-core";
 import { PERMISSION_CATALOG } from "@hms/auth";
 import { scheduleReminders } from "@hms/notifications";
 import { clearTenantCache } from "../src/gates";
-import { videoReady } from "../src/tele";
+import { videoService } from "../src/tele";
 import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
 
 type Method = "POST" | "PUT" | "PATCH";
 const NONE = "00000000-0000-4000-8000-000000000000";
 const later = new Date(Date.now() + 26 * 3_600_000).toISOString();
-/** For each module: how a hospital starts something in it, and the page it is worked on. The body is what a person would send; only the module may refuse it. */
+/** For each module: how a hospital starts something in it, and the page that is there only because of it (the front desk and the staff list are there without theirs). The body is what a person would send; only the module may refuse it. */
 const MODULES: Record<Feature, { page: string | null; starts: [Method, string, object][] }> = {
   cards: { page: "/cards", starts: [["POST", "/cards", {}], ["POST", `/cards/${NONE}/renew`, {}], ["POST", `/cards/${NONE}/members`, {}]] },
   pharmacy: { page: "/pharmacy", starts: [["POST", "/medicines", {}], ["POST", "/pharmacy/receipts", {}], ["POST", "/pharmacy/dispense", {}], ["POST", "/pos/shifts/open", {}], ["POST", "/pos/sales", {}], ["POST", "/pos/safety-check", {}], ["POST", "/suppliers", {}], ["POST", "/purchase-orders", {}], ["POST", "/goods-receipts", {}], ["POST", "/pharmacy/transfers", {}]] },
@@ -24,13 +24,14 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   tele: { page: "/consultations", starts: [["POST", "/appointments", { patientId: NONE, scheduledAt: later, channel: "TELE" }], ["POST", `/appointments/${NONE}/tele/start`, {}]] },
   tasks: { page: "/tasks", starts: [["POST", "/tasks", {}], ["PATCH", `/tasks/${NONE}`, {}]] },
   reports: { page: "/reports", starts: [["POST", "/exports/schedules", {}]] },
-  scan: { page: "/checkin", starts: [["POST", "/scan", { code: "MEDICINE-123" }]] },
+  scan: { page: null, starts: [["POST", "/scan", { code: "MEDICINE-123" }]] },
   imports: { page: null, starts: [["POST", "/patients/import", {}], ["POST", "/medicines/import", {}]] },
   ipd: { page: "/ipd", starts: [["POST", "/ipd/wards", {}], ["POST", "/ipd/admissions", {}], ["PATCH", `/ipd/beds/${NONE}`, {}]] },
   insurance: { page: "/insurance", starts: [["POST", "/insurance/payers", {}], ["POST", "/insurance/claims", {}], ["POST", "/companies", {}], ["POST", `/invoices/${NONE}/company`, {}]] },
   ot: { page: "/theatre", starts: [["POST", "/ot/theatres", {}], ["POST", "/ot/surgeries", {}]] },
   emergency: { page: "/emergency", starts: [["POST", "/er/visits", { complaint: "Fever", triage: 3, patientLabel: "Someone" }]] },
-  workforce: { page: "/staff", starts: [["POST", "/roster/shifts", {}], ["POST", "/attendance/punch", {}], ["POST", "/leave", {}], ["PUT", "/payouts/shares", {}]] },
+  workforce: { page: null, starts: [["POST", "/roster/shifts", {}], ["POST", "/attendance/punch", {}], ["POST", "/leave", {}], ["PUT", "/payouts/shares", {}]] },
+  abdm: { page: null, starts: [["PUT", "/abdm/facility-config", {}]] },
   feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
 };
 const KEYS = FEATURE_CATALOG.map((f) => f.key);
@@ -53,7 +54,7 @@ describe("what a plan names", () => {
   it("has a line here for every feature code, and no plan names another", () => {
     assert.deepEqual(Object.keys(MODULES).sort(), [...KEYS].sort());
     for (const p of Object.values(PLANS)) for (const f of p.features) assert.ok(KEYS.includes(f), `${p.code} sells ${f}`);
-    assert.deepEqual(KEYS.filter((k) => !PLANS.UNLIMITED.features.includes(k)), [], "the largest plan and the trial have everything there is");
+    assert.deepEqual(KEYS.filter((k) => !PLANS.UNLIMITED.features.includes(k)), [...OPTIONAL_FEATURES], "the largest plan and the trial have everything but what is switched on per hospital");
   });
 
   it("leads to routes that exist", () => {
@@ -62,7 +63,7 @@ describe("what a plan names", () => {
   });
 
   it("leads to a page in the menu, and the menu names no other feature", () => {
-    const layout = web("components/Layout.tsx"), routes = web("App.tsx");
+    const layout = web("lib/nav.tsx"), routes = web("App.tsx");
     for (const [key, m] of Object.entries(MODULES)) if (m.page) {
       assert.ok(new RegExp(`to: '${m.page}'[^\\n]*feature: '${key}'`).test(layout), `${key} is in the menu`);
       assert.ok(new RegExp(`path="${m.page.slice(1)}(/\\*)?"`).test(routes), `${m.page} opens a page`);
@@ -71,7 +72,7 @@ describe("what a plan names", () => {
   });
 
   it("promises nothing that is not built, in the catalogue, the permissions and the menu", () => {
-    const words = [...FEATURE_CATALOG.flatMap((f) => [f.key, f.label, f.description]), ...PERMISSION_CATALOG.flatMap((p) => [p.key, p.label]), ...[...web("components/Layout.tsx").matchAll(/label: '([^']+)'/g)].map((m) => m[1]!), web("pages/Signup.tsx"), web("pages/Soon.tsx")].join("\n");
+    const words = [...FEATURE_CATALOG.flatMap((f) => [f.key, f.label, f.description]), ...PERMISSION_CATALOG.flatMap((p) => [p.key, p.label]), ...[...web("lib/nav.tsx").matchAll(/label: '([^']+)'/g)].map((m) => m[1]!), web("pages/Signup.tsx"), web("pages/NotFound.tsx"), web("lib/signup.ts")].join("\n");
     for (const later of [/radiolog/i, /\bicu\b/i, /blood bank/i, /\bdiet/i, /ambulance/i, /payroll/i, /medical records? department|\bMRD\b/i, /whatsapp/i, /API access/i, /roadmap|coming soon/i, /complian|certified|HIPAA|NABH/i]) assert.doesNotMatch(words, later);
   });
 
@@ -136,6 +137,7 @@ describe("what needs an outside service", () => {
     assert.equal(booked.status, 201);
     const doctor = await staffToken(app, T.doctor.phone);
     assert.equal((await ask("POST", `/appointments/${booked.body.id}/tele/start`, {}, doctor, noVideo)).body.code, "VIDEO_NOT_SET_UP");
+    assert.equal((await ask("POST", `/appointments/${booked.body.id}/tele/start`, { by: "PHONE" }, doctor, noVideo)).status, 200, "one that is booked is done by phone");
     assert.equal((await ask("POST", `/appointments/${booked.body.id}/tele/start`, {}, doctor)).status, 200);
     const phone = p.phone as string; phones.push(phone);
     const me = await patientToken(app, phone);
@@ -146,11 +148,14 @@ describe("what needs an outside service", () => {
 
   it("the public video service counts as none for a real hospital", () => {
     const live = { NODE_ENV: "production" };
-    assert.equal(videoReady(live), false);
-    assert.equal(videoReady({ ...live, TELE_BASE_URL: "" }), false);
-    assert.equal(videoReady({ ...live, TELE_BASE_URL: "https://meet.jit.si/" }), false);
-    assert.equal(videoReady({ ...live, TELE_BASE_URL: "https://video.example.org" }), true);
-    assert.equal(videoReady({ NODE_ENV: "development" }), true);
+    assert.equal(videoService(live), "NONE");
+    assert.equal(videoService({ ...live, TELE_BASE_URL: "" }), "NONE");
+    assert.equal(videoService({ ...live, TELE_BASE_URL: "https://meet.jit.si/" }), "NONE");
+    assert.equal(videoService({ ...live, TELE_BASE_URL: "https://video.example.org" }), "OPEN");
+    assert.equal(videoService({ ...live, TELE_BASE_URL: "https://video.example.org", TELE_JWT_APP_ID: "a", TELE_JWT_SECRET: "b" }), "SIGNED");
+    assert.equal(videoService({ NODE_ENV: "development" }), "NONE", "nothing goes to a public server unless somebody names it");
+    assert.equal(videoService({ NODE_ENV: "development", TELE_BASE_URL: "https://meet.jit.si" }), "OPEN");
+    assert.equal(videoService({ ...live, ALLOW_DEMO: "yes", TELE_BASE_URL: "https://meet.jit.si" }), "OPEN");
   });
 
   it("an online payment link needs the payment gateway", async () => {

@@ -13,8 +13,8 @@ import { inUse } from "../patients";
 import { limit, throttleKey } from "../throttle";
 import { audit, KIND_TITLE, readUpload, uploadLimits } from "./documents";
 import { buildPrescription } from "./rx";
-import { assertVideoServer, ensureTeleSession } from "./tele";
-import { joinWindow, teleJoinUrl } from "../tele";
+import { ensureTeleSession } from "./tele";
+import { joinWindow, noVideo, teleJoinUrl } from "../tele";
 import type { FileStore } from "../storage";
 import { httpError } from "../util";
 
@@ -114,7 +114,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
 
   // The patient taps Join: they wait in the room (shown to the doctor as "waiting") until the doctor opens it.
   app.post("/patient/appointments/:tenantId/:id/tele/join", { config: { care: "open" }, preHandler: writes }, async (req) => {
-    assertVideoServer(app);
+    if (!app.services.video) throw noVideo("Video is not set up at this hospital. Please ring the hospital and ask how the doctor will speak to you.");
     const { tenantId, id } = both.parse(req.params);
     const me = patient(req).sub, self = await mySelf(db, me, tenantId);
     return withTenant(db, tenantId, async (tx) => {
@@ -128,6 +128,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
       if (now < w.from) throw httpError(409, `You can join from ${w.from.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}, 15 minutes before your appointment.`);
       if (now > w.to) throw httpError(410, "This appointment time has passed.");
       let s = await ensureTeleSession(tx, tenantId, id);
+      if (s.mode === "PHONE" && s.status === "LIVE") throw httpError(409, "The doctor is doing this visit by phone. Keep your phone with you.", { code: "BY_PHONE" });
       if (!s.patientJoinedAt) s = await tx.teleSession.update({ where: { id: s.id }, data: { patientJoinedAt: now } });
       if (a.status === "SCHEDULED") await tx.appointment.update({ where: { id }, data: { status: "CHECKED_IN" } });
       return { url: teleJoinUrl({ room: s.room, name: a.patient.fullName, moderator: false }), doctorPresent: s.status === "LIVE", doctor: a.doctor?.fullName ?? null };

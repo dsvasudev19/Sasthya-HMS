@@ -1,3 +1,4 @@
+import { CHECKLIST, type Phase } from "@hms/clinical-safety/surgery";
 import type { Patient, Stage } from "./hospital";
 import { MEENA, PICTURES, RAMESH, type Role } from "./data";
 import { specimen } from "./papers";
@@ -116,6 +117,9 @@ export async function story(s: Stage) {
     plan(o.booked ?? o.at - 20 * 60 * MIN, async () => { const p = o.who ? o.who() : byNo(o.n!); sid = (await send("SUREN", "POST", "/ot/surgeries", { theatreId: o.room, patientId: p.id, procedure: o.procedure, surgeonId: id("SUREN"), anaesthetistId: id("ANIKA"), start: iso(o.at), end: iso(o.at + o.minutes * MIN), ...(o.onStay && stays.get(o.n!) ? { admissionId: stays.get(o.n!) } : {}) })).id; });
     if (o.stop === "POSTPONED") return plan(ago(95), () => send("SUREN", "POST", `/ot/surgeries/${sid}/act`, { action: "postpone", notes: "Fever this morning, new date to be fixed" }));
     if (o.stop === "BOOKED") return;
+    // The nurse runs the safety checklist with the team: before anaesthesia, before the first cut, and before the patient leaves.
+    const stop = (phase: Phase) => async () => { const allergic = (await raw((tx) => tx.surgery.findUniqueOrThrow({ where: { id: sid }, include: { patient: { select: { allergies: true } } } }))).patient.allergies.length > 0; return send("NISHA", "POST", `/ot/surgeries/${sid}/checks`, { phase, answers: Object.fromEntries(CHECKLIST[phase].items.map((i) => [i.key, i.key === "allergy" && allergic ? "YES" : (i.options?.[0]?.value ?? "YES")])) }); };
+    plan(o.at - 6 * MIN, stop("SIGN_IN")); plan(o.at + 2 * MIN, stop("TIME_OUT")); if (o.stop !== "IN_PROGRESS") plan(o.at + (o.minutes - 8) * MIN, stop("SIGN_OUT"));
     plan(o.at + 4 * MIN, () => send("SUREN", "POST", `/ot/surgeries/${sid}/act`, { action: "start", anaesthesia: o.anaesthesia }));
     if (o.stop === "IN_PROGRESS") return;
     plan(o.at + (o.minutes - 5) * MIN, async () => { await send("SUREN", "POST", `/ot/surgeries/${sid}/act`, { action: "complete", outcome: o.outcome ?? "Uneventful. Bleeding minimal." }); if (o.charges) await send("ADMIN", "POST", `/ot/surgeries/${sid}/charges`, { items: ["OT_THEATRE", "OT_SURGEON", "OT_ANAESTHESIA"].map((c) => ({ feeItemId: fee[c], quantity: 1 })) }); });

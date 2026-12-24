@@ -34,6 +34,17 @@ export async function approveMonth(db: PrismaClient, o: { tenantId: string; doct
   });
 }
 
+type Settled = { broughtPaise: number; payablePaise: number; carryPaise: number };
+/** The statement of a month with what earlier months took off it. That and what is paid are fixed once the month is approved; sharePaise is what the month itself earned. */
+export async function settledStatement(db: PrismaClient, tenantId: string, period: string) {
+  const { approved, open } = await withTenant(db, tenantId, async (tx) => ({ approved: await tx.doctorPayout.findMany({ where: { period } }), open: await openCarries(tx, period) }));
+  return (await doctorStatement(db, tenantId, period)).map((s) => {
+    const a = approved.find((x) => x.doctorId === s.doctorId);
+    const t: Settled = a ? { broughtPaise: a.broughtPaise, payablePaise: a.sharePaise, carryPaise: a.carryPaise } : settleMonth(s.sharePaise, open.filter((c) => c.doctorId === s.doctorId).reduce((n, c) => n + c.carryPaise, 0));
+    return { ...s, ...t, payout: a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference, carriedTo: a.carriedTo } : null };
+  });
+}
+
 /**
  * What each doctor earned the hospital in a month (money paid on their bills, less refunds) and their share of it at the rate in force on the last day.
  * A deposit counts here when it is used on the doctor's bill, not when it is taken: until then nobody has earned it. So all kinds of payment are added

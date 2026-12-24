@@ -1,6 +1,8 @@
+import { Empty, numCls, PageHeader, SearchBox, Table, Tabs, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileDown, Search } from 'lucide-react'
+import { FileDown } from 'lucide-react'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Hold, MoneyNotice } from '../../components/Money'
 import { paidWays, RefundHowFields, useRefundHow } from '../../components/RefundHow'
 import { Load, Notice, Problem } from '../../components/States'
@@ -9,7 +11,7 @@ import { api, openFile } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { dueOf, inWords, useMoney } from '../../lib/money'
 import type { InvoicePayment } from '../../lib/types'
-import { medName, PageHead, Table, Tabs } from './shared'
+import { medName } from './shared'
 
 interface SaleRow { id: string; createdAt: string; invoice: { invoiceNo: string; totalPaise: number; paidPaise: number; refundedPaise: number; creditedPaise: number; status: string; customerName: string | null; patient: { fullName: string } | null } | null }
 interface SaleDetail { id: string; lines: { id: string; qty: number; unitPaise: number; returnedQty: number; medicine?: { name: string; strength: string | null } }[]; returns: { lines: { amountPaise: number }[] }[]; invoice: { invoiceNo: string; status: string; subtotalPaise: number; totalPaise: number; paidPaise: number; refundedPaise: number; creditedPaise: number; payments: InvoicePayment[]; refunds: { amountPaise: number; method: string; kind: string }[] } | null }
@@ -42,7 +44,7 @@ function ReturnModal({ saleId, onClose }: { saleId: string; onClose: () => void 
   if (done) return (
     <Modal title={`Return ${done.returnNo} saved`} onClose={onClose}>
       <div className="space-y-3 text-sm">
-        {done.refundedPaise > 0 && <p className="rounded-xl bg-amber-50 px-4 py-3 text-center text-base font-bold text-amber-900 ring-1 ring-amber-200">{how.method === 'ADVANCE' ? `${rupees(done.refundedPaise)} is back on the patient's deposit` : `Give back ${rupees(done.refundedPaise)} by ${inWords(how.method)}`}</p>}
+        {done.refundedPaise > 0 && <p className="rounded-xl bg-brand-50 px-4 py-3 text-center text-base font-bold text-brand-800 ring-1 ring-brand-200">{how.method === 'ADVANCE' ? `${rupees(done.refundedPaise)} is back on the patient's deposit` : `Give back ${rupees(done.refundedPaise)} by ${inWords(how.method)}`}</p>}
         {done.creditedPaise > 0 && <p className="rounded-xl bg-brand-50 px-4 py-3 text-brand-800 ring-1 ring-brand-200">{rupees(done.creditedPaise)} was still owed on the bill and is taken off it.</p>}
         <p className="text-muted">The medicines are back in the batches they came from.</p>
         {done.creditNote && <p>Credit note <b>{done.creditNote.noteNo}</b> was made for what came back. Give a copy to the customer.</p>}
@@ -83,28 +85,29 @@ function ReturnModal({ saleId, onClose }: { saleId: string; onClose: () => void 
 }
 
 export default function Returns() {
-  const [tab, setTab] = useState<'new' | 'history'>('new')
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'history' ? 'history' : 'new'
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const paper = useMutation({ mutationFn: notePdf })
-  const sales = useQuery({ queryKey: ['pos-sales', q], queryFn: () => api<SaleRow[]>(`/pos/sales${q ? `?q=${encodeURIComponent(q)}` : ''}`) })
+  const sales = useQuery({ queryKey: ['pos-sales', q], queryFn: () => api<SaleRow[]>(`/pos/sales${q ? `?q=${encodeURIComponent(q)}` : ''}`), enabled: tab === 'new', placeholderData: (d) => d })
   const rets = useQuery({ queryKey: ['pos-returns'], queryFn: () => api<ReturnRow[]>('/pos/returns'), enabled: tab === 'history' })
   return (
     <div>
-      <PageHead title="Returns" sub="Find the original bill, pick what came back, refund. The medicines go back into the batch they came from."><Tabs value={tab} onChange={setTab} tabs={[{ k: 'new', label: 'Take a return' }, { k: 'history', label: 'Past returns' }]} /></PageHead>
+      <PageHeader title="Returns" sub="Find the bill, say what came back, and give the money back the way it was paid." />
+      <div className="mb-4"><Tabs value={tab} onChange={(v) => setParams(v === 'new' ? {} : { tab: v })} tabs={[{ key: 'new', label: 'Take a return' }, { key: 'history', label: 'Past returns' }]} /></div>
       {tab === 'new' ? (
         <>
-          <div className="mb-3 flex items-center gap-3 rounded-full border border-line bg-white px-5 py-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100"><Search size={17} className="text-muted" /><input autoFocus value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a sale" placeholder="Bill number, customer name or phone (blank shows today)" className="w-full bg-transparent text-sm outline-none" /></div>
-          <Load q={sales} what="The sales" />
-          {sales.data && <Table head={['Bill', 'Customer', 'Date', 'Total', '']} empty={sales.data?.length === 0 ? 'No sales found.' : undefined}>
-            {sales.data?.map((s) => <tr key={s.id}><td className="px-4 py-3 font-semibold">{s.invoice?.invoiceNo}</td><td className="px-4 py-3">{s.invoice?.patient?.fullName ?? s.invoice?.customerName ?? 'Walk-in'}</td><td className="px-4 py-3 text-muted">{fmtDate(s.createdAt)}</td><td className="px-4 py-3">{rupees(s.invoice?.totalPaise ?? 0)}{!!s.invoice?.refundedPaise && <span className="ml-2 text-xs text-amber-700">{rupees(s.invoice.refundedPaise)} refunded</span>}</td><td className="px-3 py-3 text-right">{s.invoice?.status === 'VOID' ? <span className="text-xs text-muted">Void</span> : <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setOpen(s.id)}>Return items</Button>}</td></tr>)}
-          </Table>}
+          <Toolbar><SearchBox autoFocus value={q} onChange={setQ} label="Find a sale" placeholder="Bill number, customer or mobile" className="w-96 max-sm:w-full" /><p className="text-sm text-muted">{q ? '' : 'Today’s sales are shown. Search for older ones.'}</p></Toolbar>
+          <Load q={sales} what="The sales">{(rows) => <Table label="Sales" head={['Bill', 'Customer', 'Date', { label: 'Total', right: true }, { label: 'Given back', right: true }, { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>{q ? `No sale matches “${q}”.` : 'Nothing was sold today.'}</Empty>}>
+            {rows.map((s) => <tr key={s.id}><td className="font-medium">{s.invoice?.invoiceNo}</td><td>{s.invoice?.patient?.fullName ?? s.invoice?.customerName ?? <span className="text-muted">Walk-in</span>}</td><td className="whitespace-nowrap text-muted">{fmtDate(s.createdAt)}</td><td className={numCls}>{rupees(s.invoice?.totalPaise ?? 0)}</td><td className={`${numCls} text-muted`}>{s.invoice?.refundedPaise ? rupees(s.invoice.refundedPaise) : '-'}</td><td className="text-right">{s.invoice?.status === 'VOID' ? <span className="text-xs text-muted">Cancelled</span> : <Button size="sm" variant="ghost" onClick={() => setOpen(s.id)}>Return items</Button>}</td></tr>)}
+          </Table>}</Load>
         </>
       ) : (
-        <><Problem error={paper.error} /><Load q={rets} what="Past returns" />
-        {rets.data && <Table head={['Return', 'Bill', 'Date', 'Reason', 'Given back', 'Taken off the bill', 'Credit note']} empty={rets.data?.length === 0 ? 'No returns yet.' : undefined}>
-          {rets.data?.map((r) => <tr key={r.id}><td className="px-4 py-3 font-semibold">{r.returnNo}</td><td className="px-4 py-3 text-muted">{r.dispense.invoice?.invoiceNo}</td><td className="px-4 py-3 text-muted">{fmtDate(r.createdAt)}</td><td className="px-4 py-3">{r.reason}</td><td className="px-4 py-3 font-semibold">{rupees(r.amountPaise)} {r.amountPaise > 0 && <span className="text-xs font-normal text-muted">{inWords(r.refundMethod)}</span>}</td><td className="px-4 py-3">{r.creditPaise ? rupees(r.creditPaise) : '-'}</td><td className="px-4 py-2">{r.creditNotes[0] ? <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => paper.mutate(r.id)}><FileDown size={14} /> {r.creditNotes[0].noteNo}</Button> : <span className="text-muted">-</span>}</td></tr>)}
-        </Table>}</>
+        <><Problem error={paper.error} />
+          <Load q={rets} what="Past returns">{(rows) => <Table label="Past returns" minWidth={860} head={['Return', 'Bill', 'Date', 'Reason', { label: 'Given back', right: true }, { label: 'Taken off the bill', right: true }, 'Credit note']} empty={rows.length ? undefined : <Empty>No returns yet.</Empty>}>
+            {rows.map((r) => <tr key={r.id}><td className="font-medium">{r.returnNo}</td><td className="text-muted">{r.dispense.invoice?.invoiceNo}</td><td className="whitespace-nowrap text-muted">{fmtDate(r.createdAt)}</td><td>{r.reason}</td><td className={numCls}>{r.amountPaise > 0 ? <>{rupees(r.amountPaise)}<span className="block text-xs text-muted">{inWords(r.refundMethod)}</span></> : '-'}</td><td className={numCls}>{r.creditPaise ? rupees(r.creditPaise) : '-'}</td><td>{r.creditNotes[0] ? <Button size="sm" variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(r.id)}><FileDown size={14} /> {r.creditNotes[0].noteNo}</Button> : <span className="text-muted">-</span>}</td></tr>)}
+          </Table>}</Load></>
       )}
       {open && <ReturnModal saleId={open} onClose={() => setOpen(null)} />}
     </div>

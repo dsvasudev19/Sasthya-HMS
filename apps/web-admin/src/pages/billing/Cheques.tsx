@@ -1,3 +1,4 @@
+import { Empty, numCls, Table } from '@hms/ui-web'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
@@ -37,15 +38,9 @@ export default function Cheques() {
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted">{q.data.length ? `${rupees(q.data.reduce((n, c) => n + c.amountPaise, 0))} in cheques is waiting for the bank.` : ''}</p>
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-surface text-xs font-semibold"><tr>{['From', 'For', 'Cheque', 'Taken on', 'Amount', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">{q.data.map((c) => (
-            <tr key={c.id}><td className="px-4 py-3 font-semibold">{c.customer}</td><td className="px-4 py-3">{c.kind === 'deposit' ? 'Deposit ' : c.kind === 'company' ? 'Company payment ' : 'Bill '}{c.number}</td><td className="px-4 py-3 text-muted">{c.reference ?? '-'}</td><td className="px-4 py-3 text-muted">{fmtDate(c.receivedAt)}</td><td className="px-4 py-3 font-semibold">{rupees(c.amountPaise)}</td>
-              <td className="px-3 py-3 text-right">{can('billing:close') && <span className="inline-flex gap-1"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setAct({ c, outcome: 'CLEARED' })}>Cleared</Button><Button variant="ghost" className="!px-3 !py-1.5 text-xs !text-red-700" onClick={() => setAct({ c, outcome: 'BOUNCED' })}>Came back unpaid</Button></span>}</td></tr>))}</tbody>
-        </table>
-        {q.data.length === 0 && <p className="py-10 text-center text-sm text-muted">No cheque is waiting for the bank.</p>}
-      </div>
+      <Table label="Cheques waiting for the bank" minWidth={720} head={['From', 'For', 'Cheque', 'Taken on', { label: 'Amount', right: true }, { label: '', sr: 'Actions' }]} empty={q.data.length === 0 && <Empty>No cheque is waiting for the bank.</Empty>}>{q.data.map((c) => (
+            <tr key={c.id}><td className="font-semibold">{c.customer}</td><td>{c.kind === 'deposit' ? 'Deposit ' : c.kind === 'company' ? 'Company payment ' : 'Bill '}{c.number}</td><td className="text-muted">{c.reference ?? '-'}</td><td className="text-muted">{fmtDate(c.receivedAt)}</td><td className={`${numCls} font-semibold`}>{rupees(c.amountPaise)}</td>
+              <td className="text-right">{can('billing:close') && <span className="inline-flex gap-1"><Button size="sm" variant="ghost" onClick={() => setAct({ c, outcome: 'CLEARED' })}>Cleared</Button><Button size="sm" variant="ghost" className="!text-red-700" onClick={() => setAct({ c, outcome: 'BOUNCED' })}>Came back unpaid</Button></span>}</td></tr>))}</Table>
       {act && <Decide {...act} onClose={() => setAct(null)} />}
     </div>
   )

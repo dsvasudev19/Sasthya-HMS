@@ -4,11 +4,12 @@ import { cell, CSV_BOM, type Cell } from "./exports";
 
 /** Every table that is part of a patient's record or bill, and the hospital's own books, under the name a hospital would give it. Each becomes one spreadsheet with every column. */
 export const PATIENT_TABLES = {
-  patients: "Patients", appointments: "Appointments", consultations: "Consultations", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
+  patients: "Patients", appointments: "Appointments", consultations: "Consultations", consultation_amendments: "Consultations corrected after signing", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
   patient_allergies: "Allergies and how they changed", safety_overrides: "Medicine safety alerts answered",
   lab_orders: "Lab orders", lab_order_items: "Lab results", lab_result_revisions: "Lab results, every entry", lab_report_versions: "Lab reports issued", lab_result_alerts: "Critical result alerts", admissions: "Admissions", admission_notes: "Inpatient notes, vitals and orders", bed_stays: "Beds used", er_visits: "Emergency visits", surgeries: "Surgeries",
+  observation_plans: "How inpatients are observed", deterioration_alerts: "Early-warning alerts and who answered", medicine_orders: "Ward and emergency medicine orders", medicine_doses: "Medicine doses given, withheld and refused", fluid_entries: "Fluids in and out", shift_handovers: "Nursing handovers", discharge_plans: "Discharges being prepared", er_entries: "Emergency treatment log", surgery_checks: "Surgical safety checklists",
   care_charges: "Emergency and theatre charges", admission_charges: "Inpatient charges", charge_decisions: "Care given without charge", patient_merges: "Patient records joined",
-  documents: "Documents (list)", dispenses: "Medicines dispensed", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
+  documents: "Documents (list)", dispenses: "Medicines dispensed", held_bills: "Medicine bills on hold", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
   invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", credit_notes: "Credit notes", credit_note_lines: "Credit note items", patient_advances: "Deposits", advance_refunds: "Deposits given back", advance_allocations: "Deposits used on bills", discount_approvals: "Discount approvals", unmatched_payments: "Online payments without a bill", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
   eligibility_checks: "Insurance eligibility checks", claim_queries: "Insurance queries and answers", claim_documents: "Papers sent with claims", claim_settlements: "Insurance money received", claim_deductions: "Insurance amounts not allowed", claim_appeals: "Insurance appeals", invoice_credits: "Tax deducted and amounts written off",
   company_members: "Company employees and dependants", company_charges: "Bills to companies", company_statement_lines: "Bills on company statements", company_allocations: "Company money by bill",
@@ -30,7 +31,7 @@ const PAGE = 500;
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */
 const STAFF = `(SELECT i.id, i.full_name FROM platform.identities i WHERE i.id IN (
   SELECT identity_id FROM platform.tenant_memberships WHERE tenant_id = hms.current_tenant_id() UNION SELECT doctor_id FROM hms.appointments UNION SELECT doctor_id FROM hms.consultations
-  UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
+  UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT recorded_by FROM hms.medicine_doses UNION SELECT second_by FROM hms.medicine_doses UNION SELECT ordered_by FROM hms.medicine_orders UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
   UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs
 )) AS staff`;
 const source = (t: PatientTable) => (t === "staff" ? STAFF : `hms.${t}`);

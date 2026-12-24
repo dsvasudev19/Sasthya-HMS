@@ -2,11 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { openFile } from '../lib/api'
 import { rupees } from '../lib/format'
-import { onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
+import { onlyAmount, paiseOf, useMoney, type Tender } from '../lib/money'
 import type { PatientAdvance, PatientRow } from '../lib/types'
 import { Hold, MoneyNotice } from './Money'
 import PatientSearch from './PatientSearch'
-import Select from './Select'
+import { REFERENCE, TenderPick } from './TakePayment'
 import { Button, Field, inputCls, Modal } from './ui'
 
 export default function NewAdvanceModal({
@@ -21,7 +21,7 @@ export default function NewAdvanceModal({
   const qc = useQueryClient()
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
   const [amount, setAmount] = useState('')
-  const [method, setMethod] = useState<Tender>('CASH')
+  const [method, setMethod] = useState<Tender | null>(null)
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
 
@@ -40,7 +40,7 @@ export default function NewAdvanceModal({
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (patient && amountPaise > 0) create.send()
+    if (patient && amountPaise > 0 && method) create.send()
   }
 
   return (
@@ -53,38 +53,11 @@ export default function NewAdvanceModal({
           <PatientSearch value={patient} onChange={setPatient} autoFocus={!initialPatient} />
         </Field>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Deposit amount (₹)">
-            <input
-              className={inputCls}
-              inputMode="decimal"
-              placeholder="5000"
-              value={amount}
-              onChange={(e) => setAmount(onlyAmount(e.target.value))}
-              required
-            />
-          </Field>
-
-          <Field label="Payment method">
-            <Select
-              value={method}
-              onChange={setMethod}
-              options={TENDERS}
-              ariaLabel="Payment method"
-            />
-          </Field>
-        </div>
-
-        {method !== 'CASH' && (
-          <Field label={method === 'CHEQUE' ? 'Cheque number and bank' : 'Payment reference'}>
-            <input
-              className={inputCls}
-              placeholder={method === 'CHEQUE' ? '123456, State Bank' : 'UPI reference or slip number'}
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-            />
-          </Field>
-        )}
+        <Field label="Deposit amount (₹)" required>
+          <input className={inputCls} inputMode="decimal" placeholder="5000" value={amount} onChange={(e) => setAmount(onlyAmount(e.target.value))} required autoFocus={!!initialPatient} />
+        </Field>
+        <TenderPick value={method} onChange={setMethod} wide />
+        {method && REFERENCE[method] && <Field label={REFERENCE[method]!}><input className={inputCls} maxLength={60} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
 
         <Field label="What it is for (optional)">
           <input
@@ -95,7 +68,7 @@ export default function NewAdvanceModal({
           />
         </Field>
 
-        <Button type="submit" className="w-full" disabled={!patient || amountPaise < 100}>{create.isPending ? 'Saving…' : amountPaise > 0 ? `Take ${rupees(amountPaise)} and open the receipt` : 'Take deposit'}</Button>
+        <Button type="submit" className="w-full" disabled={!patient || amountPaise < 100 || !method}>{create.isPending ? 'Saving…' : !patient ? 'Choose the patient' : amountPaise < 100 ? 'Enter the amount' : !method ? 'Choose how they pay' : `Take ${rupees(amountPaise)} and open the receipt`}</Button>
         </Hold>
         <MoneyNotice m={create} />
       </form>

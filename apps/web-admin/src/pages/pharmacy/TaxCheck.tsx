@@ -1,6 +1,7 @@
+import { Empty, numCls, Pill, SearchBox, Table, toast } from '@hms/ui-web'
 import type { GstStatus, MedicineTaxIssue, TaxCategory } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Search } from 'lucide-react'
+import { CheckCircle2 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
 import { ConfirmModal, Load, Notice } from '../../components/States'
@@ -10,7 +11,7 @@ import { Button, Field } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { ISSUE, RATE_ISSUES, SCHEDULE_OPTIONS, taxText, treatmentInput, treatmentOptions, type ScheduleClass, type Treatment } from '../../lib/tax'
-import { medName, Table } from './shared'
+import { medName } from './shared'
 
 export interface GoodsTax { gstStatus: GstStatus; goodsRates: number[]; nilMedicines: string[]; rules: { ratePercent: number; effectiveFrom: string; effectiveTo: string | null; source: string; sourceUrl: string | null }[] }
 export const useGoodsTax = () => useQuery({ queryKey: ['tax-options'], queryFn: () => api<GoodsTax>('/tax/options'), staleTime: 60_000 })
@@ -39,7 +40,6 @@ function Worklist({ check, goods }: { check: Check; goods: GoodsTax }) {
   const [hsn, setHsn] = useState('')
   const [schedule, setSchedule] = useState<ScheduleClass | ''>('')
   const [asking, setAsking] = useState(false)
-  const [done, setDone] = useState(0)
 
   const inGroup = (r: Row, g: Group) => g === 'all' || r.issues.some((i) => GROUP[g].includes(i))
   const text = find.trim().toLowerCase()
@@ -55,29 +55,28 @@ function Worklist({ check, goods }: { check: Check; goods: GoodsTax }) {
       for (let i = 0; i < ids.length; i += 200) await api('/pharmacy/tax-check', { method: 'POST', body: JSON.stringify({ ids: ids.slice(i, i + 200), ...t, hsnCode: hsn || undefined, scheduleClass: schedule || undefined }) })
       return ids.length
     },
-    onSuccess: (n) => { setDone(n); setAsking(false); setPicked(new Set()); setTax(''); setHsn(''); setSchedule('') },
+    onSuccess: (n) => { toast(`${n} ${n === 1 ? 'medicine' : 'medicines'} updated. New sales use the change; old bills stay as they were`); setAsking(false); setPicked(new Set()); setTax(''); setHsn(''); setSchedule('') },
     onSettled: () => { for (const k of ['tax-check', 'medicines']) void qc.invalidateQueries({ queryKey: [k] }) },
   })
   const tab = (g: Group, label: string) => {
     const n = check.rows.filter((r) => inGroup(r, g)).length
-    return <button key={g} aria-pressed={group === g} onClick={() => { setGroup(g); setShown(PAGE) }} className={`rounded-full px-3.5 py-2 text-sm font-medium ring-1 focus-visible:ring-4 focus-visible:ring-brand-200 ${group === g ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line hover:text-ink'}`}>{label} {n}</button>
+    return <button key={g} aria-pressed={group === g} onClick={() => { setGroup(g); setShown(PAGE) }} className={`rounded-xl px-3.5 py-2 text-sm font-medium outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200 ${group === g ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-muted ring-line hover:text-ink'}`}>{label} <span className="tabular-nums">{n}</span></button>
   }
   if (check.rows.length === 0) return (
     <div className="rounded-2xl bg-brand-50 p-8 text-center ring-1 ring-brand-100"><CheckCircle2 className="mx-auto mb-2 text-brand-700" /><p className="font-semibold">{check.total ? 'Every medicine has its GST, HSN code and schedule' : 'No medicines yet'}</p><p className="text-sm text-muted">{check.total ? `${check.total} medicines checked against today's rates.` : 'Add or import medicines and they are checked here.'}</p></div>
   )
   return (
     <div className="space-y-4">
-      {check.gstStatus === 'NOT_SET' && <Notice tone="red" title="No GSTIN is set">Medicine bills are going out as plain receipts with no GST. The owner or an admin sets this under Settings, Hospital profile.</Notice>}
+      {check.gstStatus === 'NOT_SET' && <Notice tone="red" title="No GSTIN is set">Medicine bills are going out as plain receipts with no GST. The owner or an admin sets this under Settings, GST.</Notice>}
       {check.gstStatus === 'UNREGISTERED' && <Notice>This hospital is marked as not registered for GST, so no GST is charged. The rates are still worth keeping right for the day it registers.</Notice>}
       <details className="rounded-xl bg-surface px-4 py-3 text-sm ring-1 ring-line">
         <summary className="cursor-pointer font-medium">GST rates in force today: {goods.goodsRates.map((r) => `${r}%`).join(', ')}, and nil for {goods.nilMedicines.length} named medicines</summary>
         <ul className="mt-2 space-y-1.5 text-xs text-muted">{goods.rules.map((r) => <li key={`${r.ratePercent}${r.effectiveFrom}`}><b className="text-ink">{r.ratePercent}%</b> from {fmtDate(r.effectiveFrom)}{r.effectiveTo ? ` to ${fmtDate(r.effectiveTo)}` : ''}. {r.sourceUrl ? <a className="underline" href={r.sourceUrl} target="_blank" rel="noopener noreferrer">{r.source}</a> : r.source}</li>)}</ul>
         <p className="mt-2 text-xs text-muted">Most medicines (HSN 3003 and 3004) are 5%. Nil: {goods.nilMedicines.join(', ')}.</p>
       </details>
-      {done > 0 && <p role="status" className="rounded-xl bg-brand-50 px-4 py-3 text-sm font-medium text-brand-800">{done} {done === 1 ? 'medicine' : 'medicines'} updated. New sales use the change; old bills stay as they were.</p>}
       <div className="flex flex-wrap items-center gap-2">
         {tab('all', 'All')}{tab('rate', 'GST rate')}{tab('nil', 'May be nil')}{tab('hsn', 'HSN code')}{tab('schedule', 'Schedule')}
-        <label className="ml-auto flex min-w-56 items-center gap-2 rounded-full border border-line bg-white px-4 py-2 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100"><Search size={15} className="text-muted" /><input className="w-full bg-transparent text-sm outline-none" placeholder="Find a medicine" aria-label="Find a medicine" value={find} onChange={(e) => { setFind(e.target.value); setShown(PAGE) }} /></label>
+        <SearchBox className="ml-auto" label="Find a medicine" placeholder="Find a medicine" value={find} onChange={(v) => { setFind(v); setShown(PAGE) }} />
       </div>
       {write && (
         <div className="sticky top-0 z-10 grid items-end gap-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-line md:grid-cols-[1fr_1fr_1fr_auto]">
@@ -88,14 +87,14 @@ function Worklist({ check, goods }: { check: Check; goods: GoodsTax }) {
           <p className="text-xs text-muted md:col-span-4">{!hsnReady(hsn) ? HSN_HINT : 'Tick the medicines, choose what is right for all of them, then apply. The selling price never changes: it includes the GST.'}</p>
         </div>
       )}
-      <Table head={[write ? '' : ' ', 'Medicine', 'Price', 'GST now', 'HSN', 'To settle']} empty={rows.length ? undefined : 'Nothing left in this list.'}>
-        {write && page.length > 0 && <tr className="bg-surface/50"><td className="px-4 py-2"><input type="checkbox" aria-label="Tick all shown" checked={allOnPage} onChange={() => setPicked((s) => { const n = new Set(s); for (const r of page) if (allOnPage) n.delete(r.id); else n.add(r.id); return n })} /></td><td colSpan={5} className="px-4 py-2 text-xs text-muted">Tick all {page.length} shown{picked.size ? ` · ${picked.size} ticked` : ''}</td></tr>}
+      <Table label="Medicines to settle" minWidth={760} head={[{ label: '', sr: 'Tick', className: 'w-10' }, 'Medicine', { label: 'Price', right: true }, 'GST now', 'HSN', 'To settle']} empty={rows.length ? undefined : <Empty>Nothing left in this list.</Empty>}>
+        {write && page.length > 0 && <tr className="bg-surface/50"><td><input type="checkbox" aria-label="Tick all shown" checked={allOnPage} onChange={() => setPicked((s) => { const n = new Set(s); for (const r of page) if (allOnPage) n.delete(r.id); else n.add(r.id); return n })} /></td><td colSpan={5} className="text-xs text-muted">Tick all {page.length} shown{picked.size ? ` · ${picked.size} ticked` : ''}</td></tr>}
         {page.map((r) => (
           <tr key={r.id} className={picked.has(r.id) ? 'bg-brand-50' : 'hover:bg-surface/60'}>
-            <td className="w-10 px-4 py-3">{write && <input type="checkbox" aria-label={`Tick ${medName(r)}`} checked={picked.has(r.id)} onChange={() => toggle(r.id)} />}</td>
-            <td className="px-4 py-3"><span className="font-semibold">{medName(r)}</span><span className="block text-xs text-muted">{[r.genericName, r.manufacturer].filter(Boolean).join(' · ') || 'No generic name'}</span></td>
-            <td className="px-4 py-3">{rupees(r.pricePaise)}</td><td className="px-4 py-3 text-muted">{taxText(r)}</td><td className="px-4 py-3 text-muted">{r.hsnCode ?? '-'}</td>
-            <td className="px-4 py-3"><span className="flex flex-wrap gap-1">{r.issues.map((i) => <span key={i} className={`rounded-full px-2.5 py-1 text-xs font-semibold ${RATE_ISSUES.includes(i) ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>{ISSUE[i]}{i === 'MAY_BE_NIL' && r.nilEntry ? `: ${r.nilEntry}` : ''}</span>)}</span></td>
+            <td>{write && <input type="checkbox" aria-label={`Tick ${medName(r)}`} checked={picked.has(r.id)} onChange={() => toggle(r.id)} />}</td>
+            <td><span className="font-medium">{medName(r)}</span><span className="block text-xs text-muted">{[r.genericName, r.manufacturer].filter(Boolean).join(' · ') || 'No generic name'}</span></td>
+            <td className={numCls}>{rupees(r.pricePaise)}</td><td className="text-muted">{taxText(r)}</td><td className="text-muted">{r.hsnCode ?? '-'}</td>
+            <td><span className="flex flex-wrap gap-1">{r.issues.map((i) => <Pill key={i} className={RATE_ISSUES.includes(i) ? 'bg-amber-50 text-amber-800' : 'bg-surface text-muted ring-1 ring-line'}>{ISSUE[i]}{i === 'MAY_BE_NIL' && r.nilEntry ? `: ${r.nilEntry}` : ''}</Pill>)}</span></td>
           </tr>
         ))}
       </Table>

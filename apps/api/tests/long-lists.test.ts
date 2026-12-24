@@ -13,7 +13,7 @@ before(async () => { h = await hospital("longlists"); });
 after(async () => { await h.done(); });
 
 describe("the prescriptions waiting at the counter", () => {
-  it("come in the order they were written, the newest page first, with the allergies and reasons of each", async () => {
+  it("come with the newest first, a page at a time, with the allergies and reasons of each", async () => {
     const people = await Promise.all(["Asha Kiran", "Bina Kiran", "Chetan Rao"].map((n) => h.patient(n)));
     const branchId = (await h.raw((tx) => tx.branch.findFirstOrThrow({}))).id, rx = people.map((p, i) => ({ id: randomUUID(), p, at: new Date(Date.now() - (30 - i * 10) * 60_000) }));
     await h.raw(async (tx) => {
@@ -25,11 +25,11 @@ describe("the prescriptions waiting at the counter", () => {
       await tx.safetyOverride.create({ data: { tenantId: h.T.tenantId, stage: "PRESCRIBE", consultationId: rx[1]!.id, patientId: people[1]!.id, alertKey: "k", kind: "ALLERGY", detail: "Penicillin", level: "STOP", title: "Allergy", reason: "Tolerated before", createdBy: h.T.doctor.id } as never });
     });
     const list = async (q = "") => (await h.ok(h.call(h.pharm, "GET", `/pharmacy/prescriptions${q}`), 200)) as { rxNo: string; completedAt: string; allergy: { allergies: { text: string }[] }; prescriber: { reason: string }[] }[];
-    const all = await list(); assert.deepEqual(all.map((r) => r.rxNo), ["RX-T-0", "RX-T-1", "RX-T-2"]);
+    const all = await list(); assert.deepEqual(all.map((r) => r.rxNo), ["RX-T-2", "RX-T-1", "RX-T-0"]);
     assert.deepEqual(all.map((r) => r.allergy.allergies.map((a) => a.text)), [[], ["Penicillin"], []]); assert.deepEqual(all.map((r) => r.prescriber.map((p) => p.reason)), [[], ["Tolerated before"], []]);
     const last = await list("?limit=1"); assert.deepEqual(last.map((r) => r.rxNo), ["RX-T-2"], "whoever just left the doctor is on the list");
-    assert.deepEqual((await list(`?limit=5&before=${encodeURIComponent(last[0]!.completedAt)}`)).map((r) => r.rxNo), ["RX-T-0", "RX-T-1"]);
-    assert.deepEqual((await list("?q=kiran")).map((r) => r.rxNo), ["RX-T-0", "RX-T-1"]); assert.deepEqual((await list("?q=rx-t-2")).map((r) => r.rxNo), ["RX-T-2"]);
+    assert.deepEqual((await list(`?limit=5&before=${encodeURIComponent(last[0]!.completedAt)}`)).map((r) => r.rxNo), ["RX-T-1", "RX-T-0"]);
+    assert.deepEqual((await list("?q=kiran")).map((r) => r.rxNo), ["RX-T-1", "RX-T-0"]); assert.deepEqual((await list("?q=rx-t-2")).map((r) => r.rxNo), ["RX-T-2"]);
   });
 });
 

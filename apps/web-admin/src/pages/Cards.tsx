@@ -1,51 +1,42 @@
-import { useQuery } from '@tanstack/react-query'
-import { Plus, Search } from 'lucide-react'
-import { useState } from 'react'
+import { Plus } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../auth'
 import CardDetailModal from '../components/CardDetailModal'
 import IssueCardModal from '../components/IssueCardModal'
-import { Button } from '../components/ui'
-import { api } from '../lib/api'
+import { Empty, LoadError, Loading, Pill } from '../components/States'
+import { Button, PageHeader, rowCls, SearchBox, Table, Toolbar } from '../components/ui'
 import { fmtDate } from '../lib/format'
+import { useOlder } from '../lib/older'
 import type { CardDetail, CardListRow } from '../lib/types'
 
+const DAY = 86_400_000
+/** Where a card stands: a plan that ends within 30 days is worth a word at the desk. */
+const standing = (ends: string | null, now = Date.now()) => { const left = ends ? new Date(ends).getTime() - now : -1; return left < 0 ? { label: 'Plan ended', cls: 'bg-red-100 text-red-700' } : left < 30 * DAY ? { label: 'Ends soon', cls: 'bg-amber-100 text-amber-800' } : { label: 'Active', cls: 'bg-brand-100 text-brand-800' } }
+
 export default function Cards() {
-  const { can } = useAuth()
-  const [q, setQ] = useState('')
-  const [issuing, setIssuing] = useState(false)
-  const [open, setOpen] = useState<{ id: string; initial?: CardDetail } | null>(null)
-  const { data = [], isLoading } = useQuery({ queryKey: ['cards', q], queryFn: () => api<CardListRow[]>(`/cards?q=${encodeURIComponent(q)}`) })
+  const { can, canStart } = useAuth()
+  const [text, setText] = useState(''), [q, setQ] = useState(''), [issuing, setIssuing] = useState(false), [open, setOpen] = useState<{ id: string; initial?: CardDetail } | null>(null)
+  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 250); return () => clearTimeout(t) }, [text])
+  const { data = [], isLoading, error, refetch, older } = useOlder<CardListRow & { createdAt: string }>(['cards', q], `/cards${q ? `?q=${encodeURIComponent(q)}` : ''}`, 50)
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">Health cards</h1>
-        <div className="ml-auto flex min-w-64 items-center gap-2 rounded-full bg-surface px-4 py-2.5 ring-1 ring-line">
-          <Search size={16} className="text-muted" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Card number, owner or phone" className="w-full bg-transparent text-sm outline-none" />
-        </div>
-        {can('cards:write') && <Button onClick={() => setIssuing(true)}><Plus size={18} /> Issue card</Button>}
-      </div>
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-surface text-xs font-semibold"><tr>{['Card', 'Owner', 'Plan', 'Members', 'Plan valid till', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">
-            {data.map((c) => {
-              const expired = !c.planEndsAt || new Date(c.planEndsAt) < new Date()
-              return (
-                <tr key={c.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen({ id: c.id })}>
-                  <td className="px-4 py-3.5 font-semibold tracking-wide">{c.cardNo}</td>
-                  <td className="px-4 py-3.5">{c.owner.fullName}</td>
-                  <td className="px-4 py-3.5 text-muted">{c.plan.type === 'FAMILY' ? 'Family' : 'Individual'}</td>
-                  <td className="px-4 py-3.5 text-muted">{c.members.length}/{c.plan.maxMembers}</td>
-                  <td className="px-4 py-3.5 text-muted">{fmtDate(c.planEndsAt)}</td>
-                  <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${expired ? 'bg-red-100 text-red-600' : 'bg-brand-100 text-brand-700'}`}>{expired ? 'Renew due' : 'Active'}</span></td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-        {!isLoading && data.length === 0 && <p className="py-10 text-center text-sm text-muted">{q ? 'No card matches.' : 'No cards yet.'}</p>}
-      </div>
+    <div className="pb-6">
+      <PageHeader title="Health cards" sub="Yearly plans that cover a number of visits for a patient or a family.">
+        {can('cards:write') && <Button disabled={!canStart()} onClick={() => setIssuing(true)}><Plus size={16} /> Issue a card</Button>}
+      </PageHeader>
+      <Toolbar><SearchBox value={text} onChange={setText} label="Search by card number, owner or phone" placeholder="Card number, owner or phone" className="w-full sm:w-96" /></Toolbar>
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The cards" /> : (
+        <Table label="Health cards" minWidth={680} head={['Card', 'Owner', 'Plan', { label: 'Members', right: true }, 'Valid until', 'Status']} empty={isLoading ? <Loading /> : data.length === 0 && <Empty>{q ? `No card matches “${q}”.` : 'No card has been issued yet.'}</Empty>}>
+          {data.map((c) => { const s = standing(c.planEndsAt); return (
+            <tr key={c.id} className={rowCls} onClick={() => setOpen({ id: c.id })}>
+              <td><button type="button" onClick={(e) => { e.stopPropagation(); setOpen({ id: c.id }) }} className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{c.cardNo}</button></td>
+              <td>{c.owner.fullName}</td><td className="text-muted">{c.plan.type === 'FAMILY' ? 'Family' : 'One person'}</td>
+              <td className="text-right tabular-nums text-muted">{c.members.length} of {c.plan.maxMembers}</td><td className="text-muted">{c.planEndsAt ? fmtDate(c.planEndsAt) : '-'}</td>
+              <td><Pill className={s.cls}>{s.label}</Pill></td>
+            </tr>
+          ) })}
+        </Table>
+      )}
+      {older}
       {issuing && <IssueCardModal onClose={() => setIssuing(false)} onIssued={(c) => { setIssuing(false); setOpen({ id: c.id, initial: c }) }} />}
       {open && <CardDetailModal cardId={open.id} initial={open.initial} onClose={() => setOpen(null)} />}
     </div>

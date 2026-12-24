@@ -1,7 +1,8 @@
 import { housekeeping, purgeLogs, runDueSchedules } from "@hms/api/jobs";
 import { monthOf } from "@hms/billing-core";
 import { escalateLabAlerts } from "@hms/db/lab";
-import { purgeIdempotencyKeys } from "@hms/db/money";
+import { remindWardAlerts } from "@hms/db/ward";
+import { purgeHeldBills, purgeIdempotencyKeys } from "@hms/db/money";
 import { enforceBilling, generateInvoices } from "@hms/db/platform-billing";
 import { checkReceipts, deliverDue, deliverPush, scheduleReminders, type MessageProvider, type PushProvider } from "@hms/notifications";
 import { notifyCaches, type Job } from "@hms/ops";
@@ -19,6 +20,10 @@ export function workerJobs(o: { provider: MessageProvider; push: PushProvider | 
       // Patients come first: this has its own turn, waits at most a minute after a failure, and goes on for a hospital that is suspended.
       name: "lab-escalation", tenants: [...LIVE, "SUSPENDED"], everyMs: MINUTE, budgetMs: 20_000, maxBackoffMs: MINUTE, urgent: true,
       async run({ db, scope, log }) { const { escalated } = await escalateLabAlerts(db, new Date(), [scope]); if (escalated) log.warn({ escalated }, "critical lab alerts passed the time limit"); },
+    },
+    {
+      name: "ward-alerts", tenants: [...LIVE, "SUSPENDED"], everyMs: MINUTE, budgetMs: 20_000, maxBackoffMs: MINUTE, urgent: true,
+      async run({ db, scope, log }) { const { reminded } = await remindWardAlerts(db, new Date(), [scope]); if (reminded) log.warn({ reminded }, "ward alerts sent again because nobody answered"); },
     },
     ...(o.push ? [{
       name: "push", tenants: [...LIVE, "SUSPENDED"], everyMs: 5_000, budgetMs: 25_000, maxBackoffMs: 2 * MINUTE, urgent: true,
@@ -60,7 +65,7 @@ export function workerJobs(o: { provider: MessageProvider; push: PushProvider | 
     },
     {
       name: "kept-answers", tenants: [...LIVE, "SUSPENDED"], everyMs: 6 * HOUR, budgetMs: MINUTE,
-      async run({ db, scope }) { await purgeIdempotencyKeys(db, new Date(), [scope]); },
+      async run({ db, scope }) { await purgeIdempotencyKeys(db, new Date(), [scope]); await purgeHeldBills(db, new Date(), [scope]); },
     },
     { name: "housekeeping", everyMs: HOUR, budgetMs: 10 * MINUTE, async run({ db }) { await purgeLogs(db); await housekeeping(db); } },
   ];

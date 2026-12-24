@@ -52,6 +52,7 @@ export default function Select<T extends string>({ value, onChange, options, pla
         aria-label={ariaLabel}
         aria-expanded={open}
         aria-controls={id}
+        aria-activedescendant={open && options[active] ? `${id}-${active}` : undefined}
         disabled={disabled}
         onClick={() => (open ? close() : show())}
         onKeyDown={onKey}
@@ -66,10 +67,11 @@ export default function Select<T extends string>({ value, onChange, options, pla
         <ChevronDown size={16} className={clsx('shrink-0 text-muted transition', open && 'rotate-180')} />
       </button>
       <Floating anchor={trigger} open={open} onClose={close}>
-        <ul id={id} role="listbox">
+        <ul id={id} role="listbox" aria-label={ariaLabel ?? 'Choices'}>
           {options.map((o, i) => (
             <li
               key={o.value}
+              id={`${id}-${i}`}
               role="option"
               aria-selected={o.value === value}
               onMouseEnter={() => setActive(i)}

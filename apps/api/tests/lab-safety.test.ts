@@ -485,6 +485,34 @@ describe("limits and flags", () => {
   });
 });
 
+describe("a test done by another laboratory", () => {
+  it("says where the sample is, takes the report that comes back, and goes through the same check as every result", async () => {
+    const o = await collected(["HB", "WBC"]), [first, second] = o.items as [Item, Item], url = `/lab/orders/${o.id}`;
+    assert.equal((await call(rec, "POST", `${url}/outside`, { itemIds: [first.id], lab: "City Reference Lab" })).status, 403);
+    assert.equal((await call(tech, "POST", `${url}/outside/received`, { itemIds: [first.id] })).status, 409, "it was not sent");
+    const sent = await call(tech, "POST", `${url}/outside`, { itemIds: [first.id], lab: "City Reference Lab" });
+    assert.equal(sent.status, 200); const it1 = (b: { items: unknown[] }) => (b.items as (Item & { outsideLab: string | null; outsideReceivedAt: string | null; outsideDocumentId: string | null })[]).find((i) => i.id === first.id)!;
+    assert.deepEqual([it1(sent.body).outsideLab, it1(sent.body).outsideReceivedAt], ["City Reference Lab", null]);
+    const patientId = (await call(tech, "GET", url)).body.patient.id, paper = async (p: string) => inTenant(T, (tx) => tx.patientDocument.create({ data: { tenantId: T.tenantId, patientId: p, kind: "LAB_REPORT", title: "Outside report", fileName: "r.pdf", mimeType: "application/pdf", sizeBytes: 1, sha256: `${Math.random()}`, storageKey: "none", uploadedBy: ids["tech"]! } }));
+    const stranger = await inTenant(T, (tx) => tx.patient.create({ data: { tenantId: T.tenantId, patientNo: `OUT-${Date.now()}`, fullName: "Somebody Else" } }));
+    assert.equal((await call(tech, "POST", `${url}/outside/received`, { itemIds: [first.id], documentId: (await paper(stranger.id)).id })).status, 404, "another patient's paper is refused");
+    const doc1 = await paper(patientId), back = await call(tech, "POST", `${url}/outside/received`, { itemIds: [first.id], documentId: doc1.id });
+    assert.equal(back.status, 200); assert.equal(back.body.status, "COLLECTED", "the other test is still open");
+    assert.deepEqual([it1(back.body).outsideDocumentId, it1(back.body).resultText], [doc1.id, "See the report of City Reference Lab"]);
+    assert.equal((await call(tech, "PUT", `${url}/results`, { results: [{ itemId: second.id, resultValue: 9 }] })).body.status, "RESULTED");
+    assert.equal((await call(tech, "POST", `${url}/outside`, { itemIds: [second.id], lab: "Late Lab" })).status, 409, "a test with a result is not sent out");
+    assert.match((await report(path, o.id)).text, /Done at City Reference Lab/);
+    const shown = () => inTenant(T, (tx) => tx.patientDocument.findUniqueOrThrow({ where: { id: doc1.id }, select: { visibleToPatient: true } }));
+    assert.equal((await shown()).visibleToPatient, false); assert.equal((await call(path, "POST", `${url}/release`, {})).status, 200); assert.equal((await shown()).visibleToPatient, true, "it goes out with the report that points to it");
+  });
+  it("starts again when the sample is rejected", async () => {
+    const o = await collected(["HB"]), url = `/lab/orders/${o.id}`;
+    await call(tech, "POST", `${url}/outside`, { itemIds: [o.items[0]!.id], lab: "City Reference Lab" });
+    const r = await call(tech, "POST", `${url}/sample-reject`, { reason: "Clotted" }); assert.equal(r.status, 200);
+    assert.equal((await call(tech, "GET", url)).body.items[0].outsideLab, null);
+  });
+});
+
 describe("who can reach what", () => {
   it("another branch and another hospital get 404 on every step, and readers change nothing", async () => {
     const o = await enter(await collected(["HB"], { visit: true }), 5);

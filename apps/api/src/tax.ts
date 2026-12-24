@@ -4,6 +4,7 @@ import {
 } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
 import type { LineInput, NewInvoice } from "./billing";
+import type { Letterhead } from "./letter";
 import { httpError } from "./util";
 
 // ───────────── who issues the bill ─────────────
@@ -22,6 +23,18 @@ export async function getProfile(tx: TenantTx, tenantId: string, fallbackName: s
   if (row) return { ...blank, ...(row.value as Partial<Profile>) };
   const p = await tx.tenantProfile.findUnique({ where: { tenantId } });
   return p ? { ...blank, legalName: p.legalName, address: [p.addressLine1, p.addressLine2, p.city, p.state, p.pincode].filter(Boolean).join(", "), phone: p.contactPhone ?? "", gstin: p.gstin ?? "", drugLicence: p.drugLicenceNo ?? "" } : blank;
+}
+
+/** The hospital's logo, for its printed papers. Null when it has none. */
+export async function logoOf(tx: TenantTx, tenantId: string): Promise<Buffer | null> {
+  const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "logo" } } });
+  const image = (row?.value as { image?: string | null } | undefined)?.image;
+  return image ? Buffer.from(image.slice(image.indexOf(",") + 1), "base64") : null;
+}
+/** Name, address, registration and logo of the branch a paper comes from. */
+export async function headOf(tx: TenantTx, tenantId: string, branchId: string): Promise<Letterhead> {
+  const { seller } = await issuerOf(tx, tenantId, branchId), several = (await tx.branch.count({ where: { active: true } })) > 1;
+  return { name: seller.name, branch: several && seller.branch !== seller.name ? seller.branch : null, address: seller.address, phone: seller.phone, gstin: seller.gstin, logo: await logoOf(tx, tenantId) };
 }
 
 /** Kept with every bill, so a reprint years later shows the name, address and registration of that day. */

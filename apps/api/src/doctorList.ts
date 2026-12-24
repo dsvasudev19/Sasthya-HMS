@@ -1,5 +1,5 @@
 import { can } from "@hms/auth";
-import { withTenant, type PrismaClient } from "@hms/db";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 
 export interface DoctorRow {
   id: string; name: string | null; /** Holds the Doctor role. Owners and administrators may hold a doctor's permissions without seeing patients. */
@@ -7,9 +7,12 @@ export interface DoctorRow {
   feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; branchIds: string[];
 }
 
-/** Whether patients can be put under all of these people: each holds the Doctor role here and their access is not paused. */
-export const areDoctors = async (db: Pick<PrismaClient, "tenantMembership">, tenantId: string, ids: string[]): Promise<boolean> =>
-  (await db.tenantMembership.count({ where: { tenantId, identityId: { in: ids }, role: "DOCTOR", pausedAt: null } })) === new Set(ids).size;
+/** Whether patients can be put under all of these people now: each holds the Doctor role, or is an owner or administrator with a doctor's profile of their own, and their access is not paused. */
+export async function areDoctors(tx: TenantTx, tenantId: string, ids: string[]): Promise<boolean> {
+  const who = [...new Set(ids)], here = await tx.tenantMembership.findMany({ where: { tenantId, identityId: { in: who }, pausedAt: null }, select: { identityId: true, role: true } });
+  const profiles = new Set((await tx.doctorProfile.findMany({ where: { identityId: { in: who }, active: true }, select: { identityId: true } })).map((p) => p.identityId));
+  return who.every((id) => here.some((m) => m.identityId === id && (m.role === "DOCTOR" || profiles.has(id))));
+}
 
 /** Staff whose role lets them write clinical notes, merged with their doctor profile (fees, schedule) when they have one. */
 export async function listDoctors(db: PrismaClient, tenantId: string): Promise<DoctorRow[]> {

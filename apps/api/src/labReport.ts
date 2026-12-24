@@ -2,6 +2,7 @@ import { withTenant, type Prisma, type PrismaClient } from "@hms/db";
 import { isCritical } from "./lab";
 import { valueText } from "./labAlerts";
 import { labReportPdf } from "./pdf";
+import { headOf } from "./tax";
 import { httpError } from "./util";
 
 /** Values that a released report replaced, oldest version first. */
@@ -25,21 +26,18 @@ export function amendmentsOf(o: {
 
 /** Builds the report as it stands now. Before release it is marked provisional, and only people working on it may open it. */
 export async function labReport(db: PrismaClient, tenantId: string, where: Prisma.LabOrderWhereInput, mayPreview: boolean) {
-  const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-  const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
-  const { order, issuer } = await withTenant(db, tenantId, async (tx) => {
+  const { order, issuer, hospital } = await withTenant(db, tenantId, async (tx) => {
     const order = await tx.labOrder.findFirst({
       where,
       include: {
         items: { orderBy: { testName: "asc" } }, patient: true, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } },
-        branch: { select: { name: true, address: true, phone: true } },
         consultation: { select: { doctor: { select: { fullName: true } }, appointment: { select: { doctor: { select: { fullName: true } } } } } },
       },
     });
     const by = order?.versions[order.versions.length - 1]?.issuedBy;
-    return { order, issuer: by ? await tx.doctorProfile.findFirst({ where: { identityId: by }, select: { registrationNo: true } }) : null };
+    return { order, issuer: by ? await tx.doctorProfile.findFirst({ where: { identityId: by }, select: { registrationNo: true } }) : null, hospital: order && (await headOf(tx, tenantId, order.branchId)) };
   });
-  if (!order) throw httpError(404, "Lab order not found");
+  if (!order || !hospital) throw httpError(404, "Lab order not found");
   const released = order.status === "RELEASED";
   if (!released && !mayPreview) throw httpError(409, "This report has not been released yet");
   if (order.status === "CANCELLED") throw httpError(409, "This order was cancelled");
@@ -52,13 +50,10 @@ export async function labReport(db: PrismaClient, tenantId: string, where: Prism
   const amendedItems = new Set(amendments.flatMap((a) => a.changes.map((c) => c.itemId)));
 
   const pdf = await labReportPdf({
-    hospital: {
-      name: profile?.legalName || tenant.name, branchName: order.branch.name, address: profile?.addressLine1 || order.branch.address,
-      phone: profile?.contactPhone || order.branch.phone, gstin: profile?.gstin,
-    },
+    hospital,
     order: { orderNo: order.orderNo, sampleBarcode: order.sampleBarcode, collectedAt: order.collectedAt, doctor: order.consultation?.doctor?.fullName ?? order.consultation?.appointment.doctor?.fullName, clinicalNotes: order.clinicalNotes },
     patient: { name: order.patient.fullName, patientNo: order.patient.patientNo, gender: order.patient.gender, dob: order.patient.dateOfBirth },
-    items: order.items.map((i) => ({ testName: i.testName, unit: i.unit, refRange: i.refRange, rangeLabel: i.rangeLabel, resultText: i.resultText, resultValue: i.resultValue?.toString() ?? null, flag: i.flag, notes: i.notes, method: i.method, amended: amendedItems.has(i.id) })),
+    items: order.items.map((i) => ({ testName: i.testName, unit: i.unit, refRange: i.refRange, rangeLabel: i.rangeLabel, resultText: i.resultText, resultValue: i.resultValue?.toString() ?? null, flag: i.flag, notes: i.notes, method: [i.method, i.outsideLab && `Done at ${i.outsideLab}`].filter(Boolean).join(". ") || null, amended: amendedItems.has(i.id) })),
     issued: last ? { version: last.version, at: last.issuedAt, firstAt: order.versions[0]!.issuedAt, firstBy: name(order.versions[0]!.issuedBy), by: name(last.issuedBy), registrationNo: issuer?.registrationNo, verification: last.verification } : null,
     enteredBy: [...new Set(order.items.map((i) => name(i.resultedBy)).filter((x): x is string => !!x))],
     amendments: amendments.map((a) => ({ ...a, by: name(a.issuedBy) })),

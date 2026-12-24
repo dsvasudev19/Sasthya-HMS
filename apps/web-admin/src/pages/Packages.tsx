@@ -1,10 +1,12 @@
+import { numCls, PageHeader, rowCls, SearchBox, Table } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { contents, Progress, SaleModal } from '../components/PatientPackages'
+import Period, { usePeriod } from '../components/Period'
 import Select from '../components/Select'
 import { Empty, Problem, Loading, LoadError, MoneyInput, Pill, Tabs, toPaise } from '../components/States'
 import { HSN_HINT, HsnInput, hsnReady } from '../components/TaxFields'
@@ -12,7 +14,7 @@ import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 import { KIND_LABEL, SALE_STATE, WARD_KIND, type CarePackage, type ItemKind, type Sale } from '../lib/packages'
-import { fmtDay, isoDay } from '../lib/payers'
+import { fmtDay } from '../lib/payers'
 import { treatmentInput, treatmentOf, treatmentOptions, type Treatment } from '../lib/tax'
 import type { FeeItem, LabTest, TaxSetup } from '../lib/types'
 
@@ -100,7 +102,7 @@ function Offer() {
             <p><span className="text-lg font-bold">{rupees(p.pricePaise)}</span>{p.listPaise > 0 && <span className="ml-2 text-muted">{rupees(p.listPaise)} at your price list</span>}</p>
             <p>{contents(p.items)}</p>
             {p.items.some((i) => !i.live) && <p className="font-medium text-amber-800">{p.items.filter((i) => !i.live).map((i) => i.label).join(', ')} is no longer on your list. Change the package before selling it.</p>}
-            <div className="mt-auto flex items-center gap-3 pt-1"><span className="mr-auto text-xs text-muted">Good for {p.validDays} days · sold {p.sold} time{p.sold === 1 ? '' : 's'}{p.onSaleUntil ? ` · on sale until ${fmtDay(p.onSaleUntil)}` : ''}</span>{manage && <Button variant="ghost" aria-label={`Edit ${p.name}`} onClick={() => setOpen(p)}>Edit</Button>}</div>
+            <div className="mt-auto flex items-center gap-3 pt-1"><span className="mr-auto text-xs text-muted">Good for {p.validDays} days · sold {p.sold} time{p.sold === 1 ? '' : 's'}{p.onSaleUntil ? ` · on sale until ${fmtDay(p.onSaleUntil)}` : ''}</span>{manage && <Button size="sm" variant="ghost" aria-label={`Edit ${p.name}`} onClick={() => setOpen(p)}>Edit</Button>}</div>
           </li>
         ))}</ul>
       )}
@@ -116,12 +118,11 @@ function Sold() {
   const q = useQuery({ queryKey: ['package-sales', state, find], queryFn: () => api<Sale[]>(`/package-sales?${new URLSearchParams({ ...(state ? { state } : {}), ...(find.trim() ? { q: find.trim() } : {}) })}`) })
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2"><input aria-label="Find a package" placeholder="Patient or package number" className={`${inputCls} max-w-xs`} value={find} onChange={(e) => setFind(e.target.value)} /><div className="w-44"><Select ariaLabel="State" value={state} onChange={setState} options={[{ value: '', label: 'All' }, ...Object.entries(SALE_STATE).map(([value, x]) => ({ value, label: x.label }))]} /></div></div>
+      <div className="flex flex-wrap gap-2"><SearchBox label="Find a sold package" placeholder="Patient or package number" value={find} onChange={setFind} className="w-72 max-sm:w-full" /><div className="w-44"><Select ariaLabel="State" value={state} onChange={setState} options={[{ value: '', label: 'All' }, ...Object.entries(SALE_STATE).map(([value, x]) => ({ value, label: x.label }))]} /></div></div>
       {q.isLoading ? <Loading /> : q.error ? <LoadError what="Sold packages" error={q.error} retry={() => void q.refetch()} /> : !q.data?.length ? <Empty>{find || state ? 'No sold package matches.' : 'No package has been sold yet. Sell one from the patient’s page.'}</Empty> : (
-        <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[780px] text-left text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{['Patient', 'Package', 'Used', 'Good until', 'Bill', 'State'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">{q.data.map((s) => (
-            <tr key={s.id} className="cursor-pointer hover:bg-surface" onClick={() => setOpen(s.id)}><td className="px-4 py-3"><Link className="font-semibold hover:underline" to={`/patients/${s.patient.id}`} onClick={(e) => e.stopPropagation()}>{s.patient.fullName}</Link><p className="text-xs text-muted">{s.patient.patientNo}</p></td><td className="px-4"><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{s.name}</button><p className="text-xs text-muted">{s.saleNo} · {fmtDate(s.soldAt)}</p></td><td className="w-40 px-4"><Progress sale={s} /><p className="mt-1 text-xs text-muted">{s.progressPct}%</p></td><td className="px-4">{fmtDay(s.expiresOn)}</td><td className="px-4">{s.invoice ? <>{s.invoice.invoiceNo}{s.invoice.totalPaise > s.invoice.paidPaise && s.invoice.status !== 'VOID' && <p className="text-xs font-semibold text-red-600">{rupees(s.invoice.totalPaise - s.invoice.paidPaise)} due</p>}</> : 'At discharge'}</td><td className="px-4"><Pill className={SALE_STATE[s.state].cls}>{SALE_STATE[s.state].label}</Pill></td></tr>
-          ))}</tbody></table></div>
+        <Table label="Sold packages" minWidth={780} head={['Patient', 'Package', 'Used', 'Good until', 'Bill', 'State']}>{q.data.map((s) => (
+            <tr key={s.id} className={rowCls} onClick={() => setOpen(s.id)}><td><Link className="font-semibold hover:underline" to={`/patients/${s.patient.id}`} onClick={(e) => e.stopPropagation()}>{s.patient.fullName}</Link><p className="text-xs text-muted">{s.patient.patientNo}</p></td><td><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{s.name}</button><p className="text-xs text-muted">{s.saleNo} · {fmtDate(s.soldAt)}</p></td><td className="w-40"><Progress sale={s} /><p className="mt-1 text-xs text-muted">{s.progressPct}%</p></td><td>{fmtDay(s.expiresOn)}</td><td>{s.invoice ? <>{s.invoice.invoiceNo}{s.invoice.totalPaise > s.invoice.paidPaise && s.invoice.status !== 'VOID' && <p className="text-xs text-muted">{rupees(s.invoice.totalPaise - s.invoice.paidPaise)} due</p>}</> : 'At discharge'}</td><td><Pill className={SALE_STATE[s.state].cls}>{SALE_STATE[s.state].label}</Pill></td></tr>
+          ))}</Table>
       )}
       {open && <SaleModal id={open} onClose={() => setOpen(null)} />}
     </div>
@@ -130,15 +131,13 @@ function Sold() {
 
 interface ReportRow { packageId: string; name: string; sold: number; cancelled: number; finished: number; incomePaise: number; usedPaise: number; differencePaise: number; refundedPaise: number; keptOnCancelPaise: number; unusedPaise: number; unused: { label: string; quantity: number }[] }
 function Report() {
-  const [from, setFrom] = useState(`${isoDay().slice(0, 8)}01`)
-  const [to, setTo] = useState(isoDay())
+  const period = usePeriod(), { from, to } = period
   const q = useQuery({ queryKey: ['package-report', from, to], queryFn: () => api<{ packages: ReportRow[] }>(`/packages/report?from=${from}&to=${to}`), enabled: !!from && !!to && from <= to })
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3"><Field label="Sold from"><input type="date" className={inputCls} max={to} value={from} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="To"><input type="date" className={inputCls} max={isoDay()} value={to} onChange={(e) => setTo(e.target.value)} /></Field></div>
+      <Period p={period} />
       {q.isLoading ? <Loading /> : q.error ? <LoadError what="The report" error={q.error} retry={() => void q.refetch()} /> : !q.data?.packages.length ? <Empty>No package was sold in these days.</Empty> : (
-        <><div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[860px] text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{['Package', 'Sold', 'Cancelled', 'Sold for', 'Used, at list price', 'Difference', 'Kept on cancelling', 'Refunded', 'Never used'].map((h, i) => <th key={h} className={clsx('px-4 py-3', i ? 'text-right' : 'text-left')}>{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line text-right">{q.data.packages.map((r) => <tr key={r.packageId}><td className="px-4 py-3 text-left font-semibold">{r.name}{r.unused.length > 0 && <p className="text-xs font-normal text-muted">Not used in finished ones: {r.unused.slice(0, 3).map((u) => `${u.label} ${u.quantity}`).join(', ')}</p>}</td><td className="px-4">{r.sold}</td><td className="px-4">{r.cancelled || '-'}</td><td className="px-4">{rupees(r.incomePaise)}</td><td className="px-4">{rupees(r.usedPaise)}</td><td className={clsx('px-4 font-bold', r.differencePaise < 0 && 'text-red-600')}>{rupees(r.differencePaise)}</td><td className="px-4">{r.keptOnCancelPaise ? rupees(r.keptOnCancelPaise) : '-'}</td><td className="px-4">{r.refundedPaise ? rupees(r.refundedPaise) : '-'}</td><td className="px-4">{r.unusedPaise ? rupees(r.unusedPaise) : '-'}</td></tr>)}</tbody></table></div>
+        <><Table label="Price against use" minWidth={940} head={['Package', 'Sold', 'Cancelled', 'Sold for', 'Used, at list price', 'Difference', 'Kept on cancelling', 'Refunded', 'Never used'].map((label, i) => ({ label, right: i > 0 }))}>{q.data.packages.map((r) => <tr key={r.packageId}><td className="font-medium">{r.name}{r.unused.length > 0 && <p className="text-xs font-normal text-muted">Not used in finished ones: {r.unused.slice(0, 3).map((u) => `${u.label} ${u.quantity}`).join(', ')}</p>}</td><td className={numCls}>{r.sold}</td><td className={numCls}>{r.cancelled || '-'}</td><td className={numCls}>{rupees(r.incomePaise)}</td><td className={numCls}>{rupees(r.usedPaise)}</td><td className={clsx(numCls, 'font-semibold', r.differencePaise < 0 && 'text-red-700')}>{rupees(r.differencePaise)}</td><td className={numCls}>{r.keptOnCancelPaise ? rupees(r.keptOnCancelPaise) : '-'}</td><td className={numCls}>{r.refundedPaise ? rupees(r.refundedPaise) : '-'}</td><td className={numCls}>{r.unusedPaise ? rupees(r.unusedPaise) : '-'}</td></tr>)}</Table>
           <p className="text-xs text-muted">Used items are valued at your price list. The hospital's own cost of a procedure is not recorded, so this is not profit.</p></>
       )}
     </div>
@@ -146,10 +145,11 @@ function Report() {
 }
 
 export default function Packages() {
-  const [tab, setTab] = useState<'offer' | 'sold' | 'report'>('offer')
+  const [params, setParams] = useSearchParams()
+  const asked = params.get('tab'), tab = asked === 'sold' || asked === 'report' ? asked : 'offer', setTab = (t: string) => setParams(t === 'offer' ? {} : { tab: t })
   return (
     <div className="space-y-5 pb-6">
-      <div><h1 className="text-2xl font-bold tracking-tight">Packages</h1><p className="text-sm text-muted">Procedures and health checks at one price, and how much of each has been used.</p></div>
+      <PageHeader title="Packages" sub="Procedures and health checks at one price, and how much of each has been used." />
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'offer', label: 'On offer' }, { key: 'sold', label: 'Sold' }, { key: 'report', label: 'Price against use' }]} />
       {tab === 'offer' ? <Offer /> : tab === 'sold' ? <Sold /> : <Report />}
     </div>

@@ -31,6 +31,8 @@ import authRoutes from "./routes/auth";
 import billingRoutes from "./routes/billing";
 import chargeRoutes from "./routes/charges";
 import clinicalRoutes from "./routes/clinical";
+import deskRoutes from "./routes/desk";
+import displayRoutes from "./routes/displays";
 import doctorRoutes from "./routes/doctors";
 import labRoutes from "./routes/lab";
 import labAlertRoutes from "./routes/labAlerts";
@@ -54,6 +56,8 @@ import feedbackRoutes from "./routes/feedback";
 import exportRoutes from "./routes/exports";
 import mfaRoutes from "./routes/mfa";
 import ipdRoutes from "./routes/ipd";
+import wardCareRoutes from "./routes/wardCare";
+import wardMedicineRoutes from "./routes/wardMedicines";
 import platformAnalyticsRoutes from "./routes/platformAnalytics";
 import platformOpsRoutes, { announcementRoutes } from "./routes/platformOps";
 import teamRoutes from "./routes/team";
@@ -72,10 +76,11 @@ import scanRoutes from "./routes/scan";
 import setupRoutes from "./routes/setup";
 import rateLimit from "@fastify/rate-limit";
 import safetyRoutes from "./routes/safety";
+import shortcutRoutes from "./routes/shortcuts";
 import taskRoutes from "./routes/tasks";
 import teleRoutes from "./routes/tele";
 import { createFileStore, type FileStore } from "./storage";
-import { videoReady } from "./tele";
+import { videoService } from "./tele";
 import { configureSyslog, noteError, registerRequestLogging } from "./syslog";
 import patientAppRoutes from "./routes/patientApp";
 import staffRoutes from "./routes/staff";
@@ -101,7 +106,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   registerObservability(app, { metrics, db });
 
   app.decorate("operatorSecondStep", opts.operatorSecondStep ?? true);
-  app.decorate("services", { messages: opts.messagingLive ?? false, payments: !!opts.gateway, video: opts.video ?? videoReady(), email: (opts.messagingLive ?? false) && !!opts.provider.email, push: opts.push ?? false, freeText: opts.provider.freeText !== false });
+  app.decorate("services", { messages: opts.messagingLive ?? false, payments: !!opts.gateway, video: opts.video ?? videoService() !== "NONE", email: (opts.messagingLive ?? false) && !!opts.provider.email, push: opts.push ?? false, freeText: opts.provider.freeText !== false });
 
   // A POST or DELETE with nothing to say (complete a visit, void a bill) is still a valid request, even when the client labels it as JSON.
   const parseJson = app.getDefaultJsonParser("error", "error");
@@ -153,10 +158,14 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(staffRoutes, { db });
   await app.register(accessRoutes, { db });
   await app.register(doctorRoutes, { db });
+  await app.register(deskRoutes, { db });
+  await app.register(displayRoutes, { db });
   await app.register(teamRoutes, account);
   await app.register(accountRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(platformRoutes, { db });
   await app.register(ipdRoutes, { db });
+  await app.register(wardCareRoutes, { db });
+  await app.register(wardMedicineRoutes, { db });
   await app.register(mfaRoutes, { db, secret: opts.jwtSecret });
   await app.register(exportRoutes, { db });
   await app.register(feedbackRoutes, { db });
@@ -192,6 +201,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(documentRoutes, { db, store });
   await app.register(historyRoutes, { db });
   await app.register(safetyRoutes, { db });
+  await app.register(shortcutRoutes, { db });
   await app.register(analyticsRoutes, { db });
   await app.register(taskRoutes, { db });
   await app.register(scanRoutes, { db });

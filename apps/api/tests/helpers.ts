@@ -23,6 +23,8 @@ export const appDb = createDb();
 
 export const provider = new ConsoleProvider();
 
+// A made-up video server, so that a test can open a room. Nothing is ever sent to it.
+process.env["TELE_BASE_URL"] ??= "https://video.example.org";
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
 /** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
@@ -97,6 +99,8 @@ export async function cleanupTenant(f: Fixture) {
   await admin.tenantSecurity.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
+    await tx.waitingDisplay.deleteMany();
+    await tx.heldBill.deleteMany();
     await tx.abdmGatewayRequest.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
@@ -137,8 +141,15 @@ export async function cleanupTenant(f: Fixture) {
     await tx.careCharge.deleteMany();
     await tx.admissionCharge.deleteMany();
     await tx.patientMerge.deleteMany();
+    while ((await tx.surgeryCheck.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.surgery.deleteMany();
     await tx.theatre.deleteMany();
+    await tx.safetyOverride.deleteMany({ where: { medicineOrderId: { not: null } } });
+    // Corrections point at what they correct, and may themselves be corrected: the newest go first.
+    while ((await tx.medicineDose.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    while ((await tx.medicineOrder.deleteMany({ where: { replacedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.erEntry.deleteMany({ where: { correctsId: { not: null } } });
+    await tx.erEntry.deleteMany();
     await tx.erVisit.deleteMany();
     await tx.shift.deleteMany();
     await tx.attendance.deleteMany();
@@ -149,12 +160,19 @@ export async function cleanupTenant(f: Fixture) {
     await tx.reportRun.deleteMany();
     await tx.reportSchedule.deleteMany();
     await tx.patientAdvance.deleteMany();
-    await tx.admissionNote.deleteMany();
+    await tx.safetyOverride.deleteMany({ where: { admissionId: { not: null } } });
+    await tx.dischargePlan.deleteMany();
+    await tx.shiftHandover.deleteMany();
+    while ((await tx.fluidEntry.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.deteriorationAlert.deleteMany();
+    await tx.observationPlan.deleteMany();
+    while ((await tx.admissionNote.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.bedStay.deleteMany();
     await tx.admission.deleteMany();
     await tx.bed.deleteMany();
     await tx.ward.deleteMany();
     await tx.task.deleteMany();
+    await tx.labOrderItem.updateMany({ where: { outsideDocumentId: { not: null } }, data: { outsideDocumentId: null } });
     await tx.patientDocument.deleteMany();
     await tx.teleSession.deleteMany();
     await tx.creditNoteLine.deleteMany();
@@ -184,6 +202,8 @@ export async function cleanupTenant(f: Fixture) {
     await tx.dispense.deleteMany();
     await tx.stockMovement.deleteMany();
     await tx.stockBatch.deleteMany();
+    await tx.consultationAmendment.deleteMany();
+    await tx.doctorShortcut.deleteMany();
     await tx.prescriptionItem.deleteMany();
     await tx.consultation.deleteMany();
     await tx.refund.deleteMany();

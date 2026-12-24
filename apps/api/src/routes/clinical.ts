@@ -1,7 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { consultationCompleteInput, consultationInput, labOrderInput, vitalsEntryInput } from "@hms/contracts";
-import { randomBytes } from "node:crypto";
+import { consultationAmendInput, consultationCompleteInput, consultationInput, labOrderInput, vitalsEntryInput } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { holdVisit } from "../locks";
 import { visitOrderCare } from "../care";
@@ -10,12 +9,12 @@ import { createLabOrder } from "../lab";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
 import { noteView } from "../patients";
-import { requireAnswers, runCheck, snapshot } from "../safety";
+import { IN_ORDER, runningMedicines } from "../safety";
 import { once } from "../idempotency";
 import { httpError, prefixOf } from "../util";
+import { amendNote, assertPressure, readNote, saveDraft, signNote } from "../visitNote";
 
 const idParam = z.object({ id: z.string().uuid() });
-const consultInclude = { items: true, overrides: { where: { stage: "PRESCRIBE" as const }, orderBy: { createdAt: "asc" as const } }, labOrders: { include: { items: { orderBy: { testName: "asc" as const } }, versions: { orderBy: { version: "asc" as const } }, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
 
 async function loadAppointment(tx: TenantTx, id: string, branchIds: string[]) {
   const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } } } });
@@ -40,47 +39,34 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const appointment = await loadAppointment(tx, id, req.access!.branchIds);
-      const consultation = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId: staff(req).tid, appointmentId: id } }, include: consultInclude });
-      const history = await tx.consultation.findMany({
+      const mine = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId: staff(req).tid, appointmentId: id } }, select: { id: true } });
+      const consultation = mine && (await readNote(tx, mine.id));
+      const past = await tx.consultation.findMany({
         where: { patientId: appointment.patientId, completedAt: { not: null }, NOT: { appointmentId: id } },
-        include: { items: true }, orderBy: { completedAt: "desc" }, take: 5,
+        include: { items: { orderBy: IN_ORDER, include: { medicine: { select: { form: true, unitLabel: true, active: true } } } }, doctor: { select: { fullName: true } } }, orderBy: { completedAt: "desc" }, take: 5,
       });
+      const history = past.map(({ doctor, ...c }) => ({ ...c, doctorName: doctor?.fullName ?? null, items: c.items.map(({ medicine, ...i }) => ({ ...i, form: medicine?.form ?? null, unitLabel: medicine?.unitLabel ?? null, medicineId: medicine?.active === false ? null : i.medicineId })) }));
+      const running = (await runningMedicines(tx, appointment.patientId, mine?.id)).map(({ medicine: _m, ...i }) => i);
+      const nextVisit = await tx.appointment.findFirst({ where: { patientId: appointment.patientId, status: "SCHEDULED", scheduledAt: { gt: new Date() }, NOT: { id } }, orderBy: { scheduledAt: "asc" }, select: { id: true, scheduledAt: true, doctor: { select: { fullName: true } } } });
       if (consultation || history.length) await noteView(tx, req, "consultation.view", "patient", appointment.patientId, { appointmentId: id });
-      return { appointment, consultation, history };
+      return { appointment, consultation, history, running, nextVisit };
     });
   });
 
+  // The screen saves by itself while the doctor types, sending only what changed. A save that started from an older draft is refused with what is there now.
   app.put("/appointments/:id/consultation", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = consultationInput.parse(req.body);
-    const tenantId = staff(req).tid;
+    const tenantId = staff(req).tid, by = staff(req).sub;
     return withTenant(db, tenantId, async (tx) => {
       await holdVisit(tx, id);
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
       const current = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
       assertEditable(appt.status, current?.completedAt);
-      const c = current ?? (await ensureConsultation(tx, tenantId, appt, staff(req).sub));
-      await tx.consultation.update({
-        where: { id: c.id },
-        data: {
-          doctorId: staff(req).sub,
-          complaints: input.complaints,
-          vitals: input.vitals ? { ...((c.vitals as object | null) ?? {}), ...input.vitals } : undefined,
-          ...(input.vitals && Object.entries(input.vitals).some(([k, v]) => v !== undefined && (c.vitals as Record<string, unknown> | null)?.[k] !== v) ? { vitalsAt: new Date(), vitalsBy: staff(req).sub } : {}),
-          diagnosis: input.diagnosis,
-          advice: input.advice,
-          followUpOn: input.followUpOn === undefined ? undefined : input.followUpOn ? new Date(`${input.followUpOn}T00:00:00Z`) : null,
-        },
-      });
-      if (input.items) {
-        const ids = input.items.map((i) => i.medicineId).filter(Boolean) as string[];
-        const meds = ids.length ? await tx.medicine.findMany({ where: { id: { in: ids } } }) : [];
-        if (new Set(ids).size !== meds.length) throw httpError(404, "Medicine not found");
-        await tx.prescriptionItem.deleteMany({ where: { consultationId: c.id } });
-        await tx.prescriptionItem.createMany({ data: input.items.map((i) => ({ tenantId, consultationId: c.id, ...i })) });
-      }
+      const c = current ?? (await ensureConsultation(tx, tenantId, appt, by));
+      await saveDraft(tx, { tenantId, id: c.id, by, input });
       if (appt.status === "CHECKED_IN") await tx.appointment.update({ where: { id }, data: { status: "IN_PROGRESS" } });
-      return tx.consultation.findUniqueOrThrow({ where: { id: c.id }, include: consultInclude });
+      return readNote(tx, c.id);
     });
   });
 
@@ -91,7 +77,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const { recordedAt: at, replaceNewer, ...vitals } = vitalsEntryInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const find = (cid: string) => tx.consultation.findUniqueOrThrow({ where: { id: cid }, include: consultInclude });
+      const find = (cid: string) => readNote(tx, cid);
       return onceFromPhone(tx, req, "VISIT_VITALS", { recordedAt: at }, async () => {
         const taken = recordedAt(at) ?? new Date();
         await holdVisit(tx, id);
@@ -102,38 +88,43 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
         const older = at && c.vitalsAt && c.vitalsAt > taken;
         const clash = older ? Object.keys(vitals).filter((k) => (c.vitals as Record<string, unknown> | null)?.[k] !== undefined && (c.vitals as Record<string, unknown>)[k] !== vitals[k as keyof typeof vitals]) : [];
         if (clash.length && !replaceNewer) throw httpError(409, "Newer vitals were saved for this visit while your phone was offline. Yours were not saved over them.", { code: "NEWER_READINGS", saved: c.vitals, savedAt: c.vitalsAt, yours: vitals, yoursAt: taken });
-        return tx.consultation.update({ where: { id: c.id }, data: { vitals: { ...((c.vitals as object | null) ?? {}), ...vitals }, vitalsAt: older && !replaceNewer ? c.vitalsAt : taken, vitalsBy: staff(req).sub }, include: consultInclude });
+        const u = await tx.consultation.update({ where: { id: c.id }, data: { vitals: { ...((c.vitals as object | null) ?? {}), ...vitals }, vitalsAt: older && !replaceNewer ? c.vitalsAt : taken, vitalsBy: staff(req).sub } });
+        assertPressure(u.vitals);
+        return readNote(tx, c.id);
       }, find);
     });
   });
 
   app.post("/appointments/:id/consultation/complete", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { overrides } = consultationCompleteInput.parse(req.body ?? {});
-    const tenantId = staff(req).tid;
+    const { overrides, expectedRev } = consultationCompleteInput.parse(req.body ?? {});
+    const tenantId = staff(req).tid, by = staff(req).sub;
     return withTenant(db, tenantId, async (tx) => {
       await holdVisit(tx, id);
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
-      const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } }, include: { items: { include: { medicine: true } } } });
+      const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
       if (!c) throw httpError(400, "Record the consultation first");
       assertEditable(appt.status, c.completedAt);
-      if (!c.diagnosis?.trim()) throw httpError(400, "Add a diagnosis before completing the visit");
-      // The prescription is compared with what is on record now, whatever the screen showed earlier. No answer to an alert, no signature.
-      const safety = await runCheck(tx, { stage: "PRESCRIBE", patientId: appt.patientId, consultationId: c.id, lines: c.items });
-      const answered = requireAnswers(safety, overrides, "sign");
-      if (answered.length) {
-        await tx.safetyOverride.createMany({ data: answered.map((r) => ({ ...r, tenantId, stage: "PRESCRIBE", patientId: appt.patientId, consultationId: c.id, createdBy: staff(req).sub })) });
-        await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "safety.prescribe_override", entity: "consultation", entityId: c.id, meta: { alerts: answered.length, stops: answered.filter((r) => r.level === "STOP").length } } });
-      }
-      // The name and registration number on the paper are those of the person who signs it, whoever wrote the draft.
-      if (c.doctorId && c.doctorId !== staff(req).sub) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "consultation.sign_for", entity: "consultation", entityId: c.id, meta: { draftedBy: c.doctorId } } });
-      // Signing off numbers the prescription and gives it a code anyone can verify. After this the record cannot be edited.
-      const year = istYear();
-      const branch = req.access!.allowed.find((b) => b.id === appt.branchId)!;
-      const rxNo = `RX-${branch.code}-${year}-${String(await nextSeq(tx, tenantId, `rx:${year}`)).padStart(5, "0")}`;
-      await tx.consultation.update({ where: { id: c.id }, data: { doctorId: staff(req).sub, completedAt: new Date(), safetyCheck: snapshot(safety), rxNo, rxCode: randomBytes(6).toString("hex").toUpperCase() } });
+      const rxNo = async () => { const year = istYear(); return `RX-${req.access!.allowed.find((b) => b.id === appt.branchId)!.code}-${year}-${String(await nextSeq(tx, tenantId, `rx:${year}`)).padStart(5, "0")}`; };
+      await signNote(tx, { tenantId, id: c.id, patientId: appt.patientId, by, overrides, expectedRev, rxNo });
       await tx.appointment.update({ where: { id }, data: { status: "COMPLETED" } });
-      return tx.consultation.findUniqueOrThrow({ where: { id: c.id }, include: consultInclude });
+      await tx.teleSession.updateMany({ where: { appointmentId: id, status: "LIVE" }, data: { status: "ENDED", endedAt: new Date() } }); // a signed visit has no call left open
+      return readNote(tx, c.id);
+    });
+  });
+
+  // A signed note is corrected, never rewritten: the doctor who signed it says why, and the version before stays readable.
+  app.post("/appointments/:id/consultation/amend", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const input = consultationAmendInput.parse(req.body);
+    const tenantId = staff(req).tid, by = staff(req).sub;
+    return withTenant(db, tenantId, async (tx) => {
+      await holdVisit(tx, id);
+      await loadAppointment(tx, id, req.access!.branchIds);
+      const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } }, select: { id: true } });
+      if (!c) throw httpError(404, "There is no note for this visit");
+      await amendNote(tx, { tenantId, id: c.id, by, input });
+      return readNote(tx, c.id);
     });
   });
 
@@ -156,7 +147,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     return withTenant(db, staff(req).tid, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
       await noteView(tx, req, "consultation.view", "patient", id);
-      return tx.consultation.findMany({ where: { patientId: id }, include: { items: true, doctor: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 30 });
+      return tx.consultation.findMany({ where: { patientId: id }, include: { items: { orderBy: IN_ORDER }, doctor: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 30 });
     });
   });
 }

@@ -1,19 +1,20 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  labAmendInput, labCancelInput, labLimitsProblem, labResultsInput, labSettingsPatch, labTestInput, labTestPatch, labTestRangesInput, releaseInput, sampleRejectInput, walkInLabOrderInput, type LabLimits,
+  labAmendInput, labCancelInput, labLimitsProblem, labOutsideBackInput, labOutsideInput, labResultsInput, labSettingsPatch, labTestInput, labTestPatch, labTestRangesInput, releaseInput, sampleRejectInput, walkInLabOrderInput, type LabLimits,
 } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { getLabSettings, saveLabSettings } from "@hms/db/lab";
 import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { inScope, may, need, seesResults, staffWith } from "../authz";
-import { staff, staffGuard } from "../guards";
+import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrder, openLabOrders, orderInclude, saveResults, withdrawResults, type LockedOrder } from "../lab";
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { inUse, noteView } from "../patients";
+import { findByKey } from "../search";
 import { reportReady } from "../notify";
 import { releaseForVoid, whoPays } from "../credits";
 import { once } from "../idempotency";
@@ -22,6 +23,8 @@ import { issueCreditNote } from "../tax";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
+/** Work that waits is listed whole, as far as one page can hold: the oldest order in it matters most. */
+const OPEN_PAGE = 300;
 
 export default async function labRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.addHook("preHandler", featureGate(db, "lab"));
@@ -31,6 +34,8 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     const problem = labLimitsProblem(l);
     if (problem) throw httpError(400, `${prefix}${problem}`);
   };
+
+  const pick = (o: LockedOrder, ids: string[]) => ids.map((id) => { const x = o.items.find((i) => i.id === id); if (!x) throw httpError(404, "Test not found in this order"); return x; });
 
   // ── catalogue ──
   const withRanges = { ranges: { where: { active: true }, orderBy: [{ sex: "asc" as const }, { ageUnit: "asc" as const }, { ageFrom: { sort: "asc" as const, nulls: "first" as const } }] } };
@@ -119,11 +124,13 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   const visible = <T extends { clinicalNotes: string | null; items: { resultValue: unknown; resultText: string | null; flag: string | null; notes: string | null }[] }>(req: FastifyRequest, o: T): T =>
     seesResults(req) ? o : { ...o, clinicalNotes: null, items: o.items.map((i) => ({ ...i, resultValue: null, resultText: null, flag: null, notes: null })) };
   app.get("/lab/orders", { preHandler: staffGuard("lab:read") }, async (req) => {
-    const { status, patientId, before } = z.object({ status: z.enum(["ORDERED", "COLLECTED", "RESULTED", "RELEASED", "CANCELLED"]).optional(), patientId: z.string().uuid().optional(), before: beforeParam }).parse(req.query);
+    const { status, patientId, before, q } = z.object({ status: z.enum(["ORDERED", "COLLECTED", "RESULTED", "RELEASED", "CANCELLED"]).optional(), patientId: z.string().uuid().optional(), q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       // Orders still being worked on are a handful among years of finished ones, and have an index of their own that only a plain status in the text of the query can use.
-      const open = !patientId && (status === "ORDERED" || status === "COLLECTED" || status === "RESULTED") ? (await openLabOrders(tx, req.access!.branchIds, [status], { limit: 100, before })).map((o) => o.id) : null;
-      return tx.labOrder.findMany({ where: open ? { id: { in: open } } : { ...inScope(req), ...olderThan(before), ...(status ? { status } : {}), ...(patientId ? { patientId } : {}) }, include: orderInclude, orderBy: NEWEST_FIRST, take: 100 });
+      // By order number, by the label on the tube, or by the patient.
+      const found = q ? { OR: [{ id: { in: await findByKey(tx, staff(req).tid, "lab_order", q, 200) } }, { sampleBarcode: { equals: q, mode: "insensitive" as const } }, { patientId: { in: await findByKey(tx, staff(req).tid, "patient", q, 200) } }] } : null;
+      const open = !patientId && !found && (status === "ORDERED" || status === "COLLECTED" || status === "RESULTED") ? (await openLabOrders(tx, req.access!.branchIds, [status], { limit: OPEN_PAGE, before })).map((o) => o.id) : null;
+      return tx.labOrder.findMany({ where: open ? { id: { in: open } } : { AND: [found ?? {}, olderThan(before)], ...inScope(req), ...(status ? { status } : {}), ...(patientId ? { patientId } : {}) }, include: orderInclude, orderBy: NEWEST_FIRST, take: open ? OPEN_PAGE : 100 });
     });
     return rows.map((o) => visible(req, o));
   });
@@ -133,7 +140,23 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return withTenant(db, staff(req).tid, async (tx) => {
       const o = await tx.labOrder.findFirstOrThrow({ where: { id, ...inScope(req) }, include: orderInclude });
       if (seesResults(req)) await noteView(tx, req, "lab.view", "lab_order", id, { patientId: o.patientId });
-      return visible(req, o);
+      // Whether the patient was sent a message that the report is ready: this version's, not an earlier one's.
+      const notice = o.status === "RELEASED" ? await tx.message.findFirst({ where: { dedupeKey: o.reportVersion > 1 ? `report:${id}:v${o.reportVersion}` : `report:${id}` }, select: { status: true, createdAt: true, sentAt: true } }) : null;
+      return { ...visible(req, o), notice };
+    });
+  });
+
+  // The last released result of the same tests, to compare with while typing. One value per test, whatever branch it was measured in.
+  app.get("/lab/orders/:id/previous", { preHandler: [staffGuard("lab:read"), staffGuard("clinical:read", "lab:write", "lab:verify")] }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, select: { patientId: true, createdAt: true, items: { select: { id: true, testId: true } } } });
+      if (!o) throw httpError(404, "Order not found");
+      const rows = await tx.labOrderItem.findMany({
+        where: { testId: { in: o.items.map((i) => i.testId) }, resultedAt: { not: null }, order: { patientId: o.patientId, status: "RELEASED", createdAt: { lt: o.createdAt }, NOT: { id } } },
+        select: { testId: true, resultValue: true, resultText: true, unit: true, flag: true, resultedAt: true, order: { select: { orderNo: true, createdAt: true } } }, orderBy: { order: { createdAt: "desc" } }, take: 200,
+      });
+      return o.items.flatMap((i) => { const r = rows.find((x) => x.testId === i.testId); return r ? [{ itemId: i.id, value: r.resultValue === null ? r.resultText : String(Number(r.resultValue)), numeric: r.resultValue !== null, unit: r.unit, flag: r.flag, at: r.resultedAt, orderNo: r.order.orderNo }] : []; });
     });
   });
 
@@ -185,6 +208,8 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "RELEASED" ? "The report is already released. Amend it instead." : "Only collected samples can be rejected");
       const withdrawn = o.items.filter(hasResult).length;
       await withdrawResults(tx, { tenantId, order: o, by: staff(req).sub, reason });
+      // What another laboratory had was this sample. The new one has to be sent again.
+      await tx.labOrderItem.updateMany({ where: { orderId: o.id, outsideLab: { not: null } }, data: { outsideLab: null, outsideSentAt: null, outsideSentBy: null, outsideReceivedAt: null, outsideReceivedBy: null, outsideDocumentId: null } });
       await audit(tx, req, "lab.sample_reject", "lab_order", o.id, { reason, withdrawn, sampleBarcode: o.sampleBarcode });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "ORDERED", collectedAt: null, rejectionReason: reason }, include: orderInclude });
     });
@@ -198,6 +223,38 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       await saveResults(tx, { tenantId, order: o, rows: results, by: staff(req).sub, reason });
       const items = await tx.labOrderItem.findMany({ where: { orderId: o.id } });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: items.every(hasResult) ? "RESULTED" : "COLLECTED" }, include: orderInclude });
+    });
+  });
+
+  // A test this laboratory does not do itself: which laboratory has the sample, since when, and the report that came back.
+  app.post("/lab/orders/:id/outside", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
+    const i = labOutsideInput.parse(req.body), sentAt = i.sentAt ?? new Date();
+    if (sentAt.getTime() > Date.now() + 60_000) throw httpError(400, "The day it was sent cannot be in the future");
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "ORDERED" ? "Take the sample first" : "This order is finished");
+      const items = pick(o, i.itemIds);
+      if (items.some(hasResult)) throw httpError(409, "A result is already entered for this test. Nothing needs to be sent out.");
+      await tx.labOrderItem.updateMany({ where: { tenantId, id: { in: i.itemIds } }, data: { outsideLab: i.lab, outsideSentAt: sentAt, outsideSentBy: staff(req).sub, outsideReceivedAt: null, outsideReceivedBy: null, outsideDocumentId: null } });
+      await audit(tx, req, "lab.outside_sent", "lab_order", o.id, { lab: i.lab, items: i.itemIds });
+      return tx.labOrder.findUniqueOrThrow({ where: { id: o.id }, include: orderInclude });
+    });
+  });
+  // The report is a file in the patient's record. Values can still be typed from it; without any, the result says where to read it, and somebody checks it like every other.
+  app.post("/lab/orders/:id/outside/received", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
+    const i = labOutsideBackInput.parse(req.body), at = i.receivedAt ?? new Date();
+    if (at.getTime() > Date.now() + 60_000) throw httpError(400, "The day it came back cannot be in the future");
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, "This order is finished");
+      const items = pick(o, i.itemIds);
+      if (items.some((x) => !x.outsideLab)) throw httpError(409, "This test was not sent to another laboratory");
+      if (i.documentId && !(await tx.patientDocument.count({ where: { id: i.documentId, patientId: o.patientId, removedAt: null } }))) throw httpError(404, "The report was not found in this patient's record");
+      await tx.labOrderItem.updateMany({ where: { tenantId, id: { in: i.itemIds } }, data: { outsideReceivedAt: at, outsideReceivedBy: staff(req).sub, ...(i.documentId ? { outsideDocumentId: i.documentId } : {}) } });
+      // Not for the patient's app yet: like every result, it waits for the release below.
+      if (i.documentId) await tx.patientDocument.update({ where: { id: i.documentId }, data: { visibleToPatient: false } });
+      if (i.documentId) await saveResults(tx, { tenantId, order: o, rows: items.filter((x) => !hasResult(x)).map((x) => ({ itemId: x.id, resultText: `See the report of ${x.outsideLab}` })), by: staff(req).sub });
+      const now = await tx.labOrderItem.findMany({ where: { orderId: o.id } });
+      await audit(tx, req, "lab.outside_received", "lab_order", o.id, { items: i.itemIds, ...(i.documentId ? { documentId: i.documentId } : {}) });
+      return tx.labOrder.update({ where: { id: o.id }, data: { status: now.every(hasResult) ? "RESULTED" : "COLLECTED" }, include: orderInclude });
     });
   });
 
@@ -226,6 +283,9 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       await tx.labReportVersion.create({ data: { tenantId, orderId: o.id, version: 1, verification, issuedBy: me, issuedAt: now } });
       await audit(tx, req, "lab.release", "lab_order", o.id, { verification });
       const released = await tx.labOrder.update({ where: { id: o.id }, data: { status: "RELEASED", releasedAt: now, releasedBy: me, reportVersion: 1, verification }, include: orderInclude });
+      // The patient reads "See the report of ..." for a test done elsewhere, so that report goes out with this one.
+      const papers = o.items.flatMap((i) => i.outsideDocumentId ?? []);
+      if (papers.length) await tx.patientDocument.updateMany({ where: { id: { in: papers } }, data: { visibleToPatient: true } });
       await reportReady(tx, tenant, { id: o.id, orderNo: o.orderNo, patientId: o.patientId });
       return released;
     });
@@ -286,7 +346,14 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       const [critical] = await Promise.all([
         tx.labResultAlert.count({ where: { AND: [alertScope(req), { status: "OPEN", kind: "CRITICAL" }] } }), // still waiting for someone
       ]);
-      return { ordered, collected, resulted, released, critical };
+      // Late: longer in the laboratory than its slowest test is meant to take, counted from when the sample was taken.
+      const [t] = await tx.$queryRaw<{ late: number; today: number; week: number; week_on_time: number }[]>`
+        WITH o AS (SELECT o.status::text AS status, o.released_at, o.collected_at + make_interval(hours => (SELECT coalesce(max(t.turnaround_hours), 24) FROM hms.lab_order_items i JOIN hms.lab_tests t ON t.tenant_id = i.tenant_id AND t.id = i.test_id WHERE i.order_id = o.id)::int) AS due
+          FROM hms.lab_orders o WHERE o.tenant_id = ${staff(req).tid}::uuid AND o.branch_id = ANY (${req.access!.branchIds}::uuid[]) AND o.collected_at IS NOT NULL
+            AND (o.status IN ('COLLECTED', 'RESULTED') OR (o.status = 'RELEASED' AND o.released_at > now() - interval '7 days')))
+        SELECT count(*) FILTER (WHERE status <> 'RELEASED' AND due < now())::int AS late, count(*) FILTER (WHERE status = 'RELEASED' AND released_at >= ${dayRange(todayIst()).from})::int AS today,
+          count(*) FILTER (WHERE status = 'RELEASED')::int AS week, count(*) FILTER (WHERE status = 'RELEASED' AND released_at <= due)::int AS week_on_time FROM o`;
+      return { ordered, collected, resulted, released, critical, late: t!.late, releasedToday: t!.today, releasedWeek: t!.week, onTimeWeek: t!.week_on_time };
     });
   });
 

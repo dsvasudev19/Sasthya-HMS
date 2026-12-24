@@ -208,7 +208,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     const rows = await withTenant(db, tenantId, (tx) =>
       tx.auditLog.findMany({
         where: {
-          ...(q.action ? { action: { startsWith: q.action } } : {}), ...(q.actor ? { actorIdentityId: q.actor } : {}), ...(q.entity ? { entity: q.entity } : {}),
+          ...(q.action ? { OR: q.action.split(",").filter(Boolean).map((a) => ({ action: { startsWith: a.trim() } })) } : {}), ...(q.actor ? { actorIdentityId: q.actor } : {}), ...(q.entity ? { entity: q.entity } : {}),
           createdAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}), ...(q.before ? { lt: new Date(q.before) } : {}) },
         },
         orderBy: { createdAt: "desc" }, take: q.limit + 1,

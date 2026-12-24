@@ -132,6 +132,27 @@ export async function uploadFile<T>(path: string, form: FormData, retry = true):
   return body as T
 }
 
+/** The same, telling how much has gone out, for a slow line. The browser's fetch cannot say that, so this uses the older request object. */
+export async function uploadWithProgress<T>(path: string, form: FormData, onProgress: (share: number) => void, retry = true): Promise<T> {
+  const r = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('POST', `${BASE}${path}`)
+    x.setRequestHeader('x-requested-with', 'hms')
+    if (accessToken) x.setRequestHeader('authorization', `Bearer ${accessToken}`)
+    if (branchHeader) x.setRequestHeader('x-branch-id', branchHeader)
+    x.timeout = 180_000
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total) }
+    x.onload = () => resolve({ status: x.status, text: x.responseText })
+    x.onerror = x.ontimeout = () => reject(new ApiError(0, 'The connection broke off. Nothing is lost: try again.'))
+    x.send(form)
+  })
+  if (r.status === 401 && retry && (await renew())) return uploadWithProgress<T>(path, form, onProgress, false)
+  let body: Record<string, unknown> | undefined
+  try { body = r.text ? JSON.parse(r.text) : undefined } catch { body = undefined }
+  if (r.status < 200 || r.status > 299) throw new ApiError(r.status, typeof body?.['error'] === 'string' && r.status < 500 ? body['error'] : 'The server could not take the file. Try again.', body)
+  return body as T
+}
+
 /** A protected file as an object URL, for showing inside the page. The caller revokes it. */
 export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: string; type: string }> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
@@ -139,6 +160,21 @@ export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: s
   if (!res.ok) throw await refused(res, res.status === 404 ? 'This file is no longer available' : 'Could not open the file')
   const blob = await res.blob()
   return { url: URL.createObjectURL(blob), type: blob.type }
+}
+
+/** Hands a protected PDF to another app on this device, such as WhatsApp or mail. Where the browser cannot do that, it is downloaded. */
+export async function shareFile(path: string, name: string): Promise<void> {
+  const { url } = await fetchBlobUrl(path)
+  const file = new File([await (await fetch(url)).blob()], name, { type: 'application/pdf' })
+  URL.revokeObjectURL(url)
+  // Not all of these exist on every browser.
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean }
+  if (nav.canShare?.({ files: [file] })) {
+    try { await nav.share({ files: [file], title: name }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+  }
+  const save = URL.createObjectURL(file), a = document.createElement('a')
+  a.href = save; a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(save), 10_000)
 }
 
 /** Sends a protected PDF straight to the printer through a hidden frame, so the cashier never sees a download or a new tab. */

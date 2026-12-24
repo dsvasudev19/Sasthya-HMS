@@ -31,9 +31,11 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
   const list = async (tenantId: string) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId }, include: { identity: true }, orderBy: { createdAt: "asc" } });
     const branches = await db.staffBranch.findMany({ where: { tenantId } });
-    const by = new Map<string, { identityId: string; name: string | null; email: string | null; phone: string | null; roles: Role[]; branchIds: string[]; mustChangePassword: boolean; paused: boolean }>();
+    const seen = new Map((await db.session.groupBy({ by: ["identityId"], where: { tenantId, identityId: { in: rows.map((m) => m.identityId) } }, _max: { lastActiveAt: true } })).map((x) => [x.identityId, x._max.lastActiveAt]));
+    const month = new Date(Date.now() - 30 * 86_400_000);
+    const by = new Map<string, { identityId: string; name: string | null; email: string | null; phone: string | null; roles: Role[]; branchIds: string[]; mustChangePassword: boolean; paused: boolean; lastSignIn: Date | null; idle: boolean }>();
     for (const m of rows) {
-      const e = by.get(m.identityId) ?? { identityId: m.identityId, name: m.displayName ?? m.identity.fullName, email: m.identity.email, phone: m.identity.phone, roles: [], branchIds: branches.filter((b) => b.identityId === m.identityId).map((b) => b.branchId), mustChangePassword: m.identity.mustChangePassword, paused: !!m.pausedAt };
+      const e = by.get(m.identityId) ?? { identityId: m.identityId, name: m.displayName ?? m.identity.fullName, email: m.identity.email, phone: m.identity.phone, roles: [], branchIds: branches.filter((b) => b.identityId === m.identityId).map((b) => b.branchId), mustChangePassword: m.identity.mustChangePassword, paused: !!m.pausedAt, lastSignIn: seen.get(m.identityId) ?? null, idle: m.createdAt < month && (seen.get(m.identityId) ?? m.createdAt) < month };
       e.roles.push(m.role as Role);
       by.set(m.identityId, e);
     }

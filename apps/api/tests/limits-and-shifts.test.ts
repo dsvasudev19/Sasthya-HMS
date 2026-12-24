@@ -84,7 +84,7 @@ describe("the theatre", () => {
     const p = await h.patient("Day Care"), at = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString();
     const t = await h.ok(h.call(h.adm, "POST", "/ot/theatres", { name: "OT 1" }));
     const s = await h.ok(h.call(h.adm, "POST", "/ot/surgeries", { theatreId: t.id, patientId: p.id, procedure: "Cataract", surgeonId: h.T.doctor.id, start: at(1), end: at(2) }));
-    await h.ok(h.call(h.adm, "POST", `/ot/surgeries/${s.id}/act`, { action: "start" }), 200);
+    await h.ok(h.call(h.adm, "POST", `/ot/surgeries/${s.id}/act`, { action: "start", checklistReason: "Emergency" }), 200);
     const started: Promise<Res>[] = [], body = { action: "complete", outcome: "Uneventful", charges: [{ description: "Surgeon's fee", unitPaise: 500_000, quantity: 1 }] };
     await admin.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${h.T.tenantId}, true)`;

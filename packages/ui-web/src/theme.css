@@ -9,7 +9,7 @@
   --color-brand-300: #6edad3;
   --color-brand-400: #3cc2bb;
   --color-brand-500: #1ca7a1;
-  --color-brand-600: #118987;
+  --color-brand-600: #107e7c;
   --color-brand-700: #0f706f;
   --color-brand-800: #0e5b5c;
   --color-brand-900: #0d4a4b;
@@ -19,9 +19,15 @@
   --color-mint: #a6ece6;
 
   --color-ink: #0b1b33;
-  --color-muted: #64748b;
+  --color-muted: #5b6b82; /* 4.5 to 1 or better on white, on the page ground and on the pale tints */
   --color-line: #e2e8f0;
   --color-surface: #f6f8fb;
+
+  /* Words in these colours stay readable on their own pale grounds; the stock shades do not. */
+  --color-red-600: #c9000a;
+  --color-amber-600: #b45309;
+  --color-amber-700: #a84a00;
+  --color-emerald-600: #007a55;
 
   --color-sidebar: #0b1a33;
   --color-sidebar-raised: #12264a;
@@ -30,6 +36,10 @@
   --radius-card: 1rem;
   --shadow-glow: 0 0 0 4px rgb(60 194 187 / 0.25);
 }
+
+/* What charts are drawn in: told apart from one another and from the page, in both modes. */
+:root { --chart-card: #ffffff; --chart-1: #0f706f; --chart-2: #3b82f6; --chart-3: #d97706; --chart-4: #8b5cf6; --chart-5: #be4a7b; --chart-6: #5b8c2a; --chart-7: #64748b; }
+.dark { --chart-card: #0e1a2e; --chart-1: #2bb5af; --chart-2: #6aa5f8; --chart-3: #e0a030; --chart-4: #a78bfa; --chart-5: #e184ac; --chart-6: #93c45a; --chart-7: #93a4bd; }
 
 html, body, #root { height: 100%; }
 body {
@@ -69,13 +79,14 @@ body {
   --color-amber-50: #35290f; --color-amber-100: #43330f; --color-amber-200: #6a5214; --color-amber-700: #fbbf24; --color-amber-800: #fcd34d; --color-amber-900: #fde68a;
   --color-sky-50: #0f2a3f; --color-sky-100: #12364f; --color-sky-200: #1d4f70; --color-sky-300: #2b6f99; --color-sky-700: #7dd3fc; --color-sky-800: #a5e0fd; --color-sky-900: #bae6fd;
   --color-emerald-50: #0f3326; --color-emerald-200: #1a5a42; --color-emerald-300: #23805c; --color-emerald-600: #34d399; --color-emerald-700: #6ee7b7; --color-emerald-900: #a7f3d0;
+  --color-amber-600: #f59e0b; --color-red-800: #fecaca; --color-amber-950: #fef3c7; --color-emerald-100: #14432f; --color-emerald-800: #a7f3d0; --color-sky-600: #38bdf8; --color-stone-700: #c3cfe0; --color-violet-100: #2c2350; --color-violet-800: #cbbcfb;
   --color-red-300: #8a3347; --color-red-900: #fecaca; --color-amber-300: #8a6a1a;
   --color-slate-50: #14233c; --color-slate-100: #1b2b45; --color-slate-200: #243653; --color-slate-300: #3a4d6b; --color-slate-400: #6c7f9b; --color-slate-500: #8a9bb5; --color-slate-600: #a9b8d1; --color-slate-900: #0a1424;
   --color-stone-100: #1b2b45; --color-stone-200: #22324d; --color-stone-300: #2c3f5e; --color-stone-600: #a9b8d1;
 }
 .dark body { background: #0a1424; }
 .dark input, .dark textarea, .dark select { color: var(--color-ink); }
-.dark input::placeholder, .dark textarea::placeholder { color: #6c7f9b; }
+.dark input::placeholder, .dark textarea::placeholder { color: #8a9bb5; }
 .dark input[type="date"], .dark input[type="datetime-local"], .dark input[type="time"] { color-scheme: dark; }
 /* white surfaces become the card color; text-white stays white so buttons and badges keep their contrast */
 .dark .bg-white { background-color: var(--color-card); }
@@ -83,11 +94,19 @@ body {
 .dark .bg-white\/90 { background-color: color-mix(in srgb, var(--color-card) 90%, transparent); }
 .dark .bg-white\/70 { background-color: color-mix(in srgb, var(--color-card) 70%, transparent); }
 .dark .bg-white\/60 { background-color: color-mix(in srgb, var(--color-card) 60%, transparent); }
+/* teal words on a dark or a tinted ground */
+.dark .text-brand-700, .dark .text-brand-800 { color: #4fcfc7; }
+/* a filled button keeps its white words readable: the lighter teal and red are for text and lines */
+.dark .bg-brand-600, .dark .bg-brand-700 { background-color: #127070; }
+.dark .bg-brand-800, .dark .hover\:bg-brand-800:hover { background-color: #14787a; }
+.dark .bg-red-600, .dark .bg-red-700, .dark .hover\:bg-red-700:hover { background-color: #b91c1c; }
 .dark .ring-white { --tw-ring-color: var(--color-card); }
 
 /* ── accessibility ── */
 :focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+/* a dialog or the page itself takes focus only so that the keyboard starts there */
+[role="dialog"]:focus-visible, #main:focus-visible { outline: none; }
 html.large-text { font-size: 118%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }

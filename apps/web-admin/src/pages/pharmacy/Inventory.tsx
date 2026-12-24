@@ -1,25 +1,29 @@
+import { Empty, numCls, PageHeader, RowMenu, rowCls, SearchBox, Table, Tabs, toast, Toolbar } from '@hms/ui-web'
+import { istDate } from '@hms/contracts'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Download, Pencil, Plus, Search, Upload } from 'lucide-react'
+import { ClipboardList, Download, Plus, Upload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Hold, MoneyNotice } from '../../components/Money'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
-import { fmtDate, rupees } from '../../lib/format'
-import { Load, Notice } from '../../components/States'
+import { fieldError, restOf } from '../../lib/unsaved'
+import { fmtDate, fmtTime, rupees } from '../../lib/format'
+import { Load, Notice, Problem } from '../../components/States'
 import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
 import { ISSUE, RATE_ISSUES, scheduleBadge, SCHEDULE_OPTIONS, taxText, treatmentInput, treatmentOf, treatmentOptions, type ScheduleClass, type Treatment } from '../../lib/tax'
-import { paiseOf, useMoney } from '../../lib/money'
+import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
 import type { Batch, Medicine } from '../../lib/types'
 import MedicineImport from './MedicineImport'
 import TaxCheck, { useGoodsTax } from './TaxCheck'
-import { csv, medName, PageHead, stockText, Table, Tabs } from './shared'
+import ExpiryInput from './ExpiryInput'
+import { csv, expiresSoon, medName, Schedule, StockPill } from './shared'
+import WriteOff, { STOCK_KEYS, type Shelf } from './WriteOff'
 
 const FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS', 'OTHER'].map((f) => ({ value: f, label: f.charAt(0) + f.slice(1).toLowerCase() }))
-const stockBadge = (m: Medicine) => (m.onHand === 0 ? 'bg-red-100 text-red-600' : m.onHand <= m.reorderLevel ? 'bg-amber-100 text-amber-700' : 'bg-brand-100 text-brand-700')
 
 const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
@@ -39,29 +43,29 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
   const save = useMutation({
     mutationFn: () => {
       const body = {
-        name: f.name, genericName: f.genericName || undefined, strength: f.strength || undefined, form: f.form, unitLabel: f.unitLabel, packSize: Math.max(1, Number(f.packSize) || 1), packLabel: f.packLabel || 'strip', pricePaise: Math.round(Number(f.price) * 100),
+        name: f.name, genericName: f.genericName || undefined, strength: f.strength || undefined, form: f.form, unitLabel: f.unitLabel, packSize: Math.max(1, Number(f.packSize) || 1), packLabel: f.packLabel || 'strip', pricePaise: paiseOf(f.price),
         reorderLevel: Number(f.reorder), ...(tax === saved ? {} : treatmentInput(tax)), barcode: f.barcode || undefined, manufacturer: f.manufacturer || undefined, hsnCode: f.hsn || undefined, rack: f.rack || undefined, scheduleClass: schedule === 'UNCLASSIFIED' || schedule === '' ? undefined : schedule,
       }
       return med ? api(`/medicines/${med.id}`, { method: 'PATCH', body: JSON.stringify({ ...body, active: f.active }) }) : api('/medicines', { method: 'POST', body: JSON.stringify(body) })
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['medicines'] }); onClose() },
+    onSuccess: () => { for (const k of ['medicines', 'tax-check', 'pharmacy-alerts']) void qc.invalidateQueries({ queryKey: [k] }); toast(med ? `${f.name} saved` : `${f.name} added`); onClose() },
   })
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate() }
   return (
     <Modal title={med ? `Edit ${med.name}` : 'Add medicine'} onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
-          <div className="sm:col-span-2"><Field label="Name"><input className={inputCls} required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field></div>
+          <div className="sm:col-span-2"><Field label="Name" required error={fieldError(save.error, 'name')}><input className={inputCls} required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field></div>
           <Field label="Strength"><input className={inputCls} placeholder="500 mg" value={f.strength} onChange={(e) => setF({ ...f, strength: e.target.value })} /></Field>
-          <Field label="Generic name (needed for allergy checks)"><input className={inputCls} placeholder="Amoxicillin + Clavulanic acid" value={f.genericName} onChange={(e) => setF({ ...f, genericName: e.target.value })} /></Field>
+          <Field label="Generic name" hint="Allergy checks go by this."><input className={inputCls} placeholder="Amoxicillin + Clavulanic acid" value={f.genericName} onChange={(e) => setF({ ...f, genericName: e.target.value })} /></Field>
           <Field label="Form"><Select value={f.form} onChange={(v) => setF({ ...f, form: v })} options={FORMS} /></Field>
           <Field label="Sold per"><input className={inputCls} value={f.unitLabel} onChange={(e) => setF({ ...f, unitLabel: e.target.value })} /></Field>
           <Field label="Units in one pack"><input className={inputCls} inputMode="numeric" value={f.packSize} onChange={(e) => setF({ ...f, packSize: e.target.value.replace(/\D/g, '') })} placeholder="10 tablets to a strip" /></Field>
           <Field label="Pack is called"><input className={inputCls} value={f.packLabel} onChange={(e) => setF({ ...f, packLabel: e.target.value })} placeholder="strip" /></Field>
-          <Field label="Price per unit (₹)"><input className={inputCls} inputMode="decimal" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
+          <Field label={`Price of one ${f.unitLabel || 'unit'} (₹)`} required error={fieldError(save.error, 'pricePaise')} hint={Number(f.packSize) > 1 && Number(f.price) > 0 ? `${rupees(paiseOf(f.price) * Number(f.packSize))} a ${f.packLabel || 'pack'}, GST included` : 'MRP, GST included'}><input className={inputCls} inputMode="decimal" required value={f.price} onChange={(e) => setF({ ...f, price: onlyAmount(e.target.value) })} /></Field>
           <Field label="GST included in the price"><Select value={tax} onChange={setTax} placeholder={goods.data ? 'Choose' : 'Loading rates…'} disabled={!goods.data} options={treatmentOptions(goods.data?.goodsRates ?? [], { goods: true, saved: saved || undefined, undecided: true })} /></Field>
-          <Field label="Reorder at"><input className={inputCls} inputMode="numeric" value={f.reorder} onChange={(e) => setF({ ...f, reorder: e.target.value.replace(/\D/g, '') })} /></Field>
-          <Field label="Barcode"><input className={inputCls} value={f.barcode} onChange={(e) => setF({ ...f, barcode: e.target.value.trim() })} placeholder="Scan or type" /></Field>
+          <Field label="Reorder at" hint={`${f.unitLabel || 'unit'}s left in a branch`}><input className={inputCls} inputMode="numeric" value={f.reorder} onChange={(e) => setF({ ...f, reorder: e.target.value.replace(/\D/g, '') })} /></Field>
+          <Field label="Barcode" error={fieldError(save.error, 'barcode')}><input className={inputCls} value={f.barcode} onChange={(e) => setF({ ...f, barcode: e.target.value.trim() })} placeholder="Scan or type" /></Field>
           <Field label="Manufacturer"><input className={inputCls} value={f.manufacturer} onChange={(e) => setF({ ...f, manufacturer: e.target.value })} /></Field>
           <Field label="HSN code"><HsnInput value={f.hsn} onChange={(hsn) => setF({ ...f, hsn })} placeholder="30049099" /></Field>
           <Field label="Rack / shelf"><input className={inputCls} value={f.rack} onChange={(e) => setF({ ...f, rack: e.target.value })} /></Field>
@@ -71,128 +75,151 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
         {nil && tax !== 'NIL' && <Notice>{nil} is on the list of medicines with nil GST (Notification 10/2025-Central Tax (Rate)). If this is that medicine, choose “Nil rated”.</Notice>}
         <Field label="Drug schedule, as printed on the label"><Select value={schedule} onChange={(v) => setSchedule(v)} placeholder="Choose from the label" options={schedule === 'UNCLASSIFIED' ? [{ value: 'UNCLASSIFIED', label: 'Scheduled, H or H1 not said' }, ...SCHEDULE_OPTIONS] : SCHEDULE_OPTIONS} /></Field>
         <p className="text-xs text-muted">The counter asks for the prescriber on Schedule H, H1 and X. H1 sales go into their own register.</p>
-        {med && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (sellable)</label>}
-        {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!f.name || !f.price || !tax || !schedule || !hsnReady(f.hsn) || save.isPending}>{med ? 'Save changes' : 'Add medicine'}</Button>
+        {med && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> On sale. Untick when you stop stocking it: old bills keep it.</label>}
+        <Problem error={restOf(save.error, 'name', 'barcode', 'pricePaise')} />
+        <Button type="submit" className="w-full" disabled={!f.name || !f.price || !tax || !schedule || !hsnReady(f.hsn) || save.isPending}>{save.isPending ? 'Saving…' : med ? 'Save changes' : 'Add medicine'}</Button>
       </form>
     </Modal>
   )
 }
 
+const MOVE: Record<string, string> = { RECEIPT: 'Received', DISPENSE: 'Sold', RETURN: 'Returned by a customer', ADJUSTMENT: 'Written off or corrected', EXPIRY: 'Expired, written off', TRANSFER_IN: 'Came from another branch', TRANSFER_OUT: 'Sent to another branch' }
+
+/** One medicine's batches: what is on the shelf, what happened to it, and where stock without a supplier's bill comes in. */
 function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
   const qc = useQueryClient()
   const { can } = useAuth()
-  const { data } = useQuery({ queryKey: ['batches', med.id], queryFn: () => api<{ batches: (Batch & { branch: { code: string } })[]; movements: { id: string; type: string; qty: number; createdAt: string; note: string | null; batch: { batchNo: string } | null }[] }>(`/medicines/${med.id}/batches`) })
+  const q = useQuery({ queryKey: ['batches', med.id], queryFn: () => api<{ batches: (Batch & { branch: { code: string } })[]; movements: { id: string; type: string; qty: number; createdAt: string; note: string | null; batch: { batchNo: string } | null }[] }>(`/medicines/${med.id}/batches`) })
   const [f, setF] = useState({ batchNo: '', expiry: '', qty: '', cost: '' })
-  const refresh = () => { for (const k of ['batches', 'medicines', 'pharmacy-alerts', 'pharmacy-dashboard']) qc.invalidateQueries({ queryKey: [k] }) }
-  const [writeOff, setWriteOff] = useState<{ batchId: string; batchNo: string; qty: number; reason: 'EXPIRED' | 'DAMAGE' } | null>(null)
+  const [off, setOff] = useState<Shelf | null>(null)
+  const [adding, setAdding] = useState(false)
   const receive = useMoney({
     scope: `receive:${med.id}`, label: `Stock of ${medName(med)}`, path: '/pharmacy/receipts', body: () => ({ medicineId: med.id, batchNo: f.batchNo, expiryDate: f.expiry, qty: Number(f.qty), costPaise: f.cost ? paiseOf(f.cost) : undefined }),
-    onSuccess: () => { setF({ batchNo: '', expiry: '', qty: '', cost: '' }); refresh() },
+    onSuccess: () => { toast(`${f.qty} ${med.unitLabel}${Number(f.qty) === 1 ? '' : 's'} added to stock`); setF({ batchNo: '', expiry: '', qty: '', cost: '' }); setAdding(false); for (const k of STOCK_KEYS) void qc.invalidateQueries({ queryKey: [k] }) },
   })
-  const adjust = useMoney({ scope: `write-off:${med.id}`, label: `Write-off of ${medName(med)}`, path: '/pharmacy/adjustments', body: () => ({ batchId: writeOff!.batchId, qtyDelta: -writeOff!.qty, reason: writeOff!.reason }), onSuccess: () => { setWriteOff(null); refresh() } })
-  const today = new Date().toISOString().slice(0, 10)
+  const today = istDate()
   return (
     <Modal title={medName(med)} onClose={onClose} size="lg">
-      <div className="space-y-4 text-sm">
-        <div className="overflow-hidden rounded-xl ring-1 ring-line">
-          <table className="w-full text-left"><thead className="bg-surface text-xs font-semibold"><tr><th className="px-3 py-2">Batch</th><th className="px-3 py-2">Branch</th><th className="px-3 py-2">Expiry</th><th className="px-3 py-2">Cost</th><th className="px-3 py-2">In stock</th><th /></tr></thead>
-            <tbody className="divide-y divide-line">
-              {data?.batches.map((b) => {
-                const expired = b.expiryDate.slice(0, 10) <= today
-                return (
-                  <tr key={b.id}><td className="px-3 py-2 font-medium">{b.batchNo}</td><td className="px-3 py-2 text-muted">{b.branch.code}</td><td className={clsx('px-3 py-2', expired ? 'font-semibold text-red-600' : 'text-muted')}>{fmtDate(b.expiryDate)}{expired && ' (expired)'}</td><td className="px-3 py-2 text-muted">{b.costPaise === null ? '-' : rupees(b.costPaise)}</td><td className="px-3 py-2">{b.qtyOnHand}/{b.qtyReceived}</td>
-                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => { adjust.reset(); setWriteOff({ batchId: b.id, batchNo: b.batchNo, qty: b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }) }}>Write off</button>}</td></tr>
-                )
-              })}
-              {data && data.batches.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted">No stock received yet.</td></tr>}
-            </tbody></table>
+      <Load q={q} what="The batches">{(data) => (
+        <div className="space-y-5 text-sm">
+          <Table label="Batches" minWidth={560} dense head={['Batch', 'Branch', 'Expiry', { label: 'Cost', right: true }, { label: 'In stock', right: true }, { label: 'Received', right: true }, { label: '', sr: 'Actions' }]} empty={data.batches.length ? undefined : <Empty>No stock received yet.</Empty>}>
+            {data.batches.map((b) => {
+              const expired = b.expiryDate.slice(0, 10) <= today
+              return (
+                <tr key={b.id}><td className="font-medium">{b.batchNo}</td><td className="text-muted">{b.branch.code}</td><td className={clsx('whitespace-nowrap', expired && b.qtyOnHand > 0 ? 'font-semibold text-red-700' : 'text-muted')}>{fmtDate(b.expiryDate)}{expired && b.qtyOnHand > 0 && ', expired'}</td><td className={numCls}>{b.costPaise === null ? '-' : rupees(b.costPaise)}</td><td className={`${numCls} font-medium`}>{b.qtyOnHand}</td><td className={`${numCls} text-muted`}>{b.qtyReceived}</td>
+                  <td className="text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <Button size="sm" variant="ghost" onClick={() => setOff({ id: b.id, medicineId: med.id, name: medName(med), batchNo: b.batchNo, expiryDate: b.expiryDate, qtyOnHand: b.qtyOnHand, branch: b.branch.code })}>Write off</Button>}</td></tr>
+              )
+            })}
+          </Table>
+          {can('pharmacy:write') && !adding && !receive.unsure && <Button variant="ghost" onClick={() => setAdding(true)}><Plus size={16} /> Add stock without a supplier’s bill</Button>}
+          {can('pharmacy:write') && (adding || receive.unsure) && (
+            <form onSubmit={(e) => { e.preventDefault(); receive.send() }} className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
+              <Hold m={receive} className="space-y-3">
+                <p className="text-muted">For opening stock and samples. What a supplier delivered goes under <Link to="/pharmacy/purchases/receive" className="font-semibold text-brand-700 hover:underline">Purchases, Receive goods</Link>, so that the bill and what you owe are kept.</p>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <Field label="Batch no."><input className={inputCls} required autoFocus maxLength={40} value={f.batchNo} onChange={(e) => setF({ ...f, batchNo: e.target.value })} /></Field>
+                  <Field label="Expiry"><ExpiryInput value={f.expiry} onChange={(expiry) => setF({ ...f, expiry })} /></Field>
+                  <Field label={`How many ${med.unitLabel}s`}><input className={inputCls} inputMode="numeric" required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '') })} /></Field>
+                  <Field label="Cost of one (₹)"><input className={inputCls} placeholder="Optional" inputMode="decimal" value={f.cost} onChange={(e) => setF({ ...f, cost: onlyAmount(e.target.value) })} /></Field>
+                </div>
+                <div className="flex gap-2"><Button type="submit" disabled={!f.batchNo || !(f.expiry > today) || !Number(f.qty)}>{receive.isPending ? 'Saving…' : 'Add to stock'}</Button><Button type="button" variant="ghost" onClick={() => setAdding(false)}>Cancel</Button></div>
+              </Hold>
+              <MoneyNotice m={receive} />
+            </form>
+          )}
+          {data.movements.length > 0 && <div><p className="mb-2 font-semibold">Recent movements</p>
+            <ul className="max-h-48 space-y-1.5 overflow-y-auto text-xs text-muted">{data.movements.map((m) => <li key={m.id} className="flex justify-between gap-3"><span>{fmtDate(m.createdAt)}, {fmtTime(m.createdAt)} · {MOVE[m.type] ?? 'Changed'}{m.batch ? `, batch ${m.batch.batchNo}` : ''}{m.note && !/^(EXPIRED|DAMAGE|COUNT_CORRECTION)$/.test(m.note) ? ` · ${m.note.replace(/^(EXPIRED|DAMAGE|COUNT_CORRECTION): /, '')}` : ''}</span><b className="tabular-nums text-ink">{m.qty > 0 ? `+${m.qty}` : m.qty}</b></li>)}</ul></div>}
         </div>
-        {(writeOff || adjust.unsure) && (
-          <div className="space-y-3 rounded-xl bg-red-50 p-4">
-            {writeOff && <Hold m={adjust} className="space-y-3"><p className="font-semibold text-red-800">Write off {writeOff.qty} from batch {writeOff.batchNo} as {writeOff.reason === 'EXPIRED' ? 'expired' : 'damaged'}? They leave the stock for good.</p>
-              <div className="flex gap-2"><Button className="!bg-red-700 hover:!bg-red-800" onClick={() => adjust.send()}>{adjust.isPending ? 'Saving…' : 'Write off'}</Button><Button variant="ghost" onClick={() => setWriteOff(null)}>Keep them</Button></div></Hold>}
-            <MoneyNotice m={adjust} />
-          </div>
-        )}
-        {can('pharmacy:write') && (
-          <form onSubmit={(e) => { e.preventDefault(); receive.send() }} className="space-y-3 rounded-xl bg-surface p-4">
-            <Hold m={receive} className="space-y-3">
-            <p className="font-semibold">Receive stock without a supplier bill</p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <input className={inputCls} placeholder="Batch number" required value={f.batchNo} onChange={(e) => setF({ ...f, batchNo: e.target.value })} />
-              <input type="date" className={inputCls} required min={today} value={f.expiry} onChange={(e) => setF({ ...f, expiry: e.target.value })} />
-              <input className={inputCls} placeholder="Quantity" inputMode="numeric" required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '') })} />
-              <input className={inputCls} placeholder="Cost ₹ (optional)" inputMode="decimal" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value.replace(/[^\d.]/g, '') })} />
-            </div>
-            <Button type="submit" disabled={!f.batchNo || !f.expiry || !f.qty}>{receive.isPending ? 'Saving…' : 'Add to stock'}</Button>
-            </Hold>
-            <MoneyNotice m={receive} />
-          </form>
-        )}
-        <div><p className="mb-2 font-semibold">Recent movements</p>
-          <ul className="max-h-40 space-y-1 overflow-y-auto text-xs text-muted">{data?.movements.map((m) => <li key={m.id} className="flex justify-between gap-3"><span>{new Date(m.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })} · {m.type.replace('_', ' ').toLowerCase()}{m.batch ? ` · ${m.batch.batchNo}` : ''}{m.note ? ` · ${m.note}` : ''}</span><b className={m.qty < 0 ? 'text-red-600' : 'text-brand-700'}>{m.qty > 0 ? `+${m.qty}` : m.qty}</b></li>)}</ul></div>
-      </div>
+      )}</Load>
+      {off && <WriteOff b={off} expired={off.expiryDate.slice(0, 10) <= today} onClose={() => setOff(null)} />}
     </Modal>
   )
 }
 
-interface Alerts {
-  lowStock: { id: string; name: string; strength: string | null; onHand: number; reorderLevel: number }[]
-  expiringSoon: { id: string; batchNo: string; expiryDate: string; qtyOnHand: number; branch: { code: string }; medicine: { name: string; strength: string | null } }[]
-  expired: Alerts['expiringSoon']
-}
+interface OnShelf { id: string; medicineId: string; batchNo: string; expiryDate: string; qtyOnHand: number; costPaise: number | null; branch: { code: string }; medicine: { name: string; strength: string | null } }
+interface Alerts { expiringSoon: OnShelf[]; expired: OnShelf[] }
 
-function AlertsView() {
-  const { data } = useQuery({ queryKey: ['pharmacy-alerts'], queryFn: () => api<Alerts>('/pharmacy/alerts') })
-  if (!data) return null
-  const block = (title: string, tone: string, rows: React.ReactNode[], empty: string) => (
-    <section className={`rounded-2xl p-5 ring-1 ${tone}`}><h3 className="mb-3 text-sm font-semibold">{title} ({rows.length})</h3>{rows.length ? <ul className="space-y-2 text-sm">{rows}</ul> : <p className="text-sm text-muted">{empty}</p>}</section>
+/** Expired and soon to expire, oldest first, with what to do about each batch beside it. */
+function ExpiryView() {
+  const { can, me, hasFeature } = useAuth()
+  const nav = useNavigate()
+  const q = useQuery({ queryKey: ['pharmacy-alerts'], queryFn: () => api<Alerts>('/pharmacy/alerts') })
+  const [off, setOff] = useState<{ b: Shelf; expired: boolean } | null>(null)
+  const move = can('pharmacy:transfer') && hasFeature('pharmacy') && (me?.branches.length ?? 0) > 1
+  const list = (title: string, sub: string, rows: OnShelf[], expired: boolean) => (
+    <section>
+      <h2 className="text-sm font-semibold">{title}</h2><p className="mb-2 text-sm text-muted">{sub}</p>
+      <Table label={title} head={['Medicine', 'Batch', 'Branch', 'Expiry', { label: 'In stock', right: true }, { label: 'Cost', right: true }, { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>{expired ? 'Nothing on the shelf has expired.' : 'Nothing expires in the next 60 days.'}</Empty>}>
+        {rows.map((b) => (
+          <tr key={b.id}><td className="font-medium">{medName(b.medicine)}</td><td>{b.batchNo}</td><td className="text-muted">{b.branch.code}</td><td className={clsx('whitespace-nowrap', expired && 'font-semibold text-red-700')}>{fmtDate(b.expiryDate)}</td><td className={numCls}>{b.qtyOnHand}</td><td className={numCls}>{b.costPaise === null ? '-' : rupees(b.costPaise * b.qtyOnHand)}</td>
+            <td><span className="flex justify-end gap-2">
+              {!expired && move && <Button size="sm" variant="ghost" onClick={() => nav('/pharmacy/transfers')}>Send to a branch</Button>}
+              {can('pharmacy:write') && <Button size="sm" variant="ghost" onClick={() => setOff({ expired, b: { id: b.id, medicineId: b.medicineId, name: medName(b.medicine), batchNo: b.batchNo, expiryDate: b.expiryDate, qtyOnHand: b.qtyOnHand, branch: b.branch.code } })}>Write off</Button>}
+            </span></td></tr>
+        ))}
+      </Table>
+    </section>
   )
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      {block('Expired, remove from shelf', 'bg-red-50 ring-red-200', data.expired.map((b) => <li key={b.id} className="flex justify-between gap-2"><span>{medName(b.medicine)} · {b.batchNo} · {b.branch.code}</span><b>{b.qtyOnHand}</b></li>), 'Nothing expired.')}
-      {block('Expiring within 60 days', 'bg-amber-50 ring-amber-200', data.expiringSoon.map((b) => <li key={b.id} className="flex justify-between gap-2"><span>{medName(b.medicine)} · {b.batchNo}</span><span className="shrink-0 text-xs">{fmtDate(b.expiryDate)} · {b.qtyOnHand}</span></li>), 'Nothing expiring soon.')}
-      {block('Low stock, reorder', 'bg-surface ring-line', data.lowStock.map((m) => <li key={m.id} className="flex justify-between gap-2"><span>{medName(m)}</span><span className="shrink-0 text-xs">{m.onHand} left (reorder at {m.reorderLevel})</span></li>), 'All stocked up.')}
-    </div>
+    <Load q={q} what="The expiry list">{(d) => (
+      <div className="space-y-6">
+        {list('Expired', 'The counter does not sell these. Take them off the shelf, then write them off.', d.expired, true)}
+        {list('Expires within 60 days', 'The counter sells the batch that expires first by itself.', d.expiringSoon, false)}
+        {off && <WriteOff b={off.b} expired={off.expired} onClose={() => setOff(null)} />}
+      </div>
+    )}</Load>
   )
 }
 
+const PAGE = 100
+type View = 'all' | 'low' | 'expiry' | 'tax'
 export default function Inventory() {
-  const { can } = useAuth()
+  const { can, hasFeature } = useAuth()
+  const nav = useNavigate()
   const [params, setParams] = useSearchParams()
-  const view = (params.get('view') ?? 'all') as 'all' | 'low' | 'alerts' | 'tax'
+  const asked = params.get('view') === 'alerts' ? 'expiry' : params.get('view')
+  const view: View = asked === 'low' || asked === 'expiry' || asked === 'tax' ? asked : 'all'
   const [q, setQ] = useState('')
+  const [shown, setShown] = useState(PAGE)
   const [editing, setEditing] = useState<Medicine | 'new' | null>(null)
   const [stock, setStock] = useState<Medicine | null>(null)
   const [importing, setImporting] = useState(false)
-  const list = useQuery({ queryKey: ['medicines', 'inventory', q, view], queryFn: () => api<Medicine[]>(`/medicines?all=1${q ? `&q=${encodeURIComponent(q)}` : ''}${view === 'low' ? '&low=1' : ''}`), enabled: view === 'all' || view === 'low' })
+  const list = useQuery({ queryKey: ['medicines', 'inventory', q, view], queryFn: () => api<Medicine[]>(`/medicines?all=1${q ? `&q=${encodeURIComponent(q)}` : ''}${view === 'low' ? '&low=1' : ''}`), enabled: view === 'all' || view === 'low', placeholderData: (d) => d })
+  const alerts = useQuery({ queryKey: ['pharmacy-alerts'], queryFn: () => api<Alerts & { lowStock: unknown[] }>('/pharmacy/alerts') })
   const data = list.data ?? []
   const unsettled = data.filter((m) => m.active && m.taxIssues.some((i) => RATE_ISSUES.includes(i))).length
+  const download = () => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])
   return (
     <div>
-      <PageHead title="Inventory" sub="Medicines, batches and expiry for the branch you are viewing">
-        <Tabs value={view} onChange={(v) => setParams(v === 'all' ? {} : { view: v })} tabs={[{ k: 'all', label: 'All medicines' }, { k: 'low', label: 'Low stock' }, { k: 'alerts', label: 'Expiry and alerts' }, { k: 'tax', label: 'Tax check' }]} />
+      <PageHeader title="Inventory" sub="Medicines, batches and expiry in the branch you are viewing.">
         {can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import</Button>}
-        {can('pharmacy:write') && <Button onClick={() => setEditing('new')}><Plus size={18} /> Add medicine</Button>}
-      </PageHead>
-      {view === 'alerts' ? <AlertsView /> : view === 'tax' ? <TaxCheck /> : (
+        {can('pharmacy:write') && <Button onClick={() => setEditing('new')}><Plus size={16} /> Add medicine</Button>}
+      </PageHeader>
+      <div className="mb-4"><Tabs value={view} onChange={(v) => { setShown(PAGE); setParams(v === 'all' ? {} : { view: v }) }} tabs={[{ key: 'all', label: 'All medicines' }, { key: 'low', label: 'Low stock', count: alerts.data?.lowStock.length, alert: true }, { key: 'expiry', label: 'Expiry', count: (alerts.data?.expired.length ?? 0) + (alerts.data?.expiringSoon.length ?? 0), alert: true }, { key: 'tax', label: 'Tax check' }]} /></div>
+      {view === 'expiry' ? <ExpiryView /> : view === 'tax' ? <TaxCheck /> : (
         <>
-          {unsettled > 0 && <div className="mb-3"><Notice title={`${unsettled} ${unsettled === 1 ? 'medicine needs' : 'medicines need'} a GST rate`}>Bills carry the wrong GST, or none, until someone confirms it. <button className="font-semibold underline" onClick={() => setParams({ view: 'tax' })}>Open the tax check</button></Notice></div>}
-          <div className="mb-3 flex items-center gap-3">
-            <div className="flex flex-1 items-center gap-3 rounded-full border border-line bg-white px-5 py-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100"><Search size={17} className="text-muted" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, generic name or barcode" className="w-full bg-transparent text-sm outline-none" /></div>
-            <Button variant="ghost" onClick={() => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])}><Download size={16} /> CSV</Button>
-          </div>
-          <Load q={list} what="The medicines">{() => <Table head={['Medicine', 'Price', 'GST', 'Rack', 'Next expiry', 'In stock', '']} empty={data.length ? undefined : 'No medicines found.'}>
-            {data.map((m) => (
-              <tr key={m.id} className={clsx('hover:bg-surface/60', !m.active && 'opacity-50')}>
-                <td className="px-4 py-3"><button className="text-left" onClick={() => setStock(m)}><span className="font-semibold">{medName(m)}</span>{scheduleBadge(m.scheduleClass) && <span className="ml-2 inline-block whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-600">{scheduleBadge(m.scheduleClass)}</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer, m.barcode].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></button></td>
-                <td className="px-4 py-3">{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} / {m.packLabel}</span>}</td><td className="px-4 py-3 text-muted">{taxText(m)}{m.taxIssues.filter((i) => RATE_ISSUES.includes(i)).map((i) => <span key={i} className="block text-xs font-semibold text-red-600">{ISSUE[i]}</span>)}</td><td className="px-4 py-3 text-muted">{m.rack ?? '-'}</td><td className="whitespace-nowrap px-4 py-3 text-muted">{m.nextExpiry ? fmtDate(m.nextExpiry) : '-'}</td>
-                <td className="px-4 py-3"><span className={`inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${stockBadge(m)}`}>{stockText(m)}</span></td>
-                <td className="px-3 py-3 text-right"><span className="inline-flex gap-1"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setStock(m)}>Batches</Button>{can('pharmacy:write') && <button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Edit medicine" onClick={() => setEditing(m)}><Pencil size={15} /></button>}</span></td>
+          {unsettled > 0 && <div className="mb-4"><Notice title={`${unsettled} ${unsettled === 1 ? 'medicine needs' : 'medicines need'} a GST rate`}>Bills carry the wrong GST, or none, until someone confirms it. <button className="font-semibold underline underline-offset-2" onClick={() => setParams({ view: 'tax' })}>Open the tax check</button></Notice></div>}
+          <Toolbar>
+            <SearchBox value={q} onChange={(v) => { setQ(v); setShown(PAGE) }} label="Find a medicine" placeholder="Name, generic name or barcode" className="w-96 max-sm:w-full" />
+            <span className="ml-auto flex gap-2">
+              <Button variant="ghost" disabled={!data.length} onClick={download}><Download size={16} /> CSV</Button>
+              {view === 'low' && can('pharmacy:purchase') && hasFeature('pharmacy') && <Button disabled={!data.length} onClick={() => nav('/pharmacy/purchases')}><ClipboardList size={16} /> Order these</Button>}
+            </span>
+          </Toolbar>
+          <Load q={list} what="The medicines">{() => <Table label="Medicines" minWidth={820} head={['Medicine', { label: 'Price', right: true }, 'GST', 'Rack', 'Next expiry', { label: 'In stock', right: true }, { label: '', sr: 'Actions' }]}
+            empty={data.length ? undefined : q ? <Empty>No medicine matches “{q}”.</Empty> : view === 'low' ? <Empty>Nothing is at or below its reorder level.</Empty> : <Empty action={can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import your list</Button>}>No medicines yet. Add them one by one, or import the list from your old software.</Empty>}>
+            {data.slice(0, shown).map((m) => (
+              <tr key={m.id} className={clsx(rowCls, !m.active && 'text-muted')} onClick={() => setStock(m)}>
+                <td><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500">{medName(m)}</button><Schedule c={m.scheduleClass} />{!m.active && <span className="ml-2 text-xs text-muted">not sold</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></td>
+                <td className={numCls}>{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} a {m.packLabel}</span>}</td>
+                <td className="text-muted">{taxText(m)}{m.taxIssues.filter((i) => RATE_ISSUES.includes(i)).map((i) => <span key={i} className="block text-xs font-semibold text-amber-800">{ISSUE[i]}</span>)}</td><td className="text-muted">{m.rack ?? '-'}</td>
+                <td className={clsx('whitespace-nowrap', m.onHand > 0 && expiresSoon(m.nextExpiry) ? 'font-medium text-amber-800' : 'text-muted')}>{m.nextExpiry && m.onHand > 0 ? fmtDate(m.nextExpiry) : '-'}</td>
+                <td className="text-right"><StockPill m={m} />{view === 'low' && <span className="mt-1 block text-xs text-muted">reorder at {m.reorderLevel}</span>}</td>
+                <td className="text-right" onClick={(e) => e.stopPropagation()}><RowMenu label={`Actions for ${medName(m)}`} items={[{ label: 'Batches and stock', onSelect: () => setStock(m) }, can('pharmacy:write') && { label: 'Change details or price', onSelect: () => setEditing(m) }]} /></td>
               </tr>
             ))}
           </Table>}</Load>
+          {data.length > shown && <Button variant="ghost" className="mt-3 w-full" onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, data.length - shown)} more of {data.length}</Button>}
         </>
       )}
       {editing && <MedicineModal med={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}

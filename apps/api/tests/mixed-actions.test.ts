@@ -38,7 +38,7 @@ describe("many different things at once around the same patients", () => {
       await h.ok(h.call(h.doc, "POST", `/er/visits/${er}/act`, { action: "see" }), 200);
       const stay = (await h.ok(h.call(h.rec, "POST", "/ipd/admissions", { patientId: p.id, bedId: beds[0], doctorId: h.T.doctor.id, reason: "Watch" }))).id;
       const start = new Date(Date.now() + (round + 1) * 3 * 3_600_000), op = (await h.ok(h.call(h.adm, "POST", "/ot/surgeries", { theatreId: theatre, patientId: p.id, admissionId: stay, procedure: "Dressing", surgeonId: h.T.doctor.id, start: start.toISOString(), end: new Date(start.getTime() + 3_600_000).toISOString() }))).id;
-      await h.ok(h.call(h.adm, "POST", `/ot/surgeries/${op}/act`, { action: "start" }), 200);
+      await h.ok(h.call(h.adm, "POST", `/ot/surgeries/${op}/act`, { action: "start", checklistReason: "Emergency" }), 200);
       const bill = await h.bill(p.id, 500), dep = await h.deposit(p.id, 300);
       const one = [{ feeItemId: fee, quantity: 1 }];
 

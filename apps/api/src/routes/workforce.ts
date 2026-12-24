@@ -7,7 +7,9 @@ import { dutyOf, endOf } from "../duty";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
-import { approveMonth, doctorStatement, openCarries, settleMonth } from "../payouts";
+import { approveMonth, settledStatement } from "../payouts";
+import { payoutPdf } from "../payerPdf";
+import { headOf } from "../tax";
 import { once } from "../idempotency";
 import { httpError } from "../util";
 
@@ -172,13 +174,15 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   app.get("/payouts/statement", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const { period: p } = z.object({ period: period.default(todayIst().slice(0, 7)) }).parse(req.query);
     const tenantId = staff(req).tid;
-    const { approved, open } = await withTenant(db, tenantId, async (tx) => ({ approved: await tx.doctorPayout.findMany({ where: { period: p } }), open: await openCarries(tx, p) }));
-    return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => {
-      const a = approved.find((x) => x.doctorId === s.doctorId);
-      // sharePaise is what this month earned them. What earlier months took off it and what is paid are fixed once it is approved.
-      const t = a ? { broughtPaise: a.broughtPaise, payablePaise: a.sharePaise, carryPaise: a.carryPaise } : settleMonth(s.sharePaise, open.filter((c) => c.doctorId === s.doctorId).reduce((n, c) => n + c.carryPaise, 0));
-      return { ...s, ...t, payout: a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference, carriedTo: a.carriedTo } : null };
-    }) };
+    return { period: p, doctors: await settledStatement(db, tenantId, p) };
+  });
+  app.get("/payouts/statement.pdf", { ...pRead, config: { care: "commercial" } }, async (req, reply) => {
+    const q = z.object({ period, doctorId: z.string().uuid() }).parse(req.query);
+    const tenantId = staff(req).tid;
+    const s = (await settledStatement(db, tenantId, q.period)).find((x) => x.doctorId === q.doctorId);
+    if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    const head = await withTenant(db, tenantId, (tx) => headOf(tx, tenantId, req.access!.branchId));
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="payout-${q.period}.pdf"`).send(await payoutPdf({ ...s, doctor: s.doctor ?? "Doctor" }, head));
   });
   app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);

@@ -115,6 +115,12 @@ describe("feature switches and limits", () => {
     const { token: tok, id: ownerId } = await acceptInvite(app, { link: t.owner.inviteLink });
     keep(t.tenant.id, ownerId);
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 402, "pay-per-patient has no pharmacy");
+    // Registered details can be corrected later, and a box left empty is emptied.
+    const url = `/platform/tenants/${t.tenant.id}`, profile = org("CLINIC", "Small Plan Clinic").profile;
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "clinic.example" })).body.website, "clinic.example");
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "" })).body.website, null);
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, registrationNo: "" })).status, 400, "a clinic keeps its registration");
+    assert.equal((await call(op, "GET", url)).body.staff, 1);
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/features`, { changes: [{ feature: "pharmacy", enabled: true }], reason: "Pilot" });
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 400, "the module is open, so the form itself is checked");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/limits`, { maxSeats: 2, maxBranches: 1 });
@@ -153,12 +159,25 @@ describe("people and activity", () => {
     assert.equal(found[0].hospitals[0].id, T.tenantId);
   });
 
-  it("shows a hospital's own audit trail to the operator", async () => {
+  it("shows a hospital's activity to an operator who says why, and tells the hospital", async () => {
     const owner = await staffToken(app, (await addStaff(T, "ADMIN", "Dr Trail")).phone);
     const p = (await call(owner, "POST", "/patients", { fullName: "Trail Patient", phone: newPhone() })).body;
     await call(owner, "PUT", `/patients/${p.id}/clinical-profile`, { allergies: ["Dust"] });
-    const act = (await call(op, "GET", `/platform/tenants/${T.tenantId}/activity?action=clinical_profile`)).body;
+    const url = `/platform/tenants/${T.tenantId}`, read = () => call(op, "GET", `${url}/activity?action=clinical_profile`);
+    const shut = await read();
+    assert.deepEqual([shut.status, shut.body.code], [403, "SUPPORT_REASON"]);
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: " " })).status, 400, "a reason is required");
+    assert.equal((await call(owner, "POST", `${url}/support`, { reason: "Called support" })).status, 403, "operators only");
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: "Owner asked who changed a profile" })).status, 201);
+    const act = (await read()).body;
     assert.ok(act.rows.some((r: { action: string; actorName: string }) => r.action === "clinical_profile.update" && r.actorName === "Dr Trail"));
+    assert.ok(act.rows.every((r: object) => !("meta" in r) && !("entityId" in r)), "the notes on a line stay with the hospital");
+    const told = (await call(owner, "GET", "/audit?action=support.open")).body.rows[0];
+    assert.equal(told.meta.reason, "Owner asked who changed a profile");
+    assert.match(told.meta.by, /^Ops Person, Swasthya support$/);
+    const ours = (await call(op, "GET", `/platform/audit?tenantId=${T.tenantId}&action=user.,support.`)).body.rows as { action: string }[];
+    assert.ok(ours.some((r) => r.action === "support.open") && ours.some((r) => r.action === "user.reset_password"), "several kinds at once");
+    assert.ok((await call(owner, "GET", "/audit?action=support.reset_password")).body.rows.length >= 1, "a reset link is in the hospital's own trail too");
   });
 });
 

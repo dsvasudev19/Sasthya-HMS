@@ -20,8 +20,8 @@ export async function saveLabSettings(tx: TenantTx, tenantId: string, s: LabSett
   await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "lab" } }, update: { value: { ...s } }, create: { tenantId, key: "lab", value: { ...s } } });
 }
 
-/** Who answers for the laboratory at a branch: everyone who may verify results there. */
-export async function labSupervisors(tx: TenantTx, tenantId: string, branchId: string): Promise<string[]> {
+/** Everyone who holds one of these permissions and works at a branch. */
+export async function staffHolding(tx: TenantTx, tenantId: string, branchId: string, ...permissions: string[]): Promise<string[]> {
   const [members, roles, overrides, branches] = await Promise.all([
     tx.tenantMembership.findMany({ where: { tenantId, pausedAt: null }, select: { identityId: true, role: true } }), tx.tenantRole.findMany({ where: { tenantId }, select: { key: true, permissions: true } }),
     tx.userAccessOverride.findMany({ where: { tenantId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }), tx.staffBranch.findMany({ where: { tenantId } }),
@@ -30,9 +30,11 @@ export async function labSupervisors(tx: TenantTx, tenantId: string, branchId: s
   return [...new Set(members.map((m) => m.identityId))].filter((id) => {
     const held = effectivePermissions(members.filter((m) => m.identityId === id).flatMap((m) => by.get(m.role) ?? []), overrides.filter((o) => o.identityId === id));
     const own = branches.filter((b) => b.identityId === id);
-    return can(held, "lab:verify") && (can(held, "branches:all") || own.length === 0 || own.some((b) => b.branchId === branchId));
+    return permissions.some((p) => can(held, p)) && (can(held, "branches:all") || own.length === 0 || own.some((b) => b.branchId === branchId));
   });
 }
+/** Who answers for the laboratory at a branch: everyone who may verify results there. */
+export const labSupervisors = (tx: TenantTx, tenantId: string, branchId: string): Promise<string[]> => staffHolding(tx, tenantId, branchId, "lab:verify");
 
 /**
  * Stamps critical alerts that have waited too long, once each, and leaves an audit row. Screens work out escalation from the clock,

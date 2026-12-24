@@ -20,6 +20,49 @@ before(async () => {
 });
 after(async () => { await cleanupTenant(T); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
+describe("a delivery with free goods and a printed price", () => {
+  const med = async (id: string) => inTenant((tx) => tx.medicine.findUniqueOrThrow({ where: { id } }));
+  const line = (medicineId: string, o: object = {}) => ({ medicineId, qty: 100, costPaise: 110, batchNo: `F${++n}`, expiryDate, ...o });
+  it("counts the free ones as stock, bills only the others, and spreads the cost over all", async () => {
+    const m = (await call("POST", "/medicines", { name: "Freeol", pricePaise: 200 })).body.id;
+    const g = await call("POST", "/goods-receipts", { supplierId: sup, lines: [line(m, { freeQty: 10, mrpPaise: 250 })] });
+    assert.equal(g.status, 201); assert.equal(g.body.totalPaise, 11_000); assert.deepEqual([g.body.lines[0].qty, g.body.lines[0].freeQty, g.body.lines[0].mrpPaise], [100, 10, 250]);
+    const b = await inTenant((tx) => tx.stockBatch.findFirstOrThrow({ where: { medicineId: m } }));
+    assert.deepEqual([b.qtyOnHand, b.qtyReceived, b.costPaise, b.mrpPaise], [110, 110, 100, 250]);
+    assert.equal((await med(m)).pricePaise, 200, "the selling price changes only when asked");
+  });
+  it("makes the printed price the selling price when asked, on record, and only for someone who may change a medicine", async () => {
+    const m = (await call("POST", "/medicines", { name: "Pricol", pricePaise: 200 })).body.id;
+    assert.equal((await call("POST", "/goods-receipts", { supplierId: sup, lines: [line(m, { mrpPaise: 250, setPrice: true })] })).status, 201);
+    assert.equal((await med(m)).pricePaise, 250);
+    const log = await inTenant((tx) => tx.auditLog.findFirstOrThrow({ where: { action: "medicine.price", entityId: m } })); assert.deepEqual([(log.meta as { from: number }).from, (log.meta as { to: number }).to], [200, 250]);
+  });
+  it("does not count free goods against what was ordered", async () => {
+    const m = (await call("POST", "/medicines", { name: "Bonusol", pricePaise: 200 })).body.id, id = await order([[m, 10]]);
+    assert.equal((await call("POST", "/goods-receipts", { supplierId: sup, poId: id, lines: [line(m, { qty: 10, freeQty: 5 })] })).body.po.status, "RECEIVED");
+  });
+});
+
+describe("bills on hold at the counter", () => {
+  it("are one person's in one branch, hold ids and not prices, and go when opened or after a day", async () => {
+    const other = await staffToken(app, (await addStaff(T, "PHARMACIST", "Second Pharm")).phone);
+    const get = async (t: string) => (await app.inject({ method: "GET", url: "/pos/held", headers: auth(t) })).json() as { id: string; name: string; lines: { medicineId: string; qty: number }[]; patient: { fullName: string } | null }[];
+    const h = await call("POST", "/pos/held", { lines: [{ medicineId: a, qty: 3 }], name: "Walk In" });
+    assert.equal(h.status, 201);
+    const [mine] = await get(pharm); assert.deepEqual([mine!.id, mine!.name, mine!.lines], [h.body.id, "Walk In", [{ medicineId: a, qty: 3 }]]);
+    assert.deepEqual(await get(other), []);
+    assert.equal((await app.inject({ method: "DELETE", url: `/pos/held/${h.body.id}`, headers: auth(other) })).statusCode, 404);
+    assert.equal((await call("POST", "/pos/held", { lines: [{ medicineId: "0190f0f0-0000-7000-8000-000000000000", qty: 1 }] })).status, 404);
+    assert.equal((await call("DELETE", `/pos/held/${h.body.id}`)).status, 200); assert.equal((await call("DELETE", `/pos/held/${h.body.id}`)).status, 404);
+    const old = (await call("POST", "/pos/held", { lines: [{ medicineId: a, qty: 1 }] })).body.id;
+    await inTenant((tx) => tx.heldBill.updateMany({ where: { id: old }, data: { createdAt: new Date(Date.now() - 25 * 3_600_000) } }));
+    assert.deepEqual(await get(pharm), []);
+    for (let i = 0; i < 10; i++) assert.equal((await call("POST", "/pos/held", { lines: [{ medicineId: a, qty: 1 }] })).status, 201);
+    assert.equal((await call("POST", "/pos/held", { lines: [{ medicineId: a, qty: 1 }] })).body.code, "HELD_FULL");
+    assert.equal(await inTenant((tx) => tx.heldBill.count({ where: { id: old } })), 0, "the old one is gone for good");
+  });
+});
+
 describe("an order that arrives in parts", () => {
   it("stays open with what is still due on each line, until everything has come", async () => {
     const id = await order(), first = await receive(id, [[a, 60], [b, 20]]);

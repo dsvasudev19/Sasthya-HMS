@@ -31,7 +31,8 @@ export function MoneyNotice({ m, hide }: { m: MoneySend; /** The form explains t
 
 /** The fields of a form that is being saved, or whose answer has not come: what is on screen stays what was sent. */
 export function Hold({ m, children, className = 'contents' }: { m: Pick<MoneySend, 'unsure' | 'isPending'>; children: ReactNode; className?: string }) {
-  return <fieldset disabled={m.unsure || m.isPending} className={className}>{children}</fieldset>
+  // A fieldset is as wide as its widest part unless told otherwise.
+  return <fieldset disabled={m.unsure || m.isPending} className={`min-w-0 ${className}`}>{children}</fieldset>
 }
 
 /** Asks why, then moves money or takes something back. The same question as ConfirmModal, for a send whose answer may not come. */

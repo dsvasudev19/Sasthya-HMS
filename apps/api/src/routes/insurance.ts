@@ -11,6 +11,7 @@ import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { claimPdf } from "../payerPdf";
+import { headOf } from "../tax";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -241,7 +242,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
   const detail = async (req: FastifyRequest, id: string) => {
     const r = await withTenant(db, staff(req).tid, async (tx) => {
       const c = await tx.claim.findFirst({ where: { id, ...inScope(req) }, include: {
-        ...listInclude, patient: { select: { id: true, fullName: true, patientNo: true, phone: true, gender: true, dateOfBirth: true } }, payer: true, policy: { include: { checks: { orderBy: { createdAt: "desc" }, take: 1 } } }, branch: { select: { name: true, address: true, phone: true } },
+        ...listInclude, patient: { select: { id: true, fullName: true, patientNo: true, phone: true, gender: true, dateOfBirth: true } }, payer: true, policy: { include: { checks: { orderBy: { createdAt: "desc" }, take: 1 } } }, branch: { select: { id: true, name: true, address: true, phone: true } },
         admission: { include: { stays: { orderBy: { fromAt: "asc" } }, bed: { include: { ward: { select: { name: true, dailyRatePaise: true } } } } } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true, lines: { select: { description: true, amountPaise: true } } } },
         events: { orderBy: { at: "asc" } }, queries: { orderBy: { raisedAt: "desc" } }, documents: { where: { removedAt: null }, orderBy: { addedAt: "asc" }, include: { document: { select: { id: true, title: true, kind: true, fileName: true, mimeType: true, createdAt: true, removedAt: true } } } },
         settlements: { orderBy: { createdAt: "asc" }, include: { remittance: { select: { id: true, reference: true } } } }, deductions: { orderBy: { createdAt: "asc" } }, appeals: { orderBy: { round: "asc" } },
@@ -278,9 +279,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     const { id } = idParam.parse(req.params);
     const c = await detail(req, id);
     if (kind === "preauth" && c.kind !== "CASHLESS") throw httpError(409, "Only a cashless claim has a pre-authorisation request");
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid }, select: { name: true } });
-    const profile = await withTenant(db, staff(req).tid, async (tx) => (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId: staff(req).tid, key: "profile" } } }))?.value as { legalName?: string; address?: string; phone?: string; gstin?: string } | undefined);
-    const bytes = await claimPdf(kind, c, { name: profile?.legalName || tenant.name, address: profile?.address || c.branch.address, phone: profile?.phone || c.branch.phone, gstin: profile?.gstin });
+    const bytes = await claimPdf(kind, c, await withTenant(db, staff(req).tid, (tx) => headOf(tx, staff(req).tid, c.branch.id)));
     return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="${c.claimNo}-${kind}.pdf"`).send(bytes);
   });
 

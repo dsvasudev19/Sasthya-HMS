@@ -68,7 +68,10 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     const leave = await withTenant(db, tenantId, async (tx) => {
       const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: id } } });
       if (!profile) throw httpError(404, "Create the doctor's profile first");
-      return tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      const row = await tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      // Leave only closes free times. Visits booked before it stay, so whoever enters it is told how many patients need another time.
+      const booked = await tx.appointment.count({ where: { doctorId: id, status: "SCHEDULED", scheduledAt: { gte: new Date(`${input.fromDate}T00:00:00+05:30`), lt: new Date(new Date(`${input.toDate}T00:00:00+05:30`).getTime() + 86_400_000) } } });
+      return { ...row, booked };
     });
     return reply.code(201).send(leave);
   });

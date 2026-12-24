@@ -1,3 +1,5 @@
+import { SearchBox } from '@hms/ui-web'
+import { toast } from '@hms/ui-web'
 import { taxBill, taxOf } from '@hms/billing-core/gst'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -6,13 +8,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { AllergyLine } from '../../components/Safety'
-import { Load, Notice } from '../../components/States'
+import { Load, Notice, Problem } from '../../components/States'
 import { GstinInput, gstinReady, StateSelect } from '../../components/TaxFields'
 import SaleReceipt from '../../components/SaleReceipt'
 import { SaleSafetyPanel, useSaleSafety } from '../../components/SaleSafety'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { Button, Field, inputCls, Modal, useLeaveWarning } from '../../components/ui'
 import { DiscountPanel, useDiscount } from '../../components/Discount'
 import { Hold, MoneyNotice } from '../../components/Money'
 import { api, ApiError, printPdf } from '../../lib/api'
@@ -22,7 +24,7 @@ import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
 import { alertsIn } from '../../lib/safety'
 import { RATE_ISSUES, scheduleBadge } from '../../lib/tax'
 import type { Medicine, PatientRow, PendingRx } from '../../lib/types'
-import { medName, stockText } from './shared'
+import { medName, monthYear, Schedule, StockPill } from './shared'
 import { useGoodsTax } from './TaxCheck'
 
 export interface Shift { id: string; openedAt: string; openingCashPaise: number }
@@ -67,20 +69,22 @@ export function ShiftModal({ mode, state, onClose }: { mode: 'open' | 'close'; s
 interface Line { m: Medicine; qty: number; /** sold by the whole pack (strip) rather than loose units */ pack?: boolean }
 const stepOf = (l: Line) => (l.pack ? l.m.packSize : 1)
 interface PayRow { method: 'CASH' | 'UPI' | 'CARD'; amount: string; reference: string }
-interface Held { id: string; at: number; lines: Line[]; patient: PatientRow | null; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES'; rxId?: string | null; prescriber?: string; script?: Script; buyer?: Buyer }
+interface Held { id: string; createdAt: string; patient: Pick<PatientRow, 'id' | 'fullName' | 'patientNo'> | null; consultationId?: string | null; lines: { medicineId: string; qty: number; pack?: boolean }[]; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES'; prescriber: string; script?: Script; buyer?: Buyer }
 /** The rest of the prescription's particulars, and who a business bill is made out to. */
 interface Script { address: string; regNo: string }
 interface Buyer { open: boolean; gstin: string; address: string; state: string }
 const NO_SCRIPT: Script = { address: '', regNo: '' }
 const NO_BUYER: Buyer = { open: false, gstin: '', address: '', state: '' }
-const HELD = 'hms.pos.held'
-const loadHeld = (): Held[] => { try { return JSON.parse(localStorage.getItem(HELD) ?? '[]') } catch { return [] } }
-const saveHeld = (h: Held[]) => { try { localStorage.setItem(HELD, JSON.stringify(h)) } catch { /* private mode */ } }
+const NONE: Held[] = []
+/** How many waiting prescriptions the server gives at a time. */
+const RX_PAGE = 200
+/** Medicines by id, wherever they stand in a long list. */
+const byIds = (ids: string[]) => (ids.length ? api<Medicine[]>(`/medicines?ids=${[...new Set(ids)].join(',')}`) : Promise.resolve([]))
 const METHOD = { CASH: { label: 'Cash', icon: Banknote }, UPI: { label: 'UPI', icon: Smartphone }, CARD: { label: 'Card', icon: CreditCard } } as const
 
 export default function Pos() {
   const qc = useQueryClient()
-  const { branch, can } = useAuth()
+  const { branch, branchId, can } = useAuth()
   const [params, setParams] = useSearchParams()
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift') })
   const [q, setQ] = useState('')
@@ -98,10 +102,12 @@ export default function Pos() {
   const [discount, setDiscount] = useState('')
   const [discountMode, setDiscountMode] = useState<'PERCENT' | 'RUPEES'>('PERCENT')
   const [pays, setPays] = useState<PayRow[]>([{ method: 'CASH', amount: '', reference: '' }])
-  const [held, setHeld] = useState<Held[]>(loadHeld)
+  // Held bills are one person's at one branch, for a day. The server keeps them, so a closed tab loses none and no name stays on this computer.
+  const heldKey = ['pos-held', branchId], heldQ = useQuery({ queryKey: heldKey, queryFn: () => api<Held[]>('/pos/held') }), held = heldQ.data ?? NONE
+  const [parking, setParking] = useState(false)
   const [receipt, setReceipt] = useState<{ id: string; change: number; warnings?: string[] } | null>(null)
   const [autoPrint, setAutoPrint] = useState(() => { try { return localStorage.getItem('hms.pos.autoprint') === '1' } catch { return false } })
-  const [tab, setTab] = useState<'items' | 'rx'>('items')
+  const [tab, setTab] = useState<'items' | 'rx'>(params.get('show') === 'rx' ? 'rx' : 'items')
   const [view, setView] = useState<'list' | 'grid'>(() => { try { return localStorage.getItem('hms.pos.view') === 'grid' ? 'grid' : 'list' } catch { return 'list' } })
   const [cursor, setCursor] = useState(0)
   const [flash, setFlash] = useState<string | null>(null)
@@ -115,6 +121,11 @@ export default function Pos() {
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 140); return () => clearTimeout(t) }, [q])
   const { data: meds = [] } = useQuery({ queryKey: ['medicines', 'pos', dq], queryFn: () => api<Medicine[]>(`/medicines?q=${encodeURIComponent(dq)}`), staleTime: 4000 })
   const rxs = useQuery({ queryKey: ['pharmacy-rx'], queryFn: () => api<PendingRx[]>('/pharmacy/prescriptions') })
+  const [rxQ, setRxQ] = useState('')
+  const [rxOlder, setRxOlder] = useState<{ rows: PendingRx[]; more: boolean; error?: Error }>({ rows: [], more: true })
+  const waitingRx = [...new Map([...(rxs.data ?? []), ...rxOlder.rows].map((r) => [r.id, r])).values()]
+  const moreRx = () => api<PendingRx[]>(`/pharmacy/prescriptions?before=${encodeURIComponent(waitingRx.at(-1)!.completedAt)}`).then((l) => setRxOlder((o) => ({ rows: [...o.rows, ...l], more: l.length === RX_PAGE })), (error: Error) => setRxOlder((o) => ({ ...o, error })))
+  const rxShown = waitingRx.filter((r) => `${r.patient.fullName} ${r.patient.patientNo}`.toLowerCase().includes(rxQ.trim().toLowerCase()))
 
   const status = useGoodsTax().data?.gstStatus, registered = status === undefined || status === 'REGISTERED'
 
@@ -199,7 +210,7 @@ export default function Pos() {
     setRxId(rx.id)
     setLines([])
     void (async () => {
-      const all = await api<Medicine[]>('/medicines')
+      const all = await byIds(found.map((f) => f.id))
       setLines(found.flatMap((f) => { const m = all.find((x) => x.id === f.id); return m && m.onHand > 0 ? [{ m, qty: Math.min(f.qty, m.onHand) }] : [] }))
       const missing = rx.items.filter((i) => !i.medicineId || !all.find((x) => x.id === i.medicineId && x.onHand > 0))
       setNotice(missing.length ? `Not available to add: ${missing.map((i) => i.name).join(', ')}` : null)
@@ -213,17 +224,27 @@ export default function Pos() {
 
   const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setScript(NO_SCRIPT); setBuyer(NO_BUYER); setRxId(null); setPackId(''); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null); safety.clear(); d.clear() }
   const holdRef = useRef<() => void>(() => undefined)
-  const hold = () => {
-    if (!lines.length || lockedRef.current) return
-    const next = [{ id: crypto.randomUUID(), at: Date.now(), lines, patient, name, phone, discount, discountMode, rxId, prescriber, script, buyer }, ...held].slice(0, 10)
-    setHeld(next); saveHeld(next); reset()
+  /** What is on the counter now, as the server keeps it: which medicines and how many. Price and stock are looked up again when it is opened. */
+  const park = () => api('/pos/held', { method: 'POST', body: JSON.stringify({ patientId: patient?.id ?? null, consultationId: rxId, lines: lines.map((l) => ({ medicineId: l.m.id, qty: l.qty, pack: l.pack })), name, phone, prescriber, script, buyer, discount, discountMode }) })
+  const busyHold = async (f: () => Promise<void>) => {
+    if (parking || lockedRef.current) return
+    setParking(true); setNotice(null)
+    try { await f() } catch (e) { setNotice((e as Error).message) } finally { setParking(false); void qc.invalidateQueries({ queryKey: heldKey }) }
   }
+  const hold = () => { if (lines.length) void busyHold(async () => { await park(); reset(); toast('Bill on hold for today. Open it again from “Held bills”') }) }
   holdRef.current = hold
-  const resume = (h: Held) => {
-    const rest = held.filter((x) => x.id !== h.id)
-    setHeld(rest); saveHeld(rest)
-    setLines(h.lines); setPatient(h.patient); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode); setRxId(h.rxId ?? null); setPrescriber(h.prescriber ?? ''); setScript(h.script ?? NO_SCRIPT); setBuyer(h.buyer ?? NO_BUYER)
-  }
+  const resume = (h: Held) => void busyHold(async () => {
+    const all = await byIds(h.lines.map((l) => l.medicineId))
+    // What is on the counter now is put on hold in its place, not thrown away.
+    if (lines.length) await park()
+    await api(`/pos/held/${h.id}`, { method: 'DELETE' })
+    reset(); safety.clear(); d.clear()
+    const now = h.lines.map((l) => ({ l, m: all.find((m) => m.id === l.medicineId) })), short = now.filter(({ l, m }) => !m || m.onHand < l.qty)
+    setLines(now.flatMap(({ l, m }) => { const qty = m ? Math.min(l.qty, m.onHand) : 0; return m && qty > 0 ? [{ m, qty, pack: l.pack && qty % m.packSize === 0 }] : [] }))
+    setPatient(h.patient as PatientRow | null); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode); setRxId(h.consultationId ?? null); setPrescriber(h.prescriber); setScript(h.script ?? NO_SCRIPT); setBuyer(h.buyer ?? NO_BUYER)
+    if (short.length) setNotice(`Less in stock than when this bill was put on hold: ${short.map(({ m }) => (m ? medName(m) : 'a medicine no longer sold')).join(', ')}. Check the quantities.`)
+  })
+  useLeaveWarning(lines.length > 0)
 
   const d = useDiscount({ context: 'POS', subtotalPaise: subtotal, offPaise: discountPaise, patientId: patient?.id, customerName: patient ? undefined : name })
   const given = useRef(0)
@@ -287,11 +308,12 @@ export default function Pos() {
   }
 
   return (
-    <div className="grid h-full min-h-[600px] gap-4 xl:grid-cols-[1fr_440px]">
+    <div className="relative grid h-full min-h-[600px] gap-4 xl:grid-cols-[1fr_440px]">
+      <h1 className="sr-only">Pharmacy counter</h1>
       {/* ── pick items ── */}
       <section className="flex min-h-0 flex-col">
-        <div className="mb-3 flex items-center gap-3">
-          <div className="flex flex-1 items-center gap-3 rounded-full border border-line bg-white px-5 py-3 transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="flex min-w-64 flex-1 items-center gap-3 rounded-xl border border-line bg-white px-4 py-3 transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
             <Search size={18} className="text-muted" />
             <input ref={input} autoFocus value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => {
               if (e.key === 'Enter') { e.preventDefault(); void onEnter() }
@@ -299,14 +321,14 @@ export default function Pos() {
               else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)) }
               else if (e.key === 'Escape') { setQ(''); setAlts(null); setNotice(null) }
               else if (!q && lines.length && (e.key === '+' || e.key === '-')) { e.preventDefault(); const l = lines[lines.length - 1]!; setQty(l.m.id, l.qty + (e.key === '+' ? stepOf(l) : -stepOf(l))) }
-            }} placeholder="Scan barcode or type medicine, ↑↓ then Enter to add" className="w-full bg-transparent text-sm outline-none" />
+            }} placeholder="Scan or type a medicine" className="w-full bg-transparent text-sm outline-none" />
             {q && <button onClick={() => setQ('')} className="text-muted hover:text-ink" aria-label="Clear"><X size={16} /></button>}
           </div>
-          <button onClick={() => setRecent(true)} className="rounded-full p-3 text-muted ring-1 ring-line hover:bg-surface hover:text-ink" title="Recent sales and reprint (F7)" aria-label="Recent sales"><History size={18} /></button>
-          <button onClick={() => { const v = view === 'list' ? 'grid' : 'list'; setView(v); try { localStorage.setItem('hms.pos.view', v) } catch { /* private mode */ } }} className="rounded-full p-3 text-muted ring-1 ring-line hover:bg-surface hover:text-ink" title="Switch list and card view" aria-label="Switch view">{view === 'list' ? <LayoutGrid size={18} /> : <List size={18} />}</button>
-          <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-            <button onClick={() => setTab('items')} className={clsx('rounded-full px-4 py-2 text-sm font-medium', tab === 'items' ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>Medicines</button>
-            <button onClick={() => setTab('rx')} className={clsx('rounded-full px-4 py-2 text-sm font-medium', tab === 'rx' ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>Prescriptions{rxs.data?.length ? ` (${rxs.data.length})` : ''}</button>
+          <button onClick={() => setRecent(true)} className="rounded-xl p-3 text-muted outline-none ring-1 ring-line hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200" title="Recent sales and reprint (F7)" aria-label="Recent sales"><History size={18} /></button>
+          <button onClick={() => { const v = view === 'list' ? 'grid' : 'list'; setView(v); try { localStorage.setItem('hms.pos.view', v) } catch { /* private mode */ } }} className="rounded-xl p-3 text-muted outline-none ring-1 ring-line hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200" title="Switch list and card view" aria-label="Switch view">{view === 'list' ? <LayoutGrid size={18} /> : <List size={18} />}</button>
+          <div className="flex rounded-xl bg-surface p-1 ring-1 ring-line">
+            <button aria-pressed={tab === 'items'} onClick={() => setTab('items')} className={clsx('rounded-lg px-4 py-2 text-sm font-medium', tab === 'items' ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>Medicines</button>
+            <button aria-pressed={tab === 'rx'} onClick={() => setTab('rx')} className={clsx('rounded-lg px-4 py-2 text-sm font-medium', tab === 'rx' ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>Prescriptions{rxs.data?.length ? ` (${rxs.data.length})` : ''}</button>
           </div>
         </div>
         {notice && <p className="mb-3 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-800">{notice}</p>}
@@ -318,17 +340,17 @@ export default function Pos() {
           {tab === 'items' && view === 'list' ? (
             <div className="overflow-hidden rounded-2xl ring-1 ring-line">
               <div className="grid grid-cols-[1fr_64px_84px_116px_84px] gap-3 bg-surface px-4 py-2.5 text-xs font-semibold text-muted"><span>Medicine</span><span>Rack</span><span>Expiry</span><span className="text-right">Stock</span><span className="text-right">MRP</span></div>
-              <ul role="listbox" className="divide-y divide-line">
+              <ul role="listbox" aria-label="Medicines" className="divide-y divide-line">
                 {meds.map((m, i) => {
                   const soon = m.nextExpiry && new Date(m.nextExpiry).getTime() - Date.now() < 90 * 86_400_000
                   return (
                     <li key={m.id} id={`med-${i}`} role="option" aria-selected={i === cursor} onMouseEnter={() => setCursor(i)} onClick={() => { add(m); input.current?.focus() }}
-                      className={clsx('grid cursor-pointer grid-cols-[1fr_64px_84px_116px_84px] items-center gap-3 px-4 py-2.5 text-sm', i === cursor && 'bg-brand-50', m.onHand <= 0 && 'opacity-60')}>
-                      <span className="min-w-0"><span className="block truncate font-semibold">{medName(m)}{scheduleBadge(m.scheduleClass) && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs font-bold text-red-600">{scheduleBadge(m.scheduleClass)}</span>}</span><span className="block truncate text-xs text-muted">{[m.genericName, m.manufacturer].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></span>
+                      className={clsx('grid cursor-pointer grid-cols-[1fr_64px_84px_116px_84px] items-center gap-3 px-4 py-2.5 text-sm', i === cursor && 'bg-brand-50', m.onHand <= 0 && 'text-muted')}>
+                      <span className="min-w-0"><span className="block truncate font-semibold">{medName(m)}<Schedule c={m.scheduleClass} /></span><span className="block truncate text-xs text-muted">{[m.genericName, m.manufacturer].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></span>
                       <span className="text-xs text-muted">{m.rack ?? '-'}</span>
-                      <span className={clsx('text-xs', soon ? 'font-semibold text-amber-700' : 'text-muted')}>{m.nextExpiry ? new Date(m.nextExpiry).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }) : '-'}</span>
-                      <span className="text-right"><span className={clsx('inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold', m.onHand === 0 ? 'bg-red-100 text-red-600' : m.onHand <= m.reorderLevel ? 'bg-amber-100 text-amber-700' : 'bg-brand-100 text-brand-700')}>{stockText(m)}</span></span>
-                      <span className="text-right font-bold">{rupees(m.pricePaise)}</span>
+                      <span className={clsx('text-xs', soon ? 'font-semibold text-amber-700' : 'text-muted')}>{m.nextExpiry ? monthYear(m.nextExpiry) : '-'}</span>
+                      <span className="text-right"><StockPill m={m} /></span>
+                      <span className="text-right font-semibold tabular-nums">{rupees(m.pricePaise)}</span>
                     </li>
                   )
                 })}
@@ -349,15 +371,19 @@ export default function Pos() {
             </div>
           ) : (
             <div className="space-y-3">
-              {rxs.data?.map((r) => (
+              {(rxs.data?.length ?? 0) > 5 && <SearchBox value={rxQ} onChange={setRxQ} placeholder="Patient name or number" label="Find a prescription" />}
+              {rxShown.map((r) => (
                 <div key={r.id} className="rounded-2xl p-4 ring-1 ring-line">
-                  <div className="flex items-start justify-between gap-3"><div><p className="font-semibold">{r.patient.fullName} <span className="text-xs font-normal text-muted">{r.patient.patientNo}</span></p><p className="text-xs text-muted">{r.doctor?.fullName ? `Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')} · ` : ''}{new Date(r.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div><Button className="!py-2" onClick={() => loadRx(r)}>Load into cart</Button></div>
+                  <div className="flex items-start justify-between gap-3"><div><p className="font-semibold">{r.patient.fullName} <span className="text-xs font-normal text-muted">{r.patient.patientNo}</span></p><p className="text-xs text-muted">{r.doctor?.fullName ? `Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')} · ` : ''}{new Date(r.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div><Button variant="ghost" className="shrink-0 !py-2" onClick={() => loadRx(r)}>Load into cart</Button></div>
                   <AllergyLine className="mt-2 text-xs" status={r.allergy.status} allergies={r.allergy.allergies.map((x) => x.text)} />
-                  {r.prescriber.map((x) => <p key={x.key} className="mt-1 text-xs text-amber-800">{x.title}.{x.reason ? ` Doctor's reason: “${x.reason}”` : ' Checked by the doctor.'}</p>)}
+                  {r.prescriber.filter((x, i, all) => all.findIndex((y) => y.title === x.title && y.reason === x.reason) === i).map((x) => <p key={x.key} className="mt-1 text-xs text-amber-800">{x.title}.{x.reason ? ` Doctor's reason: “${x.reason}”` : ' Checked by the doctor.'}</p>)}
                   <ul className="mt-2 space-y-0.5 text-sm text-muted">{r.items.map((i) => <li key={i.id ?? i.name}>{i.name} × {i.quantity}</li>)}</ul>
                 </div>
               ))}
               {rxs.data?.length === 0 && <p className="py-16 text-center text-sm text-muted">No prescriptions are waiting.</p>}
+              {!!rxs.data?.length && rxShown.length === 0 && <p className="py-16 text-center text-sm text-muted">No waiting prescription for “{rxQ.trim()}”.</p>}
+              {rxs.data?.length === RX_PAGE && rxOlder.more && <div className="text-center"><Button variant="ghost" onClick={() => void moreRx()}>Show older</Button></div>}
+              <Problem error={rxOlder.error} />
             </div>
           )}
         </div>
@@ -368,8 +394,8 @@ export default function Pos() {
         <Hold m={sale} className="flex min-h-0 flex-1 flex-col">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="mr-auto flex items-center gap-2 font-semibold"><ShoppingCart size={18} /> Current bill</h2>
-          {held.length > 0 && <Select value="" onChange={(id) => { const h = held.find((x) => x.id === id); if (h) resume(h) }} placeholder={`Held bills (${held.length})`} options={held.map((h) => ({ value: h.id, label: h.patient?.fullName ?? (h.name || 'Walk-in'), hint: `${h.lines.length} items · ${new Date(h.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` }))} className="!w-44 !rounded-full !py-2" />}
-          <button onClick={hold} disabled={!lines.length} className="rounded-full p-2 text-muted hover:bg-white hover:text-ink disabled:opacity-40" title="Hold this bill" aria-label="Hold this bill"><PauseCircle size={18} /></button>
+          {held.length > 0 && <Select ariaLabel="Held bills" value="" onChange={(id) => { const h = held.find((x) => x.id === id); if (h) resume(h) }} placeholder={`Held bills (${held.length})`} options={held.map((h) => ({ value: h.id, label: h.patient?.fullName ?? (h.name || 'Walk-in'), hint: `${h.lines.length} item${h.lines.length === 1 ? '' : 's'} · ${new Date(h.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` }))} className="!w-44 !py-2" />}
+          <button onClick={hold} disabled={!lines.length || parking} className="rounded-lg p-2 text-muted hover:bg-white hover:text-ink disabled:opacity-40" title="Hold this bill" aria-label="Hold this bill"><PauseCircle size={18} /></button>
           <button onClick={reset} disabled={!lines.length && !patient} className="rounded-full p-2 text-muted hover:bg-white hover:text-red-600 disabled:opacity-40" title="Clear" aria-label="Clear bill"><Trash2 size={17} /></button>
         </div>
 
@@ -389,7 +415,7 @@ export default function Pos() {
               <li key={l.m.id} className={clsx('flex items-center gap-2 rounded-xl px-3 py-2.5 ring-1 transition-colors duration-500', flash === l.m.id ? 'bg-brand-100 ring-brand-300' : 'bg-white ring-line')}>
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{medName(l.m)}</p>
-                  <p className={clsx('text-xs', l.qty >= l.m.onHand ? 'font-semibold text-amber-700' : 'text-muted')}>{l.pack ? `${rupees(l.m.pricePaise * l.m.packSize)} per ${l.m.packLabel} of ${l.m.packSize}` : `${rupees(l.m.pricePaise)} each`}{l.qty >= l.m.onHand ? ' · all stock' : ''}{l.m.nextExpiry && new Date(l.m.nextExpiry).getTime() - Date.now() < 90 * 86_400_000 ? ` · exp ${new Date(l.m.nextExpiry).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })}` : ''}</p>
+                  <p className={clsx('text-xs', l.qty >= l.m.onHand ? 'font-semibold text-amber-700' : 'text-muted')}>{l.pack ? `${rupees(l.m.pricePaise * l.m.packSize)} per ${l.m.packLabel} of ${l.m.packSize}` : `${rupees(l.m.pricePaise)} each`}{l.qty >= l.m.onHand ? ' · all stock' : ''}{l.m.nextExpiry && new Date(l.m.nextExpiry).getTime() - Date.now() < 90 * 86_400_000 ? ` · exp ${monthYear(l.m.nextExpiry)}` : ''}</p>
                   {l.m.packSize > 1 && <div className="mt-1 inline-flex rounded-md bg-surface p-0.5 ring-1 ring-line">{([[true, l.m.packLabel], [false, 'Loose']] as const).map(([p, label]) => <button key={label} onClick={() => setMode(l.m.id, p)} className={clsx('rounded px-2 py-0.5 text-xs font-semibold capitalize', !!l.pack === p ? 'bg-brand-700 text-white' : 'text-muted')}>{label}</button>)}</div>}
                 </div>
                 <div className="flex items-center gap-1">
@@ -426,7 +452,7 @@ export default function Pos() {
             </div>
           ) : <button className="text-xs font-semibold text-brand-700" onClick={() => setBuyer({ ...buyer, open: true })}>+ Address or company GSTIN on the bill</button>)}
 
-          {status === 'NOT_SET' && lines.length > 0 && <Notice tone="red">No GSTIN is set, so this bill will carry no GST. An admin sets it under Settings, Hospital profile.</Notice>}
+          {status === 'NOT_SET' && lines.length > 0 && <Notice tone="red">No GSTIN is set, so this bill will carry no GST. An admin sets it under Settings, Tax.</Notice>}
           {registered && noRate.length > 0 && <Notice title="GST rate to confirm">{noRate.map((l) => medName(l.m)).join(', ')}. The sale can go on. {can('pharmacy:write') ? <a className="font-semibold underline" href="/pharmacy/inventory?view=tax" target="_blank" rel="noreferrer">Open the tax check</a> : 'Tell the pharmacist.'}</Notice>}
 
           {lines.length > 0 && <SaleSafetyPanel safety={safety} />}
@@ -450,7 +476,7 @@ export default function Pos() {
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted">Payment</p>
+                <p className="text-xs font-semibold text-muted">Payment</p>
                 {pays.map((p, i) => {
                   const M = METHOD[p.method]
                   return (
@@ -466,7 +492,7 @@ export default function Pos() {
                   )
                 })}
                 {cashRow && total > 0 && (
-                  <div className="flex flex-wrap gap-1.5">{[total - othersPaid, ...[100, 200, 500, 2000].filter((n) => n * 100 > total - othersPaid)].filter((v, i, a) => v > 0 && a.indexOf(v) === i).slice(0, 5).map((v, i) => { const amt = i === 0 ? v : v * 100; return <button key={amt} onClick={() => setPay(pays.indexOf(cashRow), { amount: String(amt / 100) })} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold ring-1 ring-line hover:bg-brand-50">{i === 0 ? 'Exact' : rupees(amt)}</button> })}</div>
+                  <div className="flex flex-wrap gap-1.5">{[total - othersPaid, ...[100, 200, 500, 1000].filter((n) => n * 100 > total - othersPaid)].filter((v, i, a) => v > 0 && a.indexOf(v) === i).slice(0, 5).map((v, i) => { const amt = i === 0 ? v : v * 100; return <button key={amt} onClick={() => setPay(pays.indexOf(cashRow), { amount: String(amt / 100) })} className="rounded-full bg-white px-3 py-1.5 text-xs font-semibold ring-1 ring-line hover:bg-brand-50">{i === 0 ? 'Exact' : rupees(amt)}</button> })}</div>
                 )}
                 {pays.length < 3 && <button onClick={() => setPays([...pays, { method: 'UPI', amount: '', reference: '' }])} className="text-xs font-semibold text-brand-700">+ Split payment</button>}
                 {change > 0 && <p className="rounded-xl bg-brand-100 px-4 py-2.5 text-sm font-semibold text-brand-800">Give back {rupees(change)} in change</p>}

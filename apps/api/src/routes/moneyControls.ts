@@ -214,10 +214,11 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
 
   // Only the owner, and never quietly: loosening a control needs a reason, and every change is in the audit trail with what it was before.
   app.put("/settings/money", { config: { care: "normal" }, preHandler: staffGuard("billing:controls") }, async (req) => {
-    const { reason, ...input } = moneySettingsInput.parse(req.body);
+    const { reason, ...sent } = moneySettingsInput.parse(req.body);
     const { tid: tenantId, sub } = staff(req);
     return withTenant(db, tenantId, async (tx) => {
       const before = await getMoneySettings(tx, tenantId);
+      const input = { ...sent, collectionTargetPercent: sent.collectionTargetPercent === undefined ? before.collectionTargetPercent : sent.collectionTargetPercent };
       const looser = (before.cashLimitOn && !input.cashLimitOn) || input.cashLimitPaise > before.cashLimitPaise || Object.entries(input.discountCeilings).some(([k, v]) => v > (before.discountCeilings[k] ?? DEFAULT_CEILING));
       if (looser && (reason?.length ?? 0) < 10) throw httpError(400, "Write at least 10 letters on why this control is being loosened. It is kept in the audit trail.", { code: "REASON_REQUIRED" });
       await saveMoneySettings(tx, tenantId, input);

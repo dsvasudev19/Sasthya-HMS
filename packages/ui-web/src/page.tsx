@@ -25,7 +25,7 @@ export function SearchBox({ value, onChange, placeholder, label, className, auto
   return (
     <div className={clsx('flex min-w-56 items-center gap-2 rounded-xl border border-line bg-white px-3.5 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100', className)}>
       <Search size={16} className="shrink-0 text-muted" aria-hidden />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} autoFocus={autoFocus} className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-400" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} autoFocus={autoFocus} className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-500" />
       {value && <button type="button" onClick={() => onChange('')} aria-label="Clear the search" className="rounded-md p-1 text-muted hover:text-ink"><X size={14} /></button>}
     </div>
   )
@@ -35,7 +35,7 @@ export interface Column { label: ReactNode; /** Numbers and money line up on the
 /** A list. Head and rows share one look; it scrolls sideways inside itself rather than pushing the page. `empty` is drawn when there are no rows. */
 export function Table({ head, children, minWidth = 640, empty, label, dense }: { head: (string | Column)[]; children?: ReactNode; minWidth?: number; empty?: ReactNode; label: string; dense?: boolean }) {
   return (
-    <div className="overflow-x-auto rounded-2xl ring-1 ring-line" tabIndex={-1}>
+    <div className="relative overflow-x-auto rounded-2xl ring-1 ring-line" tabIndex={-1}>
       <table aria-label={label} className={clsx('w-full text-left text-sm [&_td]:align-middle', dense ? '[&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2.5' : '[&_td]:px-4 [&_td]:py-3 [&_th]:px-4 [&_th]:py-3')} style={{ minWidth }}>
         <thead className="bg-surface text-xs font-semibold text-muted"><tr>{head.map((h, i) => { const c = typeof h === 'string' ? { label: h } : h; return <th key={i} scope="col" className={clsx('whitespace-nowrap', c.right && 'text-right', c.className)}>{c.label}{c.sr && <span className="sr-only">{c.sr}</span>}</th> })}</tr></thead>
         <tbody className="divide-y divide-line">{children}</tbody>
@@ -61,7 +61,7 @@ export function RowMenu({ items, label }: { items: (MenuItem | false | null | un
   const move = (d: number) => { const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? []); all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus() }
   return (
     <>
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="rounded-lg p-2 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200"><MoreHorizontal size={18} /></button>
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="inline-grid place-items-center rounded-lg p-2 text-muted outline-none hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200"><MoreHorizontal size={18} /></button>
       <Floating anchor={btn} open={open} onClose={close} minWidth={220}>
         <div ref={box} role="menu" aria-label={label} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) } else if (e.key === 'Tab') { close(); btn.current?.focus() } }}>
           {list.map((i) => (

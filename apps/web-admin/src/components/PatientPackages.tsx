@@ -30,7 +30,7 @@ function SellModal({ patientId, admitted, onClose, onSold }: { patientId: string
   const refresh = useRefresh()
   const { hasFeature } = useAuth()
   const q = useQuery({ queryKey: ['packages', 'on-sale'], queryFn: () => api<CarePackage[]>('/packages') })
-  const [f, setF] = useState({ id: '', billing: 'NOW' as 'NOW' | 'AT_DISCHARGE', method: 'CASH', amount: '', reference: '', tests: true })
+  const [f, setF] = useState({ id: '', billing: 'NOW' as 'NOW' | 'AT_DISCHARGE', method: '', amount: '', reference: '', tests: true })
   const p = q.data?.find((x) => x.id === f.id)
   const hasTests = !!p?.items.some((i) => i.kind === 'LAB_TEST') && hasFeature('lab')
   const later = f.billing === 'AT_DISCHARGE', paise = f.method === 'NONE' ? 0 : later || f.amount ? toPaise(f.amount) : p?.pricePaise ?? 0
@@ -52,13 +52,13 @@ function SellModal({ patientId, admitted, onClose, onSold }: { patientId: string
             <>
               <div className="space-y-1.5 rounded-xl bg-surface p-3 text-sm ring-1 ring-line"><p>{contents(p.items)}.</p><p className="text-muted">Good for {p.validDays} days. {p.cancelFeePercent ? `If cancelled, ${p.cancelFeePercent}% of the price and whatever was used is kept.` : 'If cancelled, only what was used is charged.'}</p>{p.terms && <p className="text-muted">{p.terms}</p>}</div>
               <Field label="Bill it"><Select ariaLabel="Bill it" value={f.billing} onChange={(billing) => setF({ ...f, billing, amount: '' })} options={[{ value: 'NOW', label: 'Now' }, { value: 'AT_DISCHARGE', label: 'With the inpatient bill', hint: admitted ? undefined : 'When the patient is discharged' }]} /></Field>
-              <div className="grid gap-3 sm:grid-cols-2"><Field label={later ? 'Deposit (₹)' : 'Collect now (₹)'}><MoneyInput value={f.amount} disabled={f.method === 'NONE'} onChange={(amount) => setF({ ...f, amount })} placeholder={later ? 'None' : String(p.pricePaise / 100)} /></Field><Field label="Paid by"><Select ariaLabel="Paid by" value={f.method} onChange={(method) => setF({ ...f, method })} options={[...PAY_METHODS, ...(later ? [] : [{ value: 'NONE', label: 'Pay later' }])]} /></Field></div>
-              {f.method !== 'CASH' && f.method !== 'NONE' && paise > 0 && <Field label="Payment reference"><input className={inputCls} value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>}
+              <div className="grid gap-3 sm:grid-cols-2"><Field label={later ? 'Deposit (₹)' : 'Collect now (₹)'}><MoneyInput value={f.amount} disabled={f.method === 'NONE'} onChange={(amount) => setF({ ...f, amount })} placeholder={later ? 'None' : String(p.pricePaise / 100)} /></Field><Field label="Paid by"><Select ariaLabel="Paid by" placeholder="Choose" value={f.method} onChange={(method) => setF({ ...f, method })} options={[...PAY_METHODS, ...(later ? [] : [{ value: 'NONE', label: 'Pay later' }])]} /></Field></div>
+              {f.method && f.method !== 'CASH' && f.method !== 'NONE' && paise > 0 && <Field label="Payment reference"><input className={inputCls} value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>}
               {over && <p role="alert" className="text-sm text-red-600">That is more than the price.</p>}
               {hasTests && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={f.tests} onChange={(e) => setF({ ...f, tests: e.target.checked })} />Send its tests to the lab now</label>}
             </>
           )}
-          <Button type="submit" className="w-full" disabled={!p || over}>{sell.isPending ? 'Saving…' : !p ? 'Sell package' : later ? (paise ? `Sell and take ${rupees(paise)} deposit` : 'Sell, bill at discharge') : paise ? `Sell and collect ${rupees(paise)}` : 'Sell, pay later'}</Button>
+          <Button type="submit" className="w-full" disabled={!p || over || (paise > 0 && !f.method)}>{sell.isPending ? 'Saving…' : !p ? 'Choose the package' : paise > 0 && !f.method ? 'Choose how they pay' : later ? (paise ? `Sell and take ${rupees(paise)} deposit` : 'Sell, bill at discharge') : paise ? `Sell and collect ${rupees(paise)}` : 'Sell, pay later'}</Button>
           </Hold>
           <MoneyNotice m={sell} />
         </form>

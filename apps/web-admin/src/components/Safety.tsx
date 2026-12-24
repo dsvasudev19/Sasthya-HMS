@@ -2,7 +2,8 @@ import clsx from 'clsx'
 import { AlertOctagon, AlertTriangle, CircleHelp, Info, Pencil, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { fmtDate } from '../lib/format'
-import { reasonOk, type AllergyItem, type AllergyStatus, type Answers, type PrescriberReason, type SafetyAlert } from '../lib/safety'
+import { OVERRIDE_REASONS, type OverrideReason } from '@hms/contracts'
+import { ranked, reasonOk, type AllergyItem, type AllergyStatus, type Answers, type PrescriberReason, type Reasoned, type ReasonedAnswers, type SafetyAlert } from '../lib/safety'
 import { Button, inputCls } from './ui'
 
 const said = (a: AllergyItem) => [a.reaction, a.severity?.toLowerCase()].filter(Boolean).join(', ')
@@ -73,7 +74,53 @@ export function AlertAnswers({ alerts, answers, onAnswer, prescriber = [], check
   )
 }
 
+/** Reasons that can apply to this alert: an allergy is not answered with "the combination is intended". */
+const reasonsFor = (a: SafetyAlert): OverrideReason[] => (a.kind.startsWith('ALLERGY') ? ['TOLERATED', 'NOT_ALLERGY', 'BENEFIT', 'NO_ALTERNATIVE', 'OTHER'] : ['INTENDED', 'TOLERATED', 'BENEFIT', 'NO_ALTERNATIVE', 'OTHER'])
+/** The same medicine still running from an earlier visit: at a follow-up that is the usual case, so one tick answers for all of them. */
+export const continues = (a: SafetyAlert) => a.level === 'CHECK' && a.kind === 'DUPLICATE_INGREDIENT' && a.lines.length === 1
+
+/**
+ * The alerts at signing, most serious first. A red one needs a reason from the list, in one press, and words only when no reason on it fits. An amber
+ * one needs a tick. Things to know about are shown and ask nothing.
+ */
+export function AlertReasons({ alerts, answers, onAnswer, onAllergies, firstRef }: { alerts: SafetyAlert[]; answers: ReasonedAnswers; onAnswer: (key: string, value: Reasoned | undefined) => void; onAllergies?: () => void; firstRef?: React.Ref<HTMLElement> }) {
+  const again = alerts.filter(continues), rest = ranked(alerts.filter((a) => !continues(a)))
+  // A medicine given at every visit is on several papers at once. To the doctor it is one medicine.
+  const running = [...new Map([...again].reverse().map((a) => [a.lines[0], a])).values()].reverse()
+  return (
+    <ul className="space-y-2.5">
+      {rest.map((a, i) => {
+        const L = LOOK[a.level], r = answers[a.key]
+        return (
+          <li key={a.key} className={clsx('space-y-2 rounded-xl p-3 text-sm ring-1', L.box)}>
+            <p className={clsx('flex items-start gap-2 font-semibold', L.text)}><L.icon size={16} className="mt-0.5 shrink-0" /> {a.title}</p>
+            <p className="text-sm text-ink">{a.detail}</p>
+            {a.source && <p className="text-xs text-muted">Source: {a.source}</p>}
+            {a.level === 'STOP' && a.kind === 'ALLERGY_STATUS' && onAllergies && <Button ref={i === 0 ? (firstRef as React.Ref<HTMLButtonElement>) : undefined} type="button" size="sm" onClick={onAllergies}>Record allergies now</Button>}
+            {a.level === 'STOP' && (
+              <fieldset className="space-y-1.5"><legend className="mb-1 text-xs font-medium">{a.kind === 'ALLERGY_STATUS' ? 'Or say why you are going ahead without asking' : 'Why are you going ahead?'}</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {(a.kind === 'ALLERGY_STATUS' ? (['OTHER'] as const) : reasonsFor(a)).map((code, j) => <button key={code} ref={i === 0 && j === 0 && !(a.kind === 'ALLERGY_STATUS' && onAllergies) ? (firstRef as React.Ref<HTMLButtonElement>) : undefined} type="button" aria-pressed={r?.code === code} onClick={() => onAnswer(a.key, r?.code === code ? undefined : { ...r, code })} className={clsx('min-h-9 rounded-lg px-3 py-1.5 text-left text-sm outline-none ring-1 transition focus-visible:ring-4 focus-visible:ring-brand-200', r?.code === code ? 'bg-brand-700 font-semibold text-white ring-brand-700' : 'bg-white text-ink ring-line hover:bg-surface')}>{OVERRIDE_REASONS[code]}</button>)}
+                </div>
+                {r?.code && <label className="block text-xs">{r.code === 'OTHER' ? 'Your reason' : 'Anything to add (optional)'}<input autoFocus={r.code === 'OTHER'} className={clsx(inputCls, 'mt-1')} maxLength={400} value={r.words ?? ''} onChange={(e) => onAnswer(a.key, { ...r, words: e.target.value })} />{r.code === 'OTHER' && !!r.words && !reasonOk(r.words) && <span className="mt-1 block text-red-700">A few more words, please (at least 10 letters).</span>}</label>}
+              </fieldset>
+            )}
+            {a.level === 'CHECK' && <label className="flex min-h-9 items-center gap-2 text-sm font-semibold"><input ref={i === 0 ? (firstRef as React.Ref<HTMLInputElement>) : undefined} type="checkbox" className="size-4 accent-brand-700" checked={!!r?.ticked} onChange={(e) => onAnswer(a.key, e.target.checked ? { ticked: true } : undefined)} /> I have checked this</label>}
+          </li>
+        )
+      })}
+      {again.length > 0 && (
+        <li className={clsx('space-y-2 rounded-xl p-3 text-sm ring-1', LOOK.CHECK.box)}>
+          <p className={clsx('flex items-start gap-2 font-semibold', LOOK.CHECK.text)}><AlertTriangle size={16} className="mt-0.5 shrink-0" /> {running.length === 1 ? 'One medicine is' : `${running.length} medicines are`} still running from an earlier prescription</p>
+          <ul className="list-disc space-y-0.5 pl-5">{running.map((a) => <li key={a.key}>{a.detail}</li>)}</ul>
+          <label className="flex min-h-9 items-center gap-2 font-semibold"><input ref={rest.length === 0 ? (firstRef as React.Ref<HTMLInputElement>) : undefined} type="checkbox" className="size-4 accent-brand-700" checked={again.every((a) => answers[a.key]?.ticked)} onChange={(e) => again.forEach((a) => onAnswer(a.key, e.target.checked ? { ticked: true } : undefined))} /> This prescription continues them. The patient does not take both.</label>
+        </li>
+      )}
+    </ul>
+  )
+}
+
 /** What the check does and does not cover, next to every place it is used. */
 export function SafetyScope({ rules, className }: { rules: number; className?: string }) {
-  return <p className={clsx('text-xs text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
+  return <p className={clsx('text-xs text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules || 'none yet'}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
 }

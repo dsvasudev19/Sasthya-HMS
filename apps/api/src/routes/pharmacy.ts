@@ -10,7 +10,7 @@ import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, lowStockIds, receiveBatch, startOfToday, stockTotals } from "../stock";
-import { allergyViews, checkSale, prescriberReasonsOf } from "../safety";
+import { allergyViews, checkSale, IN_ORDER, prescriberReasonsOf } from "../safety";
 import { checkRate, gstRules, inpatientExempt, issuerOf, medicineLine } from "../tax";
 import { prescribedBy } from "../rule65";
 import { medicineTaxIssues, nilMedicine, ratesFor, inForce } from "@hms/billing-core";
@@ -142,8 +142,8 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     }),
   );
 
-  // Prescriptions waiting at the counter: completed in the last 3 days, nothing dispensed yet. The newest 200, shown in the order they came; `before`
-  // (the time of the first one on screen) asks for older ones, and `q` finds one by name, patient number or prescription number.
+  // Prescriptions waiting at the counter: completed in the last 3 days, nothing dispensed yet. The newest 200, newest first; `before`
+  // (the time of the last one on screen) asks for older ones, and `q` finds one by name, patient number or prescription number.
   app.get("/pharmacy/prescriptions", { preHandler: staffGuard("pharmacy:read") }, async (req) => {
     const { q, before, limit } = z.object({ q: z.string().trim().max(60).optional(), before: z.coerce.date().optional(), limit: z.coerce.number().int().min(1).max(200).default(200) }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -151,9 +151,10 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
         where: { completedAt: { gte: addDays(new Date(), -3), ...(before ? { lt: before } : {}) }, items: { some: {} }, dispenses: { none: { voidedAt: null } }, appointment: inScope(req),
           ...(q ? { OR: [{ rxNo: { contains: q, mode: "insensitive" } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q, mode: "insensitive" } } }] } : {}) },
         // The counter needs the medicines and the allergies, not the diagnosis or the notes.
-        select: { id: true, rxNo: true, completedAt: true, items: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
+        select: { id: true, rxNo: true, completedAt: true, items: { orderBy: IN_ORDER }, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
+        // Whoever has just come out of the doctor's room is at the counter now.
         orderBy: { completedAt: "desc" }, take: limit,
-      }).then((l) => l.reverse());
+      });
       const medIds = [...new Set(rows.flatMap((r) => r.items.map((i) => i.medicineId).filter(Boolean) as string[]))];
       const totals = await stockTotals(tx, req.access!.branchIds, medIds);
       const allergies = await allergyViews(tx, rows.map((r) => r.patient.id)), reasons = await prescriberReasonsOf(tx, rows.map((r) => r.id));

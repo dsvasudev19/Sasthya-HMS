@@ -126,7 +126,7 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
       const tests = v.tests ?? (x.tests && r.chance(0.55) ? x.tests : []);
       if (tests.length) lab(await send(doctor, "POST", `/appointments/${a.id}/lab-orders`, { testIds: tests.map((t) => test[t]) }), end + r.int(8, 20) * MIN, { picture: x.key, fixed: v.fixed, stop: v.labStop, speed: v.labSpeed });
       await careful(doctor, `/appointments/${a.id}/consultation/complete`, {}, "overrides");
-      if (v.tele) { await send(doctor, "POST", `/appointments/${a.id}/tele/end`, {}); const inv = await raw((tx) => tx.invoice.findFirst({ where: { appointmentId: a.id } })); if (inv) await pay(await due(inv.id), "UPI"); }
+      if (v.tele) { const inv = await raw((tx) => tx.invoice.findFirst({ where: { appointmentId: a.id } })); if (inv) await pay(await due(inv.id), "UPI"); }
       if (items.length && (v.items || r.chance(0.86))) plan(end + r.int(5, 16) * MIN, () => sell(items, { patient: p, consultationId: c.id }));
     });
   });

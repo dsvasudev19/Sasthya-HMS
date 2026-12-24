@@ -22,6 +22,9 @@ const WARN_SECONDS = 60
 /** `hms:activity` is sent by a page that knows someone is there without touching anything, such as a video visit under way. */
 const INPUTS = ['mousedown', 'keydown', 'touchstart', 'wheel', 'hms:activity'] as const
 
+/** A film or a call with sound is running: somebody is listening, even if they touch nothing. The silent picture of a scanner's camera does not count. */
+const inCall = () => [...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended && !v.muted && v.readyState > 2)
+
 /**
  * Watches for a person at the desk. Real input (in any tab) is passed on to the server now and then, a warning shows for the last minute, and at the
  * limit `onIdle` runs. The server counts for itself as well, so closing the lid or stopping this script does not keep a session open.
@@ -48,13 +51,17 @@ export function useIdle(o: { on: boolean; limitMinutes: number; channel: TabChan
     const onInput = () => used()
     const stop = ref.current.channel.listen((m) => { if (m.type === 'active') { last.current = Math.max(last.current, Date.now()); setLeft(null) } })
     for (const e of INPUTS) window.addEventListener(e, onInput, { capture: true, passive: true })
+    // A press inside an embedded page (a PDF, a video) never reaches this one; all it sees is that the frame took the focus.
+    const onFrame = () => { if (document.activeElement?.tagName === 'IFRAME') used() }
+    window.addEventListener('blur', onFrame)
     const timer = setInterval(() => {
+      if (inCall()) used()
       const now = Date.now(), left = Math.ceil((limit - (now - last.current)) / 1000)
       if (left <= 0) return ref.current.onIdle()
       if (last.current > told.current && now - told.current > 30_000) { told.current = now; ref.current.report() }
       setLeft(left <= WARN_SECONDS ? left : null)
     }, 1000)
-    return () => { clearInterval(timer); stop(); for (const e of INPUTS) window.removeEventListener(e, onInput, { capture: true }) }
+    return () => { clearInterval(timer); stop(); window.removeEventListener('blur', onFrame); for (const e of INPUTS) window.removeEventListener(e, onInput, { capture: true }) }
   }, [o.on, limit, used])
   return { secondsLeft: o.on ? secondsLeft : null, stay }
 }

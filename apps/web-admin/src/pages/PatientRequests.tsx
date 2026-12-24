@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import PatientSearch from '../components/PatientSearch'
 import { Empty, Load, Notice, Pill, Problem, Tabs } from '../components/States'
-import { Button, Field, inputCls, Modal } from '../components/ui'
+import { Button, Field, inputCls, Modal, PageHeader, toast } from '../components/ui'
 import { api } from '../lib/api'
 import { ageText, fmtDate, RELATION } from '../lib/format'
 import { when } from '../lib/lab'
@@ -30,7 +30,7 @@ export default function PatientRequests() {
   const q = useQuery({ queryKey: ['patient-requests', view], queryFn: () => api<Request[]>(`/patient-requests?view=${view}`) })
   return (
     <div className="space-y-5 pb-6">
-      <div><h1 className="text-2xl font-bold tracking-tight">Patient requests</h1><p className="text-sm text-muted">Asked in the patient app. The patient sees your answer there.</p></div>
+      <PageHeader title="Patient requests" sub="Asked in the patient app. The patient reads your answer there." />
       <Tabs value={view} onChange={setView} tabs={[{ key: 'open', label: 'Waiting', count: view === 'open' ? q.data?.length : undefined, alert: true }, { key: 'answered', label: 'Answered' }]} />
       <Load q={q} what="The requests">{(rows) => rows.length === 0 ? <Empty>{view === 'open' ? 'Nothing is waiting for an answer.' : 'No requests have been answered yet.'}</Empty> : (
         <ul className="space-y-3">{rows.map((r) => (
@@ -60,7 +60,7 @@ function Answer({ r, approve, onClose }: { r: Request; approve: boolean; onClose
   const save = () => act.run(async () => {
     await api(`/patient-requests/${r.id}/decide`, { method: 'POST', body: JSON.stringify({ approve, answer: answer.trim() || undefined, ...(family ? { patientId: who?.id } : {}) }) })
     for (const k of ['patient-requests', 'inbox', 'app-access']) void qc.invalidateQueries({ queryKey: [k] })
-    onClose()
+    toast(approve ? 'Answered. The patient has been told.' : 'Refused. The patient has been told.'); onClose()
   })
   return (
     <Modal title={approve ? r.title : `Refuse: ${r.title.charAt(0).toLowerCase()}${r.title.slice(1)}`} onClose={onClose}>
@@ -76,7 +76,7 @@ function Answer({ r, approve, onClose }: { r: Request; approve: boolean; onClose
         {family && who && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 size-4 accent-brand-700" checked={sure} onChange={(e) => setSure(e.target.checked)} />{who.fullName}{who.dateOfBirth && !who.dobEstimated ? `, born ${fmtDate(who.dateOfBirth)},` : ''} or their guardian has agreed to this</label>}
         <Field label={approve ? 'Message to the patient (optional)' : 'Why? The patient reads this.'}><textarea className={`${inputCls} min-h-20`} maxLength={500} value={answer} onChange={(e) => setAnswer(e.target.value)} autoFocus={!approve} /></Field>
         <Problem error={act.error} />
-        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Go back</Button><Button type="submit" disabled={act.busy || (family && (!who || !sure)) || (!approve && answer.trim().length < 5)} className={!approve || r.kind === 'CLOSE_ACCOUNT' ? '!bg-red-600 hover:!bg-red-700' : undefined}>{act.busy ? 'Please wait…' : approve ? HOW[r.kind].yes : 'Refuse'}</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Go back</Button><Button type="submit" disabled={act.busy || (family && (!who || !sure)) || (!approve && answer.trim().length < 5)} variant={!approve || r.kind === 'CLOSE_ACCOUNT' ? 'danger' : 'primary'}>{act.busy ? 'Please wait…' : approve ? HOW[r.kind].yes : 'Refuse'}</Button></div>
       </form>
     </Modal>
   )

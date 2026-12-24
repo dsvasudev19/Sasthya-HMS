@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { CHECKLIST } from "@hms/clinical-safety/surgery";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
@@ -50,6 +51,7 @@ before(async () => {
   id.doctorLeave = (await make(`/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(300), toDate: day(301) })).id;
   const book = async (p: string, extra: object = {}) => (await make("/appointments", { patientId: p, doctorId: T.doctor.id, scheduledAt: new Date(Date.now() + 60_000 * (extra as { m?: number }).m!).toISOString(), channel: (extra as { channel?: string }).channel })).id as string;
   id.appointment = await book(id.patient, { m: 1 }); id.tele = await book(id.patient, { m: 2, channel: "TELE" });
+  id.booked = await book(id.patient2, { m: 60 });
   await call(boss, "PATCH", `/appointments/${id.appointment}`, { status: "CHECKED_IN" }, branchB);
   const saved = await call(doctor, "PUT", `/appointments/${id.appointment}/consultation`, { diagnosis: "Cold", items: [{ name: "Rest", quantity: 1 }] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body)); id.consultation = saved.body.id;
@@ -80,12 +82,24 @@ before(async () => {
   const ward = await make("/ipd/wards", { name: "Ward B", kind: "GENERAL", dailyRatePaise: 100_000, bedCount: 4 }); id.ward = ward.id;
   const beds = await inTenant(T, (tx) => tx.bed.findMany({ where: { wardId: ward.id }, orderBy: { code: "asc" } })); id.bed = beds[1]!.id; id.bed3 = beds[2]!.id;
   id.admission = (await make("/ipd/admissions", { patientId: id.patient2, bedId: beds[0]!.id, doctorId: T.doctor.id, reason: "Fever" })).id;
+  // Its chart: readings that raise an alert, a medicine with one dose, a drink, a handover from somebody else.
+  assert.equal((await call(boss, "POST", `/ipd/admissions/${id.admission}/notes`, { kind: "VITALS", vitals: { systolic: 80 } }, branchB)).status, 201);
+  id.wardNote = (await inTenant(T, (tx) => tx.admissionNote.findFirstOrThrow({ where: { kind: "VITALS" } }))).id;
+  id.wardAlert = (await inTenant(T, (tx) => tx.deteriorationAlert.findFirstOrThrow())).id;
+  id.wardMedicine = (await make(`/ipd/admissions/${id.admission}/medicines`, { name: "Paracetamol 500 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "fever", prnMaxPerDay: 4 })).id;
+  id.wardMedicine2 = (await make(`/ipd/admissions/${id.admission}/medicines`, { name: "Pantoprazole 40 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "acidity", prnMaxPerDay: 2 })).id;
+  id.wardDose = (await make(`/ipd/medicines/${id.wardMedicine}/doses`, { outcome: "GIVEN" })).id;
+  id.fluid = (await make(`/ipd/admissions/${id.admission}/fluids`, { direction: "IN", kind: "ORAL", ml: 200 })).id;
+  id.handover = await inTenant(T, async (tx) => (await tx.shiftHandover.create({ data: { tenantId: T.tenantId, admissionId: id.admission!, shift: "NIGHT", shiftDate: new Date(day(0)), situation: "Slept well", givenBy: T.doctor.id } })).id);
   id.admissionCharge = (await make(`/ipd/admissions/${id.admission}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
   id.theatre = (await make("/ot/theatres", { name: "OT B" })).id;
   id.surgery = (await make("/ot/surgeries", { theatreId: id.theatre, patientId: id.patient3, procedure: "Suturing", surgeonId: T.doctor.id, start: new Date(Date.now() + 1000).toISOString(), end: new Date(Date.now() + 3_600_000).toISOString() })).id;
-  await make(`/ot/surgeries/${id.surgery}/act`, { action: "start" });
+  await make(`/ot/surgeries/${id.surgery}/act`, { action: "start", checklistReason: "Emergency" });
   id.surgeryCharge = (await make(`/ot/surgeries/${id.surgery}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
   id.er = (await make("/er/visits", { patientLabel: "Unknown man", complaint: "Fall", triage: 3 })).id;
+  const unknown = (await call(boss, "POST", `/er/visits/${id.er}/medicines/check`, { name: "Ondansetron 4 mg" }, branchB)).body.alerts.filter((a: { level: string }) => a.level !== "INFO").map((a: { key: string }) => ({ key: a.key }));
+  id.erMedicine = (await make(`/er/visits/${id.er}/medicines`, { name: "Ondansetron 4 mg", dose: "4 mg", route: "IV", overrides: unknown })).id;
+  id.erEntry = (await make(`/er/visits/${id.er}/entries`, { text: "Splint applied" })).id;
   id.erCharge = (await make(`/er/visits/${id.er}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
 
   id.medicine = (await make("/medicines", { name: "Sweepol", genericName: "Paracetamol", pricePaise: 1_000 })).id;
@@ -131,6 +145,8 @@ before(async () => {
   id.message = await inTenant(T, async (tx) => (await tx.message.create({ data: { tenantId: T.tenantId, patientId: id.patient, toPhone: "7000000000", template: "MANUAL", body: "Hello", status: "FAILED", dedupeKey: "sweep" } })).id);
   id.task = (await make("/tasks", { title: "Ring the lab" })).id;
   id.rule = (await make("/safety/rules", { a: "Warfarin", b: "Aspirin", severity: "SERIOUS", advice: "Watch for bleeding", source: "Hospital formulary" }, doctor)).id;
+  id.heldBill = (await make("/pos/held", { lines: [{ medicineId: id.medicine, qty: 1 }] })).id;
+  id.display = (await make("/waiting-displays", { name: "Ground floor" })).display.id;
   id.role = (await make("/roles", { key: "SPARE", name: "Spare", permissions: ["patients:read"] })).id;
   id.policy = (await make("/policies", { name: "Night refunds", permission: "billing:refund", conditions: [{ attr: "amountPaise", op: "gt", value: 99_999_999 }], message: "Ask first" })).id;
   id.schedule = (await make("/exports/schedules", { name: "Daily", report: "COLLECTIONS", frequency: "DAILY" })).id;
@@ -190,8 +206,9 @@ const rows: Row[] = [
   ["GET /patients/:id/app-access", "patient", "hospital"], ["DELETE /patients/:id/app-access/:linkId", "patient,familyLink", "hospital", () => ({ reason: "Phone number changed" })], ["DELETE /patients/:id/app-access/own/:linkId", "patient,ownLink", "hospital", () => ({ reason: "Phone was lost" })], ["POST /patient-requests/:id/decide", "request", "hospital", () => ({ approve: true, answer: "Collect it at the desk" })],
   // visits
   ["PATCH /appointments/:id", "tele", "branch", () => ({ status: "CHECKED_IN" })], ["GET /appointments/:id/slip.pdf", "appointment", "branch"], ["GET /appointments/:id/tele", "tele", "branch"],
+  ["POST /appointments/:id/call", "appointment", "branch", () => ({ anyDoctor: true })], ["POST /appointments/:id/move", "booked", "branch", () => ({ scheduledAt: new Date(Date.now() + 90 * 60_000).toISOString() })],
   ["GET /appointments/:id/consultation", "appointment", "branch"], ["PUT /appointments/:id/vitals", "appointment", "branch", () => ({ pulse: 80 })], ["POST /appointments/:id/safety-check", "appointment", "branch", () => ({ items: [] })],
-  ["PUT /appointments/:id/consultation", "appointment", "branch", () => ({ diagnosis: "Cold" })], ["POST /appointments/:id/lab-orders", "appointment", "branch", () => ({ testIds: [id.labTest] })], ["POST /appointments/:id/consultation/complete", "appointment", "branch", () => ({})],
+  ["PUT /appointments/:id/consultation", "appointment", "branch", () => ({ diagnosis: "Cold" })], ["POST /appointments/:id/lab-orders", "appointment", "branch", () => ({ testIds: [id.labTest] })], ["POST /appointments/:id/consultation/complete", "appointment", "branch", () => ({})], ["POST /appointments/:id/consultation/amend", "appointment", "branch", () => ({ reason: "Left out", expectedVersion: 1, advice: "Rest" })],
   ["POST /appointments/:id/tele/start", "tele", "branch", () => ({}), "doctor"], ["POST /appointments/:id/tele/end", "tele", "branch", () => ({}), "doctor"],
   ["GET /doctors/:id/slots", "none", "hospital"],
   // bills
@@ -205,21 +222,30 @@ const rows: Row[] = [
   ["PATCH /er/visits/:id/charges/:chargeId", "er,erCharge", "branch", () => ({ quantity: 2 })], ["POST /er/visits/:id/bill", "er", "branch", () => ({})], ["POST /er/visits/:id/act", "er", "branch", () => ({ action: "observe" })],
   ["GET /ot/surgeries/:id", "surgery", "branch"], ["GET /ot/surgeries/:id/charges", "surgery", "branch"], ["PATCH /ot/surgeries/:id", "surgery", "branch", () => ({ notes: "x" })], ["POST /ot/surgeries/:id/charges", "surgery", "branch", () => ({ items: [{ description: "Suture", unitPaise: 100 }] })],
   ["PATCH /ot/surgeries/:id/charges/:chargeId", "surgery,surgeryCharge", "branch", () => ({ quantity: 2 })], ["POST /ot/surgeries/:id/act", "surgery", "branch", () => ({ action: "complete", outcome: "Fine" })], ["POST /ot/surgeries/:id/bill", "surgery", "branch", () => ({})], ["PATCH /ot/theatres/:id", "theatre", "branch", () => ({ name: "OT Bee" })],
+  ["GET /ipd/admissions/:id/observations", "admission", "branch"], ["GET /ipd/admissions/:id/fluids", "admission", "branch"], ["GET /ipd/admissions/:id/handovers", "admission", "branch"], ["GET /ipd/admissions/:id/discharge-plan", "admission", "branch"], ["GET /ipd/admissions/:id/medicines", "admission", "branch"], ["GET /ipd/admissions/:id/medicine-chart.pdf", "admission", "branch"],
+  ["POST /ipd/admissions/:id/plan", "admission", "branch", () => ({ pregnant: false })], ["POST /ipd/admissions/:id/notes/:noteId/correct", "admission,wardNote", "branch", () => ({ withdraw: true, reason: "Other patient" })], ["POST /ipd/alerts/:id/acknowledge", "wardAlert", "branch", () => ({ action: "Seen" })],
+  ["POST /ipd/admissions/:id/fluids", "admission", "branch", () => ({ direction: "OUT", kind: "URINE", ml: 300 })], ["POST /ipd/fluids/:id/correct", "fluid", "branch", () => ({ ml: 250, reason: "Read again" })], ["POST /ipd/admissions/:id/handovers", "admission", "branch", () => ({ shift: "MORNING", situation: "Comfortable" })], ["POST /ipd/handovers/:id/take", "handover", "branch", () => ({})],
+  ["PUT /ipd/admissions/:id/discharge-plan", "admission", "branch", () => ({ version: 0, draft: { diagnosis: "Fever" } })], ["PUT /ipd/admissions/:id/ward-checks", "admission", "branch", () => ({ checks: { lines: true } })], ["POST /ipd/admissions/:id/take-home/check", "admission", "branch", () => ({ items: [{ name: "Paracetamol 500 mg" }] })],
+  ["POST /ipd/admissions/:id/medicines/check", "admission", "branch", () => ({ name: "Paracetamol 500 mg" })], ["POST /ipd/admissions/:id/medicines", "admission", "branch", () => ({ name: "Ondansetron 4 mg", dose: "4 mg", route: "IV", kind: "ONCE" })], ["POST /ipd/doses/:id/correct", "wardDose", "branch", () => ({ outcome: "NOT_DONE", why: "Wrong patient" })], ["POST /ipd/medicines/:id/doses", "wardMedicine", "branch", () => ({ outcome: "GIVEN" })],
+  ["POST /ipd/medicines/:id/change", "wardMedicine", "branch", () => ({ name: "Paracetamol 650 mg", dose: "1 tablet", route: "By mouth", kind: "PRN", prnReason: "fever", prnMaxPerDay: 4, reason: "Higher dose" })], ["POST /ipd/medicines/:id/stop", "wardMedicine2", "branch", () => ({ reason: "Not needed" })],
+  ["POST /er/visits/:id/entries", "er", "branch", () => ({ text: "Dressing changed" })], ["POST /er/entries/:id/withdraw", "erEntry", "branch", () => ({ reason: "Other patient" })], ["POST /er/medicines/:id/not-given", "erMedicine", "branch", () => ({ reason: "Other patient" })], ["POST /er/visits/:id/medicines/check", "er", "branch", () => ({ name: "Ondansetron 4 mg" })], ["POST /er/visits/:id/medicines", "er", "branch", () => ({ name: "Ondansetron 4 mg", dose: "4 mg", route: "IV" })],
+  ["POST /er/visits/:id/admit", "er", "branch", () => ({ patientId: id.patient, bedId: id.bed3, doctorId: T.doctor.id })], ["POST /ot/surgeries/:id/checks", "surgery", "branch", () => ({ phase: "SIGN_OUT", answers: { procedure: "YES", counts: "YES", specimen: "NA", equipment: "YES", recovery: "YES" } })],
   ["GET /ipd/admissions/:id", "admission", "branch"], ["GET /ipd/admissions/:id/charges", "admission", "branch"], ["GET /ipd/admissions/:id/summary.pdf", "admission", "branch"], ["POST /ipd/admissions/:id/notes", "admission", "branch", () => ({ kind: "NOTE", text: "Sleeping" })],
   ["POST /ipd/admissions/:id/charges", "admission", "branch", () => ({ items: [{ feeItemId: id.fee }] })], ["POST /ipd/admissions/:id/charges/:chargeId/waive", "admission,admissionCharge", "branch", () => ({ reason: "Staff family" })],
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],
   ["POST /package-sales/:id/admission", "packageSale", "branch", () => ({ admissionId: id.admission })], ["GET /ipd/admissions/:id/account", "admission", "branch"], ["GET /ipd/admissions/:id/interim-bill.pdf", "admission", "branch"],
   ["POST /ipd/admissions/:id/discharge", "admission", "branch", () => ({ type: "RECOVERED", summary: { diagnosis: "Fever, better" } })], ["POST /ipd/admissions/:id/bill", "admission", "branch", () => ({})],
   // laboratory
-  ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
+  ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/previous", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
   ["PUT /lab/orders/:id/results", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 4.1, expectedRevision: 1 }], reason: "Read again" })], ["POST /lab/orders/:id/release", "labCritical", "branch", () => ({})], ["POST /lab/orders/:id/amend", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 5 }], reason: "Mixed up" })],
+  ["POST /lab/orders/:id/outside", "labCritical", "branch", () => ({ itemIds: [id.labItem], lab: "City Reference Lab" })], ["POST /lab/orders/:id/outside/received", "labCritical", "branch", () => ({ itemIds: [id.labItem] })],
   ["POST /lab/orders/:id/sample-reject", "labOrder", "branch", () => ({ reason: "Clotted" })], ["POST /lab/orders/:id/cancel", "labOrder", "branch", () => ({ reason: "Not needed" })],
   ["POST /lab/alerts/:id/phone", "labAlert", "branch", () => ({ informedName: "Sister", informedAt: new Date().toISOString(), readBack: true })], ["POST /lab/alerts/:id/acknowledge", "labAlert", "branch", () => ({ action: "Told the doctor" })],
   ["PATCH /lab/tests/:id", "labTest", "hospital", () => ({ pricePaise: 8_000 })], ["PUT /lab/tests/:id/ranges", "labTest", "hospital", () => ({ ranges: [] })],
   // pharmacy
-  ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
+  ["DELETE /pos/held/:id", "heldBill", "branch"], ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
-  ["GET /purchase-orders/:id", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
+  ["GET /purchase-orders/:id", "po", "branch"], ["GET /purchase-orders/:id/pdf", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
   ["GET /suppliers/:id/ledger", "supplier", "hospital"], ["PATCH /suppliers/:id", "supplier", "hospital", () => ({ phone: "1" })], ["POST /suppliers/:id/payments", "supplier", "hospital", () => ({ amountPaise: 1, method: "CASH" })],
   // insurance
   ["GET /insurance/claims/:id", "claim", "branch"], ["POST /insurance/claims/:id/act", "claim", "branch", () => ({ action: "submit" })], ["PATCH /insurance/payers/:id", "payer", "hospital", () => ({ creditDays: 20 })],
@@ -243,11 +269,12 @@ const rows: Row[] = [
   ["DELETE /roster/shifts/:id", "rosterShift", "branch"], ["POST /leave/:id/decide", "leave", "hospital", () => ({ approve: true })], ["POST /leave/:id/cancel", "leave", "hospital", () => ({}), "doctor"], ["POST /payouts/:id/pay", "payout", "hospital", () => ({ reference: "UTR-1" })],
   ["PUT /doctor-profiles/:id", "profile", "hospital", () => ({ displayName: "Dr Sweep" })], ["PUT /doctor-profiles/:id/schedule", "profile", "hospital", () => ({ branchId: branchB, slots: [] })], ["POST /doctor-profiles/:id/leaves", "profile", "hospital", () => ({ fromDate: day(310), toDate: day(311) })], ["DELETE /doctor-leaves/:id", "doctorLeave", "hospital"],
   ["PATCH /tasks/:id", "task", "branch", () => ({ status: "DONE" })], ["POST /messages/:id/retry", "message", "hospital", () => ({})], ["PATCH /safety/rules/:id", "rule", "hospital", () => ({ active: false })], ["POST /safety/rules/:id/review", "rule", "hospital", () => ({})],
+  ["PATCH /waiting-displays/:id", "display", "branch", () => ({ name: "First floor" })], ["DELETE /waiting-displays/:id", "display", "branch"],
   ["PATCH /roles/:id", "role", "hospital", () => ({ name: "Spare role" })], ["DELETE /roles/:id", "role", "hospital"], ["PUT /policies/:id", "policy", "hospital", () => ({ name: "Night refunds", permission: "billing:refund", conditions: [], message: "Ask first", enabled: false })], ["DELETE /policies/:id", "policy", "hospital"],
   ["PATCH /branches/:id", "branch", "hospital", () => ({ name: "Branch Bee" })], ["GET /team/:id/access", "staff", "hospital"], ["PATCH /team/:id", "staff", "hospital", () => ({ fullName: "Desk Sweep" })], ["PUT /team/:id/roles", "staff", "hospital", () => ({ roles: ["RECEPTIONIST"] })], ["PUT /team/:id/branches", "staff", "hospital", () => ({ branchIds: [branchB] })],
   ["PUT /team/:id/paused", "staff", "hospital", () => ({ paused: false })], ["POST /team/invites/:id/renew", "invite", "hospital", () => ({})], ["DELETE /team/invites/:id", "invite", "hospital"],
   ["GET /exports/runs/:id/download", "run", "hospital"], ["POST /exports/schedules/:id/run", "schedule", "hospital", () => ({})], ["DELETE /exports/schedules/:id", "schedule", "hospital"],
-  ["DELETE /documents/:id", "document", "hospital", () => ({ reason: "Wrong patient" })],
+  ["DELETE /documents/:id", "document", "hospital", () => ({ reason: "Wrong patient" })], ["POST /documents/:id/restore", "document", "hospital", () => ({})],
 ];
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
@@ -258,6 +285,7 @@ const ELSEWHERE: Record<string, string> = {
   "POST /patients/:id/documents": "a file upload, below", "POST /patients/:id/merge": "patient-merge.test.ts", "POST /pharmacy/receivables/:patientId/collect": "nothing is owed to a stranger, below",
   "POST /invoices/:id/payment-link": "needs a payment gateway; money.test.ts", "POST /subscription/invoices/:id/pay-link": "needs a payment gateway; accounts.test.ts", "GET /subscription/invoices/:id/pdf": "invoices-pdf.test.ts",
   "DELETE /team/:id": "accounts.test.ts", "POST /team/:id/reset-password": "accounts.test.ts", "POST /team/:id/overrides": "access-v2.test.ts", "DELETE /team/:id/overrides/:oid": "access-v2.test.ts", "POST /security/mfa/:identityId/reset": "accounts and sign-in tests",
+  "PUT /clinical/shortcuts/:id": "one person's own; doctor-desk.test.ts", "DELETE /clinical/shortcuts/:id": "one person's own; doctor-desk.test.ts",
   "POST /billing/unbilled/:type/:id/bill": "charge-capture.test.ts", "POST /billing/unbilled/:type/:id/no-charge": "charge-capture.test.ts",
 };
 const urlOf = ([route, ids]: Row) => { const keys = ids.split(","); return route.split(" ")[1]!.replace(/:\w+/g, () => id[keys.length > 1 ? keys.shift()! : keys[0]!]!); };
@@ -305,6 +333,7 @@ describe("a record is found only where it belongs", () => {
     const theatre = { theatreId: id.theatre, patientId: id.patient, procedure: "Suturing", surgeonId: T.doctor.id, start: at, end: new Date(Date.now() + DAY + 3_600_000).toISOString() };
     const forms: [string, string, object][] = [
       ["POST", "/appointments", { patientId: foreign.patient, scheduledAt: at }], ["POST", "/appointments", { patientId: id.patient, doctorId: foreign.doctor, scheduledAt: at }],
+      ["POST", "/desk/arrivals", { patientId: foreign.patient, doctorId: null }], ["POST", "/desk/arrivals", { patientId: id.patient, doctorId: foreign.doctor }], ["POST", "/desk/call-next", { doctorId: foreign.doctor }], ["POST", "/waiting-displays", { name: "Hall", doctorIds: [foreign.doctor] }],
       ["POST", "/cards", { planId: foreign.plan, ownerPatientId: id.patient3, paymentMethod: "CASH" }], ["POST", "/cards", { planId: (await call(boss, "GET", "/card-plans")).body[0].id, ownerPatientId: foreign.patient, paymentMethod: "CASH" }], ["POST", `/cards/${id.card}/members`, { patientId: foreign.patient }],
       ["POST", "/invoices", { patientId: foreign.patient, lines: [{ description: "x", unitPaise: 1 }] }], ["POST", "/lab/orders", { patientId: foreign.patient, testIds: [id.labTest] }], ["POST", "/lab/orders", { patientId: id.patient, testIds: [foreign.labTest] }],
       ["POST", "/ipd/admissions", { patientId: foreign.patient, bedId: id.bed3, doctorId: T.doctor.id, reason: "Fever" }], ["POST", "/ipd/admissions", { patientId: id.patient, bedId: foreign.bed, doctorId: T.doctor.id, reason: "Fever" }], ["POST", "/ipd/admissions", { patientId: id.patient, bedId: id.bed3, doctorId: foreign.doctor, reason: "Fever" }],
@@ -324,6 +353,8 @@ describe("a record is found only where it belongs", () => {
       ["POST", "/cards", { planId: foreign.plan, ownerPatientId: id.patient2, memberPatientIds: [foreign.patient], paymentMethod: "CASH" }], ["POST", `/companies/${id.company}/members`, { members: [{ employeeNo: "D1", fullName: "Dependant", relationship: "SPOUSE", employeeId: foreign.patient }] }],
       ["POST", `/insurance/claims/${id.claim}/act`, { action: "query", note: "Send the bill", assignTo: foreign.doctor }],
       ["POST", "/pos/safety-check", { patientId: foreign.patient, items: [] }],
+      ["POST", "/ipd/second-check", { orderId: foreign.patient, staffId: T.doctor.id, password: "x" }], ["POST", "/ipd/second-check", { erVisitId: foreign.patient, staffId: T.doctor.id, password: "x" }],
+      ["POST", `/ot/surgeries/${id.surgery}/checks`, { phase: "SIGN_OUT", answers: Object.fromEntries(CHECKLIST.SIGN_OUT.items.map((i) => [i.key, i.options?.[0]?.value ?? "YES"])), correctsId: foreign.patient, reason: "Theirs" }],
       ["POST", "/pharmacy/receipts", { medicineId: foreign.medicine, batchNo: "F", expiryDate: day(300), qty: 1 }], ["POST", "/pharmacy/transfers", { toBranchId: foreign.branch, items: [{ batchId: id.batch, qty: 1 }] }], ["POST", "/pharmacy/dispense", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }],
       ["POST", "/pos/sales", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }], ["POST", "/pos/sales", { items: [{ medicineId: foreign.medicine, qty: 1 }] }],
       ["POST", `/patients/${id.patient}/policies`, { payerId: foreign.payer, policyNo: "F-1" }], ["POST", "/insurance/claims", { patientId: foreign.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }], ["POST", "/insurance/claims", { patientId: id.patient, payerId: foreign.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }],
@@ -344,7 +375,8 @@ describe("a record is found only where it belongs", () => {
 
   it("knows every id that a form can carry", () => {
     const NOT_TRIED: Record<string, string> = { companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only",
-      actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above" };
+      actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above", noteId: "in the address, above",
+      documentId: "lab-outside: see the tests of the laboratory", replacesId: "only leaves one order out of the check", staffId: "an unknown person is answered like a wrong password; ward-medicines.test.ts" };
     const src = new URL("../src/", import.meta.url), files = [...readdirSync(new URL("routes/", src)).map((n) => new URL(`routes/${n}`, src)), new URL("companies.ts", src), new URL("../../../packages/contracts/src/index.ts", import.meta.url)];
     const carried = new Set(files.flatMap((u) => [...readFileSync(u, "utf8").matchAll(/(\w+): (?:z\.array\()?z\.string\(\)\.uuid\(\)/g)].map((m) => m[1]!)));
     const here = readFileSync(new URL(import.meta.url), "utf8");

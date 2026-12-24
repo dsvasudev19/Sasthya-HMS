@@ -4,7 +4,7 @@ export interface PushNotice {
   tenantId: string;
   identityIds: (string | null | undefined)[];
   app: "staff" | "patient";
-  kind: "LAB_CRITICAL" | "LAB_ESCALATED" | "APPOINTMENT_REMINDER";
+  kind: "LAB_CRITICAL" | "LAB_ESCALATED" | "WARD_ALERT" | "APPOINTMENT_REMINDER";
   /** Shown on a locked screen and carried by other companies' servers: never a name, a test, a value or anything else about a patient. */
   title: string;
   body: string;

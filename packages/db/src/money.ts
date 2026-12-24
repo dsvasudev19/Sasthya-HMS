@@ -6,6 +6,8 @@ export interface MoneySettings {
   cashLimitPaise: number;
   /** The most each role may take off a bill by itself, in percent. Above it a second person approves. */
   discountCeilings: Record<string, number>;
+  /** How much of what it bills the hospital aims to collect, in percent. Null until someone sets it: then nothing is called too low. */
+  collectionTargetPercent: number | null;
 }
 /**
  * Two lakh rupees is the amount in section 186(1) of the Income-tax Act, 2025, in force since 1 April 2026 (section 269ST of the 1961 Act before
@@ -16,7 +18,7 @@ export interface MoneySettings {
  *
  * The discount ceilings are only a cautious starting point for the hospital to change. They come from no law or standard.
  */
-export const DEFAULT_MONEY_SETTINGS: MoneySettings = { cashLimitOn: true, cashLimitPaise: 20_000_000, discountCeilings: { OWNER: 100, ADMIN: 10 } };
+export const DEFAULT_MONEY_SETTINGS: MoneySettings = { cashLimitOn: true, cashLimitPaise: 20_000_000, discountCeilings: { OWNER: 100, ADMIN: 10 }, collectionTargetPercent: null };
 export const DEFAULT_CEILING = 5;
 
 export async function getMoneySettings(tx: TenantTx, tenantId: string): Promise<MoneySettings> {
@@ -31,6 +33,13 @@ export async function saveMoneySettings(tx: TenantTx, tenantId: string, s: Money
 export const ceilingFor = (s: MoneySettings, roles: string[]): number => Math.max(0, ...roles.map((r) => s.discountCeilings[r] ?? DEFAULT_CEILING));
 
 /** Forgets kept answers past their date. They hold names and amounts, so they are not kept longer than they are useful. */
+/** Bills nobody came back to. They are shown for a day, and hold a customer's name. */
+export async function purgeHeldBills(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<number> {
+  let n = 0;
+  for (const t of await db.tenant.findMany({ where: onlyTenants ? { id: { in: onlyTenants } } : {}, select: { id: true } }))
+    n += (await withTenant(db, t.id, (tx) => tx.heldBill.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - 86_400_000) } } }))).count;
+  return n;
+}
 export async function purgeIdempotencyKeys(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<number> {
   let n = 0;
   for (const t of await db.tenant.findMany({ where: onlyTenants ? { id: { in: onlyTenants } } : {}, select: { id: true } }))

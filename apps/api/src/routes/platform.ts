@@ -12,11 +12,12 @@ import { gstRules } from "../tax";
 import { settlePlatformInvoice } from "../platformPay";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { httpError, inTurns } from "../util";
-import { operatorAudit } from "./platformOps";
+import { operatorAudit, tellHospital } from "./platformOps";
 
 const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
 const endOfDay = (ymd: string) => new Date(startOfDay(ymd).getTime() + DAY - 1);
+const ACCOUNT: Record<string, string> = { TRIAL: "Account on trial", ACTIVE: "Account active", SUSPENDED: "Account read-only", CLOSED: "Account closed" };
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Operator screens: every call is limited to Swasthya's own staff (platform tokens). */
@@ -37,8 +38,11 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     const counted = await inTurns(tenants, async (t) => ({ patients: await patientCount(t.id), usage: await tenantUsage(db, t.id, month) }));
     const patients = counted.reduce((a, c) => a + c.patients, 0), usage = counted.map((c) => c.usage);
     const due = await db.platformInvoice.findMany({ where: { status: "DUE" } });
-    const today = new Date();
+    const today = new Date(), late = new Map<string, { bills: number; paise: number; since: Date }>();
+    for (const i of due.filter((x) => x.dueDate < today)) { const o = late.get(i.tenantId) ?? { bills: 0, paise: 0, since: i.dueDate }; o.bills++; o.paise += i.totalPaise; if (i.dueDate < o.since) o.since = i.dueDate; late.set(i.tenantId, o); }
     return {
+      // The people to call today: who has not paid, since when, and when their account locks by itself.
+      overdueHospitals: [...late].map(([id, o]) => { const t = tenants.find((x) => x.id === id); return { id, name: t?.name ?? "", status: t?.status ?? "", ...o, locksOn: t?.status === "ACTIVE" ? lockDate(o.since, t.billingGraceUntil) : null }; }).sort((a, b) => a.since.getTime() - b.since.getTime()).slice(0, 50),
       tenants: { total: tenants.length, trial: by("TRIAL"), active: by("ACTIVE"), suspended: by("SUSPENDED"), closed: by("CLOSED") },
       byPlan: { PAY_PER_PATIENT: paying.filter((t) => t.planCode === "PAY_PER_PATIENT").length, STARTER: paying.filter((t) => t.planCode === "STARTER").length, UNLIMITED: paying.filter((t) => t.planCode === "UNLIMITED").length },
       mrrPaise: mrr,
@@ -47,7 +51,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
       patientsAddedThisMonth: usage.reduce((s, u) => s + u.patientsAdded, 0),
       messagesThisMonth: usage.reduce((s, u) => s + u.messagesSent, 0),
       outstanding: { count: due.length, paise: due.reduce((s, i) => s + i.totalPaise, 0), overdue: due.filter((i) => i.dueDate < today).length },
-      trialsEndingSoon: tenants.filter((t) => t.status === "TRIAL" && t.trialEndsAt && t.trialEndsAt.getTime() - today.getTime() < 7 * 86_400_000).map((t) => ({ id: t.id, name: t.name, trialEndsAt: t.trialEndsAt })),
+      trialsEndingSoon: tenants.filter((t) => t.status === "TRIAL" && t.trialEndsAt && t.trialEndsAt.getTime() - today.getTime() < 7 * 86_400_000).sort((a, b) => a.trialEndsAt!.getTime() - b.trialEndsAt!.getTime()).map((t) => ({ id: t.id, name: t.name, trialEndsAt: t.trialEndsAt })),
     };
   });
 
@@ -71,14 +75,16 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     if (!t) throw httpError(404, "Hospital not found");
     const month = monthOf(new Date()).label;
     const overdue = await overdueOf(id);
-    return { ...t, patients: await patientCount(id), inCare: await patientsInCare(db, id), overdue: overdue[0] ? { count: overdue.length, paise: overdue.reduce((a, i) => a + i.totalPaise, 0), since: overdue[0].dueDate, locksOn: lockDate(overdue[0].dueDate, t.billingGraceUntil) } : null, usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
+    return { ...t, staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(id), inCare: await patientsInCare(db, id), overdue: overdue[0] ? { count: overdue.length, paise: overdue.reduce((a, i) => a + i.totalPaise, 0), since: overdue[0].dueDate, locksOn: lockDate(overdue[0].dueDate, t.billingGraceUntil) } : null, usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
   });
 
   app.patch("/platform/tenants/:id", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { extendTrialDays, suspendedReason, graceUntil, graceReason, handoverUntil, closeWithPatients, ...rest } = platformTenantPatch.parse(req.body);
+    const { extendTrialDays, suspendedReason: given, reason: why, graceUntil, graceReason, handoverUntil, closeWithPatients, ...rest } = platformTenantPatch.parse(req.body);
     const t = await db.tenant.findUnique({ where: { id } });
     if (!t) throw httpError(404, "Hospital not found");
+    const reason = given || why || graceReason || null, suspendedReason = given || why;
+    if ((rest.status === "SUSPENDED" || rest.status === "CLOSED") && rest.status !== t.status && (reason?.length ?? 0) < 3) throw httpError(400, `Say why the account is ${rest.status === "CLOSED" ? "closed" : "suspended"}`);
     const data: Record<string, unknown> = { ...rest };
     if (extendTrialDays) {
       const from = t.trialEndsAt && t.trialEndsAt > new Date() ? t.trialEndsAt : new Date();
@@ -119,7 +125,10 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
     const updated = await db.tenant.update({ where: { id }, data });
     clearTenantCache(id);
-    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason: suspendedReason ?? graceReason ?? null, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}) } });
+    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}) } });
+    // The hospital is told what changed on its account, in its own audit trail.
+    const said = [updated.planCode !== t.planCode && `Plan: ${PLANS[t.planCode].label} to ${PLANS[updated.planCode].label}`, updated.status !== t.status && ACCOUNT[updated.status], extendTrialDays && `Trial longer by ${plural(extendTrialDays, "day")}`, graceUntil && `More time to pay, until ${graceUntil}`, handoverUntil && `Records can be downloaded until ${handoverUntil}`].filter(Boolean).join(". ");
+    if (said) await tellHospital(db, req, id, "support.account", { name: said, reason });
     return updated;
   });
 
@@ -190,10 +199,11 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
   app.post("/platform/invoices/:id/pay", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { paymentRef } = payPlatformInvoiceInput.parse(req.body);
-    if (!(await db.platformInvoice.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Invoice not found");
+    const inv = await db.platformInvoice.findUnique({ where: { id }, select: { invoiceNo: true, tenantId: true, totalPaise: true } });
+    if (!inv) throw httpError(404, "Invoice not found");
     const r = await settlePlatformInvoice(db, id, paymentRef);
     if (r.outcome === "already") throw httpError(409, "Invoice is not due");
-    await operatorAudit(db, req, "invoice.mark_paid", { type: "platform_invoice", id, meta: { paymentRef } });
+    await operatorAudit(db, req, "invoice.mark_paid", { tenantId: inv.tenantId, type: "platform_invoice", id, meta: { invoiceNo: inv.invoiceNo, totalPaise: inv.totalPaise, paymentRef } });
     return { paid: true, ...r };
   });
 
@@ -206,12 +216,13 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
   app.post("/platform/invoices/:id/void", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
+    const { reason } = z.object({ reason: z.string().trim().min(3, "Say why").max(200) }).parse(req.body ?? {});
     const inv = await db.platformInvoice.findUnique({ where: { id } });
     const done = await db.platformInvoice.updateMany({ where: { id, status: "DUE" }, data: { status: "VOID" } });
     if (done.count === 0 || !inv) throw httpError(409, "Only due invoices can be voided");
     await enforceBilling(db, new Date(), [inv.tenantId]);
     clearTenantCache();
-    await operatorAudit(db, req, "invoice.void", { tenantId: inv.tenantId, type: "platform_invoice", id });
+    await operatorAudit(db, req, "invoice.void", { tenantId: inv.tenantId, type: "platform_invoice", id, meta: { invoiceNo: inv.invoiceNo, totalPaise: inv.totalPaise, reason } });
     return { voided: true };
   });
 }

@@ -1,194 +1,132 @@
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Plus } from 'lucide-react'
+import { Plus, ScanLine } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
+import { Kpi } from '../components/charts'
 import LabAlerts from '../components/LabAlerts'
-import { Button } from '../components/ui'
+import Select from '../components/Select'
+import { Empty, LoadError, Loading, Pill, Tabs } from '../components/States'
+import { Button, numCls, PageHeader, rowCls, SearchBox, Table, toast, Toolbar } from '../components/ui'
 import { api } from '../lib/api'
-import { useOlder } from '../lib/older'
-import { fmtDate, rupees } from '../lib/format'
+import { rupees } from '../lib/format'
+import { isCritical, timing, when } from '../lib/lab'
 import { dueOf } from '../lib/money'
-import { isCritical } from '../lib/lab'
+import { useOlder } from '../lib/older'
+import { useScan, useScanner } from '../lib/scan'
 import type { LabOrder } from '../lib/types'
 import Catalog from './lab/Catalog'
 import NewOrderModal from './lab/NewOrderModal'
 import OrderModal from './lab/OrderModal'
 import Rules from './lab/Rules'
-import { LoadError } from '../components/States'
 import { ORDER_STATUS, STATUS_WORD } from './lab/status'
 
-const TABS = [['orders', 'Orders'], ['alerts', 'Alerts'], ['catalog', 'Tests and prices'], ['rules', 'Rules']] as const
-type Tab = (typeof TABS)[number][0]
+type Status = LabOrder['status']
+type Tab = 'collect' | 'result' | 'verify' | 'orders' | 'alerts' | 'catalog' | 'rules'
+const WORK: Partial<Record<Tab, { status: Status; act: string; none: string }>> = {
+  collect: { status: 'ORDERED', act: 'Take sample', none: 'Nobody is waiting to give a sample.' },
+  result: { status: 'COLLECTED', act: 'Enter results', none: 'No sample is waiting for its results.' },
+  verify: { status: 'RESULTED', act: 'Check', none: 'No report is waiting to be checked.' },
+}
+interface Stats { ordered: number; collected: number; resulted: number; critical: number; late: number; releasedToday: number; releasedWeek: number; onTimeWeek: number }
+const SAMPLE: Record<string, string> = { BLOOD: 'Blood', URINE: 'Urine', STOOL: 'Stool', SWAB: 'Swab', OTHER: 'Other' }
+const samples = (o: LabOrder) => [...new Set(o.items.map((i) => (i.test ? SAMPLE[i.test.sampleType] ?? i.test.sampleType : null)).filter(Boolean))].join(', ')
+
+function Orders({ tab, onOpen }: { tab: Tab; onOpen: (id: string) => void }) {
+  const { can } = useAuth()
+  const [text, setText] = useState('')
+  const [q, setQ] = useState('')
+  const [only, setOnly] = useState<Status | ''>('')
+  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 300); return () => clearTimeout(t) }, [text])
+  const work = WORK[tab], at = work ? work.status : only
+  // Looking for one order looks everywhere, so that nobody has to know first how far it has come.
+  const params = new URLSearchParams(q ? { q } : at ? { status: at } : {}).toString()
+  const { data, isLoading, error, refetch, older } = useOlder<LabOrder>(['lab-orders', params], `/lab/orders${params ? `?${params}` : ''}`, work && !q ? 300 : 100, { refetchInterval: 10_000 })
+  const now = Date.now()
+  // Work waits in the order it came; what is late comes first.
+  const rows = work && !q ? [...(data ?? [])].sort((a, b) => Number(timing(b, now).late) - Number(timing(a, now).late) || (a.collectedAt ?? a.createdAt).localeCompare(b.collectedAt ?? b.createdAt)) : data ?? []
+  const act = (o: LabOrder) => (o.status === 'ORDERED' && can('lab:write') ? 'Take sample' : o.status === 'COLLECTED' && can('lab:write') ? 'Enter results' : o.status === 'RESULTED' && can('lab:verify') ? 'Check' : 'Open')
+  return (
+    <>
+      <Toolbar>
+        <SearchBox value={text} onChange={setText} label="Find an order" placeholder="Patient, order number or tube label" className="w-full sm:w-80" />
+        {tab === 'orders' && !q && <div className="w-44"><Select ariaLabel="Status" value={only} onChange={setOnly} options={[{ value: '', label: 'Every status' }, ...(Object.keys(STATUS_WORD) as Status[]).map((s) => ({ value: s, label: STATUS_WORD[s] }))]} /></div>}
+        {q && <p className="text-sm text-muted">Showing matches from every status.</p>}
+      </Toolbar>
+      <Table label="Lab orders" dense minWidth={690} head={['Patient', 'Tests', 'Order', 'Time', 'Bill', ...(work && !q ? [] : ['Status']), { label: '', sr: 'Action', right: true }]}
+        empty={error && !data ? <LoadError error={error} retry={() => void refetch()} what="The orders" /> : isLoading ? <Loading /> : rows.length === 0 ? <Empty>{q ? `Nothing here matches “${q}”.` : work?.none ?? 'No lab orders here.'}</Empty> : undefined}>
+        {rows.map((o) => {
+          const t = timing(o, now), a = act(o)
+          return (
+            <tr key={o.id} className={rowCls} onClick={() => onOpen(o.id)}>
+              <td className="min-w-32"><button type="button" className="rounded text-left font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); onOpen(o.id) }}>{o.patient.fullName}</button><span className="block whitespace-nowrap text-xs text-muted">{o.patient.patientNo}</span></td>
+              <td className="min-w-40 max-w-72">{o.items.map((i) => i.testName).join(', ')}{o.items.some((i) => isCritical(i.flag)) && <Pill className="ml-2 bg-red-50 text-red-700">Critical</Pill>}<span className="block text-xs text-muted">{samples(o)}{o.rejectionReason && o.status === 'ORDERED' && <span className="font-medium text-red-700"> · New sample needed: {o.rejectionReason}</span>}</span></td>
+              <td className="whitespace-nowrap">{o.orderNo}<span className="block text-xs text-muted">{o.sampleBarcode ? `Tube ${o.sampleBarcode}` : when(o.createdAt)}</span></td>
+              <td className={clsx('whitespace-nowrap', t.late ? 'font-semibold text-red-700' : 'text-muted')}>{t.text}</td>
+              <td className={clsx(numCls, '!text-left')}>{!o.invoice ? <span className="text-muted">Inpatient bill</span> : o.invoice.status === 'PAID' ? <span className="text-muted">Paid</span> : o.invoice.status === 'VOID' ? <span className="text-muted">Void</span> : <span className="font-medium text-amber-800">{rupees(dueOf(o.invoice))} due</span>}</td>
+              {!(work && !q) && <td><Pill className={ORDER_STATUS[o.status]}>{STATUS_WORD[o.status]}</Pill>{o.reportVersion > 1 && <span className="mt-0.5 block text-xs font-semibold text-red-700">Corrected</span>}</td>}
+              <td className="text-right"><Button type="button" size="sm" variant={a === 'Open' ? 'quiet' : 'ghost'} aria-label={`${a}: ${o.patient.fullName}, ${o.orderNo}`} onClick={(e) => { e.stopPropagation(); onOpen(o.id) }}>{a}</Button></td>
+            </tr>
+          )
+        })}
+      </Table>
+      {older}
+    </>
+  )
+}
 
 export default function Lab() {
   const [params, setParams] = useSearchParams()
   const { can } = useAuth()
+  const { openCamera } = useScan()
   // The front desk follows orders and hands over reports; the values and the alerts about them are not part of its work.
-  const results = can('clinical:read', 'lab:write', 'lab:verify')
-  const tabs = TABS.filter(([k]) => k !== 'alerts' || results)
-  const tab = tabs.find(([k]) => k === params.get('tab'))?.[0] ?? 'orders'
-  const setTab = (t: Tab) => setParams(t === 'orders' ? {} : { tab: t }, { replace: true })
-  const [alertView, setAlertView] = useState<'open' | 'recent'>('open')
-  const [openError, setOpenError] = useState('')
-  const [status, setStatus] = useState<'' | LabOrder['status']>('')
-  const [open, setOpen] = useState<LabOrder | null>(null)
-  const [adding, setAdding] = useState(false)
-
-  const openOrder = useCallback((id: string) => {
-    api<LabOrder>(`/lab/orders/${id}`)
-      .then((o) => { setOpenError(''); setOpen(o) })
-      .catch((e: Error) => setOpenError(`That order could not be opened: ${e.message}. It may belong to another branch.`))
-  }, [])
-  useEffect(() => {
-    const id = params.get('order')
-    if (id) {
-      setParams({}, { replace: true })
-      openOrder(id)
-    }
-  }, [params, setParams, openOrder])
-
-  // Matches the server: orders placed at the desk need lab:write. A doctor orders inside the visit.
-  const canOrder = can('lab:write')
-
-  const { data = [], isLoading, error, refetch, older } = useOlder<LabOrder>(['lab-orders', status], `/lab/orders${status ? `?status=${status}` : ''}`, 100, { refetchInterval: 20_000 })
-
-  const { data: stats } = useQuery({
-    queryKey: ['lab-stats'],
-    queryFn: () => api<{ ordered: number; collected: number; resulted: number; released: number; critical: number }>('/lab/stats'),
-    refetchInterval: 15_000,
-  })
-
-  const chips: { v: '' | LabOrder['status']; label: string }[] = [
-    { v: '', label: 'All' },
-    { v: 'ORDERED', label: 'To collect' },
-    { v: 'COLLECTED', label: 'To result' },
-    { v: 'RESULTED', label: 'To verify' },
-    { v: 'RELEASED', label: 'Released' },
-    { v: 'CANCELLED', label: 'Cancelled' },
+  const results = can('clinical:read', 'lab:write', 'lab:verify'), canWrite = can('lab:write'), canVerify = can('lab:verify')
+  const stats = useQuery({ queryKey: ['lab-stats'], queryFn: () => api<Stats>('/lab/stats'), refetchInterval: 10_000, placeholderData: keepPreviousData })
+  const s = stats.data
+  const tabs: { key: Tab; label: string; count?: number; alert?: boolean }[] = [
+    { key: 'collect', label: 'To collect', count: s?.ordered }, { key: 'result', label: 'To result', count: s?.collected }, { key: 'verify', label: 'To verify', count: s?.resulted }, { key: 'orders', label: 'All orders' },
+    ...(results ? [{ key: 'alerts' as const, label: 'Critical and corrected', count: s?.critical, alert: true }] : []), { key: 'catalog', label: 'Tests and prices' }, { key: 'rules', label: 'Rules' },
   ]
+  const usual: Tab = canWrite ? 'collect' : canVerify ? 'verify' : 'orders'
+  const tab = tabs.find((t) => t.key === params.get('tab'))?.key ?? usual
+  const setTab = (t: Tab) => setParams({ tab: t }, { replace: true })
+  const [alertView, setAlertView] = useState<'open' | 'recent'>('open')
+  const [adding, setAdding] = useState(false)
+  const openId = params.get('order')
+  const open = useCallback((id: string | null) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('order', id); else n.delete('order'); return n }, { replace: true }), [setParams])
+
+  // A label scanned on this page opens its own order. Nothing is marked as collected until a person has looked at the name.
+  useScanner(async (code) => {
+    if (openId) return false
+    const r = await api<{ kind: string; title: string; message: string; order?: { id: string } }>('/scan', { method: 'POST', body: JSON.stringify({ code, action: 'look' }) }).catch((e: Error) => ({ kind: 'ERROR', title: 'Not found', message: e.message, order: undefined }))
+    if (r.order) open(r.order.id); else toast(`${r.title}. ${r.message}`, 'bad')
+    return true
+  })
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">Laboratory</h1>
-        <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {tabs.map(([k, label]) => (
-            <button
-              key={k}
-              onClick={() => setTab(k)}
-              className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {tab === 'orders' && canOrder && (
-          <Button className="ml-auto" onClick={() => setAdding(true)}>
-            <Plus size={18} /> New order
-          </Button>
-        )}
-      </div>
-
-      {stats && (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div className="rounded-2xl bg-surface p-3.5 ring-1 ring-line">
-            <p className="text-xs font-medium text-muted">To collect</p>
-            <p className="text-2xl font-bold text-ink">{stats.ordered}</p>
-          </div>
-          <div className="rounded-2xl bg-amber-50/70 p-3.5 ring-1 ring-amber-200">
-            <p className="text-xs font-medium text-amber-800">To result</p>
-            <p className="text-2xl font-bold text-amber-900">{stats.collected}</p>
-          </div>
-          <div className="rounded-2xl bg-brand-50/70 p-3.5 ring-1 ring-brand-200">
-            <p className="text-xs font-medium text-brand-800">To verify and release</p>
-            <p className="text-2xl font-bold text-brand-900">{stats.resulted}</p>
-          </div>
-          <div className="rounded-2xl bg-emerald-50/70 p-3.5 ring-1 ring-emerald-200">
-            <p className="text-xs font-medium text-emerald-800">Released</p>
-            <p className="text-2xl font-bold text-emerald-900">{stats.released}</p>
-          </div>
-          {results && <button type="button" onClick={() => setTab('alerts')} className={clsx('rounded-2xl p-3.5 text-left ring-1 transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-200', stats.critical > 0 ? 'bg-red-50 ring-red-300 hover:bg-red-100' : 'bg-surface ring-line hover:bg-white')}>
-            <p className={clsx('text-xs font-medium', stats.critical > 0 ? 'text-red-700' : 'text-muted')}>Critical, not acknowledged</p>
-            <p className={clsx('text-2xl font-bold', stats.critical > 0 ? 'text-red-600' : 'text-ink')}>{stats.critical}</p>
-          </button>}
+      <PageHeader title="Laboratory" sub={canWrite ? 'Scan a label to open its order.' : canVerify ? 'Check results and release reports.' : 'Follow orders and give out finished reports.'}>
+        {canWrite && <Button variant="ghost" onClick={() => openCamera()}><ScanLine size={16} /> Scan a label</Button>}
+        {canWrite && <Button onClick={() => setAdding(true)}><Plus size={16} /> New order</Button>}
+      </PageHeader>
+      {s && tab !== 'catalog' && tab !== 'rules' && (
+        <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {results && <Kpi label="Critical, nobody told yet" value={s.critical} tone={s.critical ? 'alert' : 'plain'} sub={s.critical ? 'Tell the doctor now' : 'None waiting'} onClick={() => { setAlertView('open'); setTab('alerts') }} />}
+          <Kpi label="Late" value={s.late} tone={s.late ? 'warn' : 'plain'} sub="Past the time the test should take" onClick={() => setTab(tab === 'result' ? 'verify' : 'result')} />
+          <Kpi label="Reports given out today" value={s.releasedToday} />
+          <Kpi label="On time, last 7 days" value={s.releasedWeek ? `${Math.round((s.onTimeWeek / s.releasedWeek) * 100)}%` : '-'} sub={s.releasedWeek ? `${s.onTimeWeek} of ${s.releasedWeek} reports` : 'No reports yet'} />
         </div>
       )}
-
-      {openError && <p role="alert" className="mb-4 text-sm text-red-600">{openError}</p>}
-
+      <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>
       {tab === 'catalog' ? <Catalog /> : tab === 'rules' ? <Rules /> : tab === 'alerts' ? (
         <div className="space-y-4">
-          <div className="flex gap-2">{([['open', 'Waiting'], ['recent', 'Last 7 days']] as const).map(([k, label]) => <button key={k} type="button" onClick={() => setAlertView(k)} className={clsx('rounded-full px-4 py-2 text-sm font-medium ring-1', alertView === k ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line')}>{label}</button>)}</div>
-          <LabAlerts full view={alertView} onOpenOrder={openOrder} />
+          <div className="w-52"><Select ariaLabel="Which alerts" value={alertView} onChange={setAlertView} options={[{ value: 'open', label: 'Still waiting' }, { value: 'recent', label: 'The last 7 days' }]} /></div>
+          <LabAlerts full view={alertView} onOpenOrder={open} />
         </div>
-      ) : (
-        <>
-          <div className="mb-4 empty:hidden"><LabAlerts onOpenOrder={openOrder} /></div>
-          <div className="mb-4 flex flex-wrap gap-2">
-            {chips.map((c) => (
-              <button
-                key={c.v}
-                onClick={() => setStatus(c.v)}
-                className={clsx('rounded-full px-4 py-2 text-sm font-medium ring-1', status === c.v ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line')}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[720px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold">
-                <tr>
-                  {['Order', 'Patient', 'Tests', 'Bill', 'Status'].map((h) => (
-                    <th key={h} className="px-4 py-3.5">{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data.map((o) => (
-                  <tr key={o.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(o)}>
-                    <td className="px-4 py-3.5 font-semibold">
-                      <button className="whitespace-nowrap text-left outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(o) }}>{o.orderNo}</button>
-                      <div className="text-xs font-normal text-muted">{fmtDate(o.createdAt)}</div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      {o.patient.fullName}
-                      <div className="text-xs text-muted">{o.patient.patientNo}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-muted">
-                      {o.items.map((i) => i.testName).join(', ')}
-                      {o.items.some((i) => isCritical(i.flag)) && <span className="ml-2 font-bold text-red-600">CRITICAL</span>}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      {o.invoice ? (
-                        <span className={o.invoice.status === 'PAID' ? 'text-brand-700' : 'font-semibold text-red-600'}>
-                          {o.invoice.status === 'PAID' ? 'Paid' : `${rupees(dueOf(o.invoice))} due`}
-                        </span>
-                      ) : (
-                        <span className="text-muted">On the inpatient bill</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS[o.status]}`}>{STATUS_WORD[o.status]}</span>
-                      {o.reportVersion > 1 && <span className="ml-2 text-xs font-semibold text-red-700">Amended</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {error && <LoadError error={error} retry={() => void refetch()} what="The orders" />}
-            {isLoading && <p className="py-10 text-center text-sm text-muted">Loading orders…</p>}
-            {!isLoading && !error && data.length === 0 && <p className="py-10 text-center text-sm text-muted">No lab orders here.</p>}
-          </div>
-          {older}
-        </>
-      )}
-
-      {open && <OrderModal key={open.id} initial={open} onClose={() => setOpen(null)} />}
-      {adding && <NewOrderModal onClose={() => setAdding(false)} />}
+      ) : <Orders key={tab} tab={tab} onOpen={open} />}
+      {openId && <OrderModal key={openId} id={openId} onClose={() => open(null)} />}
+      {adding && <NewOrderModal onClose={() => setAdding(false)} onMade={open} />}
     </div>
   )
 }

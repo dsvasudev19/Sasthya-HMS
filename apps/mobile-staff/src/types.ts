@@ -24,10 +24,13 @@ export interface Appt {
 }
 export interface Today { total: number; completed: number; appointments: Appt[] }
 export type Readings = Record<string, number>
+/** Read off the patient rather than typed. Without both, a set at the bedside has no complete early-warning score. */
+export interface Bedside { oxygen?: boolean; acvpu?: 'A' | 'C' | 'V' | 'P' | 'U' }
+export interface WardScore { total: number | null; atLeast: number; level: 0 | 1 | 2 | 3 | 4; why: string | null }
 export interface Consult { vitals: Readings | null; vitalsAt: string | null; completedAt: string | null }
 
 export interface Inpatient { id: string; admissionNo: string; status: string; admittedAt: string; dischargedAt: string | null; reason: string; expectedDischargeOn: string | null; patient: Person; doctorId: string; doctorName: string | null; ward: string | null; bedCode: string | null }
-export interface WardNote { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Readings | null; recordedAt: string; sentLate: boolean; createdAt: string; author: string | null }
+export interface WardNote { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Readings | null; score?: WardScore | null; recordedAt: string; sentLate: boolean; createdAt: string; author: string | null }
 export interface Chart { id: string; admissionNo: string; status: string; admittedAt: string; dischargedAt: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null; doctorName: string | null; patient: Person; bed: { id: string; code: string; ward: string } | null; may: { readNotes: boolean; nursingNotes: boolean; doctorNotes: boolean }; notes: WardNote[] }
 
 export interface ErVisit { id: string; arrivalNo: string; patientId: string | null; patientLabel: string; complaint: string; triage: number; arrivalMode: string; status: string; arrivedAt: string; seenAt: string | null; vitals: Readings | null; notes: string | null; doctorName?: string | null; waitMinutes?: number; breached?: boolean; patient?: Person | null }

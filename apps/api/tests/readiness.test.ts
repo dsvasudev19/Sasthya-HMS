@@ -36,6 +36,30 @@ describe("go-live checklist", () => {
     assert.equal(after.steps.find((x: { key: string }) => x.key === "messages").optional, true, "messaging is flagged but does not block going live");
   });
 
+  it("puts the way to a first patient and bill in order, and ticks the last step only when somebody was billed for a visit", async () => {
+    const get = async () => (await call(app, owner, "GET", "/setup/status")).body as { steps: { key: string; done: boolean; optional?: boolean; href: string }[]; ready: boolean; percent: number };
+    const s = await get();
+    assert.deepEqual(s.steps.filter((x) => !x.optional).map((x) => x.key), ["profile", "gst", "doctors", "first", "staff"]);
+    assert.ok(["patients", "medicines", "payments", "messages"].every((k) => s.steps.find((x) => x.key === k)?.optional), "what can wait does not hold up the first patient");
+    assert.equal(s.steps.find((x) => x.key === "first")!.done, false);
+    const r = await call(app, rec, "POST", "/desk/arrivals", { patient: { fullName: "Setup Walkin" }, doctorId: null });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal((await get()).steps.find((x) => x.key === "first")!.done, true);
+    assert.equal((await call(app, rec, "GET", "/setup/status")).body.manage, false, "only those who can act on the list are shown it");
+  });
+
+  it("sign-up says whether it is possible here, for how long the trial runs and what each plan costs", async () => {
+    const r = await app.inject({ method: "GET", url: "/auth/options" }), o = r.json();
+    assert.equal(r.statusCode, 200); assert.ok(["OPEN", "CLOSED", "NO_CODES"].includes(o.signUp)); assert.ok(o.trialDays > 0);
+    assert.deepEqual(o.plans.map((p: { code: string }) => p.code), ["PAY_PER_PATIENT", "STARTER", "UNLIMITED"]); assert.ok(o.plans.every((p: { monthlyPaise: number; perPatientPaise: number; seats: number | null }) => p.monthlyPaise + p.perPatientPaise > 0 && (p.seats === null || p.seats > 0)));
+  });
+
+  it("says what is wrong with a row in the words of the spreadsheet", async () => {
+    const r = (await call(app, owner, "POST", "/patients/import", { dryRun: true, rows: [{ fullName: "Good Phone", phone: "12" }, { phone: "9822299999" }, { fullName: "Later Born", dateOfBirth: "2999-01-01" }, { fullName: "Odd Age", ageYears: "abc" }] })).body;
+    assert.equal(r.errors.length, 4); assert.deepEqual(r.errors.slice(0, 2).map((e: { message: string }) => e.message), ["The mobile number is not a 10-digit Indian number", "The name is missing"]);
+    assert.match(r.errors[3].message, /age cannot be read: abc/); assert.ok(r.errors.every((e: { message: string }) => !/fullName|dateOfBirth|ageYears/.test(e.message)));
+  });
+
   it("imports a patient register, skipping duplicates and bad rows, and dry runs change nothing", async () => {
     const rows = [
       { fullName: "Imported One", phone: "9822200001", gender: "FEMALE", dateOfBirth: "1980-02-03" },

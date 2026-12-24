@@ -35,7 +35,7 @@ export default function SaleReceipt({ saleId, changePaise = 0, warnings, onClose
         <div className="space-y-1 px-1">
           {inv.discountPaise > 0 && <div className="flex justify-between text-muted"><span>Discount</span><span>− {rupees(inv.discountPaise)}</span></div>}
           {inv.payments.map((p) => <div key={p.id} className="flex justify-between text-muted"><span>{p.method === 'ADVANCE' ? 'Deposit used' : `Paid by ${inWords(p.method)}`}</span><span>{rupees(p.amountPaise)}</span></div>)}
-          {due > 0 && <div className="flex justify-between font-semibold text-red-600"><span>Balance on the bill</span><span>{rupees(due)}</span></div>}
+          {due > 0 && <div className="flex justify-between font-semibold"><span>Balance on the bill</span><span>{rupees(due)}</span></div>}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <Button disabled={paper.isPending} onClick={() => paper.mutate(() => printPdf(`/pos/sales/${saleId}/receipt.pdf?format=thermal`))}><Printer size={16} /> Print receipt</Button>

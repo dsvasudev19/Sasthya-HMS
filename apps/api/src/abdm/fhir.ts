@@ -7,7 +7,7 @@ export interface FhirVisit {
   doctor: { id: string; name: string; registrationNo?: string | null; hprId?: string | null } | null;
   visit: { id: string; status: string; channel: string };
   consultation: {
-    id: string; startedAt: Date; updatedAt: Date; completedAt: Date | null; complaints?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null; vitals?: unknown;
+    id: string; startedAt: Date; updatedAt: Date; completedAt: Date | null; complaints?: string | null; findings?: string | null; noteVersion?: number; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null; vitals?: unknown;
     items: { id: string; name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity: number }[];
   };
 }
@@ -91,13 +91,14 @@ export function buildFhirDocumentBundle(d: FhirVisit, now = new Date()) {
     if (value !== null) vitals.push({ line: `${m.label}: ${value} ${m.unit}`, id: randomUUID(), fields: { ...measured, code: { coding: m.coding }, valueQuantity: quantity(value, m.unit, m.ucum) } });
   }
 
-  const complaints = clean(c.complaints ?? ""), diagnosis = clean(c.diagnosis ?? "");
+  const complaints = clean(c.complaints ?? ""), findings = clean(c.findings ?? ""), diagnosis = clean(c.diagnosis ?? "");
   const conditionId = randomUUID();
   const dosage = (i: (typeof c.items)[number]) => [i.dose, i.frequency, i.durationDays ? `for ${i.durationDays} days` : null, i.instructions].map((x) => clean(x ?? "")).filter(Boolean).join(", ");
   const advice = [clean(c.advice ?? ""), c.followUpOn ? `Follow-up on ${day(c.followUpOn)}` : ""].filter(Boolean);
   const section = (title: string, code: Coding, lines: string[], ids: string[] = []) => (lines.length ? [{ title, code: { coding: [code] }, text: xhtml(lines), entry: listOrNone(ids.map(ref)) }] : []);
   const sections = [
     ...section("Chief complaints", SECTION.complaints, complaints ? [complaints] : []),
+    ...(findings ? [{ title: "Findings on examination", code: { text: "Findings on examination" }, text: xhtml([findings]) }] : []),
     ...section("Vital signs", SECTION.vitals, vitals.map((x) => x.line), vitals.map((x) => x.id)),
     ...section("Diagnosis", SECTION.diagnosis, diagnosis ? [diagnosis] : [], [conditionId]),
     ...section("Medicines prescribed", SECTION.medicines, c.items.map((i) => [clean(i.name), dosage(i)].filter(Boolean).join(": ")), c.items.map((i) => i.id)),
@@ -108,14 +109,14 @@ export function buildFhirDocumentBundle(d: FhirVisit, now = new Date()) {
   const author = doctor ? { ...ref(doctor.id), display: clean(doctor.name) } : { ...ref(hospital.id), display: clean(hospital.name) };
   const health = abhaIdentifiers(patient);
   add("Composition", c.id, {
-    status: signed ? "final" : "preliminary",
+    status: !signed ? "preliminary" : (c.noteVersion ?? 1) > 1 ? "amended" : "final",
     type: { coding: [DOCUMENT], text: "Outpatient consultation record" },
     text: xhtml([
       `${title}, ${hospital.name}`,
       `Patient: ${patient.fullName} (${patient.patientNo})`,
       ...health.map((i) => `${i.type.text}: ${i.value}`),
       ...(doctor ? [`Doctor: ${doctor.name}`] : []),
-      "This file covers one visit: complaints, vital signs, diagnosis, medicines and advice. Allergies, test results and other visits are not in it.",
+      "This file covers one visit: complaints, findings, vital signs, diagnosis, medicines and advice. Allergies, test results and other visits are not in it.",
     ]),
     subject, encounter, date: (c.completedAt ?? c.updatedAt).toISOString(), author: [author], title, custodian: ref(hospital.id), section: listOrNone(sections),
   });

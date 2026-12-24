@@ -124,7 +124,7 @@ for (const S of STATES) describe(`a hospital ${S.name}`, () => {
     await works(call(h.rec, "POST", `/patients/${h.inpatient.id}/advances`, { amountPaise: 100_000, method: "CASH" }), "deposit");
     // in the theatre and the laboratory
     await works(call(h.adm, "PATCH", `/ot/surgeries/${h.surgery.id}`, { start: h.at(3), end: h.at(4) }), "move the surgery");
-    await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "start" }), "start surgery");
+    await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "start", checklistReason: "Emergency" }), "start surgery");
     await works(call(h.adm, "POST", `/ot/surgeries/${h.surgery.id}/act`, { action: "complete", outcome: "Drain in place" }), "finish surgery");
     await works(call(h.lab, "POST", `/lab/orders/${h.order.id}/collect`), "collect");
     const item = h.order.items[0].id;
@@ -288,9 +288,9 @@ describe("telling the hospital in good time", () => {
 describe("closing an account", () => {
   it("is refused while patients are in its care, unless the operator confirms they have been moved", async () => {
     const h = await hospital("cls");
-    const r = await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED" });
+    const r = await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED", reason: "Moved to other software" });
     assert.deepEqual([r.status, r.body.code, r.body.admitted, r.body.emergency], [409, "PATIENTS_IN_CARE", 1, 1]);
-    assert.equal((await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED", closeWithPatients: true })).status, 200);
+    assert.equal((await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED", reason: "Moved to other software", closeWithPatients: true })).status, 200);
     const log = await admin.platformAudit.findFirstOrThrow({ where: { targetTenantId: h.T.tenantId, action: "tenant.update" }, orderBy: { createdAt: "desc" } });
     assert.deepEqual((log.meta as { closedWithPatients: object }).closedWithPatients, { admitted: 1, emergency: 1 });
     // Someone who was already signed in can read what is on the screen, and changes nothing.
@@ -303,7 +303,7 @@ describe("closing an account", () => {
     const ownerId = h.T.extra[0]!;
     const ownerPhone = (await admin.identity.findUniqueOrThrow({ where: { id: ownerId } })).phone!;
     const signIn = (phone: string) => app.inject({ method: "POST", url: "/auth/login", payload: { phone, password: PASSWORD, client: "mobile" } });
-    await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED", closeWithPatients: true });
+    await call(op, "PATCH", `/platform/tenants/${h.T.tenantId}`, { status: "CLOSED", reason: "Moved to other software", closeWithPatients: true });
     const until = (await admin.tenant.findUniqueOrThrow({ where: { id: h.T.tenantId } })).handoverUntil!;
     assert.ok(until.getTime() > Date.now() + 89 * DAY && until.getTime() < Date.now() + 91 * DAY);
 

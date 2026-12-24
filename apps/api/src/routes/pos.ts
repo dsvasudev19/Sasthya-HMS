@@ -4,7 +4,7 @@ import { a4BillPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
 import { loadCreditNote, loadPharmBill } from "../pharmBill";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { posSaleInput, saleReturnInput, shiftCloseInput, shiftOpenInput } from "@hms/contracts";
+import { heldBillInput, posSaleInput, saleReturnInput, shiftCloseInput, shiftOpenInput } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope } from "../authz";
 import { createInvoice, dueOn, invoiceInclude, refundInvoice } from "../billing";
@@ -273,6 +273,31 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       return loadCreditNote(tx, ret.creditNotes[0].id, req.access!.branchIds);
     });
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${note.number}.pdf"`).header("cache-control", "private, no-store").send(await creditNotePdf(note, await barcodePng(note.number, { height: 8, scale: 2 })));
+  });
+
+  // ── bills on hold ──
+  // One person's, in one branch, for a day. Kept here and not in the browser, so that closing the tab loses nothing and no patient's name stays on the computer.
+  const HELD_FOR = 86_400_000;
+  app.get("/pos/held", { preHandler: staffGuard("pharmacy:pos") }, async (req) =>
+    withTenant(db, staff(req).tid, async (tx) => {
+      const rows = await tx.heldBill.findMany({ where: { branchId: req.access!.branchId, heldBy: staff(req).sub, createdAt: { gt: new Date(Date.now() - HELD_FOR) } }, include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } } }, orderBy: { createdAt: "desc" }, take: 20 });
+      return rows.map((h) => ({ id: h.id, createdAt: h.createdAt, patient: h.patient, ...(h.content as Omit<z.infer<typeof heldBillInput>, "patientId">) }));
+    }));
+  app.post("/pos/held", { config: { care: "always" }, preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
+    const { patientId, ...content } = heldBillInput.parse(req.body), { tid: tenantId, sub } = staff(req), mine = { branchId: req.access!.branchId, heldBy: sub };
+    return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
+      if (patientId && !(await tx.patient.count({ where: { id: patientId } }))) throw httpError(404, "Patient not found");
+      if ((await tx.medicine.count({ where: { id: { in: content.lines.map((l) => l.medicineId) } } })) !== new Set(content.lines.map((l) => l.medicineId)).size) throw httpError(404, "Medicine not found");
+      await tx.heldBill.deleteMany({ where: { createdAt: { lte: new Date(Date.now() - HELD_FOR) } } });
+      if ((await tx.heldBill.count({ where: mine })) >= 10) throw httpError(409, "Ten bills are on hold. Finish or clear one before holding another.", { code: "HELD_FULL" });
+      return tx.heldBill.create({ data: { tenantId, ...mine, patientId: patientId ?? null, content }, select: { id: true } });
+    }));
+  });
+  app.delete("/pos/held/:id", { config: { care: "always" }, preHandler: staffGuard("pharmacy:pos") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { count } = await withTenant(db, staff(req).tid, (tx) => tx.heldBill.deleteMany({ where: { id, branchId: req.access!.branchId, heldBy: staff(req).sub } }));
+    if (!count) throw httpError(404, "This bill is no longer on hold");
+    return { ok: true };
   });
 
   // ── dashboard cards for the pharmacy home screen ──
