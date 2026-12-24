@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { clinicalProfileInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
+import { recordAbha } from "../abha";
 import { hasPermission } from "../authz";
 import { staff, staffGuard } from "../guards";
 import { httpError } from "../util";
@@ -52,7 +53,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
 
     const p = data.patient;
     return {
-      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress },
+      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
       events, vitals,
       counts: { visits: data.consultations.filter((c) => c.completedAt).length, labs: data.labs.length, documents: data.docs.length },
     };
@@ -60,11 +61,12 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
 
   app.put("/patients/:id/clinical-profile", { preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const input = clinicalProfileInput.parse(req.body);
+    const { abhaNumber, abhaAddress, ...profile } = clinicalProfileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id } }))) throw httpError(404, "Patient not found");
-      const p = await tx.patient.update({ where: { id }, data: input, select: { id: true, bloodGroup: true, allergies: true, chronicConditions: true, clinicalNotes: true, abhaNumber: true, abhaAddress: true } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "That ABHA number is already registered"); throw e; });
+      await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, abhaNumber, abhaAddress, source: "clinical_profile" });
+      const p = await tx.patient.update({ where: { id }, data: profile, select: { id: true, bloodGroup: true, allergies: true, chronicConditions: true, clinicalNotes: true, abhaNumber: true, abhaAddress: true, abhaStatus: true, abhaCapturedAt: true } });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "clinical_profile.update", entity: "patient", entityId: id } });
       return p;
     });

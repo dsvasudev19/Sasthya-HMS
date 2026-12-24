@@ -1,389 +1,94 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { withTenant, type PrismaClient } from "@hms/db";
-import { staff, staffGuard } from "../guards";
-import { httpError } from "../util";
+import { abhaInput } from "@hms/contracts";
+import { withTenant, type Patient, type PrismaClient } from "@hms/db";
 import { buildFhirDocumentBundle } from "../abdm/fhir";
+import { recordAbha } from "../abha";
+import { inScope } from "../authz";
+import { staff, staffGuard } from "../guards";
+import { seal } from "../sealed";
+import { httpError } from "../util";
 
-export default async function abdmRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  // ── M1: ABHA Generation & Verification (Sandbox & Live Bridge) ──
+const idParam = z.object({ id: z.string().uuid() });
+const text = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v === "" ? null : v));
+const configInput = z.object({
+  hfrFacilityId: text(50), facilityName: text(100), hipId: text(50), clientId: text(100),
+  /** Left out: keep the stored one. Null: forget it. */
+  clientSecret: z.string().trim().min(1, "Type the client secret, or leave it as it is").max(500).nullable().optional(),
+  sandbox: z.boolean().optional(),
+  active: z.boolean().optional(),
+});
+const abhaView = (p: Patient) => ({ id: p.id, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt });
 
-  app.post("/abdm/abha/generate-otp", { preHandler: staffGuard("patients:write") }, async (req) => {
-    const input = z.object({
-      identifier: z.string().trim().min(10).max(20), // Aadhaar (12 digits), Mobile (10 digits), or ABHA (14 digits)
-      authMode: z.enum(["AADHAAR_OTP", "MOBILE_OTP"]).default("MOBILE_OTP"),
-    }).parse(req.body);
-
-    const clean = input.identifier.replace(/[\s-]/g, "");
-    const txnId = `TXN-ABDM-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
-
-    return {
-      txnId,
-      authMode: input.authMode,
-      message: `OTP sent to mobile registered with ${clean.slice(-4)}. For sandbox testing, use OTP: 123456`,
-      sandboxOtp: "123456",
-    };
-  });
-
-  app.post("/abdm/abha/verify-otp", { preHandler: staffGuard("patients:write") }, async (req) => {
-    const input = z.object({
-      txnId: z.string().trim().min(5),
-      otp: z.string().trim().regex(/^\d{6}$/, "Enter a 6-digit OTP"),
-      name: z.string().trim().optional(),
-      gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
-      yearOfBirth: z.string().regex(/^\d{4}$/).optional(),
-    }).parse(req.body);
-
-    if (input.otp !== "123456" && !input.otp.startsWith("11")) {
-      throw httpError(400, "Invalid OTP. For testing, use 123456");
-    }
-
-    // Generate compliant 14-digit ABHA Number and ABHA address
-    const randomSuffix = Math.floor(100000000000 + Math.random() * 900000000000);
-    const abhaNumber = `91${randomSuffix}`;
-    const baseSlug = (input.name ?? "patient").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const abhaAddress = `${baseSlug}${Math.floor(100 + Math.random() * 900)}@abdm`;
-
-    return {
-      verified: true,
-      abhaNumber,
-      abhaAddress,
-      profile: {
-        name: input.name ?? "Verified ABHA User",
-        gender: input.gender ?? "MALE",
-        yearOfBirth: input.yearOfBirth ?? "1990",
-        kycStatus: "VERIFIED",
-      },
-    };
-  });
-
-  app.post("/patients/:id/abha/link", { preHandler: staffGuard("patients:write") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const input = z.object({
-      abhaNumber: z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{14}$/, "ABHA number must be 14 digits")),
-      abhaAddress: z.string().trim().toLowerCase().regex(/^[a-z0-9._]{4,30}@(abdm|sbx)$/, "ABHA address looks like name@abdm").optional(),
-    }).parse(req.body);
-
+/** ABHA capture, the visit export and the hospital's ABDM settings. What the national gateway itself calls is in abdmGateway.ts. */
+export default async function abdmRoutes(app: FastifyInstance, { db, secret, gatewayAvailable }: { db: PrismaClient; secret: string; gatewayAvailable: boolean }) {
+  // ── ABHA, as the patient gave it ──
+  app.put("/patients/:id/abha", { preHandler: staffGuard("patients:write") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const input = abhaInput.parse(req.body);
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      const patient = await tx.patient.findUnique({ where: { id } });
-      if (!patient) throw httpError(404, "Patient not found");
-
-      // Check if already taken by another patient in this tenant
-      const existing = await tx.patient.findFirst({
-        where: { abhaNumber: input.abhaNumber, NOT: { id } },
-      });
-      if (existing) throw httpError(409, "This ABHA number is already linked to another patient profile");
-
-      const updated = await tx.patient.update({
-        where: { id },
-        data: {
-          abhaNumber: input.abhaNumber,
-          abhaAddress: input.abhaAddress ?? patient.abhaAddress,
-        },
-        include: {
-          careContexts: true,
-        },
-      });
-
-      // Register initial care context
-      const careContextRef = `PAT-${patient.patientNo}`;
-      const defaultCc = await tx.abdmCareContext.upsert({
-        where: { tenantId_patientId_careContextRef: { tenantId, patientId: id, careContextRef } },
-        create: {
-          tenantId,
-          patientId: id,
-          careContextRef,
-          careContextType: "PATIENT_RECORD",
-          display: `Hospital Patient Record: ${patient.patientNo}`,
-          linkedAbhaAddress: input.abhaAddress ?? patient.abhaAddress,
-          linkedAt: new Date(),
-        },
-        update: {
-          linkedAbhaAddress: input.abhaAddress ?? patient.abhaAddress,
-          linkedAt: new Date(),
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          actorIdentityId: staff(req).sub,
-          action: "abdm.abha_link",
-          entity: "patient",
-          entityId: id,
-          meta: { abhaNumber: input.abhaNumber, abhaAddress: input.abhaAddress },
-        },
-      });
-
-      return {
-        ...updated,
-        careContexts: [defaultCc],
-      };
-    });
+    return withTenant(db, tenantId, async (tx) => abhaView(await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, ...input, source: "patient_page" })));
   });
 
-  app.post("/patients/:id/abha/unlink", { preHandler: staffGuard("patients:write") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+  app.delete("/patients/:id/abha", { preHandler: staffGuard("patients:write") }, async (req) => {
+    const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      const patient = await tx.patient.findUnique({ where: { id } });
-      if (!patient) throw httpError(404, "Patient not found");
-
-      const updated = await tx.patient.update({
-        where: { id },
-        data: { abhaNumber: null, abhaAddress: null },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          actorIdentityId: staff(req).sub,
-          action: "abdm.abha_unlink",
-          entity: "patient",
-          entityId: id,
-        },
-      });
-
-      return { unlinked: true, patient: updated };
-    });
+    return withTenant(db, tenantId, async (tx) => abhaView(await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, abhaNumber: null, abhaAddress: null, source: "patient_page" })));
   });
 
-  // ── M2: Care Contexts & Discovery ──
-
-  app.get("/patients/:id/care-contexts", { preHandler: staffGuard("patients:read") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+  // ── one visit as a FHIR file ──
+  app.get("/consultations/:id/fhir", { preHandler: [staffGuard("clinical:read"), staffGuard("abdm:write")] }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      return tx.abdmCareContext.findMany({
-        where: { patientId: id },
-        orderBy: { createdAt: "desc" },
-      });
-    });
-  });
-
-  // NHA Discovery Callback
-  app.post("/abdm/v1.0/care-contexts/discover", async (req, reply) => {
-    const patientIdentifierSchema = z.object({
-      id: z.string().optional(), // ABHA Address e.g. name@abdm or phone
-      verifiedIdentifiers: z.array(z.object({ type: z.string(), value: z.string() })).default([]),
-      unverifiedIdentifiers: z.array(z.object({ type: z.string(), value: z.string() })).default([]),
-    });
-
-    const parsedBody = z.object({
-      requestId: z.string(),
-      timestamp: z.string(),
-      patient: patientIdentifierSchema.optional(),
-      hip: z.object({ id: z.string() }).optional(),
-      query: z.object({
-        patient: patientIdentifierSchema,
-        hip: z.object({ id: z.string() }).optional(),
-      }).optional(),
-    }).parse(req.body);
-
-    const pat = parsedBody.patient ?? parsedBody.query?.patient;
-    if (!pat) {
-      return reply.code(400).send({ error: { code: 1001, message: "Missing patient discovery details" } });
-    }
-
-    const abhaAddress = pat.id;
-    const phoneId = pat.verifiedIdentifiers.find((i) => i.type === "MOBILE")?.value ?? (pat.id && /^\d{10}$/.test(pat.id) ? pat.id : undefined);
-
-    const tenantHeader = (req.headers["x-tenant-id"] as string | undefined) ?? (req.headers["x-hip-id"] as string | undefined);
-    let tenantId = tenantHeader;
-    const queryHipId = parsedBody.hip?.id ?? parsedBody.query?.hip?.id;
-    if (!tenantId && queryHipId) {
-      const cfg = await db.abdmFacilityConfig.findFirst({ where: { hipId: queryHipId } });
-      if (cfg) tenantId = cfg.tenantId;
-    }
-    if (!tenantId && abhaAddress) {
-      const cc = await db.abdmCareContext.findFirst({ where: { linkedAbhaAddress: abhaAddress } });
-      if (cc) tenantId = cc.tenantId;
-    }
-
-    if (!tenantId) {
-      return reply.code(404).send({ error: { code: 1000, message: "Patient not found" } });
-    }
-
-    const patient = await withTenant(db, tenantId, (tx) =>
-      tx.patient.findFirst({
-        where: {
-          OR: [
-            ...(abhaAddress ? [{ abhaAddress }] : []),
-            ...(phoneId ? [{ phone: phoneId }] : []),
-          ],
-        },
-        include: {
-          careContexts: true,
-          appointments: { where: { status: "COMPLETED" }, take: 10, orderBy: { scheduledAt: "desc" } },
-          admissions: { take: 5, orderBy: { admittedAt: "desc" } },
-        },
-      })
-    );
-
-    if (!patient) {
-      return reply.code(404).send({ error: { code: 1000, message: "Patient not found" } });
-    }
-
-    const careContexts = [
-      ...(patient.careContexts ?? []).map((c) => ({
-        referenceNumber: c.careContextRef,
-        display: c.display,
-      })),
-      ...patient.appointments.map((a) => ({
-        referenceNumber: `OPD-${a.tokenNo ?? a.id.slice(-6)}`,
-        display: `Outpatient Visit on ${a.scheduledAt.toISOString().slice(0, 10)}`,
-      })),
-      ...patient.admissions.map((adm) => ({
-        referenceNumber: adm.admissionNo,
-        display: `Inpatient Admission: ${adm.reason}`,
-      })),
-    ];
-
-    if (careContexts.length === 0) {
-      careContexts.push({
-        referenceNumber: `PAT-${patient.patientNo}`,
-        display: `Hospital Patient Record: ${patient.patientNo}`,
-      });
-    }
-
-    return {
-      requestId: parsedBody.requestId,
-      patient: {
-        referenceNumber: patient.id,
-        display: patient.fullName,
-        name: patient.fullName,
-        careContexts,
-        matchedBy: ["MR", ...(phoneId ? ["MOBILE"] : [])],
-      },
-    };
-  });
-
-  // ── M3: Standardized NRCeS FHIR R4 Bundle Export ──
-
-  app.get("/consultations/:id/fhir", { preHandler: staffGuard("clinical:read") }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const tenantId = staff(req).tid;
-
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
-    const abdmFacility = await withTenant(db, tenantId, (tx) => tx.abdmFacilityConfig.findUnique({ where: { tenantId } }));
-
-    const consultation = await withTenant(db, tenantId, async (tx) => {
-      return tx.consultation.findUnique({
-        where: { id },
-        include: {
-          appointment: { include: { patient: true, doctor: true, branch: true } },
-          items: true,
-          labOrders: { include: { items: true } },
-        },
+    const out = await withTenant(db, tenantId, async (tx) => {
+      const c = await tx.consultation.findFirst({ where: { id, appointment: inScope(req) }, include: { appointment: true, patient: true, doctor: { select: { fullName: true } }, items: true } });
+      if (!c) throw httpError(404, "Consultation not found");
+      const config = await tx.abdmFacilityConfig.findUnique({ where: { tenantId }, select: { hfrFacilityId: true } });
+      const dp = c.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: c.doctorId } } }) : null;
+      const doctorName = dp?.displayName ?? c.doctor?.fullName;
+      const bundle = buildFhirDocumentBundle({
+        hospital: { id: tenant.id, name: tenant.name, hfrId: config?.hfrFacilityId, registrationNo: profile?.registrationNo, address: profile ? { line1: profile.addressLine1, city: profile.city, state: profile.state, pincode: profile.pincode } : null },
+        patient: c.patient,
+        doctor: c.doctorId && doctorName ? { id: c.doctorId, name: doctorName, registrationNo: dp?.registrationNo, hprId: dp?.hprId } : null,
+        visit: { id: c.appointment.id, status: c.appointment.status, channel: c.appointment.channel },
+        consultation: { ...c, startedAt: c.createdAt },
       });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "consultation.export_fhir", entity: "consultation", entityId: id, meta: { patientId: c.patientId, bundleId: bundle.id, signed: c.completedAt !== null } } });
+      return { bundle, name: c.rxNo ?? `draft-${c.id.slice(0, 8)}` };
     });
-
-    if (!consultation) throw httpError(404, "Consultation not found");
-
-    const doctorProfile = consultation.appointment.doctorId
-      ? await withTenant(db, tenantId, (tx) =>
-          tx.doctorProfile.findFirst({ where: { identityId: consultation.appointment.doctorId! } })
-        )
-      : null;
-
-    const bundle = buildFhirDocumentBundle({
-      hospital: {
-        id: tenant.id,
-        name: tenant.name,
-        hfrId: abdmFacility?.hfrFacilityId ?? profile?.registrationNo,
-        address: profile ? { line1: profile.addressLine1, city: profile.city, state: profile.state, pincode: profile.pincode } : undefined,
-      },
-      patient: consultation.appointment.patient,
-      doctor: consultation.appointment.doctor
-        ? {
-            id: consultation.appointment.doctor.id,
-            name: doctorProfile?.displayName ?? consultation.appointment.doctor.fullName ?? "Consulting Physician",
-            registrationNo: doctorProfile?.registrationNo,
-            hprId: doctorProfile?.hprId,
-            specialty: doctorProfile?.specialty,
-          }
-        : null,
-      encounter: {
-        id: consultation.appointment.id,
-        type: consultation.appointment.channel === "TELE" ? "TELE" : "OPD",
-        period: { start: consultation.appointment.scheduledAt, end: consultation.completedAt },
-      },
-      diagnosis: consultation.diagnosis,
-      complaints: consultation.complaints,
-      advice: consultation.advice,
-      vitals: consultation.vitals as Record<string, number | string> | null,
-      items: consultation.items,
-      labOrders: consultation.labOrders.map((lo) => ({
-        orderNo: lo.orderNo,
-        items: lo.items.map((i) => ({
-          testName: i.testName,
-          resultValue: i.resultValue ? i.resultValue.toString() : (i.resultText ?? undefined),
-          unit: i.unit ?? undefined,
-        })),
-      })),
-    });
-
-    return reply
-      .header("content-type", "application/fhir+json")
-      .header("content-disposition", `inline; filename="fhir-opd-${consultation.rxNo ?? id}.json"`)
-      .send(bundle);
+    return reply.header("content-type", "application/fhir+json").header("content-disposition", `attachment; filename="${out.name}.fhir.json"`).header("cache-control", "private, no-store").send(out.bundle);
   });
 
-  // ── Facility Configuration (HFR / Bridge) ──
+  // ── the hospital's own registration details ──
+  type Config = NonNullable<Awaited<ReturnType<PrismaClient["abdmFacilityConfig"]["findUnique"]>>>;
+  const configView = (c: Config | null) => ({
+    hfrFacilityId: c?.hfrFacilityId ?? null, facilityName: c?.facilityName ?? null, hipId: c?.hipId ?? null, clientId: c?.clientId ?? null,
+    clientSecretSet: !!c?.clientSecretEnc, sandbox: c?.sandbox ?? true, active: !!c?.active && gatewayAvailable, gatewayAvailable,
+  });
 
-  app.get("/abdm/facility-config", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.get("/abdm/facility-config", { preHandler: staffGuard("abdm:read") }, async (req) => {
     const tenantId = staff(req).tid;
-    const config = await withTenant(db, tenantId, (tx) => tx.abdmFacilityConfig.findUnique({ where: { tenantId } }));
-    return config ?? {
-      tenantId,
-      hfrFacilityId: null,
-      facilityName: null,
-      hipId: null,
-      clientId: null,
-      sandbox: true,
-      active: true,
-    };
+    return configView(await withTenant(db, tenantId, (tx) => tx.abdmFacilityConfig.findUnique({ where: { tenantId } })));
   });
 
   app.put("/abdm/facility-config", { preHandler: staffGuard("settings:write") }, async (req) => {
-    const input = z.object({
-      hfrFacilityId: z.string().trim().max(50).nullable().optional(),
-      facilityName: z.string().trim().max(100).nullable().optional(),
-      hipId: z.string().trim().max(50).nullable().optional(),
-      clientId: z.string().trim().max(100).nullable().optional(),
-      clientSecret: z.string().trim().max(200).nullable().optional(),
-      sandbox: z.boolean().default(true),
-    }).parse(req.body);
-
+    const { clientSecret, ...plain } = configInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      return tx.abdmFacilityConfig.upsert({
-        where: { tenantId },
-        create: {
-          tenantId,
-          ...input,
-          updatedBy: staff(req).sub,
-        },
-        update: {
-          ...input,
-          updatedBy: staff(req).sub,
-        },
-      });
+      const before = await tx.abdmFacilityConfig.findUnique({ where: { tenantId } });
+      const active = plain.active ?? before?.active ?? false, hipId = plain.hipId === undefined ? before?.hipId : plain.hipId;
+      if (plain.active && !gatewayAvailable) throw httpError(409, "This system has no connection to the ABDM gateway, so it cannot be switched on");
+      if (active && !hipId) throw httpError(409, "Enter the HIP ID before switching the connection on, or switch it off first");
+      const data = { ...plain, ...(clientSecret === undefined ? {} : { clientSecretEnc: clientSecret && seal(secret, "abdm-client-secret", clientSecret) }), updatedBy: staff(req).sub };
+      const saved = await tx.abdmFacilityConfig
+        .upsert({ where: { tenantId }, create: { tenantId, ...data, hipId, active }, update: data }) // the created row is checked even when the update wins, so it must be complete
+        .catch((e) => { throw (e as { code?: string }).code === "P2002" ? httpError(409, "Another hospital on this system already uses that HIP ID. Contact support") : e; });
+      const changed = (Object.keys(plain) as (keyof typeof plain)[]).filter((k) => plain[k] !== undefined && plain[k] !== (before?.[k] ?? (k === "sandbox" ? true : k === "active" ? false : null)));
+      // That the secret changed is on record; what it was or is never goes anywhere.
+      if (changed.length || clientSecret !== undefined) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "abdm.settings", entity: "abdm_facility_config", entityId: tenantId, meta: { changed, ...(clientSecret === undefined ? {} : { clientSecret: clientSecret ? "set" : "cleared" }) } } });
+      return configView(saved);
     });
-  });
-
-  // ── Consent Management ──
-
-  app.get("/abdm/consents", { preHandler: staffGuard("patients:read") }, async (req) => {
-    const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, (tx) =>
-      tx.abdmConsentArtifact.findMany({
-        orderBy: { createdAt: "desc" },
-        include: { patient: { select: { fullName: true, patientNo: true, abhaAddress: true } } },
-        take: 50,
-      })
-    );
   });
 }

@@ -7,6 +7,7 @@ import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { AbdmGateway } from "../src/abdm/gateway";
 import { buildApp } from "../src/app";
 import { LocalFileStore } from "../src/storage";
 
@@ -22,8 +23,10 @@ export const appDb = createDb();
 
 export const provider = new ConsoleProvider();
 
-export async function makeApp() {
-  return buildApp(appDb, { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, store: testStore, rateLimit: false, systemLog: false, logger: false });
+export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
+
+export async function makeApp(o: { abdm?: AbdmGateway } = {}) {
+  return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, provider, store: testStore, rateLimit: false, systemLog: false, logger: false });
 }
 
 export interface Fixture {
@@ -80,6 +83,7 @@ export async function cleanupTenant(f: Fixture) {
   await admin.tenantSecurity.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
+    await tx.abdmGatewayRequest.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
     await tx.abdmFacilityConfig.deleteMany();

@@ -45,6 +45,8 @@ import patientClinicalRoutes from "./routes/patientClinical";
 import rxRoutes from "./routes/rx";
 import printableRoutes from "./routes/printables";
 import abdmRoutes from "./routes/abdm";
+import abdmGatewayRoutes from "./routes/abdmGateway";
+import type { AbdmGateway } from "./abdm/gateway";
 import scanRoutes from "./routes/scan";
 import setupRoutes from "./routes/setup";
 import rateLimit from "@fastify/rate-limit";
@@ -62,7 +64,7 @@ declare module "@fastify/jwt" {
   }
 }
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean; rateLimit?: boolean; messagingLive?: boolean }) {
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean; rateLimit?: boolean; messagingLive?: boolean }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
   configureAuthz(db);
   configureSecurity(db);
@@ -133,7 +135,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(taskRoutes, { db });
   await app.register(scanRoutes, { db });
   await app.register(printableRoutes, { db });
-  await app.register(abdmRoutes, { db });
+  await app.register(abdmRoutes, { db, secret: opts.jwtSecret, gatewayAvailable: !!opts.abdm });
+  if (opts.abdm) await app.register(abdmGatewayRoutes, { db, gateway: opts.abdm }); // off: these addresses do not exist
   await app.register(setupRoutes, { db, messagingLive: opts.messagingLive ?? false, paymentsLive: !!opts.gateway });
   await app.register(rxRoutes, { db });
   await app.register(teleRoutes, { db });
