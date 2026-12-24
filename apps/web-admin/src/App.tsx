@@ -12,7 +12,10 @@ import Cards from './pages/Cards'
 import Consultation from './pages/Consultation'
 import Lab from './pages/Lab'
 import PharmacyApp from './pages/pharmacy/PharmacyApp'
+import ForgotPassword from './pages/ForgotPassword'
+import Join from './pages/Join'
 import Login from './pages/Login'
+import ResetPassword from './pages/ResetPassword'
 import Messages from './pages/Messages'
 import PatientDetail from './pages/PatientDetail'
 import Patients from './pages/Patients'
@@ -56,6 +59,9 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
+            <Route path="/forgot" element={<ForgotPassword />} />
+            <Route path="/join" element={<Join />} />
+            <Route path="/reset" element={<ResetPassword />} />
             <Route path="/verify/:tenantId/:code" element={<VerifyRx />} />
             <Route path="/f/:tenantId/:token" element={<GiveFeedback />} />
             <Route element={<Protected />}>

@@ -1,7 +1,7 @@
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { ProviderError, toE164India, type MessageProvider } from "./provider";
-import { fmtDate, fmtTime, OPT_OUT_APPLIES, render, type TemplateName } from "./templates";
+import { fmtDate, fmtTime, OPT_OUT_APPLIES, render, type AccountTemplate, type TemplateName } from "./templates";
 
 
 export interface MessagingSettings {
@@ -22,7 +22,7 @@ export async function saveSettings(tx: TenantTx, tenantId: string, s: MessagingS
   await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "messaging" } }, update: { value: { ...s } }, create: { tenantId, key: "messaging", value: { ...s } } });
 }
 
-type Auto = Exclude<TemplateName, "MANUAL" | "OTP">;
+type Auto = Exclude<TemplateName, "MANUAL" | AccountTemplate>;
 
 /**
  * Queues a message in the caller's transaction. Returns false when nothing was queued: no phone number, the patient opted out

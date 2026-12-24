@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { hashPassword } from "@hms/auth";
 import { createAdminDb, createDb } from "@hms/db";
-import { ConsoleProvider } from "@hms/notifications";
+import { ConsoleProvider, type MessageProvider } from "@hms/notifications";
 import { ensureMainBranch, ensureSystemRoles } from "@hms/db/access";
 import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
 import { mkdtempSync } from "node:fs";
@@ -25,8 +25,9 @@ export const provider = new ConsoleProvider();
 
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
-export async function makeApp(o: { abdm?: AbdmGateway } = {}) {
-  return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, provider, store: testStore, rateLimit: false, systemLog: false, logger: false });
+/** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
+export async function makeApp(o: { abdm?: AbdmGateway; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
+  return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, provider: o.provider ?? provider, store: testStore, rateLimit: false, systemLog: false, logger: false, messagingLive: o.messagingLive, devCodes: o.devCodes ?? true, operatorSecondStep: o.operatorSecondStep ?? false });
 }
 
 export interface Fixture {
@@ -83,6 +84,8 @@ export async function noKnownAllergies<P extends { id: string }>(f: Fixture, pat
 }
 
 export async function cleanupTenant(f: Fixture) {
+  await admin.staffInvite.deleteMany({ where: { tenantId: f.tenantId } });
+  await admin.passwordReset.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.staffBranch.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.userAccessOverride.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.tenantFeatureOverride.deleteMany({ where: { tenantId: f.tenantId } });
@@ -200,8 +203,16 @@ export const auth = (token: string) => ({ authorization: `Bearer ${token}` });
 
 export async function patientToken(app: App, phone: string): Promise<string> {
   const req = await app.inject({ method: "POST", url: "/patient/otp/request", payload: { phone } });
-  const { devCode } = req.json();
-  const res = await app.inject({ method: "POST", url: "/patient/otp/verify", payload: { phone, code: devCode } });
+  // An app built without devCodes answers without the code; then it is read from the message, as a person would.
+  const code = req.json().devCode ?? /\d{6}/.exec(provider.sent.findLast((m) => m.to.endsWith(phone))?.body ?? "")?.[0];
+  const res = await app.inject({ method: "POST", url: "/patient/otp/verify", payload: { phone, code } });
   if (res.statusCode !== 200) throw new Error(`otp failed: ${res.body}`);
   return res.json().token;
+}
+
+/** Accepts an invitation as somebody who has never used Swasthya, the way the link does. `invited` is the answer of POST /team. */
+export async function acceptInvite(app: App, invited: { link: string }, password = PASSWORD): Promise<{ token: string; id: string }> {
+  const res = await app.inject({ method: "POST", url: "/auth/invites/accept", payload: { token: invited.link.split("#")[1], password } });
+  if (res.statusCode !== 201) throw new Error(`invitation not accepted: ${res.body}`);
+  return { token: res.json().token, id: res.json().user.id };
 }

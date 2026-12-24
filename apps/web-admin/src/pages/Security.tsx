@@ -1,86 +1,60 @@
+import { ConfirmModal, PasswordCard, Problem, SessionList, SignInDetails, TwoStep } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ShieldCheck } from 'lucide-react'
-import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useAuth } from '../auth'
-import { Button, Field, inputCls } from '../components/ui'
+import { useAuth, type Me } from '../auth'
+import Select from '../components/Select'
+import { Button, Field } from '../components/ui'
 import { api } from '../lib/api'
 
-interface Status { mfaEnabled: boolean; mfaRequired: boolean; recoveryCodesLeft: number }
-interface Policy { require2fa: boolean; people: { identityId: string; name: string | null; phone: string; enrolled: boolean }[] }
-
-function MyTwoStep() {
-  const qc = useQueryClient()
-  const { data: st } = useQuery({ queryKey: ['mfa-status'], queryFn: () => api<Status>('/auth/mfa/status') })
-  const [setup, setSetup] = useState<{ secret: string; otpauthUrl: string } | null>(null)
-  const [code, setCode] = useState('')
-  const [codes, setCodes] = useState<string[] | null>(null)
-  const [pw, setPw] = useState('')
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['mfa-status'] }); window.dispatchEvent(new Event('hms:refresh-me')) }
-  const start = useMutation({ mutationFn: () => api<{ secret: string; otpauthUrl: string }>('/auth/mfa/setup', { method: 'POST', body: '{}' }), onSuccess: setSetup })
-  const enable = useMutation({ mutationFn: () => api<{ recoveryCodes: string[] }>('/auth/mfa/enable', { method: 'POST', body: JSON.stringify({ code }) }), onSuccess: (r) => { setCodes(r.recoveryCodes); setSetup(null); setCode(''); refresh() } })
-  const disable = useMutation({ mutationFn: () => api('/auth/mfa/disable', { method: 'POST', body: JSON.stringify({ password: pw, code }) }), onSuccess: () => { setPw(''); setCode(''); refresh() } })
-  if (!st) return null
-  return (
-    <section className="max-w-xl space-y-4 rounded-2xl p-5 ring-1 ring-line">
-      <div className="flex items-center gap-2"><ShieldCheck className={st.mfaEnabled ? 'text-brand-700' : 'text-muted'} /><h2 className="text-lg font-semibold">Two-step sign-in</h2><span className={`ml-auto rounded-full px-3 py-1 text-xs font-bold ${st.mfaEnabled ? 'bg-brand-100 text-brand-700' : 'bg-slate-200 text-slate-600'}`}>{st.mfaEnabled ? 'ON' : 'OFF'}</span></div>
-      <p className="text-sm text-muted">After your password, you type a 6-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Authy). A stolen password alone is then useless.</p>
-      {codes && (
-        <div className="rounded-xl bg-amber-50 p-4 ring-1 ring-amber-200"><p className="text-sm font-semibold">Save these recovery codes now. They are shown once.</p><p className="mb-2 text-xs text-muted">Each works one time if you lose your phone.</p>
-          <ul className="grid grid-cols-2 gap-1 font-mono text-sm">{codes.map((c) => <li key={c} className="select-all">{c}</li>)}</ul>
-          <Button variant="ghost" className="mt-3" onClick={() => { void navigator.clipboard?.writeText(codes.join('\n')) }}>Copy</Button></div>
-      )}
-      {!st.mfaEnabled && !setup && <Button onClick={() => start.mutate()} disabled={start.isPending}>Set up</Button>}
-      {setup && (
-        <div className="space-y-3">
-          <p className="text-sm">1. Scan this with your authenticator app.</p>
-          <div className="inline-block rounded-xl bg-white p-3 ring-1 ring-line"><QRCodeSVG value={setup.otpauthUrl} size={168} /></div>
-          <p className="text-xs text-muted">Cannot scan? Enter this key instead: <span className="select-all font-mono">{setup.secret}</span></p>
-          <Field label="2. Type the 6-digit code it shows"><input className={`${inputCls} !w-40 text-center text-lg tracking-widest`} inputMode="numeric" maxLength={6} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} /></Field>
-          {enable.error && <p className="text-sm text-red-600">{(enable.error as Error).message}</p>}
-          <Button disabled={code.length !== 6 || enable.isPending} onClick={() => enable.mutate()}>Turn on</Button>
-        </div>
-      )}
-      {st.mfaEnabled && (
-        <div className="space-y-3 border-t border-line pt-4">
-          <p className="text-sm text-muted">{st.recoveryCodesLeft} recovery code{st.recoveryCodesLeft === 1 ? '' : 's'} left.</p>
-          {st.mfaRequired ? <p className="text-sm text-muted">Your organization requires two-step sign-in, so it cannot be turned off.</p> : (
-            <div className="grid gap-3 sm:grid-cols-2"><Field label="Password to turn it off"><input type="password" className={inputCls} value={pw} onChange={(e) => setPw(e.target.value)} /></Field><Field label="Current code"><input className={inputCls} value={code} onChange={(e) => setCode(e.target.value.trim())} maxLength={13} /></Field>
-              {disable.error && <p className="text-sm text-red-600 sm:col-span-2">{(disable.error as Error).message}</p>}
-              <Button variant="ghost" className="sm:col-span-2" disabled={!pw || code.length < 6 || disable.isPending} onClick={() => confirm('Turn off two-step sign-in?') && disable.mutate()}>Turn off</Button></div>)}
-        </div>
-      )}
-    </section>
-  )
-}
+interface Person { identityId: string; name: string | null; phone: string; enrolled: boolean }
+interface Policy { require2fa: boolean; idleMinutes: number; mobileIdleMinutes: number; people: Person[] }
+const IDLE = [5, 10, 15, 20, 30, 45, 60, 120, 240], MOBILE = [60, 240, 480, 720, 1440, 10080]
+const span = (m: number) => (m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : m === 1440 ? '1 day' : `${m / 1440} days`)
+const choices = (list: number[], now: number) => [...new Set([...list, now])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: span(m) }))
 
 function OrgPolicy() {
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['sec-policy'], queryFn: () => api<Policy>('/security/policy') })
-  const set = useMutation({ mutationFn: (require2fa: boolean) => api('/security/policy', { method: 'PUT', body: JSON.stringify({ require2fa }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['sec-policy'] }) })
-  const reset = useMutation({ mutationFn: (id: string) => api(`/security/mfa/${id}/reset`, { method: 'POST', body: '{}' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['sec-policy'] }) })
-  if (!data) return null
+  const { data, error, refetch } = useQuery({ queryKey: ['sec-policy'], queryFn: () => api<Policy>('/security/policy') })
+  const done = () => { qc.invalidateQueries({ queryKey: ['sec-policy'] }); window.dispatchEvent(new Event('hms:refresh-me')) }
+  const save = (body: object) => api('/security/policy', { method: 'PUT', body: JSON.stringify(body) }).then(done)
+  const set = useMutation({ mutationFn: save })
+  const [asking, setAsking] = useState(false)
+  const [resetting, setResetting] = useState<Person | null>(null)
+  if (!data) return error ? <Problem error={error as Error} retry={() => void refetch()} /> : <p role="status" className="text-sm text-muted">Loading…</p>
   const missing = data.people.filter((p) => !p.enrolled).length
   return (
-    <section className="max-w-xl space-y-4 rounded-2xl p-5 ring-1 ring-line">
-      <div className="flex items-start justify-between gap-4"><div><h2 className="text-lg font-semibold">Require two-step sign-in for everyone</h2><p className="text-sm text-muted">Staff who have not set it up are stopped at a setup screen until they do. {missing > 0 && `${missing} of ${data.people.length} have not.`}</p></div>
-        <Button variant={data.require2fa ? 'primary' : 'ghost'} onClick={() => confirm(data.require2fa ? 'Stop requiring it?' : `Require it for all ${data.people.length} staff?`) && set.mutate(!data.require2fa)}>{data.require2fa ? 'Required' : 'Optional'}</Button></div>
+    <section className="space-y-5 rounded-2xl p-5 ring-1 ring-line">
+      <h2 className="text-lg font-semibold">For everyone at your hospital</h2>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Lock an unused screen after"><Select ariaLabel="Lock an unused screen after" value={String(data.idleMinutes)} disabled={set.isPending} onChange={(v) => set.mutate({ idleMinutes: Number(v) })} options={choices(IDLE, data.idleMinutes)} /></Field>
+        <Field label="Sign out of the staff phone app after"><Select ariaLabel="Sign out of the staff phone app after" value={String(data.mobileIdleMinutes)} disabled={set.isPending} onChange={(v) => set.mutate({ mobileIdleMinutes: Number(v) })} options={choices(MOBILE, data.mobileIdleMinutes)} /></Field>
+        <p className="text-xs text-muted sm:col-span-2">Counted from the last time the person used it. A minute before a screen locks, it asks if they are still there. Shorter is safer on shared desks.</p>
+      </div>
+      <div className="flex items-start justify-between gap-4 border-t border-line pt-4"><div><h3 className="font-semibold">Require two-step sign-in</h3><p className="text-sm text-muted">Staff who have not set it up are stopped at a setup screen until they do. {missing > 0 && `${missing} of ${data.people.length} have not.`}</p></div>
+        <Button variant={data.require2fa ? 'primary' : 'ghost'} aria-pressed={data.require2fa} onClick={() => setAsking(true)}>{data.require2fa ? 'Required' : 'Optional'}</Button></div>
+      <Problem error={set.error as Error | null} />
       <ul className="divide-y divide-line text-sm">{data.people.map((p) => (
-        <li key={p.identityId} className="flex items-center justify-between py-2.5"><span><span className="font-semibold">{p.name}</span> <span className="text-xs text-muted">{p.phone}</span></span>
-          <span className="flex items-center gap-3"><span className={p.enrolled ? 'text-brand-700' : 'text-amber-600'}>{p.enrolled ? 'On' : 'Not set up'}</span>{p.enrolled && <button className="text-xs font-semibold text-red-600 hover:underline" onClick={() => confirm(`Reset two-step sign-in for ${p.name}? They will need to set it up again.`) && reset.mutate(p.identityId)}>Reset</button>}</span></li>))}</ul>
+        <li key={p.identityId} className="flex flex-wrap items-center justify-between gap-2 py-2.5"><span><span className="font-semibold">{p.name}</span> <span className="text-xs text-muted">{p.phone}</span></span>
+          <span className="flex items-center gap-3"><span className={p.enrolled ? 'text-brand-700' : 'text-amber-700'}>{p.enrolled ? 'On' : 'Not set up'}</span>{p.enrolled && <Button variant="ghost" className="!px-3 !py-1.5 text-red-600" onClick={() => setResetting(p)}>Reset</Button>}</span></li>))}</ul>
+      {asking && <ConfirmModal title={data.require2fa ? 'Stop requiring two-step sign-in?' : 'Require two-step sign-in?'} action={data.require2fa ? 'Make it optional' : 'Require it'} onClose={() => setAsking(false)} onConfirm={() => save({ require2fa: !data.require2fa })}><p>{data.require2fa ? 'People who have set it up keep using it. Others will need only their password.' : `${missing} of your ${data.people.length} staff have not set it up. At their next click they will have to, with an authenticator app on their phone.`}</p></ConfirmModal>}
+      {resetting && <ConfirmModal title={`Reset two-step sign-in for ${resetting.name}`} action="Reset" danger onClose={() => setResetting(null)} onConfirm={() => api(`/security/mfa/${resetting.identityId}/reset`, { method: 'POST', body: '{}' }).then(done)}><p>Do this only when they have lost both their phone and their recovery codes, and you are sure it is them asking. They are signed out everywhere, and only their password protects the account until they set it up again.</p></ConfirmModal>}
     </section>
   )
 }
 
 export default function Security() {
-  const { can } = useAuth()
+  const { can, apply } = useAuth()
   const [q] = useSearchParams()
+  const refresh = () => window.dispatchEvent(new Event('hms:refresh-me'))
   return (
-    <div className="space-y-5 pb-6">
-      <div><h1 className="text-2xl font-bold tracking-tight">Sign-in security</h1><p className="text-sm text-muted">Protect your account and your organization.</p></div>
-      {q.get('required') && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Your organization requires two-step sign-in. Set it up below to continue.</p>}
-      <MyTwoStep />
+    <div className="space-y-5 px-px pb-6">
+      <div><h1 className="text-2xl font-bold tracking-tight">Security</h1><p className="text-sm text-muted">Your own sign-in{can('security:manage') ? ', and the rules for your organization' : ''}.</p></div>
+      {q.get('required') && <p role="alert" className="rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 ring-1 ring-amber-200">Your organization requires two-step sign-in. Set it up below to continue.</p>}
+      <div className="grid items-start gap-5 xl:grid-cols-2">
+        <div className="space-y-5"><TwoStep api={api} who="staff" onReady={refresh} /><SignInDetails api={api} /></div>
+        <div className="space-y-5"><SessionList api={api} /><PasswordCard<Me & { token: string }> api={api} onChanged={apply} /></div>
+      </div>
       {can('security:manage') && <OrgPolicy />}
     </div>
   )

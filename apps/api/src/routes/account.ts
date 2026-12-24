@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import type { PaymentGateway } from "@hms/billing-core";
-import { PLANS, TRIAL_WARNING_DAYS, computePlatformInvoice, effectivePlan, lockDate, monthOf, readOnlyReason, seatLimit, type PlanCode } from "@hms/billing-core";
+import { PLANS, TRIAL_WARNING_DAYS, computePlatformInvoice, effectivePlan, lockDate, monthOf, readOnlyReason, type PlanCode } from "@hms/billing-core";
 import { subscriptionPlanInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { tenantUsage } from "@hms/db/platform-billing";
 import { clearTenantCache, featuresOf, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { seats } from "../invites";
 import { lostOnPlan, moduleUse } from "../moduleUse";
 import { platformInvoicePdf } from "../pdf";
 import { httpError } from "../util";
@@ -20,7 +21,7 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
     const eff = effectivePlan(t);
     const month = monthOf(new Date()).label;
     const usage = await tenantUsage(db, tenantId, month);
-    const seatsUsed = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
+    const seat = await seats(db, tenantId);
     const invoices = await db.platformInvoice.findMany({ where: { tenantId }, orderBy: { periodStart: "desc" }, take: 12 });
     const plan = PLANS[t.planCode];
     const use = await moduleUse(db, tenantId);
@@ -32,7 +33,7 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
       effectivePlan: eff,
       features: featuresOf(await tenantInfo(db, tenantId)),
       readOnlyReason: readOnlyReason(t, t.suspendedReason),
-      seats: { used: seatsUsed, limit: seatLimit(eff, (await tenantInfo(db, tenantId)).maxSeats) },
+      seats: seat,
       usage: { month, ...usage, estimate: computePlatformInvoice({ plan: t.planCode, ...usage }) },
       invoices,
       onlinePayments: !!gateway,
@@ -59,8 +60,8 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
   app.post("/subscription/plan", { config: { care: "account" }, preHandler: staffGuard("subscription:manage") }, async (req) => {
     const { planCode } = subscriptionPlanInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const seatsUsed = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
-    if (seatsUsed > PLANS[planCode].seats) throw httpError(409, `You have ${seatsUsed} staff accounts, more than the ${PLANS[planCode].label} plan allows (${PLANS[planCode].seats}). Remove some first.`);
+    const { used: seatsUsed } = await seats(db, tenantId);
+    if (seatsUsed > PLANS[planCode].seats) throw httpError(409, `You have ${seatsUsed} staff accounts and open invitations, more than the ${PLANS[planCode].label} plan allows (${PLANS[planCode].seats}). Remove some first.`);
     await withTenant(db, tenantId, (tx) => tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "plan.change", entity: "tenant", entityId: tenantId, meta: { planCode } } }));
     const t = await db.tenant.update({ where: { id: tenantId }, data: { planCode } });
     clearTenantCache(tenantId);

@@ -15,7 +15,7 @@ export default function ChangePassword() {
     <Screen bg={colors.lime}>
       <Card highlight style={{ gap: 14, marginTop: 56 }}>
         <Text style={{ fontSize: 20, fontWeight: '700', color: colors.ink }}>Set your own password</Text>
-        <Muted>Your password was set by someone else. Choose one only you know: 8 or more characters with letters and numbers.</Muted>
+        <Muted>Someone else has seen the password you signed in with. Choose one only you know: at least 8 characters. A few unrelated words work well.</Muted>
         <TextField label="Current password" secureTextEntry value={current} onChangeText={setCurrent} />
         <TextField label="New password" secureTextEntry value={next} onChangeText={setNext} />
         <ErrorText>{error}</ErrorText>

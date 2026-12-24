@@ -1,33 +1,55 @@
+import { isTokenRefusal, oneTabAtATime } from '@hms/ui-web'
+
 // Same session model as the hospital dashboard: access token in memory, refresh token in an httpOnly cookie.
 let accessToken: string | null = null
-let logoutHandler: (() => void) | null = null
-export const session = { setToken: (t: string | null) => { accessToken = t }, onLogout: (fn: () => void) => { logoutHandler = fn } }
+let lostHandler: ((idle: boolean) => void) | null = null
+let locked = false
+let showing: string | null = null
+export const session = {
+  setToken: (t: string | null) => { accessToken = t },
+  onLost: (fn: (idle: boolean) => void) => { lostHandler = fn },
+  /** While the screen is locked nothing but signing in is sent. */
+  setLocked: (v: boolean) => { locked = v },
+  /** The operator this tab is showing; the cookie is shared by every tab. */
+  show: (id: string | null) => { showing = id },
+}
 
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) { super(message); this.status = status }
+  body?: Record<string, unknown>
+  constructor(status: number, message: string, body?: Record<string, unknown>) { super(message); this.status = status; this.body = body }
 }
 
 const CLIENT = { 'x-requested-with': 'hms' }
 const H = { 'content-type': 'application/json', ...CLIENT }
 let refreshing: Promise<unknown | null> | null = null
+let wasIdle = false
 
 export function refreshSession<T = unknown>(): Promise<T | null> {
-  refreshing ??= fetch('/api/auth/platform/refresh', { method: 'POST', headers: H, credentials: 'same-origin', body: '{}' })
-    .then(async (r) => { if (!r.ok) return null; const b = await r.json(); accessToken = b.token; return b })
+  if (locked) return Promise.resolve(null)
+  refreshing ??= oneTabAtATime('hms-platform-refresh', () => fetch('/api/auth/platform/refresh', { method: 'POST', headers: H, credentials: 'same-origin', body: '{}' })
+    .then(async (r) => {
+      const b = await r.json().catch(() => null)
+      if (!r.ok) { wasIdle = b?.code === 'SESSION_IDLE'; return null }
+      if (showing && b.user.id !== showing) { window.location.assign('/'); return new Promise<null>(() => undefined) }
+      accessToken = b.token
+      return b
+    }))
     .catch(() => null)
     .finally(() => { refreshing = null })
   return refreshing as Promise<T | null>
 }
 
 export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  if (locked && !path.startsWith('/auth/')) throw new ApiError(401, 'The screen is locked')
   const res = await fetch(`/api${path}`, { ...init, credentials: 'same-origin', headers: { ...(init.body ? H : CLIENT), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...init.headers } })
-  if (res.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refreshSession()) return api<T>(path, init, false)
-    logoutHandler?.()
-  }
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText)
+  if (res.status === 401 && retry && showing && isTokenRefusal(path, body?.code)) {
+    if (await refreshSession()) return api<T>(path, init, false)
+    if (!locked) lostHandler?.(wasIdle)
+    throw new ApiError(401, 'Your sign-in ended. Sign in again, then repeat this.', body)
+  }
+  if (!res.ok) throw new ApiError(res.status, (body?.error === 'ValidationError' && body.issues?.[0]?.message) || body?.error || res.statusText, body)
   return body as T
 }

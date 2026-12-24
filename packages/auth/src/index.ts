@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
+import { COMMON_PASSWORDS } from "./common-passwords";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -18,6 +19,10 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(actual, expected);
 }
 
+/** Takes as long as checking a real password, so "no such account" cannot be told from "wrong password" by timing. */
+const NOBODY = ["scrypt", "00".repeat(16), "00".repeat(64)].join("$");
+export const verifyNobody = async (password: string): Promise<false> => { await verifyPassword(password, NOBODY); return false; };
+
 /** A role key. Built-in keys (OWNER, ADMIN, ...) exist in every hospital; hospitals can define more. */
 export type Role = string;
 
@@ -31,25 +36,40 @@ export interface StaffClaims {
   tid: string; // tenant id
   role: Role; // primary role, for display
   roles: Role[];
+  sid?: string; // the session this token belongs to; every token the API issues has one
 }
 
 /** Patient app token: only the phone-verified identity. Hospital access is decided per request from patient links. */
 export interface PatientClaims {
   kind: "patient";
   sub: string; // identity id
+  sid?: string;
 }
 
 /** Our own staff (platform operators). */
 export interface PlatformClaims {
   kind: "platform";
   sub: string;
+  sid?: string;
 }
 
 export type AccessClaims = StaffClaims | PatientClaims | PlatformClaims;
 
-/** At least 8 characters with a letter and a digit. */
-export const passwordProblem = (pw: string): string | null =>
-  pw.length < 8 ? "Use at least 8 characters" : !/[A-Za-z]/.test(pw) || !/\d/.test(pw) ? "Use letters and numbers" : null;
+export const PASSWORD_MIN = 8;
+/**
+ * Long enough, and not one a guesser tries first: at least 8 characters, not on the common list, not the person's own number, email or name,
+ * and not one character repeated. No rule about which kinds of characters to use. NIST SP 800-63B, section 5.1.1.2, sets the same length,
+ * asks for the comparison with commonly used and context-specific values, and advises against composition rules.
+ */
+export function passwordProblem(pw: string, own: (string | null | undefined)[] = []): string | null {
+  if (pw.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters`;
+  if (pw.length > 128) return "Use at most 128 characters";
+  const p = pw.toLowerCase();
+  if (COMMON_PASSWORDS.has(p) || new Set(p).size === 1) return "That password is too common and easy to guess. Choose another one";
+  const mine = own.filter((x): x is string => !!x).map((x) => x.toLowerCase()).flatMap((x) => [x, x.split("@")[0]!, x.replace(/\s+/g, "")]);
+  if (mine.some((x) => x.length >= 4 && [p, p.replace(/[^a-z]+$/, ""), p.replace(/[^0-9]/g, "")].includes(x))) return "Do not use your own name, number or email as the password";
+  return null;
+}
 
 /** A random password for a new staff account, shown once. No look-alike characters. */
 export function temporaryPassword(): string {

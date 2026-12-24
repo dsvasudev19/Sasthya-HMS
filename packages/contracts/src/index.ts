@@ -355,7 +355,8 @@ export const patientPatchInput = z.object({ language: languageSchema.optional(),
 // ── accounts, team, subscription ──
 export const roleSchema = z.enum(["OWNER", "ADMIN", "DOCTOR", "NURSE", "RECEPTIONIST", "PHARMACIST", "LAB_TECH"]);
 export const planCodeSchema = z.enum(["PAY_PER_PATIENT", "STARTER", "UNLIMITED"]);
-const passwordRule = z.string().min(8).max(128).regex(/[A-Za-z]/, "Use letters and numbers").regex(/\d/, "Use letters and numbers");
+// Length only; the server also refuses common and personal passwords (passwordProblem in @hms/auth).
+export const passwordRule = z.string().min(8, "Use at least 8 characters").max(128);
 
 export const signupInput = z.object({
   hospitalName: z.string().trim().min(3).max(100),
@@ -364,6 +365,8 @@ export const signupInput = z.object({
   email: z.string().trim().email().toLowerCase().optional(),
   phone: z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number"),
   code: z.string().regex(/^\d{6}$/),
+  // Sent to the email address. Without it the account is opened on the mobile number alone, and the email can be added later.
+  emailCode: z.string().regex(/^\d{6}$/).optional(),
   password: passwordRule,
   planCode: planCodeSchema.default("STARTER"),
   client: z.enum(["web", "mobile"]).optional(),
@@ -375,7 +378,10 @@ export const teamAddInput = z.object({
   fullName: z.string().trim().min(2).max(100),
   roles: z.array(roleKey).min(1).max(4),
   branchIds: z.array(z.string().uuid()).max(100).optional(),
-}).refine((d) => !!d.email || !!d.phone, { message: "Email or phone is required" });
+  // Only where messages do not work: also make a one-time password for someone who has never used Swasthya.
+  oneTimePassword: z.boolean().default(false),
+}).refine((d) => !!d.email || !!d.phone, { message: "Enter their mobile number or email" });
+/** A hospital changes what it calls a person. How they sign in belongs to them; the email and phone are accepted only when unchanged. */
 export const teamUpdateInput = z.object({
   fullName: z.string().trim().min(2).max(100).optional(),
   email: z.string().trim().email("Enter a valid email address").toLowerCase().optional().nullable(),

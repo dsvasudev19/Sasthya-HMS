@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { hashPassword } from "@hms/auth";
 import { buildApp } from "../src/app";
 import { flushLogs } from "../src/syslog";
-import { PASSWORD, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, provider, staffToken, testStore, type Fixture } from "./helpers";
+import { PASSWORD, acceptInvite, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, provider, staffToken, testStore, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, op = "", opId = "", T: Fixture;
@@ -47,11 +47,11 @@ const org = (kind: string, name: string) => ({
 describe("onboarding a hospital or pharmacy", () => {
   it("creates the account, a one-time password and the defaults, and the owner can sign in and must change it", async () => {
     const ownerPhone = newPhone(); phones.push(ownerPhone);
-    const r = await call(op, "POST", "/platform/tenants", { name: "Green Cross Pharmacy", kind: "PHARMACY", planCode: "STARTER", trialDays: 14, ...org("PHARMACY", "Green Cross Pharmacy"), owner: { name: "Ravi Kumar", phone: ownerPhone }, features: [{ feature: "tele", enabled: false }], limits: { maxSeats: 3 } });
+    const r = await call(op, "POST", "/platform/tenants", { name: "Green Cross Pharmacy", kind: "PHARMACY", planCode: "STARTER", trialDays: 14, ...org("PHARMACY", "Green Cross Pharmacy"), owner: { name: "Ravi Kumar", phone: ownerPhone, oneTimePassword: true }, features: [{ feature: "tele", enabled: false }], limits: { maxSeats: 3 } });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     keep(r.body.tenant.id, "");
     assert.equal(r.body.tenant.kind, "PHARMACY");
-    assert.ok(r.body.owner.temporaryPassword && !r.body.owner.existingAccount);
+    assert.ok(r.body.owner.temporaryPassword && r.body.owner.inviteLink.includes("/join#"));
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: ownerPhone, password: r.body.owner.temporaryPassword } });
     assert.equal(login.statusCode, 200);
     const me = login.json();
@@ -70,13 +70,20 @@ describe("onboarding a hospital or pharmacy", () => {
     assert.equal((await call(me.token, "GET", "/platform/tenants")).status, 403, "hospital staff are not operators");
   });
 
-  it("reuses an existing person's account without touching their password", async () => {
-    const first = await call(op, "POST", "/platform/tenants", { name: "Chain One Hospital", kind: "HOSPITAL", planCode: "UNLIMITED", ...org("HOSPITAL", "Chain One Hospital"), owner: { name: "Chain Owner", phone: newPhone() } });
-    const phone = (await admin.identity.findFirstOrThrow({ where: { memberships: { some: { tenantId: first.body.tenant.id } } } })).phone; phones.push(phone);
-    const second = await call(op, "POST", "/platform/tenants", { name: "Chain Two Hospital", kind: "HOSPITAL", planCode: "STARTER", ...org("HOSPITAL", "Chain Two Hospital"), owner: { name: "Chain Owner", phone } });
-    assert.equal(second.body.owner.existingAccount, true);
-    assert.equal(second.body.owner.temporaryPassword, undefined);
-    keep(first.body.tenant.id, ""); keep(second.body.tenant.id, "");
+  it("asks the owner to accept, and an existing person keeps their own password", async () => {
+    const phone = newPhone(); phones.push(phone);
+    const onboard = async (name: string) => (await call(op, "POST", "/platform/tenants", { name, kind: "HOSPITAL", planCode: "UNLIMITED", ...org("HOSPITAL", name), owner: { name: "Chain Owner", phone } })).body;
+    const first = await onboard("Chain One Hospital");
+    assert.equal(await admin.identity.count({ where: { phone } }), 0, "no account is made for them");
+    const joined = await acceptInvite(app, { link: first.owner.inviteLink });
+    const before = await admin.identity.findUniqueOrThrow({ where: { phone } });
+    const second = await onboard("Chain Two Hospital");
+    assert.deepEqual(Object.keys(second.owner).sort(), Object.keys(first.owner).sort(), "the answer looks the same for someone who already has an account");
+    assert.equal(await admin.tenantMembership.count({ where: { tenantId: second.tenant.id } }), 0, "and they own nothing until they accept");
+    const token = second.owner.inviteLink.split("#")[1];
+    assert.equal((await app.inject({ method: "POST", url: "/auth/invites/join", payload: { token, phone, password: PASSWORD } })).statusCode, 200);
+    assert.equal((await admin.identity.findUniqueOrThrow({ where: { phone } })).passwordHash, before.passwordHash);
+    keep(first.tenant.id, joined.id); keep(second.tenant.id, joined.id);
   });
 });
 
@@ -104,9 +111,9 @@ describe("feature switches and limits", () => {
 
   it("can turn a module ON that the plan does not include, and enforces seat and branch ceilings", async () => {
     const t = (await call(op, "POST", "/platform/tenants", { name: "Small Plan Clinic", kind: "CLINIC", planCode: "PAY_PER_PATIENT", status: "ACTIVE", ...org("CLINIC", "Small Plan Clinic"), owner: { name: "Small Owner", phone: newPhone() } })).body;
-    const row = await admin.identity.findFirstOrThrow({ where: { memberships: { some: { tenantId: t.tenant.id } } } }); phones.push(row.phone);
-    keep(t.tenant.id, row.id);
-    const tok = (await app.inject({ method: "POST", url: "/auth/login", payload: { phone: row.phone, password: t.owner.temporaryPassword } })).json().token as string;
+    phones.push(t.owner.phone);
+    const { token: tok, id: ownerId } = await acceptInvite(app, { link: t.owner.inviteLink });
+    keep(t.tenant.id, ownerId);
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 402, "pay-per-patient has no pharmacy");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/features`, { changes: [{ feature: "pharmacy", enabled: true }], reason: "Pilot" });
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 400, "the module is open, so the form itself is checked");
@@ -129,10 +136,18 @@ describe("people and activity", () => {
     assert.equal(row.name, "Nurse Joy");
     assert.ok(row.activeSessions >= 1);
     assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${staffer.id}/sign-out`)).status, 200);
-    assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${T.receptionist.id}/reset-password`)).status, 200);
-    const rec = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: T.receptionist.phone, password: PASSWORD } });
-    assert.equal(rec.statusCode, 401, "the old password no longer works");
-    assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${opId}/reset-password`)).status, 404, "only that hospital's staff");
+    const reset = (id: string, body: object = { reason: "Called support" }) => call(op, "POST", `/platform/tenants/${T.tenantId}/users/${id}/reset-password`, body);
+    assert.equal((await reset(T.receptionist.id, {})).status, 400, "a reason is required");
+    const r = await reset(T.receptionist.id);
+    assert.equal(r.status, 200);
+    assert.ok(!JSON.stringify(r.body).toLowerCase().includes("password"), "a link, never a password");
+    const signIn = (password: string) => app.inject({ method: "POST", url: "/auth/login", payload: { phone: T.receptionist.phone, password } });
+    assert.equal((await signIn(PASSWORD)).statusCode, 200, "nothing changes until the link is used");
+    const use = () => app.inject({ method: "POST", url: "/auth/password/link/use", payload: { token: r.body.link.split("#")[1], newPassword: "quiet river stone" } });
+    assert.equal((await use()).statusCode, 200);
+    assert.equal((await signIn(PASSWORD)).statusCode, 401, "the old password no longer works");
+    assert.equal((await use()).statusCode, 410, "once only");
+    assert.equal((await reset(opId)).status, 404, "only that hospital's staff");
     void tok;
     const found = (await call(op, "GET", `/platform/people?q=${staffer.phone.slice(-6)}`)).body;
     assert.equal(found[0].hospitals[0].id, T.tenantId);

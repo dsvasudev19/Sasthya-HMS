@@ -4,6 +4,9 @@ import {
   Building2,
   Edit2,
   KeyRound,
+  Link2,
+  PauseCircle,
+  PlayCircle,
   Plus,
   Search,
   ShieldCheck,
@@ -12,10 +15,12 @@ import {
   UserCog,
   Users,
 } from 'lucide-react'
+import { ConfirmModal, CopyBox, Problem } from '@hms/ui-web'
 import { useState, type FormEvent } from 'react'
 import { grants, useAuth } from '../auth'
 import { Button, Field, inputCls, Modal } from './ui'
 import { api } from '../lib/api'
+import { fmtDate } from '../lib/format'
 import Access from '../pages/settings/Access'
 import { useRoles } from '../pages/settings/Roles'
 
@@ -27,28 +32,40 @@ export interface Member {
   roles: string[]
   branchIds: string[]
   mustChangePassword: boolean
+  paused: boolean
 }
+interface Invite { id: string; name: string; email: string | null; phone: string | null; roles: string[]; invitedAt: string; expiresAt: string; expired: boolean }
+interface Delivery { sent: boolean; to: string[] }
+interface Invited { invite: Invite; link: string; temporaryPassword?: string; delivery: Delivery }
+interface Team { members: Member[]; invites: Invite[]; seats: { members: number; invited: number; used: number; limit: number }; messaging: boolean }
 
-interface SecretProps {
-  title: string
-  account: string
-  password: string
-  onClose: () => void
-}
+const delivered = (d: Delivery) => (d.sent ? `Sent to ${d.to.join(' and ')}. You can also pass the link on yourself.` : 'Messages are not connected, so pass the link on yourself, for example on WhatsApp.')
 
-function SecretModal({ title, account, password, onClose }: SecretProps) {
+/** What to hand over after inviting someone. The link and password are kept only as fingerprints on the server, so this is the one time they can be read. */
+function InvitedModal({ r, onClose }: { r: Invited; onClose: () => void }) {
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={`${r.invite.name} is invited`} onClose={onClose}>
       <div className="space-y-4 text-sm">
-        <p>
-          Share this with the staff member now. It is shown <b>only once</b>, and they will be prompted to set their own permanent password on first sign-in.
-        </p>
-        <div className="rounded-2xl bg-surface p-4">
-          <p className="text-xs text-muted">Sign-in account / Username</p>
-          <p className="font-semibold text-ink">{account}</p>
-          <p className="mt-3 text-xs text-muted">One-time temporary password</p>
-          <p className="select-all font-mono text-lg font-bold tracking-wider text-brand-700">{password}</p>
-        </div>
+        <p>They join when they open the link and accept. {delivered(r.delivery)}</p>
+        <CopyBox label={`Invitation link, works once, until ${fmtDate(r.invite.expiresAt)}. Shown only now.`} value={r.link} />
+        {r.temporaryPassword && (
+          <>
+            <CopyBox label="Or a one-time password. Shown only now." value={r.temporaryPassword} />
+            <p className="text-muted">Someone who has never used Swasthya can type {r.invite.phone ?? r.invite.email} and this password at the ordinary sign-in screen, then choose their own. For someone who already uses Swasthya it does nothing: they open the link and sign in as usual.</p>
+          </>
+        )}
+        <Button className="w-full" onClick={onClose}>Done</Button>
+      </div>
+    </Modal>
+  )
+}
+function ResetModal({ name, r, onClose }: { name: string; r: { link: string; expiresAt: string; delivery: Delivery }; onClose: () => void }) {
+  return (
+    <Modal title={`Reset link for ${name}`} onClose={onClose}>
+      <div className="space-y-4 text-sm">
+        <p>They open it and choose a new password. Until then their old one still works. {delivered(r.delivery)}</p>
+        <CopyBox label="Works once, for one hour. Shown only now." value={r.link} />
+        <p className="text-muted">Give it only to {name}, in person or on a number you know. If they use two-step sign-in they still need their code.</p>
         <Button className="w-full" onClick={onClose}>Done</Button>
       </div>
     </Modal>
@@ -61,13 +78,14 @@ function RoleChips({ value, onChange }: { value: string[]; onChange: (v: string[
   return (
     <div className="flex flex-wrap gap-2">
       {roles
-        ?.filter((r) => value.includes(r.key) || r.permissions.every((p) => grants(me?.permissions ?? [], p)))
+        ?.filter((r) => value.includes(r.key) || r.permissions.every((p) => (p === '*' ? !!me?.user.roles.includes('OWNER') : grants(me?.permissions ?? [], p))))
         .map((r) => {
           const on = value.includes(r.key)
           return (
             <button
               key={r.key}
               type="button"
+              aria-pressed={on}
               title={r.description ?? ''}
               onClick={() => onChange(on ? value.filter((x) => x !== r.key) : [...value, r.key])}
               className={clsx(
@@ -95,10 +113,7 @@ export default function TeamDirectory() {
     enabled: can('branches:manage'),
   })
 
-  const { data } = useQuery({
-    queryKey: ['team'],
-    queryFn: () => api<{ members: Member[]; seats: { used: number; limit: number } }>('/team'),
-  })
+  const { data, error: loadError, refetch } = useQuery({ queryKey: ['team'], queryFn: () => api<Team>('/team') })
 
   const [query, setQuery] = useState('')
   const [roleFilter, setRoleFilter] = useState<string>('ALL')
@@ -106,13 +121,17 @@ export default function TeamDirectory() {
   const [placing, setPlacing] = useState<Member | null>(null)
   const [placed, setPlaced] = useState<string[]>([])
   const [editingProfile, setEditingProfile] = useState<Member | null>(null)
-  const [profileForm, setProfileForm] = useState({ fullName: '', email: '', phone: '' })
+  const [displayName, setDisplayName] = useState('')
 
   const [adding, setAdding] = useState(false)
   const [editingRoles, setEditingRoles] = useState<Member | null>(null)
   const [roles, setRoles] = useState<string[]>([])
-  const [secret, setSecret] = useState<{ title: string; account: string; password: string } | null>(null)
-  const [f, setF] = useState({ fullName: '', email: '', phone: '', roles: [] as string[] })
+  const [invited, setInvited] = useState<Invited | null>(null)
+  const [resetLink, setResetLink] = useState<{ name: string; r: { link: string; expiresAt: string; delivery: Delivery } } | null>(null)
+  const [asking, setAsking] = useState<{ what: 'remove' | 'pause' | 'reset'; m: Member } | null>(null)
+  const [cancelling, setCancelling] = useState<Invite | null>(null)
+  const blank = { fullName: '', email: '', phone: '', roles: [] as string[], branchIds: [] as string[], oneTimePassword: false }
+  const [f, setF] = useState(blank)
 
   const done = () => {
     qc.invalidateQueries({ queryKey: ['team'] })
@@ -120,24 +139,11 @@ export default function TeamDirectory() {
   }
 
   const add = useMutation({
-    mutationFn: () =>
-      api<{ identityId: string; email?: string; phone?: string; temporaryPassword?: string }>('/team', {
-        method: 'POST',
-        body: JSON.stringify(f),
-      }),
-    onSuccess: (r) => {
-      done()
-      setAdding(false)
-      if (r.temporaryPassword) {
-        setSecret({
-          title: 'Account created successfully',
-          account: r.email || r.phone || f.email,
-          password: r.temporaryPassword,
-        })
-      }
-      setF({ fullName: '', email: '', phone: '', roles: [] })
-    },
+    mutationFn: () => api<Invited>('/team', { method: 'POST', body: JSON.stringify({ fullName: f.fullName, email: f.email.trim() || undefined, phone: f.phone || undefined, roles: f.roles, branchIds: f.branchIds.length ? f.branchIds : undefined, oneTimePassword: f.oneTimePassword }) }),
+    onSuccess: (r) => { done(); setAdding(false); setF(blank); setInvited(r) },
   })
+  const renew = useMutation({ mutationFn: (i: Invite) => api<Invited>(`/team/invites/${i.id}/renew`, { method: 'POST', body: '{}' }), onSuccess: (r) => { done(); setInvited(r) } })
+  const resume = useMutation({ mutationFn: (m: Member) => api(`/team/${m.identityId}/paused`, { method: 'PUT', body: JSON.stringify({ paused: false }) }), onSuccess: done })
 
   const saveRoles = useMutation({
     mutationFn: () => api(`/team/${editingRoles!.identityId}/roles`, { method: 'PUT', body: JSON.stringify({ roles }) }),
@@ -156,38 +162,8 @@ export default function TeamDirectory() {
   })
 
   const updateProfile = useMutation({
-    mutationFn: () =>
-      api(`/team/${editingProfile!.identityId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          fullName: profileForm.fullName.trim() || undefined,
-          email: profileForm.email.trim() || undefined,
-          phone: profileForm.phone.trim() || undefined,
-        }),
-      }),
-    onSuccess: () => {
-      done()
-      setEditingProfile(null)
-    },
-  })
-
-  const remove = useMutation({
-    mutationFn: (id: string) => api(`/team/${id}`, { method: 'DELETE' }),
-    onSuccess: done,
-  })
-
-  const resetPassword = useMutation({
-    mutationFn: (m: Member) =>
-      api<{ temporaryPassword: string }>(`/team/${m.identityId}/reset-password`, { method: 'POST', body: '{}' }).then((r) => ({
-        m,
-        r,
-      })),
-    onSuccess: ({ m, r }) =>
-      setSecret({
-        title: 'Temporary password generated',
-        account: m.email || m.phone || '',
-        password: r.temporaryPassword,
-      }),
+    mutationFn: () => api(`/team/${editingProfile!.identityId}`, { method: 'PATCH', body: JSON.stringify({ fullName: displayName.trim() }) }),
+    onSuccess: () => { done(); setEditingProfile(null) },
   })
 
   const members = data?.members ?? []
@@ -203,7 +179,10 @@ export default function TeamDirectory() {
     return matchesQuery && matchesRole
   })
 
-  const err = (add.error || saveRoles.error || saveBranches.error || updateProfile.error || remove.error || resetPassword.error) as Error | null
+  const err = (renew.error || resume.error) as Error | null
+
+  if (!data) return loadError ? <Problem error={loadError as Error} retry={() => void refetch()} /> : <p role="status" className="py-8 text-center text-sm text-muted">Loading the staff list…</p>
+  const seats = data.seats
 
   return (
     <div className="space-y-4">
@@ -213,20 +192,20 @@ export default function TeamDirectory() {
             <Search className="absolute left-3 top-2.5 text-muted" size={16} />
             <input
               className={`${inputCls} !pl-9`}
+              aria-label="Search staff"
               placeholder="Search staff by name, email, phone..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
           <span className="text-xs text-muted">
-            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'} (
-            {data && data.seats.limit >= 1000 ? 'Unlimited seats' : `${data?.seats.used ?? 0} of ${data?.seats.limit} seats used`})
+            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({seats.limit >= 1000 ? 'no limit' : `${seats.used} of ${seats.limit} in use`})
           </span>
         </div>
 
         {can('team:manage') && (
           <Button onClick={() => setAdding(true)}>
-            <Plus size={16} /> Add Staff Member
+            <Plus size={16} /> Invite someone
           </Button>
         )}
       </div>
@@ -247,7 +226,25 @@ export default function TeamDirectory() {
         ))}
       </div>
 
-      {err && <p className="text-sm font-medium text-red-600">{err.message}</p>}
+      <Problem error={err} />
+
+      {data.invites.length > 0 && (
+        <section aria-label="Invitations not yet accepted" className="rounded-2xl ring-1 ring-line">
+          <h3 className="px-4 pt-3 text-sm font-semibold">Invited, not joined yet</h3>
+          <ul className="divide-y divide-line">
+            {data.invites.map((i) => {
+              const mine = i.roles.every((k) => (k === 'OWNER' ? me?.user.roles.includes('OWNER') : true))
+              return (
+                <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                  <div className="min-w-0 flex-1"><p className="font-semibold">{i.name} <span className="font-normal text-muted">· {i.roles.map(roleLabel).join(', ')}</span></p>
+                    <p className="text-xs text-muted">{[i.phone, i.email].filter(Boolean).join(' · ')} · {i.expired ? <span className="font-semibold text-amber-700">ran out on {fmtDate(i.expiresAt)}</span> : `open until ${fmtDate(i.expiresAt)}`}</p></div>
+                  {mine && <span className="flex gap-2"><Button variant="ghost" className="!px-3 !py-1.5" disabled={renew.isPending} onClick={() => renew.mutate(i)}><Link2 size={15} />New link</Button><Button variant="ghost" className="!px-3 !py-1.5" onClick={() => setCancelling(i)}>Cancel</Button></span>}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
 
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[700px] text-left text-sm">
@@ -256,13 +253,13 @@ export default function TeamDirectory() {
               <th className="px-4 py-3.5">Staff Member</th>
               <th className="px-4 py-3.5">Contact Details</th>
               <th className="px-4 py-3.5">Assigned Roles</th>
-              <th className="px-4 py-3.5">Branches</th>
+              <th className="hidden px-4 py-3.5 lg:table-cell">Branches</th>
               <th className="px-4 py-3.5 text-right">Access & Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {filtered.map((m) => {
-              const locked = !can('roles:manage') && m.roles.some((r) => r === 'OWNER' || r === 'ADMIN')
+              const locked = !me?.user.roles.includes('OWNER') && m.roles.some((r) => r === 'OWNER' || r === 'ADMIN')
               const isMe = m.identityId === me?.user.id
               const branchNames = allBranches
                 ? m.branchIds.map((bid) => allBranches.find((b) => b.id === bid)?.name).filter(Boolean)
@@ -279,15 +276,17 @@ export default function TeamDirectory() {
                         <p className="font-semibold text-ink">
                           {m.name || 'Unnamed staff'}
                           {isMe && (
-                            <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700">
+                            <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">
                               You
                             </span>
                           )}
                         </p>
-                        {m.mustChangePassword ? (
-                          <span className="text-[11px] font-medium text-amber-600">Pending first sign-in</span>
+                        {m.paused ? (
+                          <span className="text-xs font-semibold text-red-600">Access paused</span>
+                        ) : m.mustChangePassword ? (
+                          <span className="text-xs font-medium text-amber-700">Has not chosen a password yet</span>
                         ) : (
-                          <span className="flex items-center gap-1 text-[11px] text-emerald-600">
+                          <span className="flex items-center gap-1 text-xs text-emerald-700">
                             <UserCheck size={11} /> Active
                           </span>
                         )}
@@ -313,7 +312,7 @@ export default function TeamDirectory() {
                     </div>
                   </td>
 
-                  <td className="px-4 py-3.5 text-xs text-muted">
+                  <td className="hidden px-4 py-3.5 text-xs text-muted lg:table-cell">
                     {branchNames.length > 0 ? (
                       branchNames.join(', ')
                     ) : (
@@ -336,16 +335,9 @@ export default function TeamDirectory() {
                         <>
                           <button
                             className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
-                            title="Edit Profile"
-                            aria-label="Edit Profile"
-                            onClick={() => {
-                              setEditingProfile(m)
-                              setProfileForm({
-                                fullName: m.name ?? '',
-                                email: m.email ?? '',
-                                phone: m.phone ?? '',
-                              })
-                            }}
+                            title="Change the name shown here"
+                            aria-label={`Change the name shown for ${m.name ?? 'this person'}`}
+                            onClick={() => { setEditingProfile(m); setDisplayName(m.name ?? '') }}
                           >
                             <Edit2 size={16} />
                           </button>
@@ -378,22 +370,27 @@ export default function TeamDirectory() {
 
                           <button
                             className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-amber-700"
-                            title="Reset Password"
-                            aria-label="Reset Password"
-                            onClick={() => resetPassword.mutate(m)}
+                            title="Make a password reset link"
+                            aria-label={`Make a password reset link for ${m.name ?? 'this person'}`}
+                            onClick={() => setAsking({ what: 'reset', m })}
                           >
                             <KeyRound size={16} />
+                          </button>
+
+                          <button
+                            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-amber-700"
+                            title={m.paused ? 'Give access back' : 'Pause access'}
+                            aria-label={`${m.paused ? 'Give access back to' : 'Pause access for'} ${m.name ?? 'this person'}`}
+                            onClick={() => (m.paused ? resume.mutate(m) : setAsking({ what: 'pause', m }))}
+                          >
+                            {m.paused ? <PlayCircle size={17} /> : <PauseCircle size={17} />}
                           </button>
 
                           <button
                             className="rounded-lg p-1.5 text-muted hover:bg-red-50 hover:text-red-600"
                             title="Remove Member"
                             aria-label="Remove Member"
-                            onClick={() => {
-                              if (confirm(`Remove ${m.name || 'this staff member'} from the hospital?`)) {
-                                remove.mutate(m.identityId)
-                              }
-                            }}
+                            onClick={() => setAsking({ what: 'remove', m })}
                           >
                             <Trash2 size={16} />
                           </button>
@@ -416,57 +413,20 @@ export default function TeamDirectory() {
       </div>
 
       {adding && (
-        <Modal title="Add Staff Member" onClose={() => setAdding(false)}>
-          <form
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault()
-              add.mutate()
-            }}
-            className="space-y-4"
-          >
-            <Field label="Full name">
-              <input
-                className={inputCls}
-                required
-                minLength={2}
-                placeholder="Dr. Rajesh Sharma"
-                value={f.fullName}
-                onChange={(e) => setF({ ...f, fullName: e.target.value })}
-                autoFocus
-              />
-            </Field>
-
-            <Field label="Official email address (Sign-in username)">
-              <input
-                className={inputCls}
-                type="email"
-                required
-                placeholder="rajesh.sharma@hospital.com"
-                value={f.email}
-                onChange={(e) => setF({ ...f, email: e.target.value })}
-              />
-            </Field>
-
-            <Field label="Mobile number (optional)">
-              <input
-                className={inputCls}
-                inputMode="numeric"
-                maxLength={10}
-                placeholder="10-digit mobile"
-                value={f.phone}
-                onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })}
-              />
-            </Field>
-
-            <Field label="Assign initial roles">
-              <RoleChips value={f.roles} onChange={(v) => setF({ ...f, roles: v })} />
-            </Field>
-
-            {add.error && <p className="text-sm text-red-600">{(add.error as Error).message}</p>}
-
-            <Button type="submit" className="w-full" disabled={f.roles.length === 0 || !f.email || add.isPending}>
-              Create Staff Account
-            </Button>
+        <Modal title="Invite someone to your staff" onClose={() => setAdding(false)}>
+          <form onSubmit={(e: FormEvent) => { e.preventDefault(); add.mutate() }} className="space-y-4">
+            <Field label="Full name"><input className={inputCls} required minLength={2} value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} autoFocus /></Field>
+            <Field label="Mobile number"><input className={inputCls} inputMode="numeric" maxLength={10} placeholder="10 digits" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} /></Field>
+            <Field label="Email address (if they have no mobile number, or as well)"><input className={inputCls} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+            <div><p className="mb-1.5 text-sm font-medium">What they will do</p><RoleChips value={f.roles} onChange={(v) => setF({ ...f, roles: v })} /></div>
+            {allBranches && allBranches.filter((b) => b.active).length > 1 && (
+              <div><p className="mb-1.5 text-sm font-medium">Branches (none: the main branch)</p>
+                <div className="flex flex-wrap gap-2">{allBranches.filter((b) => b.active).map((b) => { const on = f.branchIds.includes(b.id); return <button key={b.id} type="button" aria-pressed={on} onClick={() => setF({ ...f, branchIds: on ? f.branchIds.filter((x) => x !== b.id) : [...f.branchIds, b.id] })} className={clsx('rounded-full border px-3 py-1.5 text-xs font-semibold transition', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white hover:border-brand-300')}>{b.name}</button> })}</div></div>
+            )}
+            {!data.messaging && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.oneTimePassword} onChange={(e) => setF({ ...f, oneTimePassword: e.target.checked })} /><span>Also make a one-time password, for someone who cannot open a link</span></label>}
+            <p className="text-xs text-muted">They choose their own password, or sign in with the one they already have. You will not see it.</p>
+            <Problem error={add.error as Error | null} />
+            <Button type="submit" className="w-full" disabled={f.roles.length === 0 || (f.phone.length !== 10 && !f.email.includes('@')) || add.isPending}>{add.isPending ? 'Please wait…' : 'Invite'}</Button>
           </form>
         </Modal>
       )}
@@ -476,7 +436,7 @@ export default function TeamDirectory() {
           <div className="space-y-4">
             <RoleChips value={roles} onChange={setRoles} />
             <p className="text-xs text-muted">
-              Permissions take effect on the staff member's active session or next sign-in.
+              The change reaches their open screens within seconds. They are not signed out.
             </p>
             {saveRoles.error && <p className="text-sm text-red-600">{(saveRoles.error as Error).message}</p>}
             <Button className="w-full" disabled={roles.length === 0 || saveRoles.isPending} onClick={() => saveRoles.mutate()}>
@@ -487,39 +447,13 @@ export default function TeamDirectory() {
       )}
 
       {editingProfile && (
-        <Modal title={`Edit Profile: ${editingProfile.name}`} onClose={() => setEditingProfile(null)}>
-          <div className="space-y-4">
-            <Field label="Full Name">
-              <input
-                className={inputCls}
-                value={profileForm.fullName}
-                onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
-              />
-            </Field>
-            <Field label="Email Address">
-              <input
-                className={inputCls}
-                type="email"
-                value={profileForm.email}
-                onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
-              />
-            </Field>
-            <Field label="Mobile Phone">
-              <input
-                className={inputCls}
-                value={profileForm.phone}
-                onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value.replace(/\D/g, '') })}
-              />
-            </Field>
-            {updateProfile.error && <p className="text-sm text-red-600">{(updateProfile.error as Error).message}</p>}
-            <Button
-              className="w-full"
-              disabled={!profileForm.fullName.trim() || updateProfile.isPending}
-              onClick={() => updateProfile.mutate()}
-            >
-              Update Staff Profile
-            </Button>
-          </div>
+        <Modal title="Name shown at your hospital" onClose={() => setEditingProfile(null)}>
+          <form onSubmit={(e: FormEvent) => { e.preventDefault(); updateProfile.mutate() }} className="space-y-4">
+            <Field label="Full name"><input className={inputCls} value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} maxLength={100} autoFocus /></Field>
+            <p className="text-xs text-muted">The mobile number and email they sign in with are theirs. They change them from their own Security page.</p>
+            <Problem error={updateProfile.error as Error | null} />
+            <Button type="submit" className="w-full" disabled={displayName.trim().length < 2 || updateProfile.isPending}>Save</Button>
+          </form>
         </Modal>
       )}
 
@@ -561,7 +495,12 @@ export default function TeamDirectory() {
         <Access personId={inspecting.identityId} canEdit={can('roles:manage')} onClose={() => setInspecting(null)} />
       )}
 
-      {secret && <SecretModal {...secret} onClose={() => setSecret(null)} />}
+      {invited && <InvitedModal r={invited} onClose={() => setInvited(null)} />}
+      {resetLink && <ResetModal {...resetLink} onClose={() => setResetLink(null)} />}
+      {cancelling && <ConfirmModal title={`Cancel the invitation to ${cancelling.name}?`} action="Cancel invitation" danger onClose={() => setCancelling(null)} onConfirm={() => api(`/team/invites/${cancelling.id}`, { method: 'DELETE' }).then(done)}><p>The link they have stops working. You can invite them again later.</p></ConfirmModal>}
+      {asking?.what === 'reset' && <ConfirmModal title={`Reset the password for ${asking.m.name}?`} action="Make a link" onClose={() => setAsking(null)} onConfirm={async () => setResetLink({ name: asking.m.name ?? 'them', r: await api(`/team/${asking.m.identityId}/reset-password`, { method: 'POST', body: '{}' }) })}><p>You get a link to pass on, not a password. Be sure it is really {asking.m.name} asking.</p></ConfirmModal>}
+      {asking?.what === 'pause' && <ConfirmModal title={`Pause access for ${asking.m.name}?`} action="Pause access" danger reason="Reason (kept in the audit trail)" onClose={() => setAsking(null)} onConfirm={(reason) => api(`/team/${asking.m.identityId}/paused`, { method: 'PUT', body: JSON.stringify({ paused: true, reason }) }).then(done)}><p>They are signed out here within seconds and cannot sign in to your hospital until you give access back. Their roles are kept. Other hospitals they work at are not affected.</p></ConfirmModal>}
+      {asking?.what === 'remove' && <ConfirmModal title={`Remove ${asking.m.name}?`} action="Remove" danger onClose={() => setAsking(null)} onConfirm={() => api(`/team/${asking.m.identityId}`, { method: 'DELETE' }).then(done)}><p>They are signed out here within seconds. What they recorded stays, under their name. To bring them back you invite them again.</p></ConfirmModal>}
     </div>
   )
 }

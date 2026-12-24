@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ArrowLeft, Check, Copy, Printer, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, Check, ShieldCheck } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Button, inputCls, Select } from '@hms/ui-web'
+import { Button, CopyBox, inputCls, Select } from '@hms/ui-web'
 import { api } from '../lib/api'
+import { fmtDate } from '../lib/format'
 
 interface Catalog { catalog: { key: string; label: string; description: string; group: string }[]; plans: { code: string; label: string; features: string[] }[] }
-interface Result { tenant: { id: string; name: string; status: string; trialEndsAt: string | null }; owner: { name: string; email?: string; phone?: string; temporaryPassword?: string; existingAccount: boolean } }
+interface Result { tenant: { id: string; name: string; status: string; trialEndsAt: string | null }; owner: { name: string; email?: string; phone?: string; inviteLink: string; expiresAt: string; delivery: { sent: boolean; to: string[] } } }
 type Kind = 'HOSPITAL' | 'CLINIC' | 'PHARMACY'
 type AgKind = 'MSA' | 'DPA' | 'ORDER_FORM'
 interface Ag { on: boolean; version: string; signedByName: string; signedByTitle: string; signedByEmail: string; signedAt: string; effectiveFrom: string; termMonths: string; autoRenew: boolean; documentRef: string }
@@ -77,7 +78,6 @@ export default function Onboard() {
   const [done, setDone] = useState(0)
   const [shown, setShown] = useState(false)
   const [result, setResult] = useState<Result | null>(null)
-  const [copied, setCopied] = useState(false)
   useEffect(() => { try { sessionStorage.setItem('onboard-draft', JSON.stringify({ ...f, attest: false })) } catch { /* no storage */ } }, [f])
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }))
   const txt = (k: keyof Form, extra?: { upper?: boolean; digits?: boolean; max?: number; ph?: string }) => (
@@ -102,21 +102,17 @@ export default function Onboard() {
   })
 
   if (result) {
-    const adminContact = result.owner.email || result.owner.phone || ''
-    const text = `${result.tenant.name}\nOrganization admin: ${result.owner.name}\nSign-in email: ${result.owner.email || f.adminEmail}\n${result.owner.phone ? `Mobile number: ${result.owner.phone}\n` : ''}${result.owner.temporaryPassword ? `Temporary password: ${result.owner.temporaryPassword}\nThey must choose their own password at first sign-in.` : 'They sign in with their existing password.'}`
+    const adminContact = result.owner.phone || result.owner.email || ''
     return (
       <div className="mx-auto max-w-xl py-10 text-sm">
         <p className="mb-6 flex items-center gap-2 rounded-xl bg-brand-50 px-4 py-3 font-semibold text-brand-800"><Check size={16} /> {result.tenant.name} has been onboarded.</p>
-        <div className="space-y-1 rounded-2xl bg-surface p-5 ring-1 ring-line">
-          <p className="text-xs text-muted">Organization admin</p><p className="font-semibold">{result.owner.name} · {adminContact}</p>
-          {result.owner.temporaryPassword ? <><p className="pt-3 text-xs text-muted">Temporary password. This is shown once and cannot be retrieved later.</p><p className="select-all font-mono text-xl font-bold tracking-wider">{result.owner.temporaryPassword}</p></> : <p className="pt-2 text-muted">This account already exists, so their current password still works.</p>}
+        <div className="space-y-3 rounded-2xl p-5 ring-1 ring-line">
+          <div><p className="text-xs text-muted">Organization admin, invited</p><p className="font-semibold">{result.owner.name} · {adminContact}</p></div>
+          <p>{result.owner.delivery.sent ? `The invitation was sent to ${result.owner.delivery.to.join(' and ')}. You can also pass the link on yourself.` : 'Messages are not connected, so pass this link on yourself.'}</p>
+          <CopyBox label={`Works once, until ${fmtDate(result.owner.expiresAt)}. Shown only now; you can make a new one on the Users tab.`} value={result.owner.inviteLink} />
         </div>
-        <p className="mt-4 text-muted">The organization admin now controls the organization's roles, permissions, access policies and staff accounts, within the modules and limits you set.</p>
-        <div className="mt-5 flex gap-2">
-          <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(text); setCopied(true) }}><Copy size={15} /> {copied ? 'Copied' : 'Copy'}</Button>
-          <Button variant="ghost" onClick={() => window.print()}><Printer size={15} /> Print</Button>
-          <Button className="ml-auto" onClick={() => nav(`/hospitals/${result.tenant.id}`)}>Open organization</Button>
-        </div>
+        <p className="mt-4 text-muted">They choose their own password, or sign in with the one they have, and then control the organization's roles, policies and staff within the modules and limits you set. Nobody can sign in to the hospital until they accept.</p>
+        <Button className="mt-5" onClick={() => nav(`/hospitals/${result.tenant.id}`)}>Open organization</Button>
       </div>
     )
   }
@@ -178,7 +174,7 @@ export default function Onboard() {
               </div>
               <div className="flex gap-3 rounded-2xl bg-surface p-5 text-sm ring-1 ring-line"><ShieldCheck className="mt-0.5 shrink-0 text-brand-700" size={18} />
                 <div><p className="font-semibold">What the organization admin can do</p><ul className="mt-1.5 list-disc space-y-1 pl-5 text-muted"><li>Create and edit roles, and decide what each role may do</li><li>Grant or revoke individual permissions, and set access policies and limits</li><li>Add staff, assign branches, and deactivate accounts</li><li>See their organization's audit trail</li></ul>
-                  <p className="mt-2 text-muted">They cannot use a module you have switched off, exceed the staff limit, or see any other organization. A temporary password is generated and shown to you once.</p></div></div>
+                  <p className="mt-2 text-muted">They cannot use a module you have switched off, exceed the staff limit, or see any other organization. They get an invitation and choose their own password.</p></div></div>
             </div>
           )}
           {step === 3 && (

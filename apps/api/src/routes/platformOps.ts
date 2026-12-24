@@ -1,6 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { hashPassword, temporaryPassword } from "@hms/auth";
 import { FEATURE_CATALOG, PLANS, TRIAL_DAYS, resolveFeatures, type Feature } from "@hms/billing-core";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { clearTenantCache } from "../gates";
@@ -8,8 +7,12 @@ import { clearFlagCache, platformFlags } from "../flags";
 import { clearAuthzCache } from "../authz";
 import { clearSecurityCache } from "../security";
 import { platformGuard, platformUser, staffGuard, staff } from "../guards";
-import { provisionTenant } from "../provision";
-import { revokeAllFor } from "../session";
+import type { AuthDeps } from "../authCodes";
+import { createInvite, inviteView, renewInvite } from "../invites";
+import { clearFails } from "../mfa";
+import { ownerRoles, provisionTenant } from "../provision";
+import { startReset } from "../resets";
+import { endSessions } from "../session";
 import { flushLogs, logEvent, purgeLogs } from "../syslog";
 import { httpError } from "../util";
 
@@ -45,7 +48,8 @@ export async function operatorAudit(db: PrismaClient, req: FastifyRequest, actio
   logEvent({ level: "INFO", source: "platform", message: action, identityId: op, tenantId: o.tenantId, ip: req.ip, meta: o.meta as Record<string, unknown> | undefined });
 }
 
-export default async function platformOpsRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
+export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDeps) {
+  const { db } = d;
   app.addHook("preHandler", platformGuard);
   const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
@@ -58,7 +62,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
       status: z.enum(["TRIAL", "ACTIVE"]).default("TRIAL"),
       trialDays: z.number().int().min(1).max(365).default(TRIAL_DAYS),
       branchName: z.string().trim().min(2).max(100).optional(),
-      owner: z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().email().toLowerCase().optional(), phone: phone.optional() }).refine((d) => !!d.email || !!d.phone, { message: "Owner email or phone is required" }),
+      owner: z.object({ name: z.string().trim().min(2).max(100), email: z.string().trim().email().toLowerCase().optional(), phone: phone.optional(), oneTimePassword: z.boolean().default(false) }).refine((x) => !!x.email || !!x.phone, { message: "Owner email or phone is required" }),
       profile: profileShape,
       agreements: z.array(agreementShape).min(1, "Record the signed agreement before creating the account").max(6),
       features: z.array(z.object({ feature: z.enum(FEATURE_KEYS), enabled: z.boolean() })).default([]),
@@ -67,38 +71,16 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     }).parse(req.body);
     needsLicences(input.kind, input.profile);
     if (!input.agreements.some((a) => a.kind === "MSA")) throw httpError(400, "A master services agreement is required");
-    const existing = await db.identity.findFirst({
-      where: {
-        OR: [
-          ...(input.owner.email ? [{ email: input.owner.email }] : []),
-          ...(input.owner.phone ? [{ phone: input.owner.phone }] : []),
-        ],
-      },
-    });
-    // A person who already has a password keeps it; a new owner gets a temporary one, shown once, that they must change at first sign-in.
-    let temp: string | undefined;
-    const identity = existing?.passwordHash
-      ? existing
-      : await (async () => {
-          temp = temporaryPassword();
-          const passwordHash = await hashPassword(temp);
-          const data = {
-            passwordHash,
-            mustChangePassword: true,
-            fullName: existing?.fullName ?? input.owner.name,
-            email: input.owner.email ?? input.profile.adminEmail ?? undefined,
-            phone: input.owner.phone,
-          };
-          return existing ? db.identity.update({ where: { id: existing.id }, data }) : db.identity.create({ data });
-        })();
-    const tenant = await provisionTenant(db, { name: input.name, kind: input.kind, planCode: input.planCode, status: input.status, trialDays: input.trialDays, ownerIdentityId: identity.id, branchName: input.branchName });
+    const tenant = await provisionTenant(db, { name: input.name, kind: input.kind, planCode: input.planCode, status: input.status, trialDays: input.trialDays, branchName: input.branchName });
     const op = platformUser(req).sub;
     await db.tenantProfile.create({ data: { tenantId: tenant.id, ...input.profile, adminEmail: input.profile.adminEmail ?? undefined, updatedBy: op } });
     await db.tenantAgreement.createMany({ data: input.agreements.map((a) => ({ ...a, tenantId: tenant.id, recordedBy: op })) });
     if (input.features.length) await db.tenantFeatureOverride.createMany({ data: input.features.map((f) => ({ tenantId: tenant.id, feature: f.feature, enabled: f.enabled, reason: "Set at onboarding", setBy: op })) });
     if (input.limits && (input.limits.maxSeats || input.limits.maxBranches)) await db.tenantLimits.create({ data: { tenantId: tenant.id, maxSeats: input.limits.maxSeats ?? null, maxBranches: input.limits.maxBranches ?? null, notes: input.note, updatedBy: op } });
+    // The owner is asked, never enrolled: whoever they are, they join by accepting with their own password.
+    const owner = await createInvite(d, { tenantId: tenant.id, fullName: input.owner.name, email: input.owner.email ?? input.profile.adminEmail, phone: input.owner.phone, roles: ownerRoles(input.kind), invitedBy: op, byOperator: true, withPassword: input.owner.oneTimePassword });
     await operatorAudit(db, req, "tenant.onboard", { tenantId: tenant.id, type: "tenant", id: tenant.id, meta: { name: tenant.name, legalName: input.profile.legalName, agreements: input.agreements.map((a) => `${a.kind} v${a.version}`), kind: tenant.kind, plan: tenant.planCode, status: tenant.status, owner: input.owner.email ?? input.owner.phone, note: input.note } });
-    return reply.code(201).send({ tenant: { id: tenant.id, name: tenant.name, kind: tenant.kind, slug: tenant.slug, status: tenant.status, planCode: tenant.planCode, trialEndsAt: tenant.trialEndsAt }, owner: { name: identity.fullName, email: identity.email ?? input.owner.email, phone: identity.phone ?? input.owner.phone, temporaryPassword: temp, existingAccount: !temp } });
+    return reply.code(201).send({ tenant: { id: tenant.id, name: tenant.name, kind: tenant.kind, slug: tenant.slug, status: tenant.status, planCode: tenant.planCode, trialEndsAt: tenant.trialEndsAt }, owner: { name: input.owner.name, email: owner.invite.email, phone: owner.invite.phone, inviteLink: owner.link, expiresAt: owner.invite.expiresAt, temporaryPassword: owner.temporaryPassword, delivery: owner.delivery } });
   });
 
   // ── organisation record and agreements ──
@@ -181,38 +163,81 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
   app.get("/platform/tenants/:id/users", async (req) => {
     const { id } = idParam.parse(req.params);
     const rows = await db.tenantMembership.findMany({ where: { tenantId: id }, include: { identity: true }, orderBy: { createdAt: "asc" } });
-    const by = new Map<string, { identityId: string; name: string | null; email: string | null; phone: string | null; roles: string[]; mustChangePassword: boolean; hasPassword: boolean; since: Date }>();
-    for (const m of rows) { const e = by.get(m.identityId) ?? { identityId: m.identityId, name: m.identity.fullName, email: m.identity.email, phone: m.identity.phone, roles: [] as string[], mustChangePassword: m.identity.mustChangePassword, hasPassword: !!m.identity.passwordHash, since: m.createdAt }; e.roles.push(m.role); by.set(m.identityId, e); }
-    const sessions = await db.refreshToken.groupBy({ by: ["identityId"], where: { tenantId: id, revokedAt: null, expiresAt: { gt: new Date() } }, _count: { _all: true }, _max: { createdAt: true } });
-    return [...by.values()].map((u) => ({ ...u, activeSessions: sessions.find((s) => s.identityId === u.identityId)?._count._all ?? 0, lastSignIn: sessions.find((s) => s.identityId === u.identityId)?._max.createdAt ?? null }));
+    const by = new Map<string, { identityId: string; name: string | null; email: string | null; phone: string | null; roles: string[]; mustChangePassword: boolean; hasPassword: boolean; paused: boolean; since: Date }>();
+    for (const m of rows) { const e = by.get(m.identityId) ?? { identityId: m.identityId, name: m.identity.fullName, email: m.identity.email, phone: m.identity.phone, roles: [] as string[], mustChangePassword: m.identity.mustChangePassword, hasPassword: !!m.identity.passwordHash, paused: !!m.pausedAt, since: m.createdAt }; e.roles.push(m.role); by.set(m.identityId, e); }
+    const sessions = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id, endedAt: null, expiresAt: { gt: new Date() } }, _count: { _all: true } });
+    const last = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id }, _max: { createdAt: true } });
+    return [...by.values()].map((u) => ({ ...u, activeSessions: sessions.find((s) => s.identityId === u.identityId)?._count._all ?? 0, lastSignIn: last.find((s) => s.identityId === u.identityId)?._max.createdAt ?? null }));
   });
 
-  app.post("/platform/tenants/:id/users/:identityId/reset-password", { config: { care: "open" } }, async (req) => {
+  // ── invitations to run a hospital, for when nobody there can ──
+  const reasonBody = z.object({ reason: z.string().trim().min(3, "Say why").max(200) });
+  app.get("/platform/tenants/:id/invites", async (req) => {
+    const { id } = idParam.parse(req.params);
+    return (await db.staffInvite.findMany({ where: { tenantId: id, byOperator: true, acceptedAt: null, revokedAt: null }, orderBy: { createdAt: "desc" } })).map(inviteView);
+  });
+  app.post("/platform/tenants/:id/invites", { config: { care: "open" } }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const input = reasonBody.extend({ name: text(2, 100), email: z.string().trim().email().toLowerCase().optional(), phone: phone.optional(), oneTimePassword: z.boolean().default(false) }).refine((x) => !!x.email || !!x.phone, { message: "Enter their mobile number or email" }).parse(req.body);
+    const t = await db.tenant.findUnique({ where: { id }, select: { kind: true, status: true } });
+    if (!t) throw httpError(404, "Hospital not found");
+    if (t.status === "CLOSED") throw httpError(409, "This account is closed");
+    const r = await createInvite(d, { tenantId: id, fullName: input.name, email: input.email, phone: input.phone, roles: ["OWNER"], invitedBy: platformUser(req).sub, byOperator: true, withPassword: input.oneTimePassword });
+    await operatorAudit(db, req, "user.invite_owner", { tenantId: id, type: "invite", id: r.invite.id, meta: { name: input.name, reason: input.reason } });
+    return reply.code(201).send(r);
+  });
+  const invite = async (req: FastifyRequest) => {
+    const { id, inviteId } = z.object({ id: z.string().uuid(), inviteId: z.string().uuid() }).parse(req.params);
+    const i = await db.staffInvite.findFirst({ where: { id: inviteId, tenantId: id, byOperator: true, acceptedAt: null, revokedAt: null } });
+    if (!i) throw httpError(404, "This invitation has already been used or cancelled");
+    return i;
+  };
+  app.post("/platform/tenants/:id/invites/:inviteId/renew", { config: { care: "open" } }, async (req) => {
+    const i = await invite(req);
+    const { oneTimePassword } = z.object({ oneTimePassword: z.boolean().default(false) }).parse(req.body ?? {});
+    const r = await renewInvite(d, i, oneTimePassword);
+    await operatorAudit(db, req, "user.renew_invite", { tenantId: i.tenantId, type: "invite", id: i.id });
+    return r;
+  });
+  app.delete("/platform/tenants/:id/invites/:inviteId", { config: { care: "open" } }, async (req) => {
+    const i = await invite(req);
+    await db.staffInvite.updateMany({ where: { id: i.id, acceptedAt: null }, data: { revokedAt: new Date() } });
+    await operatorAudit(db, req, "user.cancel_invite", { tenantId: i.tenantId, type: "invite", id: i.id });
+    return { cancelled: true };
+  });
+
+  const member = async (req: FastifyRequest) => {
     const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
     if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
-    const temp = temporaryPassword();
-    await db.identity.update({ where: { id: identityId }, data: { passwordHash: await hashPassword(temp), mustChangePassword: true } });
-    await revokeAllFor(db, identityId);
-    await operatorAudit(db, req, "user.reset_password", { tenantId: id, type: "identity", id: identityId });
-    return { temporaryPassword: temp };
+    return { id, identityId };
+  };
+  // The same rule as for a hospital's own admin: a link that works once, only for a person whose account is this hospital's alone, and never a password.
+  app.post("/platform/tenants/:id/users/:identityId/reset-password", { config: { care: "open" } }, async (req) => {
+    const { reason } = reasonBody.parse(req.body);
+    const { id, identityId } = await member(req);
+    const r = await startReset(d, { identityId, tenantId: id, by: platformUser(req).sub, byOperator: true });
+    await operatorAudit(db, req, "user.reset_password", { tenantId: id, type: "identity", id: identityId, meta: { reason } });
+    return r;
   });
 
   app.post("/platform/tenants/:id/users/:identityId/sign-out", { config: { care: "open" } }, async (req) => {
-    const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
-    if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
-    const r = await revokeAllFor(db, identityId);
+    const { id, identityId } = await member(req);
+    const r = await endSessions(db, { identityId, tenantId: id }, "operator");
     clearAuthzCache(id);
     await operatorAudit(db, req, "user.sign_out_everywhere", { tenantId: id, type: "identity", id: identityId, meta: { sessions: r.count } });
     return { signedOut: r.count };
   });
 
+  // For someone who has lost their phone and their recovery codes. Taking the second step off opens nothing by itself: the password is still needed.
   app.post("/platform/tenants/:id/users/:identityId/reset-mfa", { config: { care: "open" } }, async (req) => {
-    const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
-    if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
+    const { reason } = reasonBody.parse(req.body);
+    const { id, identityId } = await member(req);
+    if (await db.platformAdmin.count({ where: { identityId } })) throw httpError(409, "This person is a platform operator. Their second step cannot be reset from a hospital's page.");
     await db.identityMfa.deleteMany({ where: { identityId } });
-    await revokeAllFor(db, identityId);
+    await clearFails(db, identityId);
+    await endSessions(db, { identityId }, "second_step_reset");
     clearSecurityCache();
-    await operatorAudit(db, req, "user.reset_mfa", { tenantId: id, type: "identity", id: identityId });
+    await operatorAudit(db, req, "user.reset_mfa", { tenantId: id, type: "identity", id: identityId, meta: { reason } });
     return { reset: true };
   });
 

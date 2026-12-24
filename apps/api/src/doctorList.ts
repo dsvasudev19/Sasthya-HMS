@@ -20,7 +20,7 @@ export async function listDoctors(db: PrismaClient, tenantId: string): Promise<D
     seen.add(m.identityId);
     const p = byIdentity.get(m.identityId);
     out.push({
-      id: m.identityId, name: p?.displayName ?? m.identity.fullName, hasProfile: !!p, active: p?.active ?? true,
+      id: m.identityId, name: p?.displayName ?? m.displayName ?? m.identity.fullName, hasProfile: !!p, active: p?.active ?? true,
       specialty: p?.specialty ?? null, qualification: p?.qualification ?? null, registrationNo: p?.registrationNo ?? null,
       feeInPersonPaise: p?.feeInPersonPaise ?? null, feeTelePaise: p?.feeTelePaise ?? null, slotMinutes: p?.slotMinutes ?? 15,
       branchIds: [...new Set((p?.schedules ?? []).map((s) => s.branchId))],

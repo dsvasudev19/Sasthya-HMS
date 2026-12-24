@@ -147,6 +147,8 @@ model Tenant {
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
   interactionRules       InteractionRule[]
+  sessions               Session[]
+  staffInvites           StaffInvite[]
 
   @@map("tenants")
   @@schema("platform")
@@ -169,6 +171,9 @@ model Identity {
   consultations       Consultation[]
   platformAdmins      PlatformAdmin[]
   refreshTokens       RefreshToken[]
+  sessions            Session[]
+  passwordResets      PasswordReset[]
+  contactCodes        ContactCode[]
   mfa                 IdentityMfa?
   staffBranches       StaffBranch[]
   userAccessOverrides UserAccessOverride[]
@@ -178,12 +183,16 @@ model Identity {
 }
 
 model TenantMembership {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
-  identityId String   @map("identity_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  identityId  String    @map("identity_id") @db.Uuid
   // Key of a role defined by the hospital (see TenantRole); built-in keys are OWNER, ADMIN, DOCTOR and so on.
-  role       String
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  role        String
+  /// What this hospital calls the person, when it differs from the name on their own account.
+  displayName String?   @map("display_name")
+  /// Set while the hospital has paused this person's access. Kept the same on every role row.
+  pausedAt    DateTime? @map("paused_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant   Tenant     @relation(fields: [tenantId], references: [id])
   identity Identity   @relation(fields: [identityId], references: [id])
@@ -206,35 +215,35 @@ enum Gender {
 }
 
 model Patient {
-  id                String    @id @default(uuid(7)) @db.Uuid
-  tenantId          String    @map("tenant_id") @db.Uuid
-  patientNo         String    @map("patient_no")
-  identityId        String?   @map("identity_id") @db.Uuid
-  fullName          String    @map("full_name")
-  gender            Gender?
-  dateOfBirth       DateTime? @map("date_of_birth") @db.Date
-  phone             String?
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  patientNo          String    @map("patient_no")
+  identityId         String?   @map("identity_id") @db.Uuid
+  fullName           String    @map("full_name")
+  gender             Gender?
+  dateOfBirth        DateTime? @map("date_of_birth") @db.Date
+  phone              String?
   // Language for automated messages (en, hi). Reminders are skipped when the patient has opted out.
-  language          String    @default("en")
-  reminderOptOut    Boolean   @default(false) @map("reminder_opt_out")
+  language           String    @default("en")
+  reminderOptOut     Boolean   @default(false) @map("reminder_opt_out")
   // Ayushman Bharat Digital Mission health ID: 14 digits, and the optional ABHA address (name@abdm).
-  abhaNumber        String?   @map("abha_number")
-  abhaAddress       String?   @map("abha_address")
+  abhaNumber         String?   @map("abha_number")
+  abhaAddress        String?   @map("abha_address")
   // UNVERIFIED (typed or scanned here) or VERIFIED (confirmed by the national gateway, which nothing here can do yet). Written only by src/abha.ts in the API.
-  abhaStatus        String?   @map("abha_status")
-  abhaCapturedBy    String?   @map("abha_captured_by") @db.Uuid
-  abhaCapturedAt    DateTime? @map("abha_captured_at") @db.Timestamptz(3)
+  abhaStatus         String?   @map("abha_status")
+  abhaCapturedBy     String?   @map("abha_captured_by") @db.Uuid
+  abhaCapturedAt     DateTime? @map("abha_captured_at") @db.Timestamptz(3)
   // Standing clinical facts shown on every consultation: allergies and long-term conditions matter more than any single visit.
-  bloodGroup        String?   @map("blood_group")
-  allergies         String[]  @default([])
+  bloodGroup         String?   @map("blood_group")
+  allergies          String[]  @default([])
   // NOT_RECORDED (nobody asked), NONE_KNOWN (asked, and who confirmed it) or RECORDED (the list above). Details are in PatientAllergy.
   allergyStatus      String    @default("NOT_RECORDED") @map("allergy_status")
   allergyConfirmedBy String?   @map("allergy_confirmed_by") @db.Uuid
   allergyConfirmedAt DateTime? @map("allergy_confirmed_at") @db.Timestamptz(3)
-  chronicConditions String[]  @default([]) @map("chronic_conditions")
-  clinicalNotes     String?   @map("clinical_notes")
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  chronicConditions  String[]  @default([]) @map("chronic_conditions")
+  clinicalNotes      String?   @map("clinical_notes")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant                @relation(fields: [tenantId], references: [id])
   documents      PatientDocument[]
@@ -955,12 +964,12 @@ model Dispense {
   createdBy      String?  @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant       Tenant         @relation(fields: [tenantId], references: [id])
-  branch       Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient?       @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  shift        PosShift?      @relation(fields: [tenantId, shiftId], references: [tenantId, id])
-  consultation Consultation?  @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  invoice      Invoice?       @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant       Tenant           @relation(fields: [tenantId], references: [id])
+  branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient      Patient?         @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  shift        PosShift?        @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  consultation Consultation?    @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  invoice      Invoice?         @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   lines        DispenseLine[]
   returns      SaleReturn[]
   overrides    SafetyOverride[]
@@ -1394,6 +1403,116 @@ model PlatformInvoice {
 }
 
 // Rotating refresh tokens for web sessions. Only a hash is stored; reuse of an old token revokes the whole family.
+/// One sign-in on one device. Access tokens carry its id, so ending the row stops the token as well as the refresh cookie.
+model Session {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  identityId   String    @map("identity_id") @db.Uuid
+  tenantId     String?   @map("tenant_id") @db.Uuid
+  // staff (one hospital), platform (operator console) or patient (the patient app).
+  kind         String
+  client       String    @default("web")
+  userAgent    String?   @map("user_agent")
+  ip           String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// The last thing a person did, not the last background request. The idle limit counts from here.
+  lastActiveAt DateTime  @default(now()) @map("last_active_at") @db.Timestamptz(3)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  endedAt      DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedReason  String?   @map("ended_reason")
+
+  identity      Identity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  tenant        Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([identityId, endedAt])
+  @@index([tenantId])
+  @@map("sessions")
+  @@schema("platform")
+}
+
+/// An offer to join a hospital. The link and the one-time password are kept only as hashes; nothing is joined until the person accepts.
+model StaffInvite {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  email        String?
+  phone        String?
+  fullName     String    @map("full_name")
+  roles        String[]
+  branchIds    String[]  @default([]) @map("branch_ids") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  // Only at a hospital that cannot send messages: lets a brand-new person start at the ordinary sign-in screen.
+  passwordHash String?   @map("password_hash")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  invitedBy    String    @map("invited_by") @db.Uuid
+  byOperator   Boolean   @default(false) @map("by_operator")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  acceptedAt   DateTime? @map("accepted_at") @db.Timestamptz(3)
+  acceptedBy   String?   @map("accepted_by") @db.Uuid
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@index([phone])
+  @@index([email])
+  @@map("staff_invites")
+  @@schema("platform")
+}
+
+/// A link somebody started for a person so they can choose a new password. Works once, for a short time.
+model PasswordReset {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  identityId String    @map("identity_id") @db.Uuid
+  tokenHash  String    @unique @map("token_hash")
+  // The hospital it was started from, and who started it.
+  tenantId   String    @map("tenant_id") @db.Uuid
+  createdBy  String    @map("created_by") @db.Uuid
+  byOperator Boolean   @default(false) @map("by_operator")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  identity Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([identityId, createdAt])
+  @@map("password_resets")
+  @@schema("platform")
+}
+
+/// A code that shows the person asking can read an email address or a mobile number.
+model ContactCode {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  // INVITE, SIGNUP, CONTACT or RESET. Part of the hash, so a code asked for one thing never works for another.
+  purpose    String
+  identityId String?   @map("identity_id") @db.Uuid
+  channel    String
+  value      String
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt     DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  identity Identity? @relation(fields: [identityId], references: [id], onDelete: Cascade)
+
+  @@index([value, createdAt])
+  @@index([identityId])
+  @@map("contact_codes")
+  @@schema("platform")
+}
+
+/// Counters for wrong passwords and codes, shared by every API server. The key is a hash of what is being counted.
+model AuthThrottle {
+  key          String    @id
+  hits         Int       @default(0)
+  windowEndsAt DateTime  @map("window_ends_at") @db.Timestamptz(3)
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(3)
+
+  @@index([windowEndsAt])
+  @@map("auth_throttles")
+  @@schema("platform")
+}
+
 model RefreshToken {
   id         String    @id @default(uuid(7)) @db.Uuid
   identityId String    @map("identity_id") @db.Uuid
@@ -1408,6 +1527,7 @@ model RefreshToken {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   identity Identity @relation(fields: [identityId], references: [id])
+  session  Session  @relation(fields: [familyId], references: [id], onDelete: Cascade)
 
   @@index([familyId])
   @@index([identityId])
@@ -2698,10 +2818,13 @@ model IdentityMfa {
 }
 
 model TenantSecurity {
-  tenantId   String   @id @map("tenant_id") @db.Uuid
-  require2fa Boolean  @default(false) @map("require_2fa")
-  updatedBy  String   @map("updated_by") @db.Uuid
-  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenantId          String   @id @map("tenant_id") @db.Uuid
+  require2fa        Boolean  @default(false) @map("require_2fa")
+  /// Minutes without use before the server ends a sign-in: in a browser, and in the staff phone app.
+  idleMinutes       Int      @default(15) @map("idle_minutes")
+  mobileIdleMinutes Int      @default(720) @map("mobile_idle_minutes")
+  updatedBy         String   @map("updated_by") @db.Uuid
+  updatedAt         DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 

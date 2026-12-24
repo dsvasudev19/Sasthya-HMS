@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { ArrowLeft, KeyRound, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, Field, inputCls, Select } from '@hms/ui-web'
+import { Button, ConfirmModal, CopyBox, Field, inputCls, Modal, Problem, Select } from '@hms/ui-web'
 import { api } from '../lib/api'
 import OrgAnalytics from '../components/OrgAnalytics'
 import { fmtDate, rupees } from '../lib/format'
@@ -11,7 +11,7 @@ import { fmtDate, rupees } from '../lib/format'
 interface Detail { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; billingGraceReason: string | null; handoverUntil: string | null; inCare: { admitted: number; emergency: number }; overdue: { count: number; paise: number; since: string; locksOn: string } | null; usage: { patientsAdded: number; messagesSent: number }; platformInvoices: { id: string; invoiceNo: string; totalPaise: number; status: string; dueDate: string }[] }
 interface Feat { key: string; label: string; description: string; group: string; plan: boolean; override: boolean | null; effective: boolean; reason: string | null; setBy: string | null; setAt: string | null }
 interface Feats { features: Feat[]; limits: { maxSeats: number | null; maxBranches: number | null; notes: string | null; planSeats: number | null } }
-interface User { identityId: string; name: string | null; phone: string; roles: string[]; activeSessions: number; lastSignIn: string | null; mustChangePassword: boolean }
+interface User { identityId: string; name: string | null; phone: string | null; email: string | null; paused: boolean; roles: string[]; activeSessions: number; lastSignIn: string | null; mustChangePassword: boolean }
 interface Act { id: string; action: string; entityType: string | null; createdAt: string; actorName: string | null; ip?: string | null }
 
 const TONE = { TRIAL: 'bg-sky-100 text-sky-700', ACTIVE: 'bg-brand-100 text-brand-700', SUSPENDED: 'bg-red-100 text-red-600', CLOSED: 'bg-stone-200 text-stone-600' } as const
@@ -138,31 +138,81 @@ function LimitsTab({ id }: { id: string }) {
   )
 }
 
+interface Invite { id: string; name: string; email: string | null; phone: string | null; expiresAt: string; expired: boolean }
+interface Handed { title: string; link: string; expiresAt: string; password?: string; sent: string[] }
+interface InviteAnswer { invite: Invite; link: string; temporaryPassword?: string; delivery: { to: string[] } }
+
 function UsersTab({ id }: { id: string }) {
   const qc = useQueryClient()
-  const { data = [] } = useQuery({ queryKey: ['tenant-users', id], queryFn: () => api<User[]>(`/platform/tenants/${id}/users`) })
-  const [temp, setTemp] = useState<{ name: string; pw: string } | null>(null)
-  const reset = useMutation({ mutationFn: (u: User) => api<{ temporaryPassword: string }>(`/platform/tenants/${id}/users/${u.identityId}/reset-password`, { method: 'POST' }).then((r) => setTemp({ name: u.name ?? u.phone, pw: r.temporaryPassword })), onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant-users', id] }) })
-  const mfa = useMutation({ mutationFn: (u: User) => api(`/platform/tenants/${id}/users/${u.identityId}/reset-mfa`, { method: 'POST', body: '{}' }), onSuccess: () => alert('Two-step sign-in was reset. They will set it up again.') })
-  const out = useMutation({ mutationFn: (u: User) => api(`/platform/tenants/${id}/users/${u.identityId}/sign-out`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant-users', id] }) })
+  const { data, error, refetch } = useQuery({ queryKey: ['tenant-users', id], queryFn: () => api<User[]>(`/platform/tenants/${id}/users`) })
+  const invites = useQuery({ queryKey: ['tenant-invites', id], queryFn: () => api<Invite[]>(`/platform/tenants/${id}/invites`) })
+  const [handed, setHanded] = useState<Handed | null>(null)
+  const [asking, setAsking] = useState<{ what: 'reset' | 'second' | 'out'; u: User } | null>(null)
+  const [cancelling, setCancelling] = useState<Invite | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const done = () => { for (const k of ['tenant-users', 'tenant-invites']) qc.invalidateQueries({ queryKey: [k, id] }) }
+  const show = (r: InviteAnswer) => { done(); setInviting(false); setHanded({ title: `Invitation for ${r.invite.name}`, link: r.link, expiresAt: r.invite.expiresAt, password: r.temporaryPassword, sent: r.delivery.to }) }
+  const renew = useMutation({ mutationFn: (i: Invite) => api<InviteAnswer>(`/platform/tenants/${id}/invites/${i.id}/renew`, { method: 'POST', body: '{}' }), onSuccess: show })
+  const act = (u: User, path: string, body: object = {}) => api<{ link: string; expiresAt: string; delivery: { to: string[] } }>(`/platform/tenants/${id}/users/${u.identityId}/${path}`, { method: 'POST', body: JSON.stringify(body) })
+  if (!data) return error ? <Problem error={error as Error} retry={() => void refetch()} /> : <p role="status" className="text-sm text-muted">Loading…</p>
+  const name = (u: User) => u.name ?? u.phone ?? u.email ?? 'this person'
   return (
     <div className="space-y-4">
-      {temp && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm ring-1 ring-amber-200">New password for <b>{temp.name}</b> (shown once): <span className="select-all font-mono text-base font-bold">{temp.pw}</span></p>}
+      <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted">Hospitals run their own staff list. Step in only when nobody there can.</p><Button onClick={() => setInviting(true)}>Invite an organization admin</Button></div>
+      <Problem error={(invites.error ?? renew.error) as Error | null} />
+      {!!invites.data?.length && (
+        <ul aria-label="Invitations not yet accepted" className="divide-y divide-line rounded-2xl ring-1 ring-line">{invites.data.map((i) => (
+          <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm"><div className="min-w-0 flex-1"><p className="font-semibold">{i.name} <span className="font-normal text-muted">· invited as organization admin</span></p><p className="text-xs text-muted">{[i.phone, i.email].filter(Boolean).join(' · ')} · {i.expired ? 'ran out on' : 'open until'} {fmtDate(i.expiresAt)}</p></div>
+            <Button variant="ghost" className="!py-1.5" disabled={renew.isPending} onClick={() => renew.mutate(i)}>New link</Button><Button variant="ghost" className="!py-1.5" onClick={() => setCancelling(i)}>Cancel</Button></li>))}</ul>
+      )}
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-surface text-xs font-semibold"><tr>{['Person', 'Roles', 'Sessions', 'Last sign-in', ''].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">{data.map((u) => (
             <tr key={u.identityId}>
-              <td className="px-4 py-3 font-semibold">{u.name ?? '-'}<div className="text-xs font-normal text-muted">{u.phone}{u.mustChangePassword ? ' · must change password' : ''}</div></td>
+              <td className="px-4 py-3 font-semibold">{u.name ?? '-'}<div className="text-xs font-normal text-muted">{u.phone ?? u.email}{u.paused ? ' · access paused' : u.mustChangePassword ? ' · must change password' : ''}</div></td>
               <td className="px-4 py-3 text-muted">{u.roles.join(', ')}</td><td className="px-4 py-3">{u.activeSessions}</td><td className="px-4 py-3 text-muted">{u.lastSignIn ? fmtDate(u.lastSignIn) : '-'}</td>
               <td className="px-4 py-3"><div className="flex justify-end gap-1.5">
-                <Button variant="ghost" onClick={() => confirm(`Reset the password for ${u.name ?? u.phone}? They will be signed out.`) && reset.mutate(u)}><KeyRound size={14} /> Reset</Button>
-                <Button variant="ghost" onClick={() => confirm(`Reset two-step sign-in for ${u.name ?? u.phone}?`) && mfa.mutate(u)}>Reset 2FA</Button>
-                <Button variant="ghost" onClick={() => out.mutate(u)}><LogOut size={14} /> Sign out</Button></div></td>
+                <Button variant="ghost" onClick={() => setAsking({ what: 'reset', u })}><KeyRound size={14} /> Reset link</Button>
+                <Button variant="ghost" onClick={() => setAsking({ what: 'second', u })}>Reset second step</Button>
+                <Button variant="ghost" onClick={() => setAsking({ what: 'out', u })}><LogOut size={14} /> Sign out</Button></div></td>
             </tr>))}</tbody>
         </table>
+        {data.length === 0 && <p className="py-8 text-center text-sm text-muted">Nobody has joined yet. The organization admin joins by accepting their invitation.</p>}
       </div>
+      {asking?.what === 'reset' && <ConfirmModal title={`Password reset link for ${name(asking.u)}`} action="Make a link" reason="Reason (kept in the audit trail)" onClose={() => setAsking(null)} onConfirm={async (reason) => { const r = await act(asking.u, 'reset-password', { reason }); setHanded({ title: `Reset link for ${name(asking.u)}`, link: r.link, expiresAt: r.expiresAt, sent: r.delivery.to }) }}><p>Check that it is really them: call back on a number already on file. Someone whose account opens more than this hospital has to use Forgot password instead.</p></ConfirmModal>}
+      {asking?.what === 'second' && <ConfirmModal title={`Reset two-step sign-in for ${name(asking.u)}`} action="Reset" danger reason="Reason (kept in the audit trail)" onClose={() => setAsking(null)} onConfirm={(reason) => act(asking.u, 'reset-mfa', { reason }).then(done)}><p>Only for someone who has lost both their phone and their recovery codes. They are signed out everywhere, and only their password protects the account until they set it up again.</p></ConfirmModal>}
+      {asking?.what === 'out' && <ConfirmModal title={`Sign out ${name(asking.u)}?`} action="Sign out" onClose={() => setAsking(null)} onConfirm={() => act(asking.u, 'sign-out').then(done)}><p>Every screen and phone they use for this hospital locks within seconds. They can sign in again with their password.</p></ConfirmModal>}
+      {cancelling && <ConfirmModal title={`Cancel the invitation to ${cancelling.name}?`} action="Cancel invitation" danger onClose={() => setCancelling(null)} onConfirm={() => api(`/platform/tenants/${id}/invites/${cancelling.id}`, { method: 'DELETE' }).then(done)}><p>The link they have stops working.</p></ConfirmModal>}
+      {inviting && <InviteOwner id={id} onClose={() => setInviting(false)} onDone={show} />}
+      {handed && <HandOver h={handed} onClose={() => setHanded(null)} />}
     </div>
+  )
+}
+function HandOver({ h, onClose }: { h: Handed; onClose: () => void }) {
+  return (
+    <Modal title={h.title} onClose={onClose}><div className="space-y-4 text-sm">
+      <p>{h.sent.length ? `Sent to ${h.sent.join(' and ')}. ` : ''}Pass the link on only to the person themselves.</p>
+      <CopyBox label={`Works once, until ${new Date(h.expiresAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. Shown only now.`} value={h.link} />
+      {h.password && <CopyBox label="Or a one-time password, for someone who has never used Swasthya. Shown only now." value={h.password} />}
+      <Button className="w-full" onClick={onClose}>Done</Button></div></Modal>
+  )
+}
+function InviteOwner({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (r: InviteAnswer) => void }) {
+  const [f, setF] = useState({ name: '', phone: '', email: '', reason: '' })
+  const add = useMutation({ mutationFn: () => api<InviteAnswer>(`/platform/tenants/${id}/invites`, { method: 'POST', body: JSON.stringify({ name: f.name, phone: f.phone || undefined, email: f.email.trim() || undefined, reason: f.reason }) }), onSuccess: onDone })
+  return (
+    <Modal title="Invite an organization admin" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); add.mutate() }} className="space-y-4">
+        <p className="text-sm text-muted">They will control this hospital's staff, roles and records. Have written confirmation from the hospital first.</p>
+        <Field label="Full name"><input className={inputCls} required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Mobile number"><input className={inputCls} inputMode="numeric" maxLength={10} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} /></Field>
+        <Field label="Email address (if no mobile number, or as well)"><input className={inputCls} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        <Field label="Reason (kept in the audit trail)"><input className={inputCls} required minLength={3} maxLength={200} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></Field>
+        <Problem error={add.error as Error | null} />
+        <Button type="submit" className="w-full" disabled={add.isPending || (f.phone.length !== 10 && !f.email.includes('@'))}>{add.isPending ? 'Please wait…' : 'Invite'}</Button>
+      </form>
+    </Modal>
   )
 }
 
@@ -190,7 +240,7 @@ function OrgTab({ id }: { id: string }) {
     <div className="max-w-2xl space-y-6 text-sm">
       <section><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Organization admin</h3>
         <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">{data.admins.map((a) => <li key={a.identityId} className="flex justify-between px-4 py-3"><span className="font-semibold">{a.name}</span><span className="text-muted">{a.phone}</span></li>)}</ul>
-        <p className="mt-2 text-xs text-muted">Controls this organization's roles, permissions, access policies and staff. Use the Users tab to reset a password.</p></section>
+        <p className="mt-2 text-xs text-muted">Controls this organization's roles, permissions, access policies and staff. Use the Users tab when they cannot sign in.</p></section>
       <section><h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">Registered details</h3>
         {data.profile ? <dl className="divide-y divide-line rounded-2xl ring-1 ring-line">{ROWS.filter(([k]) => data.profile![k] != null && data.profile![k] !== '').map(([k, l]) => <div key={k} className="flex justify-between gap-4 px-4 py-2.5"><dt className="text-muted">{l}</dt><dd className="text-right font-medium">{String(data.profile![k])}</dd></div>)}</dl> : <p className="text-muted">No registered details on file. This account was created before organization records were required.</p>}</section>
     </div>
