@@ -301,6 +301,9 @@ importers:
       '@fontsource-variable/plus-jakarta-sans':
         specifier: ^5.3.0
         version: 5.3.0
+      '@hms/billing-core':
+        specifier: workspace:*
+        version: link:../../packages/billing-core
       '@hms/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -368,6 +371,9 @@ importers:
       '@fontsource-variable/plus-jakarta-sans':
         specifier: ^5.3.0
         version: 5.3.0
+      '@hms/billing-core':
+        specifier: workspace:*
+        version: link:../../packages/billing-core
       '@hms/ui-web':
         specifier: workspace:*
         version: link:../../packages/ui-web
@@ -611,6 +617,9 @@ importers:
 
   packages/ui-web:
     dependencies:
+      '@hms/billing-core':
+        specifier: workspace:*
+        version: link:../billing-core
       clsx:
         specifier: ^2.1.1
         version: 2.1.1

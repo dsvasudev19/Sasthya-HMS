@@ -44,6 +44,8 @@ after(async () => { await cleanupTenant(T); await app.close(); await admin.$disc
 describe("registration decides the document", () => {
   it("without a GSTIN: a plain receipt, no tax inside it, and a warning that says so", async () => {
     const m = await medicine();
+    // The counter learns this before the sale, without being able to see the hospital's bills.
+    assert.equal((await ok(call(pharm, "GET", "/tax/options"))).gstStatus, "NOT_SET");
     const s = await ok(sell([{ medicineId: m.id, qty: 1 }], 10_500));
     assert.deepEqual([s.invoice.docType, s.invoice.taxPaise, s.invoice.totalPaise], ["RECEIPT", 0, 10_500]);
     assert.match(s.warnings.join(" "), /No GSTIN is set/);
@@ -188,6 +190,22 @@ describe("credit notes", () => {
     assert.ok(Math.abs(sum("cgstPaise") - billed.cgstPaise) <= 1);
     assert.equal(notes[0].cgstPaise + notes[0].sgstPaise + notes[0].igstPaise + notes[0].valuePaise, notes[0].totalPaise);
     await isPdf(owner, `/credit-notes/${notes[0].id}/pdf`);
+    // The counter prints the note for its own return, and nothing else of the hospital's bills.
+    const ret = (await ok(call(pharm, "GET", "/pos/returns"))).find((r: { creditNotes: { id: string }[] }) => r.creditNotes[0]?.id === notes[0].id);
+    await isPdf(pharm, `/pos/returns/${ret.id}/credit-note.pdf`);
+    assert.equal((await call(pharm, "GET", `/credit-notes/${notes[0].id}/pdf`)).status, 403);
+    assert.equal((await call(desk, "GET", `/pos/returns/${ret.id}/credit-note.pdf`)).status, 403);
+  });
+  it("a return at a hospital that is not registered has no credit note to print", async () => {
+    const m = await medicine();
+    await profile({ gstin: "", gstStatus: "UNREGISTERED" });
+    const s = await ok(sell([{ medicineId: m.id, qty: 1 }], 10_500));
+    await profile();
+    const line = (await ok(call(pharm, "GET", `/pos/sales/${s.saleId}`))).lines[0];
+    const ret = await ok(call(pharm, "POST", "/pos/returns", { dispenseId: s.saleId, items: [{ dispenseLineId: line.id, qty: 1 }], reason: "Not needed", refundMethod: "CASH" }));
+    assert.equal(ret.creditNote, null);
+    assert.equal((await call(pharm, "GET", `/pos/returns/${ret.id}/credit-note.pdf`)).status, 404);
+    assert.ok((await ok(call(owner, "GET", "/invoices?status=REFUNDED"))).some((i: { id: string }) => i.id === s.invoice.id));
   });
   it("refunding everything in parts credits the whole bill once, even when two refunds arrive together", async () => {
     const m = await medicine({ pricePaise: 9_999 });

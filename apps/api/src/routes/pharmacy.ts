@@ -61,7 +61,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
   // ── tax check: what the choices are today, and which medicines still need one ──
   app.get("/tax/options", { preHandler: staffGuard("pharmacy:read") }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
     const rules = await gstRules(tx), now = new Date();
-    return { goodsRates: ratesFor(rules, "GOODS_RATE", now), nilMedicines: inForce(rules, now).filter((r) => r.kind === "NIL_MEDICINE").map((r) => r.label), rules: rules.filter((r) => r.kind === "GOODS_RATE").map((r) => ({ ratePercent: r.ratePercent, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo, source: r.source, sourceUrl: r.sourceUrl })) };
+    return { gstStatus: (await issuerOf(tx, staff(req).tid, req.access!.branchId)).seller.status, goodsRates: ratesFor(rules, "GOODS_RATE", now), nilMedicines: inForce(rules, now).filter((r) => r.kind === "NIL_MEDICINE").map((r) => r.label), rules: rules.filter((r) => r.kind === "GOODS_RATE").map((r) => ({ ratePercent: r.ratePercent, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo, source: r.source, sourceUrl: r.sourceUrl })) };
   }));
 
   app.get("/pharmacy/tax-check", { preHandler: staffGuard("pharmacy:read") }, async (req) => withTenant(db, staff(req).tid, async (tx) => {

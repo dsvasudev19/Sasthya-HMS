@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { hasFeature, effectivePlan } from "@hms/billing-core";
 import { hasPermission } from "../authz";
+import { getProfile } from "../tax";
 import { staff, staffGuard } from "../guards";
 import { featureGate } from "../gates";
 import { nextSeq } from "@hms/db";
@@ -18,6 +19,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
     const members = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
     const data = await withTenant(db, tenantId, async (tx) => ({
       profile: await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }),
+      bills: await getProfile(tx, tenantId, tenant.name),
       patients: await tx.patient.count(),
       appointments: await tx.appointment.count(),
       doctors: await tx.doctorSchedule.count(),
@@ -26,7 +28,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
       suppliers: await tx.supplier.count(),
       docs: await tx.patientDocument.count(),
     }));
-    const p = (data.profile?.value ?? {}) as { address?: string; phone?: string; gstin?: string; upiVpa?: string; drugLicence?: string };
+    const p = (data.profile?.value ?? {}) as { address?: string; phone?: string; upiVpa?: string; drugLicence?: string };
     const steps: Step[] = [
       { key: "profile", title: "Hospital profile", detail: "Name, address and phone are printed on every bill and prescription.", done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
       ...(tenant.kind === "PHARMACY" ? [] : [{ key: "doctors", title: "Doctors and their hours", detail: "A weekly schedule lets patients book real free slots.", done: data.doctors > 0, href: "/settings?tab=doctors" }]),
@@ -34,8 +36,9 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
       { key: "patients", title: "Patients", detail: "Import your existing register from a spreadsheet, or start registering.", done: data.patients > 0, href: "/patients" },
       ...(pharmacy ? [
         { key: "medicines", title: "Medicine catalogue and opening stock", detail: "Import from a spreadsheet with batch, expiry and quantity.", done: data.medicines > 0 && data.stock > 0, href: "/pharmacy/inventory" },
-        { key: "licence", title: "Drug licence and GSTIN on bills", detail: "Required on pharmacy tax invoices.", done: !!p.drugLicence && !!p.gstin, href: "/settings?tab=profile", optional: true },
+        { key: "licence", title: "Drug licence on medicine bills", detail: "The licence number must be printed on every medicine bill.", done: !!p.drugLicence, href: "/settings?tab=profile", optional: true },
       ] : []),
+      { key: "gst", title: "GST registration", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
       { key: "payments", title: "Take payments online", detail: paymentsLive ? "Online payment links are switched on." : "Add a UPI id for bill QR codes. Card and UPI links need the payment gateway keys.", done: !!p.upiVpa || paymentsLive, href: "/settings?tab=profile", optional: true },
       { key: "messages", title: "SMS and WhatsApp", detail: messagingLive ? "Messages are being sent through your provider." : "Messages are only logged until a provider is connected. Patients will not receive reminders yet.", done: messagingLive, href: "/settings", optional: true },
       { key: "first", title: "First appointment", detail: "Book one to see the whole flow, from check-in to prescription.", done: data.appointments > 0, href: "/appointments" },

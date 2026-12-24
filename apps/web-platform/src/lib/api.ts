@@ -28,6 +28,16 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
   }
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText)
+  if (!res.ok) throw new ApiError(res.status, (body?.error === 'ValidationError' && body.issues?.[0]?.message) || body?.error || res.statusText)
   return body as T
+}
+
+/** Fetches a protected PDF with the session token and opens it in a new tab. */
+export async function openFile(path: string, retry = true): Promise<void> {
+  const res = await fetch(`/api${path}`, { credentials: 'same-origin', headers: { ...CLIENT, ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) } })
+  if (res.status === 401 && retry && (await refreshSession())) return openFile(path, false)
+  if (!res.ok) throw new ApiError(res.status, 'Could not open the file')
+  const url = URL.createObjectURL(await res.blob())
+  window.open(url, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

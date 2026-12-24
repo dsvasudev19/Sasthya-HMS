@@ -1,11 +1,14 @@
+import { stateTaxName } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileDown, Link2, Printer, Wallet } from 'lucide-react'
+import { FileDown, Link2, Printer, ReceiptText, Wallet } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { useAuth } from '../auth'
-import { api, openFile } from '../lib/api'
-import { rupees } from '../lib/format'
+import { api, openFile, printPdf } from '../lib/api'
+import { fmtDate, rupees } from '../lib/format'
+import { taxText } from '../lib/tax'
 import type { InvoiceDetail, PatientAdvance } from '../lib/types'
+import { Load, Notice } from './Load'
 import Select from './Select'
 import { Button, inputCls, Modal } from './ui'
 
@@ -26,7 +29,8 @@ const upiUri = (vpa: string, name: string, paise: number, note: string) => `upi:
 export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
   const qc = useQueryClient()
   const { can } = useAuth()
-  const { data: inv } = useQuery({ queryKey: ['invoice', invoiceId], queryFn: () => api<InvoiceDetail>(`/invoices/${invoiceId}`) })
+  const invoice = useQuery({ queryKey: ['invoice', invoiceId], queryFn: () => api<InvoiceDetail>(`/invoices/${invoiceId}`) })
+  const inv = invoice.data
   const { data: advData } = useQuery({
     queryKey: ['patient-advances', inv?.patient?.id],
     queryFn: () => api<{ advances: PatientAdvance[]; totalPaise: number; balancePaise: number }>(`/patients/${inv!.patient!.id}/advances`),
@@ -40,6 +44,8 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   const [refunding, setRefunding] = useState(false)
   const [refundAmount, setRefundAmount] = useState('')
   const [refundReason, setRefundReason] = useState('')
+  const [voiding, setVoiding] = useState(false)
+  const paper = useMutation({ mutationFn: (f: () => Promise<void>) => f() })
   const [link, setLink] = useState<{ url: string; smsQueued: boolean } | null>(null)
 
   const refresh = (d: InvoiceDetail) => {
@@ -47,7 +53,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
     qc.invalidateQueries({ queryKey: ['invoice', invoiceId] })
     for (const k of ['invoices', 'today', 'appointments', 'collections', 'advances']) qc.invalidateQueries({ queryKey: [k] })
     if (inv?.patient?.id) qc.invalidateQueries({ queryKey: ['patient-advances', inv.patient.id] })
-    setAmount(''); setReference(''); setRefunding(false); setRefundAmount(''); setRefundReason('')
+    setAmount(''); setReference(''); setRefunding(false); setVoiding(false); setRefundAmount(''); setRefundReason('')
   }
   const pay = useMutation({
     mutationFn: (paise: number) => api<InvoiceDetail>(`/invoices/${invoiceId}/payments`, { method: 'POST', body: JSON.stringify({ amountPaise: paise, method, reference: reference || undefined }) }),
@@ -60,27 +66,31 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   })
   const payLink = useMutation({ mutationFn: (sendSms: boolean) => api<{ url: string; smsQueued: boolean }>(`/invoices/${invoiceId}/payment-link`, { method: 'POST', body: JSON.stringify({ sendSms }) }), onSuccess: setLink })
 
-  if (!inv) return null
+  if (!inv) return <Modal title="Bill" onClose={onClose}><Load q={invoice} what="the bill">{() => null}</Load></Modal>
   const balance = inv.totalPaise - inv.paidPaise
   const open = balance > 0 && inv.status !== 'VOID' && inv.status !== 'REFUNDED'
   const canVoid = can('billing:close') && inv.paidPaise === 0 && inv.status !== 'VOID'
   const refundable = inv.paidPaise - inv.refundedPaise
   const canRefund = can('billing:refund') && refundable > 0 && inv.status !== 'VOID'
   const entered = Math.round(Number(amount) * 100)
-  const taxInvoice = !!inv.hospital.gstin && inv.taxBreakup.length > 0
+  const seller = inv.seller
+  const showTax = seller?.status === 'REGISTERED'
+  const stateTax = stateTaxName(seller?.stateCode)
   const h = inv.hospital
-  const err = (pay.error || voidIt.error || refund.error || payLink.error) as Error | null
+  const err = (pay.error || voidIt.error || refund.error || payLink.error || paper.error) as Error | null
 
   return (
-    <Modal title={`${taxInvoice ? 'Tax invoice' : 'Invoice'} ${inv.invoiceNo}`} onClose={onClose}>
-      <div id="receipt" className="space-y-4 text-sm">
-        {h.legalName && (
-          <div className="border-b border-line pb-3"><p className="font-bold">{h.legalName}</p>{h.address && <p className="text-xs text-muted">{h.address}</p>}<p className="text-xs text-muted">{[h.phone, h.gstin && `GSTIN ${h.gstin}`].filter(Boolean).join(' · ')}</p></div>
+    <Modal title={`${inv.title} ${inv.invoiceNo}`} onClose={onClose}>
+      <div className="space-y-4 text-sm">
+        {seller && (
+          <div className="border-b border-line pb-3"><p className="font-bold">{seller.name}</p>{seller.address && <p className="text-xs text-muted">{seller.address}</p>}<p className="text-xs text-muted">{[seller.phone, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}</p>{seller.statement && <p className="mt-1 text-xs font-semibold">{seller.statement}</p>}</div>
         )}
+        {seller?.status === 'NOT_SET' && inv.status !== 'VOID' && <Notice>No GSTIN was set when this bill was made, so it is a plain receipt without GST.</Notice>}
         <div className="flex items-start justify-between">
           <div>
             <p className="font-semibold">{inv.patient?.fullName ?? inv.customerName ?? 'Walk-in customer'}</p>
             <p className="text-xs text-muted">{inv.patient ? `${inv.patient.patientNo}${inv.patient.phone ? ` · ${inv.patient.phone}` : ''}` : inv.customerPhone ?? ''}</p>
+            {(inv.customerAddress || inv.customerGstin) && <p className="text-xs text-muted">{[inv.customerAddress, inv.customerGstin && `GSTIN ${inv.customerGstin}`].filter(Boolean).join(' · ')}</p>}
             <p className="text-xs text-muted">{new Date(inv.createdAt).toLocaleString('en-IN')}</p>
           </div>
           <span className={`rounded-full px-3 py-1 text-xs font-semibold ${STATUS_CLS[inv.status]}`}>{inv.status}</span>
@@ -88,17 +98,17 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
         <table className="w-full">
           <tbody className="divide-y divide-line">
             {inv.lines.map((l) => (
-              <tr key={l.id}><td className="py-2">{l.description}{l.quantity > 1 && <span className="text-muted"> × {l.quantity}</span>}</td><td className="py-2 text-right">{rupees(l.amountPaise)}</td></tr>
+              <tr key={l.id}><td className="py-2">{l.description}{l.quantity > 1 && <span className="text-muted"> × {l.quantity}</span>}{showTax && <span className={`block text-xs ${l.taxCategory === 'UNSPECIFIED' ? 'text-amber-700' : 'text-muted'}`}>{l.taxCategory === 'UNSPECIFIED' ? 'GST not decided' : taxText(l)}{l.hsnSac ? ` · ${l.hsnSac}` : ''}</span>}</td><td className="py-2 text-right align-top">{rupees(l.amountPaise)}</td></tr>
             ))}
           </tbody>
         </table>
         <div className="space-y-1 border-t border-line pt-3">
           {inv.discountPaise > 0 && <div className="flex justify-between text-muted"><span>{inv.note ?? 'Discount'}</span><span>-{rupees(inv.discountPaise)}</span></div>}
           <div className="flex justify-between text-base font-bold"><span>Total</span><span>{rupees(inv.totalPaise)}</span></div>
-          {taxInvoice && (
+          {inv.taxBreakup.length > 0 && (
             <div className="rounded-xl bg-surface p-3 text-xs text-muted">
               <p className="mb-1 font-semibold text-ink">GST included in the total</p>
-              {inv.taxBreakup.map((t) => <p key={t.gstPercent} className="flex justify-between"><span>{t.gstPercent}% on {rupees(t.taxablePaise)}</span><span>CGST {rupees(t.cgstPaise)} + SGST {rupees(t.sgstPaise)}</span></p>)}
+              {inv.taxBreakup.map((t) => <p key={t.gstPercent} className="flex justify-between gap-3"><span>{t.gstPercent}% on {rupees(t.taxablePaise)}</span><span>{t.igstPaise > 0 ? `IGST ${rupees(t.igstPaise)}` : `CGST ${rupees(t.cgstPaise)} + ${stateTax} ${rupees(t.sgstPaise)}`}</span></p>)}
             </div>
           )}
           <div className="flex justify-between text-muted"><span>Paid</span><span>{rupees(inv.paidPaise)}</span></div>
@@ -110,6 +120,15 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
             <p className="mb-1 text-xs font-semibold uppercase text-muted">Payments</p>
             {inv.payments.map((p) => <p key={p.id} className="flex justify-between text-xs"><span>{new Date(p.receivedAt).toLocaleString('en-IN')} · {p.method}{p.reference ? ` · ${p.reference}` : ''}</span><span>{rupees(p.amountPaise)}</span></p>)}
             {inv.refunds.map((r) => <p key={r.id} className="flex justify-between text-xs text-red-600"><span>{new Date(r.createdAt).toLocaleString('en-IN')} · refund {r.method} · {r.reason}</span><span>-{rupees(r.amountPaise)}</span></p>)}
+          </div>
+        )}
+        {inv.creditNotes.length > 0 && (
+          <div className="rounded-xl bg-surface p-3">
+            <p className="mb-1 text-xs font-semibold">Credit notes</p>
+            {inv.creditNotes.map((n) => (
+              <div key={n.id} className="flex items-center gap-2 text-xs"><span className="mr-auto"><b>{n.noteNo}</b> · {fmtDate(n.createdAt)} · {n.reason}{!n.withinTime && <span className="block text-amber-700">After 30 November: the GST can no longer be reduced.</span>}</span><span>-{rupees(n.totalPaise)}</span>
+                <button className="rounded-full p-2 text-brand-700 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`Open credit note ${n.noteNo}`} onClick={() => paper.mutate(() => openFile(`/credit-notes/${n.id}/pdf`))}><FileDown size={15} /></button></div>
+            ))}
           </div>
         )}
         {open && h.upiVpa && <div className="flex items-center gap-3 rounded-xl bg-surface p-3 print:hidden"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={84} /><p className="text-xs text-muted">Scan with any UPI app to pay <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. Then record the payment below with the UPI reference.</p></div>}
@@ -178,11 +197,19 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
           )}
         </div>
       )}
-      {err && <p className="mt-2 text-sm text-red-600">{err.message}</p>}
-      <div className="mt-4 flex gap-2 print:hidden">
-        <Button variant="ghost" className="flex-1" onClick={() => window.print()}><Printer size={16} /> Print receipt</Button>
-        <Button variant="ghost" onClick={() => void openFile(`/invoices/${invoiceId}/pdf`)}><FileDown size={16} /> PDF</Button>
-        {canVoid && <Button variant="ghost" onClick={() => voidIt.mutate()}>Void</Button>}
+      {voiding && (
+        <div className="mt-4 space-y-3 rounded-2xl bg-red-50 p-4 text-sm">
+          <p className="font-semibold text-red-700">Cancel {inv.invoiceNo}?</p>
+          <p className="text-red-800">This cannot be undone. The number stays used and the bill stays on record as cancelled.{inv.taxPaise > 0 ? ' It carries GST, so a credit note for the full amount is issued with it.' : ''}</p>
+          <div className="flex gap-2"><Button className="flex-1" disabled={voidIt.isPending} onClick={() => voidIt.mutate()}>{voidIt.isPending ? 'Cancelling…' : 'Cancel this bill'}</Button><Button variant="ghost" onClick={() => setVoiding(false)}>Keep it</Button></div>
+        </div>
+      )}
+      {err && <p role="alert" className="mt-2 text-sm text-red-600">{err.message}</p>}
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="ghost" className="flex-1" disabled={paper.isPending} onClick={() => paper.mutate(() => printPdf(`/invoices/${invoiceId}/pdf`))}><Printer size={16} /> Print A4</Button>
+        <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => printPdf(`/invoices/${invoiceId}/pdf?format=thermal`))}><ReceiptText size={16} /> Small receipt</Button>
+        <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => openFile(`/invoices/${invoiceId}/pdf`))}><FileDown size={16} /> PDF</Button>
+        {canVoid && !voiding && <Button variant="ghost" onClick={() => setVoiding(true)}>Cancel bill</Button>}
       </div>
     </Modal>
   )

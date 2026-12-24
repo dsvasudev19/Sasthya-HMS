@@ -1,7 +1,7 @@
 import { dispensingCare } from "../care";
 import { barcodePng } from "../codes";
-import { a4BillPdf, rollReceiptPdf } from "../taxPdf";
-import { loadPharmBill } from "../pharmBill";
+import { a4BillPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
+import { loadCreditNote, loadPharmBill } from "../pharmBill";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { posSaleInput, saleReturnInput, shiftCloseInput, shiftOpenInput } from "@hms/contracts";
@@ -228,6 +228,17 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
   app.get("/pos/returns", { preHandler: staffGuard("pharmacy:returns") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.saleReturn.findMany({ where: inScope(req), include: { lines: true, creditNotes: { select: { id: true, noteNo: true } }, dispense: { select: { invoice: { select: { invoiceNo: true } } } } }, orderBy: { createdAt: "desc" }, take: 60 })),
   );
+
+  // The counter hands the credit note over with the refund, without needing to see the hospital's other bills.
+  app.get("/pos/returns/:id/credit-note.pdf", { preHandler: staffGuard("pharmacy:returns") }, async (req, reply) => {
+    const { id } = idParam.parse(req.params);
+    const note = await withTenant(db, staff(req).tid, async (tx) => {
+      const ret = await tx.saleReturn.findFirst({ where: { id, ...inScope(req) }, select: { creditNotes: { select: { id: true } } } });
+      if (!ret?.creditNotes[0]) throw httpError(404, "This return has no credit note");
+      return loadCreditNote(tx, ret.creditNotes[0].id, req.access!.branchIds);
+    });
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${note.number}.pdf"`).header("cache-control", "private, no-store").send(await creditNotePdf(note, await barcodePng(note.number, { height: 8, scale: 2 })));
+  });
 
   // ── dashboard cards for the pharmacy home screen ──
   app.get("/pharmacy/dashboard", { preHandler: staffGuard("pharmacy:read") }, async (req) =>

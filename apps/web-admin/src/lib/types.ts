@@ -1,3 +1,5 @@
+import type { DocType, GstStatus, MedicineTaxIssue, TaxCategory } from '@hms/billing-core/gst'
+import type { ScheduleClass } from './tax'
 import type { AllergyInfo, AllergyStatus, PrescriberReason } from './safety'
 
 export interface PatientRow {
@@ -74,6 +76,19 @@ export interface CardDetail {
   amountDuePaise?: number
 }
 
+export interface BillSeller { name: string; branch: string; address: string; phone: string; gstin: string; status: GstStatus; stateCode: string | null; drugLicence: string; statement?: string }
+export interface CreditNoteRow { id: string; noteNo: string; kind: 'REFUND' | 'RETURN' | 'VOID'; reason: string; totalPaise: number; createdAt: string; withinTime: boolean }
+/** What the tax boxes offer today, and how many price list items still need a decision. */
+export interface TaxSetup {
+  status: GstStatus
+  gstin: string
+  stateCode: string | null
+  sacChoices: { code: string; label: string }[]
+  serviceRates: number[]
+  goodsRates: number[]
+  roomRent: { ratePercent: number; thresholdPaise: number; exemptWardKinds: string[]; source: string; sourceUrl: string | null } | null
+  undecidedItems: number
+}
 export type InvoiceStatus = 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'VOID'
 export interface InvoiceRow {
   id: string
@@ -92,13 +107,24 @@ export interface InvoiceDetail extends InvoiceRow {
   discountPaise: number
   taxPaise: number
   refundedPaise: number
+  /** "Tax invoice", "Bill of supply", "Receipt": what the law calls this paper. */
+  title: string
+  docType: DocType | 'INVOICE'
+  /** Who issued it, as on the day of the bill. */
+  seller: BillSeller | null
+  customerGstin: string | null
+  customerAddress: string | null
+  placeOfSupply: string | null
+  creditNotes: CreditNoteRow[]
+  /** Only on the answer to creating a bill: what an accountant should look at. */
+  taxWarnings?: string[]
   hospital: { legalName: string; address: string; phone: string; gstin: string; upiVpa: string }
-  taxBreakup: { gstPercent: number; taxablePaise: number; cgstPaise: number; sgstPaise: number }[]
+  taxBreakup: { gstPercent: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number }[]
   gatewayEnabled: boolean
   refunds: { id: string; amountPaise: number; method: 'CASH' | 'UPI' | 'CARD'; reason: string; createdAt: string }[]
   note: string | null
   patient: (NonNullable<InvoiceRow['patient']> & { phone: string | null }) | null
-  lines: { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number }[]
+  lines: { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; taxCategory: TaxCategory; gstPercent: number; hsnSac: string | null }[]
   payments: { id: string; amountPaise: number; method: string; reference: string | null; receivedAt: string }[]
 }
 export interface Collections {
@@ -142,6 +168,9 @@ export interface FeeItem {
   kind: string
   pricePaise: number
   active: boolean
+  taxCategory: TaxCategory
+  gstPercent: number
+  sacCode: string | null
 }
 
 export interface Vitals { bpSystolic?: number; bpDiastolic?: number; pulse?: number; tempC?: number; spo2?: number; weightKg?: number; heightCm?: number }
@@ -258,7 +287,11 @@ export interface Medicine {
   hsnCode: string | null
   rack: string | null
   gstPercent: number
+  taxCategory: TaxCategory
   scheduleDrug: boolean
+  scheduleClass: ScheduleClass
+  /** What is still to be settled about this medicine's tax and schedule. */
+  taxIssues: MedicineTaxIssue[]
   packSize: number
   packLabel: string
 }

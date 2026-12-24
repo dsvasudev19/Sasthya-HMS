@@ -66,7 +66,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   // ── invoices ──
   app.get("/invoices", { preHandler: staffGuard("billing:read") }, async (req) => {
     const q = z.object({
-      status: z.enum(["UNPAID", "PARTIAL", "PAID", "VOID"]).optional(),
+      status: z.enum(["UNPAID", "PARTIAL", "PAID", "REFUNDED", "VOID"]).optional(),
       patientId: z.string().uuid().optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       q: z.string().trim().max(60).optional(),

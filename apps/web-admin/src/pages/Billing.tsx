@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import InvoiceModal from '../components/InvoiceModal'
+import { Load } from '../components/Load'
 import NewInvoiceModal from '../components/NewInvoiceModal'
 import NewAdvanceModal from '../components/NewAdvanceModal'
 import Select from '../components/Select'
@@ -24,24 +25,24 @@ function Invoices() {
   const [adding, setAdding] = useState(false)
   // A scanned bill barcode arrives as /billing?invoice=<id> and opens straight to payment.
   useEffect(() => { const id = params.get('invoice'); if (id) { setOpen(id); setParams({}, { replace: true }) } }, [params, setParams])
-  const { data = [], isLoading } = useQuery({ queryKey: ['invoices', status, q], queryFn: () => api<InvoiceRow[]>(`/invoices?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`) })
+  const bills = useQuery({ queryKey: ['invoices', status, q], queryFn: () => api<InvoiceRow[]>(`/invoices?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`) })
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="w-44"><Select value={status} onChange={setStatus} options={[{ value: '', label: 'All bills' }, { value: 'UNPAID', label: 'Unpaid' }, { value: 'PARTIAL', label: 'Part paid' }, { value: 'PAID', label: 'Paid' }, { value: 'REFUNDED', label: 'Refunded' }, { value: 'VOID', label: 'Void' }]} /></div>
         <div className="ml-auto flex min-w-60 items-center gap-2 rounded-full bg-surface px-4 py-2.5 ring-1 ring-line">
           <Search size={16} className="text-muted" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Invoice number or patient" className="w-full bg-transparent text-sm outline-none" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Bill or credit note number, or patient" aria-label="Search bills" className="w-full bg-transparent text-sm outline-none" />
         </div>
         <Button onClick={() => setAdding(true)}><Plus size={18} /> New bill</Button>
       </div>
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
+      <Load q={bills} what="bills">{(data) => <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Patient', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
+          <thead className="bg-surface text-xs font-semibold"><tr>{['Bill', 'Patient', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
           <tbody className="divide-y divide-line">
             {data.map((i) => (
               <tr key={i.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(i.id)}>
-                <td className="px-4 py-3.5 font-semibold">{i.invoiceNo}</td>
+                <td className="px-4 py-3.5 font-semibold"><button className="focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td>
                 <td className="px-4 py-3.5">{i.patient?.fullName ?? i.customerName ?? 'Walk-in'}</td>
                 <td className="px-4 py-3.5 text-muted">{fmtDate(i.createdAt)}</td>
                 <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td>
@@ -51,10 +52,45 @@ function Invoices() {
             ))}
           </tbody>
         </table>
-        {!isLoading && data.length === 0 && <p className="py-10 text-center text-sm text-muted">No bills found.</p>}
-      </div>
+        {data.length === 0 && <p className="py-10 text-center text-sm text-muted">No bills found.</p>}
+      </div>}</Load>
       {open && <InvoiceModal invoiceId={open} onClose={() => setOpen(null)} />}
       {adding && <NewInvoiceModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); setOpen(id) }} />}
+    </div>
+  )
+}
+
+interface NoteRow { id: string; noteNo: string; kind: string; reason: string; totalPaise: number; createdAt: string; withinTime: boolean; invoice: { id: string; invoiceNo: string; customerName: string | null; patient: { fullName: string } | null } }
+
+/** Every reduction of a bill issued under a GSTIN. They are made by themselves when money is refunded, goods come back or a bill with GST is cancelled. */
+function CreditNotesTab() {
+  const [q, setQ] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+  const notes = useQuery({ queryKey: ['credit-notes', q], queryFn: () => api<NoteRow[]>(`/credit-notes${q ? `?q=${encodeURIComponent(q)}` : ''}`) })
+  const pdf = useMutation({ mutationFn: (id: string) => openFile(`/credit-notes/${id}/pdf`) })
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center gap-3">
+        <p className="mr-auto max-w-xl text-sm text-muted">Made by the system when a hospital with a GSTIN refunds money, takes goods back, or cancels a bill with GST.</p>
+        <label className="flex min-w-60 items-center gap-2 rounded-full bg-surface px-4 py-2.5 ring-1 ring-line focus-within:ring-4 focus-within:ring-brand-100"><Search size={16} className="text-muted" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Credit note or bill number" aria-label="Search credit notes" className="w-full bg-transparent text-sm outline-none" /></label>
+      </div>
+      {pdf.error && <p role="alert" className="mb-3 text-sm text-red-600">{pdf.error.message}</p>}
+      <Load q={notes} what="credit notes">{(data) => (
+        <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
+          <table className="w-full min-w-[720px] text-left text-sm">
+            <thead className="bg-surface text-xs font-semibold"><tr>{['Credit note', 'Against bill', 'Customer', 'Date', 'Reason', 'Amount'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}<th><span className="sr-only">Paper</span></th></tr></thead>
+            <tbody className="divide-y divide-line">
+              {data.map((n) => (
+                <tr key={n.id} className="hover:bg-surface/60"><td className="px-4 py-3 font-semibold">{n.noteNo}</td><td className="px-4 py-3"><button className="font-medium text-brand-700 underline-offset-2 hover:underline" onClick={() => setOpen(n.invoice.id)}>{n.invoice.invoiceNo}</button></td><td className="px-4 py-3">{n.invoice.patient?.fullName ?? n.invoice.customerName ?? 'Walk-in'}</td><td className="px-4 py-3 text-muted">{fmtDate(n.createdAt)}</td>
+                  <td className="px-4 py-3 text-muted">{n.reason}{!n.withinTime && <span className="block text-xs text-amber-700">Too late to reduce GST</span>}</td><td className="px-4 py-3 font-semibold">{rupees(n.totalPaise)}</td>
+                  <td className="px-3 py-2 text-right"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={pdf.isPending} onClick={() => pdf.mutate(n.id)}><FileDown size={14} /> PDF</Button></td></tr>
+              ))}
+            </tbody>
+          </table>
+          {data.length === 0 && <p className="py-10 text-center text-sm text-muted">{q ? 'No credit note matches.' : 'No credit notes yet.'}</p>}
+        </div>
+      )}</Load>
+      {open && <InvoiceModal invoiceId={open} onClose={() => setOpen(null)} />}
     </div>
   )
 }
@@ -215,18 +251,18 @@ function AdvancesTab() {
 }
 
 export default function Billing() {
-  const [tab, setTab] = useState<'invoices' | 'advances' | 'collections'>('invoices')
+  const [tab, setTab] = useState<'invoices' | 'notes' | 'advances' | 'collections'>('invoices')
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h1 className="text-3xl font-semibold tracking-tight">Billing</h1>
         <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {([['invoices', 'Bills'], ['advances', 'Patient Advances'], ['collections', 'Collections']] as const).map(([k, label]) => (
+          {([['invoices', 'Bills'], ['notes', 'Credit notes'], ['advances', 'Patient Advances'], ['collections', 'Collections']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
           ))}
         </div>
       </div>
-      {tab === 'invoices' ? <Invoices /> : tab === 'advances' ? <AdvancesTab /> : <CollectionsTab />}
+      {tab === 'invoices' ? <Invoices /> : tab === 'notes' ? <CreditNotesTab /> : tab === 'advances' ? <AdvancesTab /> : <CollectionsTab />}
     </div>
   )
 }

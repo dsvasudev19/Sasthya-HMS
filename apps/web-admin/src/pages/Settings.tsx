@@ -4,11 +4,14 @@ import { ExternalLink, FileDown } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { Button, Field, inputCls } from '../components/ui'
+import { ConfirmModal } from '../components/Load'
+import { Button } from '../components/ui'
 import { api, openFile } from '../lib/api'
 import Branches from './settings/Branches'
 import Doctors from './settings/Doctors'
 import Policies from './settings/Policies'
+import PriceList from './settings/PriceList'
+import Profile from './settings/Profile'
 import Roles from './settings/Roles'
 import Abdm from './settings/Abdm'
 import { listModules, type ModuleUse } from '../components/AccountNotices'
@@ -30,6 +33,8 @@ interface Subscription {
   seats: { used: number; limit: number }
   usage: { month: string; patientsAdded: number; messagesSent: number; estimate: { subtotalPaise: number; gstPaise: number; totalPaise: number } }
   onlinePayments: boolean
+  /** GST on the subscription, or null when Swasthya's operator is not registered. */
+  gstPercent: number | null
   invoices: { id: string; invoiceNo: string; periodStart: string; totalPaise: number; status: 'DUE' | 'PAID' | 'VOID'; dueDate: string }[]
   plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[]; wouldLock: ModuleUse[] }[]
 }
@@ -37,9 +42,11 @@ interface Subscription {
 function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
   const qc = useQueryClient()
   const change = useMutation({ mutationFn: (planCode: string) => api('/subscription/plan', { method: 'POST', body: JSON.stringify({ planCode }) }), onSuccess: () => { for (const k of ['subscription', 'account-notices']) qc.invalidateQueries({ queryKey: [k] }); window.dispatchEvent(new Event('hms:refresh-me')) } })
-  const choose = (p: Subscription['plans'][number]) => { if (p.wouldLock.length === 0 || confirm(`${p.label} does not include modules you use: ${listModules(p.wouldLock)}.\n\nTheir records stay open and care under way can be finished, but nothing new can be started there. Switch anyway?`)) change.mutate(p.code) }
+  const [asking, setAsking] = useState<Subscription['plans'][number] | null>(null)
+  const choose = (p: Subscription['plans'][number]) => (p.wouldLock.length === 0 ? change.mutate(p.code) : setAsking(p))
   return (
     <div>
+      {asking && <ConfirmModal title={`Switch to ${asking.label}?`} action="Switch plan" busy={change.isPending} error={change.error} onConfirm={() => change.mutate(asking.code, { onSuccess: () => setAsking(null) })} onClose={() => setAsking(null)}><p>{asking.label} does not include modules you use: {listModules(asking.wouldLock)}. Their records stay open and care under way can be finished, but nothing new can be started there.</p></ConfirmModal>}
       <div className="grid gap-4 md:grid-cols-3">
         {s.plans.map((p) => {
           const current = p.code === s.plan.code
@@ -58,7 +65,7 @@ function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
           )
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">Prices are before 18% GST.{!canChange && ' Only the owner can change the plan.'}</p>
+      <p className="mt-2 text-xs text-muted">{s.gstPercent ? `Prices are before ${s.gstPercent}% GST.` : 'No GST is charged on these prices.'}{!canChange && ' Only the owner can change the plan.'}</p>
       {change.error && <p className="mt-2 text-sm text-red-600">{(change.error as Error).message}</p>}
     </div>
   )
@@ -75,7 +82,7 @@ function Subscription() {
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Status</p><p className="mt-1 text-xl font-bold">{s.status === 'TRIAL' ? `Free trial, ${s.trialDaysLeft} days left` : s.status === 'ACTIVE' ? 'Active' : s.status.charAt(0) + s.status.slice(1).toLowerCase()}</p><p className="mt-1 text-xs text-muted">{s.plan.label} plan{s.status === 'TRIAL' ? ' after the trial' : ''}</p></div>
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">of {s.seats.limit >= 1000 ? 'unlimited' : s.seats.limit}</span></p></div>
-        <div className="rounded-2xl bg-brand-100 p-5 ring-1 ring-brand-200"><p className="text-xs text-brand-800">This month so far ({s.usage.month}), with GST</p><p className="mt-1 text-xl font-bold">{rupees(s.usage.estimate.totalPaise)}</p><p className="mt-1 text-xs text-brand-800">{s.usage.patientsAdded} new patients · {s.usage.messagesSent}{quota ? ` of ${quota}` : ''} messages</p></div>
+        <div className="rounded-2xl bg-brand-100 p-5 ring-1 ring-brand-200"><p className="text-xs text-brand-800">This month so far ({s.usage.month}){s.gstPercent ? ', with GST' : ''}</p><p className="mt-1 text-xl font-bold">{rupees(s.usage.estimate.totalPaise)}</p><p className="mt-1 text-xs text-brand-800">{s.usage.patientsAdded} new patients · {s.usage.messagesSent}{quota ? ` of ${quota}` : ''} messages</p></div>
       </div>
       <PlanCards s={s} canChange={can('subscription:manage')} />
       <div>
@@ -102,37 +109,13 @@ function Subscription() {
   )
 }
 
-function Profile() {
-  const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['profile'], queryFn: () => api<{ legalName: string; address: string; phone: string; gstin: string; upiVpa: string; drugLicence?: string }>('/settings/profile') })
-  const [f, setF] = useState<typeof data | null>(null)
-  const v = f ?? data
-  const save = useMutation({ mutationFn: () => api('/settings/profile', { method: 'PUT', body: JSON.stringify(v) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['profile'] }); setF(null) } })
-  if (!v) return null
-  const set = (k: keyof typeof v, x: string) => setF({ ...v, [k]: x })
-  return (
-    <div className="max-w-xl space-y-4">
-      <p className="text-sm text-muted">Shown on every bill and receipt. Add your GSTIN to print tax invoices for medicines, and your UPI id to show a payment QR code on bills.</p>
-      <Field label="Name on bills"><input className={inputCls} value={v.legalName} onChange={(e) => set('legalName', e.target.value)} /></Field>
-      <Field label="Address"><textarea className={`${inputCls} min-h-20`} value={v.address} onChange={(e) => set('address', e.target.value)} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Phone"><input className={inputCls} value={v.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
-        <Field label="GSTIN (optional)"><input className={inputCls} value={v.gstin} onChange={(e) => set('gstin', e.target.value.toUpperCase())} maxLength={15} /></Field>
-      </div>
-      <Field label="Drug licence number (printed on pharmacy bills)"><input className={inputCls} value={v.drugLicence ?? ''} onChange={(e) => set('drugLicence', e.target.value)} maxLength={80} placeholder="KA-MY-20-1123 / 21-1124" /></Field>
-      <Field label="UPI id for payment QR (optional)"><input className={inputCls} placeholder="name@bank" value={v.upiVpa} onChange={(e) => set('upiVpa', e.target.value)} /></Field>
-      {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-      <Button disabled={!f || save.isPending} onClick={() => save.mutate()}>{save.isSuccess && !f ? 'Saved' : 'Save'}</Button>
-    </div>
-  )
-}
-
 const TABS = [
   { k: 'team', label: 'Team', perm: 'team:manage' },
   { k: 'roles', label: 'Roles', perm: 'team:manage' },
   { k: 'policies', label: 'Policies', perm: 'policies:manage' },
   { k: 'branches', label: 'Branches', perm: 'branches:manage' },
   { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
+  { k: 'prices', label: 'Price list', perm: 'billing:close' },
   { k: 'safety', label: 'Medicine safety', perm: 'clinical:safety' },
   { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
@@ -156,7 +139,7 @@ export default function Settings() {
           ))}
         </div>
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
+      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'prices' ? <PriceList /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import { Activity, BarChart3, Building2, HeartPulse, LayoutGrid, LogOut, Megaphone, Receipt, ScrollText, ShieldCheck } from 'lucide-react'
+import { Activity, BarChart3, Building2, HeartPulse, LayoutGrid, LogOut, Landmark, Megaphone, Receipt, ScrollText, ShieldCheck } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { Avatar, navLinkCls, SidebarBrand, sidebarCls } from '@hms/ui-web'
 import { useAuth } from '../auth'
@@ -8,6 +8,7 @@ const items = [
   { to: '/hospitals', label: 'Organizations', icon: <Building2 size={18} /> },
   { to: '/analytics', label: 'Analytics', icon: <BarChart3 size={18} /> },
   { to: '/invoices', label: 'Invoices', icon: <Receipt size={18} /> },
+  { to: '/tax', label: 'GST and our details', icon: <Landmark size={18} /> },
   { to: '/logs', label: 'System logs', icon: <ScrollText size={18} /> },
   { to: '/audit', label: 'Operator audit', icon: <ShieldCheck size={18} /> },
   { to: '/announcements', label: 'Announcements', icon: <Megaphone size={18} /> },

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Button, inputCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
+import Registers from './Registers'
 import { csv, PageHead, Stat, Table, Tabs } from './shared'
 
 interface Sales { bills: number; totalPaise: number; taxPaise: number; returnsPaise: number; returnsCount: number; netPaise: number; byDay: { day: string; totalPaise: number; bills: number }[]; byMethod: { method: string; totalPaise: number }[]; topItems: { medicineId: string; name: string; qty: number; revenuePaise: number; marginPaise: number | null }[]; marginPaise: number; marginPercent: number | null }
@@ -12,7 +13,7 @@ interface Expiry { id: string; medicine: string; branch: string; batchNo: string
 
 export default function Reports() {
   const today = new Date().toISOString().slice(0, 10)
-  const [tab, setTab] = useState<'sales' | 'stock' | 'expiry'>('sales')
+  const [tab, setTab] = useState<'sales' | 'stock' | 'expiry' | 'registers'>('sales')
   const [from, setFrom] = useState(`${today.slice(0, 8)}01`)
   const [to, setTo] = useState(today)
   const [days, setDays] = useState('90')
@@ -23,7 +24,7 @@ export default function Reports() {
   const max = Math.max(1, ...(s?.byDay.map((d) => d.totalPaise) ?? [1]))
   return (
     <div>
-      <PageHead title="Reports" sub="For the branch you are viewing"><Tabs value={tab} onChange={setTab} tabs={[{ k: 'sales', label: 'Sales' }, { k: 'stock', label: 'Stock value' }, { k: 'expiry', label: 'Expiry' }]} /></PageHead>
+      <PageHead title="Reports" sub="For the branch you are viewing"><Tabs value={tab} onChange={setTab} tabs={[{ k: 'sales', label: 'Sales' }, { k: 'stock', label: 'Stock value' }, { k: 'expiry', label: 'Expiry' }, { k: 'registers', label: 'Drug registers' }]} /></PageHead>
       {tab === 'sales' && (
         <div className="space-y-5">
           <div className="flex flex-wrap items-center gap-2 text-sm"><input type="date" className={`${inputCls} !w-40 !py-2`} value={from} max={to} onChange={(e) => setFrom(e.target.value)} /><span className="text-muted">to</span><input type="date" className={`${inputCls} !w-40 !py-2`} value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} />
@@ -41,6 +42,7 @@ export default function Reports() {
           )}
         </div>
       )}
+      {tab === 'registers' && <Registers from={from} to={to} />}
       {tab === 'stock' && stock.data && (
         <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-2"><Stat label="Stock at cost" value={rupees(stock.data.costValuePaise)} /><Stat tone="green" label="Stock at selling price" value={rupees(stock.data.sellingValuePaise)} /></div>
           <Table head={['Medicine', 'Units', 'At cost', 'At price']}>{stock.data.items.map((i) => <tr key={i.medicineId}><td className="px-4 py-3 font-medium">{i.name}</td><td className="px-4 py-3">{i.qty}</td><td className="px-4 py-3 text-muted">{rupees(i.costValuePaise)}</td><td className="px-4 py-3">{rupees(i.sellingValuePaise)}</td></tr>)}</Table></div>

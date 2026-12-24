@@ -13,6 +13,7 @@ import Invoices from './pages/Invoices'
 import Login from './pages/Login'
 import Onboard from './pages/Onboard'
 import Overview from './pages/Overview'
+import Tax from './pages/Tax'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -40,6 +41,7 @@ export default function App() {
               <Route path="announcements" element={<Announcements />} />
               <Route path="system" element={<System />} />
               <Route path="invoices" element={<Invoices />} />
+              <Route path="tax" element={<Tax />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>

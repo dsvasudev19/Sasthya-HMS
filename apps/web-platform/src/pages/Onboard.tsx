@@ -1,3 +1,4 @@
+import { gstinProblem } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { ArrowLeft, Check, Copy, Printer, ShieldCheck } from 'lucide-react'
@@ -26,7 +27,6 @@ const AG_LABEL: Record<AgKind, [string, string]> = { MSA: ['Master Services Agre
 const STATES = ['Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir', 'Ladakh', 'Lakshadweep', 'Puducherry']
 const ENTITY = [['PRIVATE_LIMITED', 'Private limited company'], ['LLP', 'LLP'], ['PARTNERSHIP', 'Partnership firm'], ['PROPRIETORSHIP', 'Proprietorship'], ['TRUST', 'Trust / society'], ['GOVERNMENT', 'Government'], ['OTHER', 'Other']] as const
 const STEPS = ['Organization', 'Address & contacts', 'Organization admin', 'Plan & commercial', 'Modules & limits', 'Agreements', 'Review & create']
-const GSTIN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
 const PAN = /^[A-Z]{5}\d{4}[A-Z]$/
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -41,7 +41,8 @@ function problems(f: Form, step: number): Record<string, string> {
     if (f.name.trim().length < 3) e.name = 'Enter the name people know it by'
     if (f.legalName.trim().length < 3) e.legalName = 'Enter the registered legal name'
     if (f.kind === 'PHARMACY' ? !f.drugLicenceNo.trim() : !f.registrationNo.trim()) e[f.kind === 'PHARMACY' ? 'drugLicenceNo' : 'registrationNo'] = f.kind === 'PHARMACY' ? 'A drug licence number is required' : 'A clinical establishment registration number is required'
-    if (f.gstin && !GSTIN.test(f.gstin.toUpperCase())) e.gstin = 'This is not a valid GSTIN'
+    const gstin = f.gstin && gstinProblem(f.gstin.toUpperCase())
+    if (gstin) e.gstin = gstin
     if (f.pan && !PAN.test(f.pan.toUpperCase())) e.pan = 'This is not a valid PAN'
   }
   if (step === 1) {
@@ -72,6 +73,7 @@ export default function Onboard() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const { data: cat } = useQuery({ queryKey: ['feature-catalog'], queryFn: () => api<Catalog>('/platform/features') })
+  const { data: operator } = useQuery({ queryKey: ['operator-profile'], queryFn: () => api<{ profile: { gstPercent: number | null } | null }>('/platform/operator-profile') })
   const [f, setF] = useState<Form>(() => { try { const d = sessionStorage.getItem('onboard-draft'); return d ? { ...INITIAL, ...JSON.parse(d) } : INITIAL } catch { return INITIAL } })
   const [step, setStep] = useState(0)
   const [done, setDone] = useState(0)
@@ -188,7 +190,7 @@ export default function Onboard() {
               {f.status === 'TRIAL' && <F label="Trial length (days)" error={err.trialDays}>{txt('trialDays', { digits: true, max: 3 })}</F>}
               <F label="First branch name" hint="Defaults to Main branch">{txt('branchName')}</F>
               <F label="Internal note" wide>{txt('note', { max: 300 })}</F>
-              <p className="text-xs text-muted sm:col-span-2">All prices are exclusive of 18% GST.</p>
+              <p className="text-xs text-muted sm:col-span-2">{operator?.profile?.gstPercent ? `All prices are before ${operator.profile.gstPercent}% GST.` : 'No GST is added to our invoices until our own GSTIN is entered under GST and our details.'}</p>
             </div>
           )}
           {step === 4 && (
