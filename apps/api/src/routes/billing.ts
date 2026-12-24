@@ -13,7 +13,7 @@ import { checkRate, getProfile, gstRules, issuerOf, taxBreakup } from "../tax";
 import { barcodePng } from "../codes";
 import { a4BillPdf, advanceReceiptPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
 import { allowDiscount, belowList, usedOn } from "../discounts";
-import { assertPatientPart, whoPays } from "../credits";
+import { assertPatientPart, rupees, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { payLink } from "../payLinks";
@@ -370,6 +370,9 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       const day = await moneyBetween(tx, [branchId], input.date, input.date);
       const openShifts = await tx.posShift.count({ where: { branchId, closedAt: null } });
       if (openShifts && !input.openShiftsOk) throw httpError(409, `${openShifts} pharmacy counter${openShifts > 1 ? "s have" : " has"} a shift open. Close ${openShifts > 1 ? "them" : "it"} first, or confirm that you are closing the day with ${openShifts > 1 ? "them" : "it"} open.`, { code: "OPEN_SHIFTS", openShifts });
+      if (await tx.dailyClosing.count({ where: { branchId, date: new Date(`${input.date}T00:00:00Z`), reopenedAt: null } })) throw httpError(409, "This day is already closed");
+      const off = Object.entries({ CASH: input.countedCashPaise, ...input.counted }).filter(([m, v]) => v !== (day.byMethod[m] ?? 0));
+      if (off.length && (input.notes ?? "").length < 3) throw httpError(409, `${off.map(([m, v]) => { const by = v! - (day.byMethod[m] ?? 0); return `${m === "CASH" ? "Cash" : m === "BANK_TRANSFER" ? "Bank transfer" : m === "UPI" ? "UPI" : m.charAt(0) + m.slice(1).toLowerCase()} is ${rupees(Math.abs(by))} ${by < 0 ? "short" : "over"}`; }).join(", ")}. Write what explains the difference`, { code: "DIFFERENCE" });
       const closing = await tx.dailyClosing.create({
         data: {
           tenantId, branchId, date: new Date(`${input.date}T00:00:00Z`), expectedCashPaise: day.byMethod["CASH"] ?? 0, countedCashPaise: input.countedCashPaise, totalCollectedPaise: day.receivedPaise - day.refundedPaise,

@@ -193,7 +193,7 @@ describe("closing the day", () => {
     await h.ok(h.call(h.owner, "POST", `/advances/${adv.id}/refunds`, { amountPaise: 50_000, method: "UPI", reason: "Part returned" }));
     const day = await h.today();
     assert.equal(Object.values(day.byMethod as Record<string, number>).reduce((a, b) => a + b, 0), day.collectedPaise);
-    const close = (o: object = {}, token = h.adm) => h.call(token, "POST", "/billing/closings", { date: day.date, countedCashPaise: 0, counted: { UPI: day.byMethod.UPI }, ...o });
+    const close = (o: object = {}, token = h.adm) => h.call(token, "POST", "/billing/closings", { date: day.date, countedCashPaise: 0, counted: { UPI: day.byMethod.UPI }, notes: "Drawer moved to the safe", ...o });
     assert.equal((await close({ date: new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10) })).status, 400);
     assert.equal((await close()).body.code, "OPEN_SHIFTS");
     const c = await h.ok(close({ openShiftsOk: true }));
@@ -229,7 +229,7 @@ describe("closing the day", () => {
     assert.equal((await open("Counted the wrong drawer")).status, 409);
     const day = await h.today();
     assert.equal(day.closing, null);
-    await h.ok(h.call(h.adm, "POST", "/billing/closings", { date: day.date, countedCashPaise: 100, openShiftsOk: true }));
+    await h.ok(h.call(h.adm, "POST", "/billing/closings", { date: day.date, countedCashPaise: 100, openShiftsOk: true, notes: "Counted again" }));
     const all = (await h.call(h.rec, "GET", "/billing/closings")).body.filter((x: { date: string }) => x.date.startsWith(day.date));
     assert.equal(all.length, 2);
     assert.equal(all.filter((x: { reopenReason: string | null }) => x.reopenReason === "Counted the wrong drawer").length, 1);
@@ -243,7 +243,7 @@ describe("closing the day", () => {
       const bills = await Promise.all(Array.from({ length: 12 }, () => b.bill(p.id, 10)));
       const date = todayIst();
       const [closing, ...pays] = await Promise.all([
-        b.call(b.adm, "POST", "/billing/closings", { date, countedCashPaise: 0 }),
+        b.call(b.adm, "POST", "/billing/closings", { date, countedCashPaise: 0, notes: "Race" }),
         ...bills.map((i) => b.call(b.rec, "POST", `/invoices/${i.id}/payments`, { amountPaise: 1_000, method: "CASH" })),
       ]);
       assert.ok(pays.every((r) => r.status === 201));
