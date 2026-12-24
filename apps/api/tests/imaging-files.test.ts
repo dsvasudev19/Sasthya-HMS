@@ -90,7 +90,7 @@ describe("images on an order", () => {
     assert.equal((await add(o.id, "big.dcm", matching(o, { size: 900 }))).status, 413); assert.equal(stored(), n);
     await ok(owner, "PATCH", "/radiology/settings", { maxFileMb: 20 });
     // Larger than the 10 MB of ordinary documents.
-    const big = matching(o, { size: 2400 }); assert.ok(big.length > 11 * 1024 * 1024);
+    const big = matching(o, { size: 2600 }); assert.ok(big.length > 11 * 1024 * 1024);
     const r = await add(o.id, "big.dcm", big); assert.equal(r.status, 201);
     assert.ok((await call(doc, "GET", `/radiology/files/${r.body.id}/content`)).raw.equals(big));
   });
