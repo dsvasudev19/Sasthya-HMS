@@ -208,7 +208,7 @@ export async function refundInvoice(tx: TenantTx, o: NewRefund) {
   await tx.$queryRaw`SELECT id FROM hms.invoices WHERE id = ${o.invoiceId}::uuid FOR NO KEY UPDATE`;
   const inv = await tx.invoice.findUniqueOrThrow({ where: { id: o.invoiceId } });
   const refundable = inv.status === "VOID" ? 0 : inv.paidPaise - inv.refundedPaise;
-  if (o.amountPaise > refundable) throw httpError(409, `You can refund at most ${refundable} paise on this invoice`);
+  if (o.amountPaise > refundable) throw httpError(409, refundable > 0 ? `You can refund at most ${rs(refundable)} on this bill` : "Nothing is left to refund on this bill");
 
   const m = await moneyOn(tx, o.invoiceId);
   if (!o.to && m.fromDeposits + m.untraced > 0) throw httpError(400, "This bill was paid from the patient's deposit. Choose: back onto the deposit, or paid out as money.", { code: "CHOOSE_REFUND", fromDepositPaise: m.fromDeposits });
