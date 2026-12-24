@@ -18,6 +18,7 @@
     "@fastify/rate-limit": "^11.2.1",
     "@hms/auth": "workspace:*",
     "@hms/billing-core": "workspace:*",
+    "@hms/clinical-safety": "workspace:*",
     "@hms/contracts": "workspace:*",
     "@hms/db": "workspace:*",
     "@hms/notifications": "workspace:*",
