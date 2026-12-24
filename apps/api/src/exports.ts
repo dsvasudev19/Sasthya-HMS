@@ -40,9 +40,9 @@ function gstReport(report: ReportName, l: Awaited<ReturnType<typeof gstLedger>>)
     case "GST_DOCUMENTS": return { header: ["Our GSTIN", "Document", "From", "To", "Total", "Cancelled", "Net issued"], rows: s.documents.map((x) => [x.gstin, x.nature, x.first, x.last, x.count, x.cancelled, x.count - x.cancelled]) };
     default: {
       const by = new Map<string, { r: (typeof l.rows)[number]; t: ReturnType<typeof zeroSum> }>();
-      for (const r of l.rows) { const k = `${r.docId}|${r.category}|${r.gstPercent}`; const g = by.get(k) ?? { r, t: zeroSum() }; g.t.valuePaise += r.sign * r.valuePaise; g.t.cgstPaise += r.sign * r.cgstPaise; g.t.sgstPaise += r.sign * r.sgstPaise; g.t.igstPaise += r.sign * r.igstPaise; g.t.totalPaise += r.sign * (r.valuePaise + taxOf(r)); by.set(k, g); }
+      for (const r of [...l.rows, ...l.receiptRows]) { const k = `${r.docId}|${r.category}|${r.gstPercent}`; const g = by.get(k) ?? { r, t: zeroSum() }; g.t.valuePaise += r.sign * r.valuePaise; g.t.cgstPaise += r.sign * r.cgstPaise; g.t.sgstPaise += r.sign * r.sgstPaise; g.t.igstPaise += r.sign * r.igstPaise; g.t.totalPaise += r.sign * (r.valuePaise + taxOf(r)); by.set(k, g); }
       const live: Cell[][] = [...by.values()].map(({ r, t }) => [d(r.date), r.branch, r.gstin, r.docTitle, r.docNo, r.against ?? "", r.customer, r.customerGstin ?? "", r.source, r.sign === -1 ? "" : r.status, CATEGORY[r.category] ?? r.category, r.gstPercent, ...tax(t)]);
-      const kept = new Set(l.rows.map((r) => r.docNo));
+      const kept = new Set([...l.rows, ...l.receiptRows].map((r) => r.docNo));
       const gone: Cell[][] = l.cancelled.filter((c) => !kept.has(c.docNo)).map((c) => [d(c.date), c.branch, "", c.docTitle, c.docNo, "", "", "", "", "VOID", "", 0, "0.00", "0.00", "0.00", "0.00", "0.00"]);
       return { header: ["Date", "Branch", "Our GSTIN", "Document", "Number", "Against", "Customer", "Customer GSTIN", "Source", "Status", "Treatment", "GST %", "Value before tax (Rs)", "CGST (Rs)", "SGST/UTGST (Rs)", "IGST (Rs)", "Total (Rs)"], rows: [...live, ...gone].sort((a, b) => String(a[0]).localeCompare(String(b[0])) || String(a[4]).localeCompare(String(b[4]))) };
     }

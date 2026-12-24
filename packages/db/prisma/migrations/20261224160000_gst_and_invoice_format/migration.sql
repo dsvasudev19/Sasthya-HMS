@@ -79,6 +79,8 @@ ALTER TABLE "hms"."medicines"
 UPDATE "hms"."medicines" SET "tax_category" = 'TAXABLE' WHERE "gst_percent" > 0;
 -- The old tick said "Schedule H or H1" without saying which. The pharmacist settles it; until then the stricter H rules apply.
 UPDATE "hms"."medicines" SET "schedule_class" = 'UNCLASSIFIED' WHERE "schedule_drug";
+-- The old check named the rates themselves, so a new rate needed a migration. Which rates are allowed is now decided by platform.gst_rules.
+ALTER TABLE "hms"."medicines" DROP CONSTRAINT "medicines_gst_chk";
 ALTER TABLE "hms"."medicines" ADD CONSTRAINT "medicines_tax_chk" CHECK (
   "tax_category" IN ('TAXABLE', 'NIL', 'EXEMPT', 'UNSPECIFIED') AND ("tax_category" = 'TAXABLE') = ("gst_percent" > 0) AND "gst_percent" BETWEEN 0 AND 100);
 ALTER TABLE "hms"."medicines" ADD CONSTRAINT "medicines_schedule_chk" CHECK (
@@ -121,8 +123,9 @@ ALTER TABLE "hms"."invoice_lines"
   ADD COLUMN "sgst_paise" INTEGER NOT NULL DEFAULT 0,
   ADD COLUMN "igst_paise" INTEGER NOT NULL DEFAULT 0;
 UPDATE "hms"."invoice_lines" SET "tax_category" = 'TAXABLE' WHERE "gst_percent" > 0;
+ALTER TABLE "hms"."invoice_lines" DROP CONSTRAINT "invoice_lines_gst_chk";
 ALTER TABLE "hms"."invoice_lines" ADD CONSTRAINT "invoice_lines_tax_chk" CHECK (
-  "tax_category" IN ('TAXABLE', 'NIL', 'EXEMPT', 'UNSPECIFIED')
+  "tax_category" IN ('TAXABLE', 'NIL', 'EXEMPT', 'UNSPECIFIED') AND "gst_percent" BETWEEN 0 AND 100
   AND "cgst_paise" >= 0 AND "sgst_paise" >= 0 AND "igst_paise" >= 0 AND ("igst_paise" = 0 OR "cgst_paise" + "sgst_paise" = 0)
   AND ("value_paise" IS NULL) = ("discount_paise" IS NULL)
   AND ("value_paise" IS NULL OR ("value_paise" >= 0 AND "discount_paise" >= 0 AND "value_paise" + "cgst_paise" + "sgst_paise" + "igst_paise" + "discount_paise" = "amount_paise")));
@@ -217,6 +220,11 @@ CREATE INDEX "dispense_lines_tenant_id_schedule_class_idx" ON "hms"."dispense_li
 -- ═════════ Purchases: the GST on the supplier's bill, copied from that bill ═════════
 ALTER TABLE "hms"."goods_receipt_lines" ADD COLUMN "gst_percent" INTEGER, ADD COLUMN "hsn_code" TEXT;
 ALTER TABLE "hms"."goods_receipt_lines" ADD CONSTRAINT "goods_receipt_lines_gst_chk" CHECK ("gst_percent" IS NULL OR "gst_percent" BETWEEN 0 AND 100);
+
+-- The GST reports can be scheduled like the others.
+ALTER TABLE "hms"."report_schedules" DROP CONSTRAINT "report_schedules_chk";
+ALTER TABLE "hms"."report_schedules" ADD CONSTRAINT "report_schedules_chk" CHECK ("frequency" IN ('DAILY', 'WEEKLY', 'MONTHLY') AND "report" IN (
+  'COLLECTIONS', 'GST_REGISTER', 'DOCTOR_SHARE', 'RECEIVABLES', 'CLAIMS', 'GST_B2B', 'GST_B2C', 'GST_HSN', 'GST_EXEMPT', 'GST_CREDIT_NOTES', 'GST_DOCUMENTS', 'GST_PURCHASES'));
 
 -- ═════════ The operator's own invoices to hospitals ═════════
 CREATE TABLE "platform"."operator_profile" (

@@ -11,7 +11,8 @@ export interface LedgerRow extends TaxSplit {
   sign: 1 | -1; docId: string; docNo: string; docTitle: string; against: string | null; date: Date; branch: string; gstin: string; customer: string; customerGstin: string | null; place: string | null;
   category: string; gstPercent: number; hsn: string | null; unit: string | null; quantity: number; source: string; status: string; /** The whole bill, to tell a large inter-State bill. */ billPaise: number;
 }
-export interface Ledger { rows: LedgerRow[]; cancelled: { docNo: string; date: Date; branch: string; docTitle: string }[]; late: { noteNo: string; against: string; date: Date; taxPaise: number }[]; receipts: { bills: number; totalPaise: number; taxablePaise: number } }
+export interface Ledger { rows: LedgerRow[]; cancelled: { docNo: string; date: Date; branch: string; docTitle: string }[]; late: { noteNo: string; against: string; date: Date; taxPaise: number }[]; receipts: { bills: number; totalPaise: number; taxablePaise: number };
+  /** Bills of a hospital that is not registered: on the register so that no bill is missing, never in a return figure. */ receiptRows: LedgerRow[] }
 
 const PAGE = 1000;
 
@@ -21,7 +22,7 @@ const PAGE = 1000;
  */
 export async function gstLedger(db: PrismaClient, tenantId: string, from: string, to: string, branchIds?: string[]): Promise<Ledger> {
   const range = { gte: istDay(from).from, lt: istDay(to).to }, scope = branchIds ? { branchId: { in: branchIds } } : {};
-  const out: Ledger = { rows: [], cancelled: [], late: [], receipts: { bills: 0, totalPaise: 0, taxablePaise: 0 } };
+  const out: Ledger = { rows: [], cancelled: [], late: [], receipts: { bills: 0, totalPaise: 0, taxablePaise: 0 }, receiptRows: [] };
   const select = { id: true, invoiceNo: true, docType: true, createdAt: true, seller: true, customerName: true, customerGstin: true, placeOfSupply: true, source: true, status: true, totalPaise: true, discountPaise: true, taxPaise: true, patient: { select: { fullName: true } }, branch: { select: { code: true } } } as const;
   const lineSelect = { id: true, amountPaise: true, gstPercent: true, taxCategory: true, hsnSac: true, unitLabel: true, quantity: true, discountPaise: true, valuePaise: true, cgstPaise: true, sgstPaise: true, igstPaise: true } as const;
   const head = (i: { id: string; invoiceNo: string; docType: string; seller: unknown; customerName: string | null; customerGstin: string | null; placeOfSupply: string | null; source: string; status: string; totalPaise: number; patient: { fullName: string } | null; branch: { code: string } }) => ({
@@ -36,8 +37,8 @@ export async function gstLedger(db: PrismaClient, tenantId: string, from: string
     const title = DOC_TITLE[i.docType as DocType | "INVOICE"];
     if (i.status === "VOID") out.cancelled.push({ docNo: i.invoiceNo, date: i.createdAt, branch: i.branch.code, docTitle: title });
     if (i.status === "VOID" && i.creditNotes.length === 0) return;
-    if (i.docType === "RECEIPT") { out.receipts.bills++; out.receipts.totalPaise += i.totalPaise; for (const l of linesWithTax(i)) if (l.taxCategory === "TAXABLE") out.receipts.taxablePaise += l.netPaise; return; }
-    for (const l of linesWithTax(i)) out.rows.push({ sign: 1, docId: i.id, docNo: i.invoiceNo, docTitle: title, against: null, date: i.createdAt, ...head(i), category: l.taxCategory, gstPercent: l.gstPercent, hsn: l.hsnSac, unit: l.unitLabel, quantity: l.quantity, valuePaise: l.valuePaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise });
+    if (i.docType === "RECEIPT") { out.receipts.bills++; out.receipts.totalPaise += i.totalPaise; for (const l of linesWithTax(i)) if (l.taxCategory === "TAXABLE") out.receipts.taxablePaise += l.netPaise; }
+    for (const l of linesWithTax(i)) (i.docType === "RECEIPT" ? out.receiptRows : out.rows).push({ sign: 1, docId: i.id, docNo: i.invoiceNo, docTitle: title, against: null, date: i.createdAt, ...head(i), category: l.taxCategory, gstPercent: l.gstPercent, hsn: l.hsnSac, unit: l.unitLabel, quantity: l.quantity, valuePaise: l.valuePaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise });
   });
   await each((tx, after) => tx.creditNote.findMany({ where: { ...scope, createdAt: range }, include: { invoice: { select }, lines: { include: { invoiceLine: { select: lineSelect } } } }, ...next(after) }), (n) => {
     if (!n.withinTime) { out.late.push({ noteNo: n.noteNo, against: n.invoice.invoiceNo, date: n.createdAt, taxPaise: taxOf(n) }); return; }
