@@ -117,7 +117,7 @@ export function BranchSwitcher({ className }: { className?: string }) {
 }
 
 function Topbar({ onSearch }: { onSearch: () => void }) {
-  const { me, logout } = useAuth()
+  const { me, logout, lock } = useAuth()
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 30_000)
@@ -143,6 +143,9 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
           <p className="font-semibold">{me?.user.name}</p>
           <p className="text-xs capitalize text-muted">{me?.user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ')}</p>
         </div>
+        <button onClick={lock} className="rounded-xl p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Lock screen or switch user" title="Lock screen or switch user">
+          <Lock size={18} />
+        </button>
         <button onClick={() => void logout()} className="rounded-xl p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Sign out" title="Sign out">
           <LogOut size={18} />
         </button>

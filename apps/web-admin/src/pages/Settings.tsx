@@ -15,7 +15,6 @@ import { listModules, type ModuleUse } from '../components/AccountNotices'
 import SafetyRules from './settings/SafetyRules'
 import TeamDirectory from '../components/TeamDirectory'
 import { fmtDate, rupees } from '../lib/format'
-import ChangePassword from './ChangePassword'
 import Records from './settings/Records'
 
 function Team() {
@@ -97,7 +96,6 @@ function Subscription() {
         <p className="mt-2 text-xs text-muted">{s.onlinePayments ? 'Pay online with UPI, card or net banking. Your account is switched back on as soon as the payment arrives.' : 'Pay by UPI or bank transfer and send the reference to Swasthya support. Your account is switched back on as soon as the payment is recorded.'}</p>
       </div>
       {pay.error && <p className="text-sm text-red-600">{(pay.error as Error).message}</p>}
-      <div><h3 className="mb-2 text-sm font-semibold">Your password</h3><ChangePassword forced={false} /></div>
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import { CodeInput, PASSWORD_HINT, PasswordInput, useLoad } from '@hms/ui-web'
 import { HeartPulse } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate } from 'react-router-dom'
@@ -13,8 +14,12 @@ const PLANS = [
 ] as const
 
 export default function Signup() {
-  const { me, apply } = useAuth()
-  const [f, setF] = useState({ hospitalName: '', kind: 'HOSPITAL' as 'HOSPITAL' | 'CLINIC' | 'PHARMACY', ownerName: '', email: '', phone: '', planCode: 'STARTER' as (typeof PLANS)[number]['value'], code: '', password: '' })
+  const { me, apply, completeMfa } = useAuth()
+  const opt = useLoad(() => api<{ codes: boolean; emailCodes: boolean }>('/auth/options'))
+  const withEmail = !!opt.data?.emailCodes // an address nobody can confirm is not asked for
+  const [challenge, setChallenge] = useState<string | null>(null)
+  const [second, setSecond] = useState('')
+  const [f, setF] = useState({ hospitalName: '', kind: 'HOSPITAL' as 'HOSPITAL' | 'CLINIC' | 'PHARMACY', ownerName: '', email: '', phone: '', planCode: 'STARTER' as (typeof PLANS)[number]['value'], code: '', emailCode: '', password: '' })
   const [sent, setSent] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -24,6 +29,7 @@ export default function Signup() {
     setBusy(true); setError('')
     try {
       const r = await api<{ devCode?: string }>('/patient/otp/request', { method: 'POST', body: JSON.stringify({ phone: f.phone }) })
+      if (withEmail && f.email) await api('/auth/signup/email-code', { method: 'POST', body: JSON.stringify({ email: f.email }) })
       setSent(true)
       if (r.devCode) setF((x) => ({ ...x, code: r.devCode! })) // development only
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
@@ -32,30 +38,36 @@ export default function Signup() {
     e.preventDefault()
     if (!sent) return sendCode()
     setBusy(true); setError('')
-    try { apply(await api<Me & { token: string }>('/signup', { method: 'POST', body: JSON.stringify(f) })) } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
+    try {
+      if (challenge) return await completeMfa(challenge, second)
+      const r = await api<(Me & { token: string }) | { mfaRequired: true; challenge: string }>('/signup', { method: 'POST', body: JSON.stringify({ ...f, email: withEmail && f.email ? f.email : undefined, emailCode: withEmail && f.email && f.emailCode ? f.emailCode : undefined }) })
+      if ('mfaRequired' in r) setChallenge(r.challenge); else apply(r)
+    } catch (err) { setError((err as Error).message) } finally { setBusy(false) }
   }
-  const ready = f.hospitalName.length >= 3 && f.ownerName.length >= 2 && f.email.includes('@') && f.phone.length === 10
+  const ready = f.hospitalName.length >= 3 && f.ownerName.length >= 2 && (!f.email || f.email.includes('@')) && f.phone.length === 10
 
   return (
-    <div className="min-h-screen overflow-auto bg-gradient-to-br from-[#0b1a33] via-[#10294f] to-[#0d4a4b] p-4">
+    <div className="h-full min-h-screen overflow-auto bg-gradient-to-br from-[#0b1a33] via-[#10294f] to-[#0d4a4b] p-4">
       <form onSubmit={submit} className="mx-auto my-6 w-full max-w-md space-y-4 rounded-2xl bg-white p-8 shadow-2xl ring-1 ring-white/10">
         <div className="flex items-center gap-2 text-2xl"><HeartPulse className="text-brand-800" size={28} strokeWidth={2.5} /><span className="font-bold tracking-tight text-ink">Swasthya</span></div>
         <div><h1 className="text-xl font-semibold">Start your free 30-day trial</h1><p className="mt-1 text-sm text-muted">Every feature unlocked. No card needed.</p></div>
         <Field label="Hospital or clinic name"><input className={inputCls} value={f.hospitalName} onChange={(e) => setF({ ...f, hospitalName: e.target.value })} disabled={sent} autoFocus /></Field>
         <Field label="We are a"><Select value={f.kind} onChange={(v) => setF({ ...f, kind: v })} disabled={sent} options={[{ value: 'HOSPITAL', label: 'Hospital (several staff)' }, { value: 'CLINIC', label: 'Clinic (a doctor on their own)' }, { value: 'PHARMACY', label: 'Medical store / pharmacy only' }]} /></Field>
         <Field label="Your name"><input className={inputCls} value={f.ownerName} onChange={(e) => setF({ ...f, ownerName: e.target.value })} disabled={sent} /></Field>
-        <Field label="Your official email (used to sign in)"><input className={inputCls} type="email" placeholder="admin@hospital.com" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} disabled={sent} required /></Field>
-        <Field label="Your mobile number"><input className={inputCls} inputMode="numeric" maxLength={10} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} disabled={sent} /></Field>
+        {withEmail && <Field label="Your email (optional, to sign in with as well)"><input className={inputCls} type="email" autoComplete="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value.trim() })} disabled={sent} /></Field>}
+        <Field label="Your mobile number (you sign in with this)"><input className={inputCls} inputMode="numeric" maxLength={10} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} disabled={sent} /></Field>
         <Field label="Plan after the trial"><Select value={f.planCode} onChange={(v) => setF({ ...f, planCode: v })} disabled={sent} options={PLANS.map((p) => ({ value: p.value, label: p.label, hint: p.hint }))} /></Field>
         {sent && (
           <>
             <Field label="Code sent to your phone"><input className={inputCls} inputMode="numeric" maxLength={6} value={f.code} onChange={(e) => setF({ ...f, code: e.target.value.replace(/\D/g, '') })} /></Field>
-            <Field label="Choose a password"><input className={inputCls} type="password" minLength={8} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
-            <p className="text-xs text-muted">At least 8 characters, with letters and numbers.</p>
+            {withEmail && f.email && <Field label="Code sent to your email (leave it empty to add the email later)"><input className={inputCls} inputMode="numeric" maxLength={6} value={f.emailCode} onChange={(e) => setF({ ...f, emailCode: e.target.value.replace(/\D/g, '') })} /></Field>}
+            <Field label="Choose a password"><PasswordInput autoComplete="new-password" minLength={8} maxLength={128} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></Field>
+            <p className="text-xs text-muted">{PASSWORD_HINT} If you already have a Swasthya account, type its password.</p>
           </>
         )}
+        {challenge && <Field label="Code from your authenticator app"><CodeInput recovery autoFocus value={second} onChange={setSecond} /></Field>}
         {error && <p className="text-sm text-red-600">{error}</p>}
-        <Button type="submit" className="w-full" disabled={!ready || busy || (sent && (f.code.length !== 6 || f.password.length < 8))}>{busy ? 'Please wait…' : sent ? 'Create my hospital' : 'Send verification code'}</Button>
+        <Button type="submit" className="w-full" disabled={!ready || busy || (challenge ? second.length < 6 : sent && (f.code.length !== 6 || f.password.length < 8))}>{busy ? 'Please wait…' : challenge ? 'Finish signing in' : sent ? 'Create my hospital' : 'Send verification code'}</Button>
         <p className="text-center text-sm text-muted">Already registered? <Link to="/login" className="font-semibold text-brand-700 hover:underline">Sign in</Link></p>
       </form>
     </div>

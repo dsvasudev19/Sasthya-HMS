@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, PhoneOff, Video, VideoOff } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { Button } from './ui'
@@ -16,6 +16,8 @@ export default function TeleCall({ appointmentId, locked }: { appointmentId: str
   const start = useMutation({ mutationFn: () => api<{ url: string }>(`/appointments/${appointmentId}/tele/start`, { method: 'POST', body: '{}' }), onSuccess: (r) => { setUrl(r.url); for (const k of ['tele', 'consult', 'tele-schedule', 'today']) qc.invalidateQueries({ queryKey: [k] }) } })
   const end = useMutation({ mutationFn: () => api(`/appointments/${appointmentId}/tele/end`, { method: 'POST', body: '{}' }), onSuccess: () => { setUrl(null); qc.invalidateQueries({ queryKey: ['tele', appointmentId] }) } })
   const s = data?.session
+  // A doctor on a call may not touch the keyboard for a long time; the call itself shows they are there.
+  useEffect(() => { if (!url) return; const t = setInterval(() => window.dispatchEvent(new Event('hms:activity')), 30_000); return () => clearInterval(t) }, [url])
   const waiting = !!s?.patientJoinedAt && s.status === 'WAITING'
   const doctor = can('tele:conduct')
   const opensAt = data ? new Date(data.window.from) : null

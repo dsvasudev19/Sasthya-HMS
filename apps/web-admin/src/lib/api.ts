@@ -1,14 +1,28 @@
+import { isTokenRefusal, oneTabAtATime } from '@hms/ui-web'
+
 // The access token lives in memory only. The refresh token is an httpOnly cookie the page cannot read, so an XSS bug
 // cannot steal a long-lived session. A reload gets a new access token from /auth/refresh.
 let accessToken: string | null = null
 let branchHeader: string | null = null
-let logoutHandler: (() => void) | null = null
+let lostHandler: ((idle: boolean) => void) | null = null
+let locked = false
+/** Who this tab is showing. The cookie is shared by every tab, so another tab may have signed in as someone else since. */
+let showing: string | null = null
+let wasIdle = false
 
+export const whoKey = (r: { user: { id: string }; tenant: { id: string } }) => `${r.user.id}@${r.tenant.id}`
 export const session = {
   setToken: (t: string | null) => { accessToken = t },
   /** A branch id, or 'all' for a combined view. Sent with every request so the server scopes the data. */
   setBranch: (b: string | null) => { branchHeader = b },
-  onLogout: (fn: () => void) => { logoutHandler = fn },
+  /** Runs when the server says this session is over. */
+  onLost: (fn: (idle: boolean) => void) => { lostHandler = fn },
+  /** While the screen is locked nothing but signing in is sent, so lists that refresh by themselves stay quiet. */
+  setLocked: (v: boolean) => { locked = v },
+  show: (who: string | null) => { showing = who },
+  /** True when the last attempt to carry on a session was refused because the screen had been left unused. */
+  wasIdle: () => { try { return wasIdle || sessionStorage.getItem('hms.idle') === '1' } catch { return wasIdle } },
+  noteIdle: (v: boolean) => { wasIdle = v; try { if (v) sessionStorage.setItem('hms.idle', '1'); else sessionStorage.removeItem('hms.idle') } catch { /* private mode */ } },
 }
 
 export class ApiError extends Error {
@@ -28,33 +42,44 @@ const JSON_HEADERS = { 'content-type': 'application/json', ...CLIENT_HEADERS }
 
 let refreshing: Promise<unknown | null> | null = null
 
-/** One refresh at a time, however many requests hit a 401 together. */
+/** One refresh at a time, however many requests hit a 401 together and however many tabs are open. */
 export function refreshSession<T = unknown>(): Promise<T | null> {
-  refreshing ??= fetch(`${BASE}/auth/refresh`, { method: 'POST', headers: JSON_HEADERS, credentials: 'same-origin', body: '{}' })
+  if (locked) return Promise.resolve(null)
+  refreshing ??= oneTabAtATime('hms-refresh', () => fetch(`${BASE}/auth/refresh`, { method: 'POST', headers: JSON_HEADERS, credentials: 'same-origin', body: '{}' })
     .then(async (r) => {
-      if (!r.ok) return null
-      const body = await r.json()
+      const body = await r.json().catch(() => null)
+      if (!r.ok) { wasIdle = body?.code === 'SESSION_IDLE'; return null }
+      if (showing && whoKey(body) !== showing) { window.location.assign('/'); return new Promise<null>(() => undefined) } // somebody else signed in from another tab: start clean
       accessToken = body.token
       return body
-    })
+    }))
     .catch(() => null)
     .finally(() => { refreshing = null })
   return refreshing as Promise<T | null>
 }
 
+/** After a 401: a new token if the session is still good. If it is over, the screen is told, so it can lock without losing what is on it. */
+async function renew(): Promise<boolean> {
+  if (await refreshSession()) return true
+  if (showing && !locked) lostHandler?.(wasIdle)
+  return false
+}
+
 export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  if (locked && !path.startsWith('/auth/')) throw new ApiError(401, 'The screen is locked')
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     credentials: 'same-origin',
     // Only a request that carries a body says it is JSON; the server refuses an empty "JSON" one.
     headers: { ...(init.body ? JSON_HEADERS : CLIENT_HEADERS), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}), ...init.headers },
   })
-  if (res.status === 401 && retry && !path.startsWith('/auth/')) {
-    if (await refreshSession()) return api<T>(path, init, false)
-    logoutHandler?.()
-  }
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
+  if (res.status === 401 && retry && showing && isTokenRefusal(path, body?.code)) {
+    if (await renew()) return api<T>(path, init, false)
+    throw new ApiError(401, 'Your sign-in ended. Sign in again, then repeat this.', body)
+  }
+  if (res.status === 403 && body?.code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('hms:refresh-me'))
   if (res.status === 403 && body?.code === 'MFA_SETUP_REQUIRED' && !window.location.pathname.startsWith('/security')) window.location.assign('/security?required=1')
   // A refused form names the field's problem in words; "ValidationError" on its own helps nobody.
   if (!res.ok) throw new ApiError(res.status, (body?.error === 'ValidationError' && body.issues?.[0]?.message) || body?.error || res.statusText, body)
@@ -64,7 +89,7 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
 /** Downloads a protected file (a spreadsheet) with the session token. */
 export async function downloadFile(path: string, name: string, retry = true): Promise<void> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
-  if (res.status === 401 && retry && (await refreshSession())) return downloadFile(path, name, false)
+  if (res.status === 401 && retry && (await renew())) return downloadFile(path, name, false)
   if (!res.ok) throw new ApiError(res.status, 'Could not download the file')
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')
@@ -78,7 +103,7 @@ export async function openFile(path: string, retry = true): Promise<void> {
     credentials: 'same-origin',
     headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) },
   })
-  if (res.status === 401 && retry && (await refreshSession())) return openFile(path, false)
+  if (res.status === 401 && retry && (await renew())) return openFile(path, false)
   if (!res.ok) throw new ApiError(res.status, 'Could not open the file')
   const url = URL.createObjectURL(await res.blob())
   window.open(url, '_blank', 'noopener')
@@ -93,7 +118,7 @@ export async function uploadFile<T>(path: string, form: FormData, retry = true):
     body: form,
     headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) },
   })
-  if (res.status === 401 && retry && (await refreshSession())) return uploadFile<T>(path, form, false)
+  if (res.status === 401 && retry && (await renew())) return uploadFile<T>(path, form, false)
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
   if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText, body)
@@ -103,7 +128,7 @@ export async function uploadFile<T>(path: string, form: FormData, retry = true):
 /** A protected file as an object URL, for showing inside the page. The caller revokes it. */
 export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: string; type: string }> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
-  if (res.status === 401 && retry && (await refreshSession())) return fetchBlobUrl(path, false)
+  if (res.status === 401 && retry && (await renew())) return fetchBlobUrl(path, false)
   if (!res.ok) throw new ApiError(res.status, res.status === 404 ? 'This file is no longer available' : 'Could not open the file')
   const blob = await res.blob()
   return { url: URL.createObjectURL(blob), type: blob.type }

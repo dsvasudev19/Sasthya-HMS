@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutDashboard, LogOut, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutDashboard, Lock, LogOut, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { useAuth } from '../../auth'
@@ -34,7 +34,7 @@ const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: b
 
 /** The pharmacy has its own full-screen workspace: counter, stock, buying, returns and reports in one place. */
 export default function PharmacyApp() {
-  const { me, can, logout, hasFeature, isReadOnly } = useAuth()
+  const { me, can, logout, lock, hasFeature, isReadOnly } = useAuth()
   const [closing, setClosing] = useState(false)
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift'), enabled: can('pharmacy:pos') })
   const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')))
@@ -71,6 +71,7 @@ export default function PharmacyApp() {
                 : <span className="rounded-full bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-800">No shift open</span>
             )}
             <div className="flex items-center gap-2"><Avatar name={me?.user.name} className="size-9 text-xs" /><span className="hidden text-sm font-semibold sm:block">{me?.user.name}</span>
+              <button onClick={lock} className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Lock screen or switch user" title="Lock screen or switch user"><Lock size={17} /></button>
               <button onClick={() => void logout()} className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Sign out"><LogOut size={17} /></button></div>
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1">
