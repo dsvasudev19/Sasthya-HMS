@@ -1,4 +1,5 @@
-// Makes the three database roles and an empty database on this computer, and writes packages/db/.env. Works the same on Windows, macOS and Linux.
+// Makes the three database roles and an empty database on this computer, and writes packages/db/.env and, where there is none, the .env of the API and
+// the worker. Works the same on Windows, macOS and Linux.
 //   pnpm db:bootstrap      uses psql as you; for another server or user set PGHOST, PGPORT, PGUSER and PGPASSWORD first
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -24,3 +25,10 @@ SHADOW_DATABASE_URL="postgresql://hms_migrator:${MIGRATOR_PW}@${at}/swasthya_hms
 BACKUP_DATABASE_URL="postgresql://hms_backup:${BACKUP_PW}@${at}/swasthya_hms"
 `, { mode: 0o600 });
 console.log("wrote packages/db/.env");
+// The API and the worker get their example settings with the database address of the app role and a secret of their own. The owner role's stays here.
+for (const app of ["api", "worker"]) {
+  const env = path.join(root, "apps", app, ".env");
+  if (existsSync(env)) { console.log(`apps/${app}/.env already exists; not changed. Its DATABASE_URL must be the one in packages/db/.env`); continue; }
+  writeFileSync(env, readFileSync(`${env}.example`, "utf8").replace(/^DATABASE_URL=.*$/m, `DATABASE_URL="postgresql://hms_app:${APP_PW}@${at}/swasthya_hms"`).replace(/^JWT_SECRET=.*$/m, `JWT_SECRET=${randomBytes(32).toString("hex")}`), { mode: 0o600 });
+  console.log(`wrote apps/${app}/.env`);
+}
