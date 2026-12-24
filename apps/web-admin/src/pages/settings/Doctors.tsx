@@ -8,7 +8,7 @@ import { fmtDate, rupees } from '../../lib/format'
 
 interface Sched { id: string; branchId: string; weekday: number; startMinute: number; endMinute: number }
 interface Leave { id: string; fromDate: string; toDate: string; reason: string | null }
-interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
+interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; hprId: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
 interface Branch { id: string; code: string; name: string }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -17,10 +17,10 @@ const mins = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 
 function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
   const qc = useQueryClient()
-  const [f, setF] = useState({ displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.active })
+  const [f, setF] = useState({ displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', hprId: d.hprId ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.active })
   const save = useMutation({
     mutationFn: () => api(`/doctor-profiles/${d.id}`, { method: 'PUT', body: JSON.stringify({
-      displayName: f.displayName, specialty: f.specialty || undefined, qualification: f.qualification || undefined, registrationNo: f.registrationNo || undefined,
+      displayName: f.displayName, specialty: f.specialty || undefined, qualification: f.qualification || undefined, registrationNo: f.registrationNo || undefined, hprId: f.hprId.trim() || null,
       feeInPersonPaise: f.inPerson === '' ? null : Math.round(Number(f.inPerson) * 100), feeTelePaise: f.tele === '' ? null : Math.round(Number(f.tele) * 100), slotMinutes: Number(f.slotMinutes), active: f.active,
     }) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['doctor-profiles'] }); onClose() },
@@ -33,7 +33,11 @@ function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
           <Field label="Specialty"><input className={inputCls} value={f.specialty} onChange={(e) => setF({ ...f, specialty: e.target.value })} placeholder="General medicine" /></Field>
           <Field label="Qualification"><input className={inputCls} value={f.qualification} onChange={(e) => setF({ ...f, qualification: e.target.value })} placeholder="MBBS, MD" /></Field>
         </div>
-        <Field label="Registration number"><input className={inputCls} value={f.registrationNo} onChange={(e) => setF({ ...f, registrationNo: e.target.value })} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Registration number"><input className={inputCls} value={f.registrationNo} onChange={(e) => setF({ ...f, registrationNo: e.target.value })} /></Field>
+          <Field label="HPR ID, if they have one"><input className={inputCls} inputMode="numeric" value={f.hprId} onChange={(e) => setF({ ...f, hprId: e.target.value })} placeholder="71-1234-5678-9012" /></Field>
+        </div>
+        <p className="text-xs text-muted">The HPR ID is the 14-digit number from the Healthcare Professionals Registry. ABDM uses it to name the doctor on shared records. It is saved as typed and not checked with the registry.</p>
         <div className="grid grid-cols-3 gap-3">
           <Field label="In-person fee (₹)"><input className={inputCls} inputMode="decimal" value={f.inPerson} onChange={(e) => setF({ ...f, inPerson: e.target.value.replace(/[^\d.]/g, '') })} placeholder="Hospital default" /></Field>
           <Field label="Tele fee (₹)"><input className={inputCls} inputMode="decimal" value={f.tele} onChange={(e) => setF({ ...f, tele: e.target.value.replace(/[^\d.]/g, '') })} placeholder="Hospital default" /></Field>

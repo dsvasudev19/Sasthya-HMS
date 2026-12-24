@@ -11,7 +11,8 @@ export function plainText(div: unknown): string[] {
   return str(div).slice(0, 200_000).replace(/<(script|style)[\s\S]*?<\/\1\s*>/gi, " ").replace(/<\/(td|th)\s*>/gi, "  ").replace(/<(br|\/p|\/li|\/tr|\/h\d|\/div)\b[^>]*>/gi, "\n").replace(/<[^>]*>/g, " ")
     .replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e: string) => ENTITY[e.toLowerCase()] ?? (/^#\d+$/.test(e) && Number(e.slice(1)) < 0x10ffff ? String.fromCodePoint(Number(e.slice(1))) : m)).split("\n").map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).slice(0, 300);
 }
-const words = (c: unknown): string => { for (const x of list(c)) { const t = str(x?.text) || list(x?.coding).map((y) => str(y?.display) || str(y?.code)).find(Boolean); if (t) return t; } return ""; };
+// LOINC's own name for a blood pressure reading is "Blood pressure panel with all children optional", which helps nobody who reads it.
+const words = (c: unknown): string => { for (const x of list(c)) { const t = str(x?.text) || list(x?.coding).map((y) => (y?.system === "http://loinc.org" && y?.code === "85354-9" ? "Blood pressure" : str(y?.display) || str(y?.code))).find(Boolean); if (t) return t; } return ""; };
 const amount = (q: any) => [str(q?.value), str(q?.unit) || str(q?.code)].filter(Boolean).join(" ");
 const value = (r: Res): string => amount(r["valueQuantity"]) || str(r["valueString"]) || words(r["valueCodeableConcept"]) || str(r["valueInteger"]) || str(r["valueBoolean"]) || str(r["valueDateTime"]);
 const time = (v: unknown): Date | null => { const d = new Date(str(v)); return str(v) && !Number.isNaN(d.getTime()) ? d : null; };

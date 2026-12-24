@@ -3,6 +3,7 @@ import { Plus, Search, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import NewPatientModal from '../components/NewPatientModal'
+import SharedProfiles from '../components/SharedProfiles'
 import PatientImport from '../components/PatientImport'
 import { Empty, LoadError, Loading } from '../components/States'
 import { useAuth } from '../auth'
@@ -30,6 +31,7 @@ export default function Patients() {
         {can('patients:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import</Button>}
         {can('patients:write') && <Button onClick={() => setAdding(true)}><Plus size={18} /> Register patient</Button>}
       </div>
+      <SharedProfiles />
       {error ? <LoadError error={error} retry={() => void refetch()} what="The patient list" /> : <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[640px] text-left text-sm">
           <thead className="bg-surface text-xs font-semibold"><tr>{['Number', 'Name', 'Age', 'Gender', 'Phone'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>

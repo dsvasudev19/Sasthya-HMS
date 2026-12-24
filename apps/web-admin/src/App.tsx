@@ -20,6 +20,7 @@ import ResetPassword from './pages/ResetPassword'
 import Messages from './pages/Messages'
 import PatientDetail from './pages/PatientDetail'
 import Patients from './pages/Patients'
+import OutsideRequests from './pages/OutsideRequests'
 import Documents from './pages/Documents'
 import AdmissionDetail from './pages/ipd/AdmissionDetail'
 import Ipd from './pages/ipd/Ipd'
@@ -72,6 +73,7 @@ export default function App() {
               <Route index element={<Workspace />} />
               <Route path="patients" element={<Patients />} />
               <Route path="patients/:id" element={<PatientDetail />} />
+              <Route path="outside-records" element={<OutsideRequests />} />
               <Route path="appointments" element={<Appointments />} />
               <Route path="cards" element={<Cards />} />
               <Route path="billing" element={<Billing />} />

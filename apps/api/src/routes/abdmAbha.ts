@@ -64,7 +64,7 @@ export default async function abdmAbhaRoutes(app: FastifyInstance, { db, x }: { 
     const token = p.abhaAddress ? await tx.abdmLinkToken.findUnique({ where: { tenantId_patientId_abhaAddress: { tenantId, patientId: id, abhaAddress: p.abhaAddress } } }) : null;
     const count = (s: string) => contexts.filter((c) => c.status === s).length;
     return {
-      live: !!h?.active, ready: !!h?.active && !!p.abhaAddress && p.abhaStatus === h.confirmed, agreedAt: p.abhaSharingAgreedAt, address: p.abhaAddress, problem: token?.error ?? null, retryAfter: token?.blockedUntil && token.blockedUntil > new Date() ? token.blockedUntil : null,
+      connected: !!h, confirms: h?.confirmed ?? null, live: !!h?.active, ready: !!h?.active && !!p.abhaAddress && p.abhaStatus === h.confirmed, agreedAt: p.abhaSharingAgreedAt, address: p.abhaAddress, problem: token?.error ?? null, retryAfter: token?.blockedUntil && token.blockedUntil > new Date() ? token.blockedUntil : null,
       counts: { linked: count("LINKED"), waiting: count("WAITING") + count("SENT"), failed: count("FAILED") },
       records: contexts.map((c) => ({ id: c.id, display: c.display, hiType: c.hiType, status: c.status, error: c.linkError, linkedAt: c.linkedAt, linkedVia: c.linkedVia })),
     };

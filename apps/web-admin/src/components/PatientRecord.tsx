@@ -10,6 +10,7 @@ import AbhaStatus, { formatAbha } from './AbhaStatus'
 import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from './DocumentViewer'
+import OutsideRecords, { OutsideLine, OutsideViewer } from './OutsideRecords'
 import ScanModal from './ScanModal'
 import { LoadError, Loading, Problem } from './States'
 import { Button, Field, inputCls, Modal } from './ui'
@@ -20,6 +21,7 @@ type Ev =
   | { type: 'LAB'; at: string; id: string; orderNo: string; status: string; version: number; amendments: { version: number; at: string; reason: string; changes: { testName: string; from: string; to: string }[] }[]; items: { testName: string; result: string | null; unit: string | null; refRange: string | null; flag: string | null }[] }
   | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] }
   | ({ type: 'DOCUMENT'; at: string } & DocRow)
+  | { type: 'EXTERNAL'; at: string; id: string; title: string | null; hiType: string | null; source: string; receivedAt: string; eraseAt: string }
 interface History {
   patient: { id: string; fullName: string; bloodGroup: string | null; allergies: string[]; chronicConditions: string[]; clinicalNotes: string | null; abhaNumber: string | null; abhaAddress: string | null; abhaStatus: string | null }
   events: Ev[]
@@ -92,10 +94,11 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
   const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
-  const [tab, setTab] = useState<'timeline' | 'vitals' | 'files'>('timeline')
+  const [tab, setTab] = useState<'timeline' | 'vitals' | 'files' | 'outside'>('timeline')
   const [viewing, setViewing] = useState<DocRow | null>(null)
   const [scanning, setScanning] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [outside, setOutside] = useState<string | null>(null)
   const { data: h, isLoading, error, refetch } = useQuery({ queryKey: ['patient-history', patientId, excludeAppointmentId], queryFn: () => api<History>(`/patients/${patientId}/history${excludeAppointmentId ? `?exclude=${excludeAppointmentId}` : ''}`) })
   const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['patient-history'] }) })
   const rx = useMutation({ mutationFn: (visit: string) => openFile(`/consultations/${visit}/prescription.pdf`) })
@@ -122,7 +125,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {([['timeline', `History (${h.counts.visits})`], ['vitals', 'Vitals'], ['files', `Files (${docs.length})`]] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-4 py-1.5 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
+          {([['timeline', `History (${h.counts.visits})`], ['vitals', 'Vitals'], ['files', `Files (${docs.length})`], ['outside', `Other hospitals (${h.events.filter((e) => e.type === 'EXTERNAL').length})`]] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-4 py-1.5 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
         </div>
         {canDocs && <Button variant="ghost" className="ml-auto !px-4 !py-2" onClick={() => setScanning(true)}><Camera size={15} /> Scan / upload</Button>}
       </div>
@@ -154,6 +157,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             if (e.type === 'DISPENSE') return (
               <li key={`d${e.id}`} className="rounded-2xl bg-surface p-4 text-sm ring-1 ring-line"><div className="flex items-center gap-2"><Pill size={15} className="text-brand-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Bought at the pharmacy</span></div><p className="mt-1 text-xs text-muted">{e.items.map((i) => `${i.name} × ${i.qty}`).join(', ')}</p></li>
             )
+            if (e.type === 'EXTERNAL') return <li key={`x${e.id}`} className="overflow-hidden rounded-2xl ring-1 ring-violet-200"><OutsideLine r={{ ...e, recordDate: e.at }} open={() => setOutside(e.id)} /></li>
             return (
               <li key={`f${e.id}`}><button onClick={() => setViewing(e)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50"><FileText size={16} className="text-amber-700" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{e.title}</b><span className="text-xs text-muted">{fmtDate(e.at)} · {KIND_LABEL[e.kind]}{e.uploadedByName ? ` · ${e.uploadedByName}` : ''}</span></span></button></li>
             )
@@ -185,8 +189,10 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
           {docs.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted sm:col-span-2">No files yet. Scan the paper prescription a patient brings, or upload outside reports.</li>}
         </ul>
       )}
+      {tab === 'outside' && <OutsideRecords patientId={patientId} />}
       <Problem error={remove.error ?? rx.error} />
 
+      {outside && <OutsideViewer id={outside} onClose={() => setOutside(null)} />}
       {viewing && <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />}
       {scanning && <ScanModal patientId={patientId} appointmentId={excludeAppointmentId} onClose={() => setScanning(false)} />}
       {editing && <ProfileModal h={p} onClose={() => setEditing(false)} />}
