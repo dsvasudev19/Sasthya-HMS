@@ -29,7 +29,7 @@ function Toggle({ on, onChange, disabled }: { on: boolean; onChange: (v: boolean
 function Settings() {
   const { can } = useAuth()
   const qc = useQueryClient()
-  const canEdit = can('messages:write')
+  const canEdit = can('settings:write')
   const { data } = useQuery({ queryKey: ['messaging-settings'], queryFn: () => api<MessagingSettings>('/settings/messaging') })
   const save = useMutation({ mutationFn: (s: MessagingSettings) => api<MessagingSettings>('/settings/messaging', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: (s) => qc.setQueryData(['messaging-settings'], s) })
   if (!data) return null
@@ -66,6 +66,7 @@ function SendModal({ onClose }: { onClose: () => void }) {
 }
 
 export default function Messages() {
+  const { can } = useAuth()
   const qc = useQueryClient()
   const [tab, setTab] = useState<'log' | 'auto'>('log')
   const [status, setStatus] = useState('')
@@ -80,7 +81,7 @@ export default function Messages() {
         <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
           {([['log', 'Sent messages'], ['auto', 'Automatic messages']] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
         </div>
-        {tab === 'log' && <Button className="ml-auto" onClick={() => setSending(true)}><Plus size={18} /> New message</Button>}
+        {tab === 'log' && can('messages:write') && <Button className="ml-auto" onClick={() => setSending(true)}><Plus size={18} /> New message</Button>}
       </div>
       {tab === 'auto' ? <Settings /> : (
         <>

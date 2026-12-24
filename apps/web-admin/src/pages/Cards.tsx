@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Plus, Search } from 'lucide-react'
 import { useState } from 'react'
+import { useAuth } from '../auth'
 import CardDetailModal from '../components/CardDetailModal'
 import IssueCardModal from '../components/IssueCardModal'
 import { Button } from '../components/ui'
@@ -9,6 +10,7 @@ import { fmtDate } from '../lib/format'
 import type { CardDetail, CardListRow } from '../lib/types'
 
 export default function Cards() {
+  const { can } = useAuth()
   const [q, setQ] = useState('')
   const [issuing, setIssuing] = useState(false)
   const [open, setOpen] = useState<{ id: string; initial?: CardDetail } | null>(null)
@@ -21,7 +23,7 @@ export default function Cards() {
           <Search size={16} className="text-muted" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Card number, owner or phone" className="w-full bg-transparent text-sm outline-none" />
         </div>
-        <Button onClick={() => setIssuing(true)}><Plus size={18} /> Issue card</Button>
+        {can('cards:write') && <Button onClick={() => setIssuing(true)}><Plus size={18} /> Issue card</Button>}
       </div>
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[720px] text-left text-sm">
@@ -42,7 +44,7 @@ export default function Cards() {
             })}
           </tbody>
         </table>
-        {!isLoading && data.length === 0 && <p className="py-10 text-center text-sm text-muted">No cards yet. Issue the first one.</p>}
+        {!isLoading && data.length === 0 && <p className="py-10 text-center text-sm text-muted">{q ? 'No card matches.' : 'No cards yet.'}</p>}
       </div>
       {issuing && <IssueCardModal onClose={() => setIssuing(false)} onIssued={(c) => { setIssuing(false); setOpen({ id: c.id, initial: c }) }} />}
       {open && <CardDetailModal cardId={open.id} initial={open.initial} onClose={() => setOpen(null)} />}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
+import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 import type { CardDetail } from '../lib/types'
@@ -9,6 +10,7 @@ import { Button, Modal } from './ui'
 
 export default function CardDetailModal({ cardId, initial, onClose }: { cardId: string; initial?: CardDetail; onClose: () => void }) {
   const qc = useQueryClient()
+  const { can } = useAuth()
   const [method, setMethod] = useState<'CASH' | 'UPI' | 'CARD'>('CASH')
   const { data } = useQuery({ queryKey: ['card', cardId], queryFn: () => api<CardDetail>(`/cards/${cardId}`), initialData: initial })
   const renew = useMutation({
@@ -44,11 +46,11 @@ export default function CardDetailModal({ cardId, initial, onClose }: { cardId: 
           </li>
         ))}
       </ul>
-      <div className="mt-5 flex items-center gap-3">
+      {can('cards:write') && <><div className="mt-5 flex items-center gap-3">
         <div className="w-32 shrink-0"><Select value={method} onChange={setMethod} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }]} /></div>
         <Button className="flex-1" disabled={renew.isPending} onClick={() => renew.mutate()}>Renew plan · {rupees(data.plan.planPricePaise)}</Button>
       </div>
-      <p className="mt-2 text-xs text-muted">Renewing charges only the plan price. The card fee is paid once.</p>
+      <p className="mt-2 text-xs text-muted">Renewing charges only the plan price. The card fee is paid once.</p></>}
       {renew.error && <p className="mt-2 text-sm text-red-600">{(renew.error as Error).message}</p>}
     </Modal>
   )

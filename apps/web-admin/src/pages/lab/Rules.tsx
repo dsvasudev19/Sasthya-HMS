@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
+import { useAsk } from '../../components/Ask'
 import { Button, Field, inputCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import type { LabSettings } from '../../lib/types'
@@ -9,6 +10,7 @@ import type { LabSettings } from '../../lib/types'
 export default function Rules() {
   const qc = useQueryClient()
   const { can } = useAuth()
+  const ask = useAsk()
   const { data, isLoading, error } = useQuery({ queryKey: ['lab-settings'], queryFn: () => api<LabSettings>('/lab/settings') })
   const [minutes, setMinutes] = useState<string | null>(null)
   const save = useMutation({
@@ -18,8 +20,8 @@ export default function Rules() {
   if (isLoading) return <p className="py-10 text-center text-sm text-muted">Loading…</p>
   if (error || !data) return <p role="alert" className="text-sm text-red-600">{error?.message ?? 'The laboratory rules could not be loaded.'}</p>
   const n = Number(minutes ?? data.criticalEscalateMinutes)
-  const toggle = () => {
-    if (!data.allowSameVerifier && !confirm('Let one person enter and verify the same results? Nobody else will have looked at them. Every such report will say so.')) return
+  const toggle = async () => {
+    if (!data.allowSameVerifier && (await ask({ title: 'Let one person enter and verify the same results?', body: 'Nobody else will have looked at them. Every such report will say so.', yes: 'Allow it' })) === null) return
     save.mutate({ allowSameVerifier: !data.allowSameVerifier })
   }
   return (
@@ -33,7 +35,7 @@ export default function Rules() {
         <h2 className="text-sm font-semibold">Second person</h2>
         <p className="text-sm">{data.allowSameVerifier ? 'One person may enter and verify the same order. Those reports say so.' : 'Someone other than the person who entered the results must verify the report.'}</p>
         {can('lab:policy')
-          ? <Button variant="ghost" disabled={save.isPending} onClick={toggle}>{data.allowSameVerifier ? 'Require a second person again' : 'Allow one person to do both'}</Button>
+          ? <Button variant="ghost" disabled={save.isPending} onClick={() => void toggle()}>{data.allowSameVerifier ? 'Require a second person again' : 'Allow one person to do both'}</Button>
           : <p className="text-xs text-muted">Only the owner can change this.</p>}
       </section>
       <section className="space-y-3 rounded-2xl p-5 ring-1 ring-line">

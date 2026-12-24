@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
   BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
-  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock,
+  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -17,60 +17,61 @@ import NotificationBell from './NotificationBell'
 import { ScanButton } from '../lib/scan'
 import ThemeToggle from './ThemeToggle'
 import Select from './Select'
+import { canOpen, PAGE_NEEDS, pageOf } from '../lib/access'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
-const groups: { title: string; items: { to: string; label: string; icon: ReactNode; soon?: boolean; perm?: string[]; feature?: string }[] }[] = [
+const groups: { title: string; items: { to: string; label: string; icon: ReactNode; soon?: boolean; feature?: string }[] }[] = [
   {
     title: 'General',
     items: [
-      { to: '/', label: 'Workspace', icon: <LayoutGrid size={18} />, perm: ['patients:read'] },
-      { to: '/patients', label: 'Patients', icon: <Users size={18} />, perm: ['patients:read'] },
-      { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, perm: ['appointments:write'], feature: 'scan' },
-      { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} />, perm: ['appointments:read'] },
-      { to: '/billing', label: 'Billing', icon: <Receipt size={18} />, perm: ['billing:read'] },
-      { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, perm: ['insurance:read'], feature: 'insurance' },
-      { to: '/executive', label: 'Executive', icon: <Gauge size={18} />, perm: ['executive:read'], feature: 'reports' },
-      { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, perm: ['reports:read'], feature: 'reports' },
-      { to: '/organization', label: 'Organization', icon: <Building2 size={18} />, perm: ['team:manage'] },
-      { to: '/tasks', label: 'Tasks', icon: <CheckSquare size={18} />, perm: ['patients:read'], feature: 'tasks' },
+      { to: '/', label: 'Workspace', icon: <LayoutGrid size={18} /> },
+      { to: '/patients', label: 'Patients', icon: <Users size={18} /> },
+      { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, feature: 'scan' },
+      { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} /> },
+      { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
+      { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
+      { to: '/executive', label: 'Executive', icon: <Gauge size={18} />, feature: 'reports' },
+      { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
+      { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
+      { to: '/tasks', label: 'Tasks', icon: <CheckSquare size={18} />, feature: 'tasks' },
     ],
   },
   {
     title: 'Clinical data',
     items: [
-      { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, perm: ['er:read'], feature: 'emergency' },
-      { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, perm: ['ipd:read'], feature: 'ipd' },
-      { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, perm: ['ot:read'], feature: 'ot' },
-      { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, perm: ['lab:read'], feature: 'lab' },
-      { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, perm: ['pharmacy:read'], feature: 'pharmacy' },
-      { to: '/documents', label: 'Documents', icon: <FileText size={18} />, perm: ['documents:read'], feature: 'documents' },
+      { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, feature: 'emergency' },
+      { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd' },
+      { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot' },
+      { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab' },
+      { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy' },
+      { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents' },
     ],
   },
   {
     title: 'Communication',
     items: [
-      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, perm: ['patients:read'], feature: 'workforce' },
-      { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, perm: ['feedback:read'], feature: 'feedback' },
-      { to: '/exports', label: 'Exports', icon: <Download size={18} />, perm: ['exports:read'], feature: 'reports' },
-      { to: '/security', label: 'Security', icon: <Lock size={18} />, perm: ['patients:read'] },
-      { to: '/audit', label: 'Audit trail', icon: <Shield size={18} />, perm: ['audit:read'] },
-      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, perm: ['team:manage', 'policies:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety'] },
-      { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, perm: ['messages:read'], feature: 'messaging' },
-      { to: '/consultations', label: 'Tele-consultations', icon: <Video size={18} />, perm: ['appointments:read'], feature: 'tele' },
-      { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} />, perm: ['cards:read'] },
+      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
+      { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
+      { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
+      { to: '/security', label: 'Security', icon: <Lock size={18} /> },
+      { to: '/audit', label: 'Audit trail', icon: <Shield size={18} /> },
+      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
+      { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
+      { to: '/consultations', label: 'Tele-consultations', icon: <Video size={18} />, feature: 'tele' },
+      { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} /> },
     ],
   },
 ]
 
-function Sidebar() {
+function Sidebar({ drawer = false }: { drawer?: boolean }) {
   const { can, hasFeature, isReadOnly, me } = useAuth()
   const pharmacyOnly = me?.tenant.kind === 'PHARMACY'
   return (
-    <aside className={sidebarCls}>
+    <aside aria-label="Main menu" className={drawer ? 'flex h-full w-64 flex-col bg-sidebar px-3 py-5' : sidebarCls}>
       <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={pharmacyOnly ? 'Pharmacy' : me?.tenant.name} />
       <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
         {groups.map((g) => {
-          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && (!i.perm || can(...i.perm)))
+          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && canOpen(i.to, can))
           if (items.length === 0) return null
           return (
           <div key={g.title}>
@@ -85,9 +86,9 @@ function Sidebar() {
                     <NavLink to={locked ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && !locked)}>
                       {i.icon}
                       <span className="flex-1">{i.label}</span>
-                      {i.soon && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">Soon</span>}
-                      {locked && <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"><Lock size={9} />Upgrade</span>}
-                      {readOnly && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200"><BookOpen size={9} />Read only</span>}
+                      {i.soon && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-semibold text-slate-300">Soon</span>}
+                      {locked && <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-xs font-semibold text-amber-300"><Lock size={9} />Upgrade</span>}
+                      {readOnly && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-semibold text-slate-200"><BookOpen size={9} />Read only</span>}
                     </NavLink>
                   </li>
                 )
@@ -116,7 +117,7 @@ export function BranchSwitcher({ className }: { className?: string }) {
   )
 }
 
-function Topbar({ onSearch }: { onSearch: () => void }) {
+function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void }) {
   const { me, logout } = useAuth()
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -126,7 +127,8 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
-      <button onClick={onSearch} className="flex min-w-64 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm text-muted transition hover:border-brand-300 hover:bg-white" aria-label="Search or scan (Ctrl K)">
+      <button onClick={onMenu} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
+      <button onClick={onSearch} className="flex min-w-48 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm text-muted transition hover:border-brand-300 hover:bg-white" aria-label="Search or scan (Ctrl K)">
         <Search size={16} /><span className="flex-1 truncate">Search patients, bills, lab… or scan a code</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-line sm:block">Ctrl K</kbd>
       </button>
       <BranchSwitcher />
@@ -154,11 +156,37 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
 /** The module a page belongs to, from the same list the sidebar is built from. */
 const featureOf = (pathname: string) => groups.flatMap((g) => g.items).find((i) => i.feature && (pathname === i.to || pathname.startsWith(`${i.to}/`)))?.feature
 
+/** A page typed in or bookmarked that this person's role does not include. */
+function NoAccess() {
+  const { pathname } = useLocation()
+  const { can } = useAuth()
+  const first = Object.keys(PAGE_NEEDS).find((p) => p !== pageOf(pathname) && p !== '/consult' && canOpen(p, can)) ?? '/'
+  return (
+    <div className="mx-auto max-w-md py-16 text-center">
+      <Lock className="mx-auto mb-3 text-muted" size={26} />
+      <h1 className="text-lg font-semibold">This page is not part of your role</h1>
+      <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Settings, Roles.</p>
+      <NavLink to={first} className="mt-5 inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Go to your workspace</NavLink>
+    </div>
+  )
+}
+
 export default function Layout() {
   const { me } = useAuth()
   const { pathname } = useLocation()
+  const { can } = useAuth()
   const [palette, setPalette] = useState(false)
+  const [menu, setMenu] = useState(false)
   const [creating, setCreating] = useState<null | 'appointment' | 'patient' | 'bill'>(null)
+
+  // On a tablet the menu is a drawer: choosing a page or pressing Escape puts it away.
+  useEffect(() => setMenu(false), [pathname])
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [menu])
 
   // Ctrl or Cmd+K, or "/" outside a text field, opens search from anywhere.
   useEffect(() => {
@@ -182,13 +210,14 @@ export default function Layout() {
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-6">
           <AccountBanner />
           <Announcements />
-          <Topbar onSearch={() => setPalette(true)} />
+          <Topbar onSearch={() => setPalette(true)} onMenu={() => setMenu(true)} />
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1 pt-6 outline-none">
             <ModuleNotice feature={featureOf(pathname)} />
-            <Outlet />
+            {canOpen(pathname, can) ? <Outlet /> : <NoAccess />}
           </div>
         </main>
       </div>
+      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }}><Sidebar drawer /></div>}
       <CommandPalette open={palette} onClose={() => setPalette(false)} onNew={setCreating} />
       {creating === 'appointment' && <NewAppointmentModal onClose={() => setCreating(null)} />}
       {creating === 'patient' && <NewPatientModal onClose={() => setCreating(null)} />}

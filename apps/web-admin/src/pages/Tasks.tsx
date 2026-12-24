@@ -3,11 +3,13 @@ import clsx from 'clsx'
 import { CalendarClock, Check, Lightbulb, Plus, RotateCcw, X } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAsk } from '../components/Ask'
 import { useAuth } from '../auth'
 import { Panel } from '../components/charts'
 import LabAlerts from '../components/LabAlerts'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
+import { LoadError } from '../components/States'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import type { PatientRow } from '../lib/types'
@@ -44,7 +46,7 @@ function TaskModal({ initial, onClose }: { initial?: { title?: string; details?:
           <Field label="Priority"><Select value={f.priority} onChange={(priority) => setF({ ...f, priority })} options={(['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const).map((p) => ({ value: p, label: p.charAt(0) + p.slice(1).toLowerCase() }))} /></Field>
         </div>
         <Field label="Due (optional)"><input type="datetime-local" className={inputCls} value={f.due} min={localDT(new Date())} onChange={(e) => setF({ ...f, due: e.target.value })} /></Field>
-        <Field label="About a patient (optional)"><PatientSearch value={patient} onChange={setPatient} placeholder="Search patient" /></Field>
+        {can('patients:read') && <Field label="About a patient (optional)"><PatientSearch value={patient} onChange={setPatient} placeholder="Search patient" /></Field>}
         {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
         <Button className="w-full" disabled={f.title.trim().length < 2 || save.isPending} onClick={() => save.mutate()}>Create task</Button>
       </div>
@@ -53,13 +55,14 @@ function TaskModal({ initial, onClose }: { initial?: { title?: string; details?:
 }
 
 export default function Tasks() {
+  const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
   const manager = can('tasks:manage')
   const [scope, setScope] = useState<'mine' | 'created' | 'all'>('mine')
   const [status, setStatus] = useState<'OPEN' | 'DONE'>('OPEN')
   const [creating, setCreating] = useState<null | object>(null)
-  const { data: tasks = [], isLoading } = useQuery({ queryKey: ['tasks', scope, status], queryFn: () => api<Task[]>(`/tasks?scope=${scope}&status=${status}`) })
+  const { data: tasks = [], isLoading, error, refetch } = useQuery({ queryKey: ['tasks', scope, status], queryFn: () => api<Task[]>(`/tasks?scope=${scope}&status=${status}`) })
   const sugg = useQuery({ queryKey: ['task-suggestions'], queryFn: () => api<Suggestion[]>('/tasks/suggestions'), enabled: manager })
   const refresh = () => { for (const k of ['tasks', 'task-suggestions', 'overview', 'inbox']) qc.invalidateQueries({ queryKey: [k] }) }
   const patch = useMutation({ mutationFn: (v: { id: string; status: Task['status'] }) => api(`/tasks/${v.id}`, { method: 'PATCH', body: JSON.stringify({ status: v.status }) }), onSuccess: refresh })
@@ -86,17 +89,18 @@ export default function Tasks() {
                 <p className={clsx('font-medium', t.status === 'DONE' && 'line-through')}>{t.title}</p>
                 {t.details && <p className="mt-0.5 text-sm text-muted">{t.details}</p>}
                 <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                  {t.patient && <Link to={`/patients/${t.patient.id}`} className="font-medium text-brand-700 hover:underline">{t.patient.fullName}</Link>}
+                  {t.patient && (can('patients:read') ? <Link to={`/patients/${t.patient.id}`} className="font-medium text-brand-700 hover:underline">{t.patient.fullName}</Link> : <span className="font-medium">{t.patient.fullName}</span>)}
                   {t.dueAt && <span className={clsx('inline-flex items-center gap-1', t.overdue && 'font-semibold text-red-600')}><CalendarClock size={12} />{t.overdue ? 'Overdue · ' : ''}{dueLabel(t.dueAt)}</span>}
                   {scope !== 'mine' && t.assigneeName && <span>For {t.assigneeName}</span>}
                   {scope === 'mine' && t.creatorName && t.assigneeName !== t.creatorName && <span>From {t.creatorName}</span>}
                 </p>
               </div>
-              <span className={clsx('rounded-md px-2 py-0.5 text-[11px] font-semibold', PRIO[t.priority])}>{t.priority.charAt(0) + t.priority.slice(1).toLowerCase()}</span>
-              {t.status === 'OPEN' ? <button onClick={() => { if (confirm('Cancel this task?')) patch.mutate({ id: t.id, status: 'CANCELLED' }) }} className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Cancel task"><X size={15} /></button> : <button onClick={() => patch.mutate({ id: t.id, status: 'OPEN' })} className="rounded-md p-1 text-slate-400 hover:bg-surface hover:text-ink" aria-label="Reopen"><RotateCcw size={14} /></button>}
+              <span className={clsx('rounded-md px-2 py-0.5 text-xs font-semibold', PRIO[t.priority])}>{t.priority.charAt(0) + t.priority.slice(1).toLowerCase()}</span>
+              {t.status === 'OPEN' ? <button onClick={() => void ask({ title: 'Cancel this task?', body: t.title, yes: 'Cancel the task', danger: true }).then((v) => v !== null && patch.mutate({ id: t.id, status: 'CANCELLED' }))} className="rounded-md p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label="Cancel task"><X size={15} /></button> : <button onClick={() => patch.mutate({ id: t.id, status: 'OPEN' })} className="rounded-md p-1 text-slate-400 hover:bg-surface hover:text-ink" aria-label="Reopen"><RotateCcw size={14} /></button>}
             </div>
           ))}
-          {!isLoading && tasks.length === 0 && <div className="rounded-2xl border border-dashed border-line py-16 text-center text-sm text-muted">{status === 'OPEN' ? 'Nothing to do. Enjoy the quiet, or create a task.' : 'No finished tasks yet.'}</div>}
+          {error && <LoadError error={error} retry={() => void refetch()} what="Your tasks" />}
+          {!isLoading && !error && tasks.length === 0 && <div className="rounded-2xl border border-dashed border-line py-16 text-center text-sm text-muted">{status === 'OPEN' ? 'Nothing to do. Enjoy the quiet, or create a task.' : 'No finished tasks yet.'}</div>}
           {patch.error && <p className="text-sm text-red-600">{(patch.error as Error).message}</p>}
         </div>
 
