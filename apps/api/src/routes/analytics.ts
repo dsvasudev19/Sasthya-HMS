@@ -33,7 +33,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         const yest = await tx.appointment.count({ where: { ...inScope(req), scheduledAt: { gte: y.from, lt: y.to }, status: { not: "CANCELLED" } } });
         const live = await tx.appointment.findMany({
           where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } },
-          include: { patient: { select: { id: true, fullName: true, patientNo: true, dateOfBirth: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, patientJoinedAt: true } } },
+          include: { patient: { select: { id: true, fullName: true, patientNo: true, dateOfBirth: true, dobEstimated: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, patientJoinedAt: true } } },
           orderBy: [{ scheduledAt: "asc" }], take: 60,
         });
         out["visits"] = {

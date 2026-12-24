@@ -3,12 +3,14 @@ import { useState } from 'react'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/format'
 import type { PatientRow } from '../lib/types'
+import { useAsk } from './Ask'
 import AbhaStatus, { formatAbha } from './AbhaStatus'
 import { Button, Field, inputCls, Modal } from './ui'
 
 /** Records the ABHA a patient shows or tells the desk. It cannot create or check one: that needs the national gateway. */
 export default function AbhaModal({ patient, onClose }: { patient: PatientRow; onClose: () => void }) {
   const qc = useQueryClient()
+  const ask = useAsk()
   const has = !!(patient.abhaNumber || patient.abhaAddress)
   const [number, setNumber] = useState(patient.abhaNumber ? formatAbha(patient.abhaNumber) : '')
   const [address, setAddress] = useState(patient.abhaAddress ?? '')
@@ -35,7 +37,7 @@ export default function AbhaModal({ patient, onClose }: { patient: PatientRow; o
         <Field label="ABHA address (optional)"><input className={inputCls} placeholder="name@abdm" value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
         {error && <p className="text-sm text-red-600">{error.message}</p>}
         <div className="flex gap-2">
-          {has && <Button type="button" variant="ghost" disabled={busy} onClick={() => { if (confirm('Remove the ABHA from this patient?')) remove.mutate() }}>{remove.isPending ? 'Removing…' : 'Remove'}</Button>}
+          {has && <Button type="button" variant="ghost" disabled={busy} onClick={() => { void ask({ title: 'Remove the ABHA from this patient?', yes: 'Remove', danger: true }).then((v) => v !== null && remove.mutate()) }}>{remove.isPending ? 'Removing…' : 'Remove'}</Button>}
           <Button type="submit" className="flex-1" disabled={!/^\d{14}$/.test(digits) || busy}>{save.isPending ? 'Saving…' : 'Save'}</Button>
         </div>
         <p className="text-xs text-muted">A patient without an ABHA can create one with the Government's ABHA app or website. It cannot be created here.</p>

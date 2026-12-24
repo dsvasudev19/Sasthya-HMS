@@ -15,7 +15,7 @@ import Select from '../components/Select'
 import { api, downloadFile, openFile } from '../lib/api'
 import { Avatar, Button, Field, inputCls, Modal, StatusBadge } from '../components/ui'
 import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
-import { ageOf, fmtDate, rupees } from '../lib/format'
+import { ageText, fmtDate, rupees } from '../lib/format'
 import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyResult } from '../lib/safety'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
 
@@ -120,7 +120,7 @@ export default function Consultation() {
   if (isLoading || !data) return <p className="py-10 text-sm text-muted">Loading…</p>
   const { appointment: a, consultation: c } = data
   const p = a.patient
-  const age = ageOf(p.dateOfBirth)
+  const age = ageText(p)
   const err = (save.error || (refused ? null : complete.error) || saveVitals.error || order.error || printRx.error || exportFhir.error) as Error | null
   const setItem = (i: number, patch: Partial<RxItem>) => setItems((xs) => xs.map((x, j) => {
     if (j !== i) return x
@@ -138,7 +138,7 @@ export default function Consultation() {
         <Avatar name={p.fullName} className="size-14 text-lg" />
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight"><Link to={`/patients/${p.id}`} className="hover:underline">{p.fullName}</Link></h1>
-          <p className="text-sm text-muted">{p.patientNo}{age !== null ? ` · ${age} y` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''} · Token #{a.tokenNo} · {a.channel === 'TELE' ? 'Tele-consultation' : 'In person'}</p>
+          <p className="text-sm text-muted">{p.patientNo}{age ? ` · ${age}` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''} · Token #{a.tokenNo} · {a.channel === 'TELE' ? 'Tele-consultation' : 'In person'}</p>
         </div>
         {can('documents:write') && <Button variant="ghost" className="print:hidden" onClick={() => setScanning(true)}><Camera size={16} /> Scan prescription</Button>}
         <StatusBadge status={a.status} />

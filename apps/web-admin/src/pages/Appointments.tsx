@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
 import NewAppointmentModal from '../components/NewAppointmentModal'
+import { LoadError, Loading } from '../components/States'
 import { Button, inputCls } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
@@ -83,8 +84,8 @@ export default function Appointments() {
   const [date, setDate] = useState(dateOf(new Date()))
   const [view, setView] = useState<'calendar' | 'list'>(() => { try { return localStorage.getItem('hms.appt.view') === 'list' ? 'list' : 'calendar' } catch { return 'calendar' } })
   const [adding, setAdding] = useState<null | { doctorId?: string; at?: Date }>(null)
-  const { branchId } = useAuth()
-  const { data = [] } = useQuery({ queryKey: ['appointments', date, branchId], queryFn: () => api<AppointmentRow[]>(`/appointments?date=${date}`) })
+  const { branchId, can } = useAuth()
+  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: ['appointments', date, branchId], queryFn: () => api<AppointmentRow[]>(`/appointments?date=${date}`) })
   const live = data.filter((a) => !['CANCELLED', 'NO_SHOW'].includes(a.status))
   const setV = (v: 'calendar' | 'list') => { setView(v); try { localStorage.setItem('hms.appt.view', v) } catch { /* private mode */ } }
   return (
@@ -104,9 +105,9 @@ export default function Appointments() {
         <Link to="/queue-display" target="_blank" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-surface">
           <Tv size={14} className="text-brand-700" /> TV Board
         </Link>
-        <Button onClick={() => setAdding({})}><Plus size={16} /> Add appointment</Button>
+        {can('appointments:write') && <Button onClick={() => setAdding({})}><Plus size={16} /> Add appointment</Button>}
       </div>
-      {view === 'calendar' ? <DayCalendar date={date} rows={data} onBook={(doctorId, at) => setAdding({ doctorId, at })} /> : <AppointmentsTable rows={data} />}
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The day's appointments" /> : isLoading ? <Loading /> : view === 'calendar' ? <DayCalendar date={date} rows={data} onBook={(doctorId, at) => setAdding({ doctorId, at })} /> : <AppointmentsTable rows={data} />}
       {adding && <NewAppointmentModal initialDoctorId={adding.doctorId} initialWhen={adding.at} onClose={() => setAdding(null)} />}
     </div>
   )

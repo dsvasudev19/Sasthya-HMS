@@ -11,9 +11,9 @@ import NewPatientModal from '../components/NewPatientModal'
 import SetupCard from '../components/SetupCard'
 import { Avatar, Button } from '../components/ui'
 import { api } from '../lib/api'
-import { ageOf, fmtTime, rupees } from '../lib/format'
+import { ageText, fmtTime, rupees } from '../lib/format'
 
-interface Q { id: string; scheduledAt: string; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: 'IN_PERSON' | 'TELE'; tokenNo: number | null; reason: string | null; patient: { id: string; fullName: string; patientNo: string; dateOfBirth: string | null }; doctor: { fullName: string | null } | null; tele: { status: string; patientJoinedAt: string | null } | null }
+interface Q { id: string; scheduledAt: string; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: 'IN_PERSON' | 'TELE'; tokenNo: number | null; reason: string | null; patient: { id: string; fullName: string; patientNo: string; dateOfBirth: string | null; dobEstimated?: boolean }; doctor: { fullName: string | null } | null; tele: { status: string; patientJoinedAt: string | null } | null }
 interface Overview {
   date: string
   visits?: { total: number; cancelled: number; completed: number; waiting: number; inConsultation: number; scheduled: number; tele: number; yesterday: number; teleWaiting: number }
@@ -34,7 +34,7 @@ const SEV = { critical: 'border-red-200 bg-red-50 text-red-700', warning: 'borde
 
 function QueueCard({ a, onCheckIn, canCheckIn, clinical }: { a: Q; onCheckIn: (id: string) => void; canCheckIn: boolean; clinical: boolean }) {
   const nav = useNavigate()
-  const age = ageOf(a.patient.dateOfBirth)
+  const age = ageText(a.patient)
   const teleWaiting = a.channel === 'TELE' && a.tele?.patientJoinedAt && a.tele.status === 'WAITING'
   return (
     <div className={clsx('rounded-xl border bg-white p-3 shadow-sm', teleWaiting ? 'border-amber-300 ring-2 ring-amber-100' : 'border-line')}>
@@ -42,7 +42,7 @@ function QueueCard({ a, onCheckIn, canCheckIn, clinical }: { a: Q; onCheckIn: (i
         <Avatar name={a.patient.fullName} className="size-9 text-xs" />
         <div className="min-w-0 flex-1">
           <Link to={`/patients/${a.patient.id}`} className="block truncate text-sm font-semibold hover:underline">{a.patient.fullName}</Link>
-          <p className="truncate text-xs text-muted">{a.patient.patientNo}{age !== null ? ` · ${age} y` : ''} · {fmtTime(a.scheduledAt)}</p>
+          <p className="truncate text-xs text-muted">{a.patient.patientNo}{age ? ` · ${age}` : ''} · {fmtTime(a.scheduledAt)}</p>
         </div>
         <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{a.tokenNo}</span>
       </div>

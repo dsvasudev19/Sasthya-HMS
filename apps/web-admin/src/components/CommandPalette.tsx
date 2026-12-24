@@ -4,13 +4,14 @@ import { Camera, CalendarCheck, FileText, FlaskConical, IndianRupee, LayoutGrid,
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
+import { canOpen } from '../lib/access'
 import { api } from '../lib/api'
 import { useScan } from '../lib/scan'
-import { ageOf } from '../lib/format'
+import { ageText } from '../lib/format'
 
 interface Item { id: string; group: string; label: string; sub?: string; icon: ReactNode; run: () => void }
 interface Found {
-  patients: { id: string; fullName: string; patientNo: string; phone: string | null; gender: string | null; dateOfBirth: string | null }[]
+  patients: { id: string; fullName: string; patientNo: string; phone: string | null; gender: string | null; dateOfBirth: string | null; dobEstimated?: boolean }[]
   appointments: { id: string; tokenNo: number | null; status: string; patient: { fullName: string } }[]
   invoices: { id: string; invoiceNo: string; totalPaise: number; status: string; patient: { fullName: string } | null }[]
   lab: { id: string; orderNo: string; status: string; patient: { fullName: string } }[]
@@ -27,7 +28,7 @@ const looksLikeCode = (q: string) => !/\s/.test(q) && q.length >= 6 && /\d/.test
  */
 export default function CommandPalette({ open, onClose, onNew }: { open: boolean; onClose: () => void; onNew: (what: 'appointment' | 'patient' | 'bill') => void }) {
   const nav = useNavigate()
-  const { can } = useAuth()
+  const { can, hasFeature, isReadOnly } = useAuth()
   const { scan, openCamera } = useScan()
   const [q, setQ] = useState('')
   const [dq, setDq] = useState('')
@@ -44,15 +45,15 @@ export default function CommandPalette({ open, onClose, onNew }: { open: boolean
     { perm: 'appointments:read', label: 'Video visits', to: '/consultations', icon: <Video size={16} /> }, { perm: 'billing:read', label: 'Billing', to: '/billing', icon: <IndianRupee size={16} /> },
     { perm: 'lab:read', label: 'Laboratory', to: '/lab', icon: <FlaskConical size={16} /> }, { perm: 'pharmacy:read', label: 'Pharmacy', to: '/pharmacy', icon: <Pill size={16} /> },
     { perm: 'pharmacy:pos', label: 'Pharmacy counter (POS)', to: '/pharmacy/pos', icon: <ReceiptText size={16} /> }, { perm: 'documents:read', label: 'Documents', to: '/documents', icon: <FileText size={16} /> },
-    { perm: 'reports:read', label: 'Reports', to: '/reports', icon: <BarChart3 size={16} /> }, { perm: 'patients:read', label: 'Tasks', to: '/tasks', icon: <CheckSquare size={16} /> },
-    { perm: 'audit:read', label: 'Audit trail', to: '/audit', icon: <Shield size={16} /> }, { perm: 'team:manage', label: 'Settings', to: '/settings', icon: <Settings size={16} /> },
-  ].filter((p) => can(p.perm)).map((p) => ({ id: `page:${p.to}`, group: 'Go to', label: p.label, icon: p.icon, run: go(p.to) })), [can]) // eslint-disable-line react-hooks/exhaustive-deps
+    { perm: 'reports:read', label: 'Reports', to: '/reports', icon: <BarChart3 size={16} /> }, { perm: '', label: 'Tasks', to: '/tasks', icon: <CheckSquare size={16} /> },
+    { perm: 'audit:read', label: 'Audit trail', to: '/audit', icon: <Shield size={16} /> }, { perm: '', label: 'Settings', to: '/settings', icon: <Settings size={16} /> },
+  ].filter((p) => (p.perm ? can(p.perm) : canOpen(p.to, can))).map((p) => ({ id: `page:${p.to}`, group: 'Go to', label: p.label, icon: p.icon, run: go(p.to) })), [can]) // eslint-disable-line react-hooks/exhaustive-deps
   const actions = useMemo<Item[]>(() => [
     ...(can('appointments:write') ? [{ id: 'a:appt', group: 'Do', label: 'New appointment', icon: <Plus size={16} />, run: () => { onClose(); onNew('appointment') } }] : []),
     ...(can('patients:write') ? [{ id: 'a:pat', group: 'Do', label: 'Register a patient', icon: <UserPlus size={16} />, run: () => { onClose(); onNew('patient') } }] : []),
     ...(can('billing:write') ? [{ id: 'a:bill', group: 'Do', label: 'New bill', icon: <ReceiptText size={16} />, run: () => { onClose(); onNew('bill') } }] : []),
-    { id: 'a:scan', group: 'Do', label: 'Scan with the camera', icon: <Camera size={16} />, run: () => { onClose(); openCamera(false) } },
-  ], [can, onClose, onNew, openCamera])
+    ...(hasFeature('scan') || isReadOnly('scan') ? [{ id: 'a:scan', group: 'Do', label: 'Scan with the camera', icon: <Camera size={16} />, run: () => { onClose(); openCamera(false) } }] : []),
+  ], [can, hasFeature, isReadOnly, onClose, onNew, openCamera])
 
   const items = useMemo<Item[]>(() => {
     const query = dq.toLowerCase()
@@ -60,7 +61,7 @@ export default function CommandPalette({ open, onClose, onNew }: { open: boolean
     if (query && looksLikeCode(dq)) out.push({ id: 'code', group: 'Scan', label: `Look up code ${dq}`, sub: 'Checks in a patient, marks a sample collected, opens a bill…', icon: <ScanLine size={16} />, run: () => { onClose(); void scan(dq) } })
     const f = found.data
     if (f && dq.length >= 2) {
-      out.push(...f.patients.map((p) => ({ id: `p:${p.id}`, group: 'Patients', label: p.fullName, sub: [p.patientNo, p.phone, ageOf(p.dateOfBirth) !== null ? `${ageOf(p.dateOfBirth)} y` : null, p.gender?.toLowerCase()].filter(Boolean).join(' · '), icon: <Users size={16} />, run: go(`/patients/${p.id}`) })))
+      out.push(...f.patients.map((p) => ({ id: `p:${p.id}`, group: 'Patients', label: p.fullName, sub: [p.patientNo, p.phone, ageText(p), p.gender?.toLowerCase()].filter(Boolean).join(' · '), icon: <Users size={16} />, run: go(`/patients/${p.id}`) })))
       out.push(...f.appointments.map((a) => ({ id: `ap:${a.id}`, group: 'Today', label: `${a.patient.fullName}, token #${a.tokenNo}`, sub: a.status.toLowerCase().replace('_', ' '), icon: <Stethoscope size={16} />, run: go(['CHECKED_IN', 'IN_PROGRESS'].includes(a.status) && can('clinical:read') ? `/consult/${a.id}` : '/appointments') })))
       out.push(...f.invoices.map((i) => ({ id: `i:${i.id}`, group: 'Bills', label: i.invoiceNo, sub: `${i.patient?.fullName ?? 'Walk-in'} · ${i.status.toLowerCase()}`, icon: <IndianRupee size={16} />, run: go(`/billing?invoice=${i.id}`) })))
       out.push(...f.lab.map((l) => ({ id: `l:${l.id}`, group: 'Lab', label: l.orderNo, sub: `${l.patient.fullName} · ${l.status.toLowerCase()}`, icon: <FlaskConical size={16} />, run: go(`/lab?order=${l.id}`) })))
