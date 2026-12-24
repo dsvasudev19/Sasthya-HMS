@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutDashboard, LogOut, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
+import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutDashboard, LogOut, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
 import { BranchSwitcher } from '../../components/Layout'
@@ -36,32 +36,40 @@ const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: b
 export default function PharmacyApp() {
   const { me, can, logout, hasFeature, isReadOnly } = useAuth()
   const [closing, setClosing] = useState(false)
+  const [menu, setMenu] = useState(false)
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift'), enabled: can('pharmacy:pos') })
   const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')))
+  const allowed = (to: string) => items.some((n) => n.to === to)
+  const { pathname } = useLocation()
+  useEffect(() => setMenu(false), [pathname])
   if (!hasFeature('pharmacy') && !isReadOnly('pharmacy')) return <Navigate to="/settings?tab=subscription" replace />
   if (items.length === 0) return <Navigate to="/" replace />
+
+  const side = (drawer: boolean) => (
+    <aside aria-label="Pharmacy menu" className={drawer ? 'flex h-full w-64 flex-col bg-sidebar px-3 py-5' : sidebarCls}>
+      <SidebarBrand icon={<Pill size={19} strokeWidth={2.5} />} sub="Pharmacy" />
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
+        {items.map((n) => (
+          <NavLink key={n.to} to={n.to === '' ? '/pharmacy' : `/pharmacy/${n.to}`} end={n.to === ''} className={({ isActive }) => navLinkCls(isActive)}>
+            {n.icon}<span>{n.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+      {me?.tenant.kind === 'PHARMACY'
+        ? can('team:manage', 'settings:write') && <NavLink to="/settings" className={() => navLinkCls(false)}><SettingsIcon size={18} /> Settings and team</NavLink>
+        : <NavLink to="/" className={() => navLinkCls(false)}><ArrowLeft size={18} /> Back to hospital</NavLink>}
+    </aside>
+  )
 
   return (
     <div className="h-screen overflow-hidden bg-white">
       <div className="flex h-full overflow-hidden">
-        <aside className={sidebarCls}>
-          <SidebarBrand icon={<Pill size={19} strokeWidth={2.5} />} sub="Pharmacy" />
-          <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
-            {items.map((n) => (
-              <NavLink key={n.to} to={n.to === '' ? '/pharmacy' : `/pharmacy/${n.to}`} end={n.to === ''} className={({ isActive }) => navLinkCls(isActive)}>
-                {n.icon}<span>{n.label}</span>
-              </NavLink>
-            ))}
-          </nav>
-          {me?.tenant.kind === 'PHARMACY'
-            ? can('team:manage', 'settings:write') && <NavLink to="/settings" className={() => navLinkCls(false)}><SettingsIcon size={18} /> Settings and team</NavLink>
-            : <NavLink to="/" className={() => navLinkCls(false)}><ArrowLeft size={18} /> Back to hospital</NavLink>}
-        </aside>
+        {side(false)}
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-5">
           <AccountBanner />
           <ModuleNotice feature="pharmacy" />
           <header className="mb-4 flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
-            <NavLink to="/" className="rounded-full p-2 text-muted hover:bg-surface lg:hidden" aria-label="Back to hospital"><ArrowLeft size={18} /></NavLink>
+            <button onClick={() => setMenu(true)} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
             <div className="mr-auto min-w-0"><p className="truncate text-sm font-semibold">{me?.tenant.name}</p><p className="text-xs text-muted">Pharmacy workspace</p></div>
             <BranchSwitcher />
             <ThemeToggle />
@@ -77,18 +85,19 @@ export default function PharmacyApp() {
             <Routes>
               <Route index element={can('pharmacy:read') ? <Dashboard /> : <Navigate to="pos" replace />} />
               <Route path="pos" element={<Pos />} />
-              <Route path="credit" element={<Credit />} />
-              <Route path="inventory" element={<Inventory />} />
-              <Route path="purchases" element={<Purchases />} />
-              <Route path="suppliers" element={<Suppliers />} />
-              <Route path="returns" element={<Returns />} />
-              <Route path="transfers" element={<Transfers />} />
-              <Route path="reports" element={<Reports />} />
+              <Route path="credit" element={allowed('credit') ? <Credit /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="inventory" element={allowed('inventory') ? <Inventory /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="purchases" element={allowed('purchases') ? <Purchases /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="suppliers" element={allowed('suppliers') ? <Suppliers /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="returns" element={allowed('returns') ? <Returns /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="transfers" element={allowed('transfers') ? <Transfers /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="reports" element={allowed('reports') ? <Reports /> : <Navigate to="/pharmacy" replace />} />
               <Route path="*" element={<Navigate to="/pharmacy" replace />} />
             </Routes>
           </div>
         </main>
       </div>
+      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(false) }}>{side(true)}</div>}
       {closing && shift.data?.shift && <ShiftModal mode="close" state={shift.data} onClose={() => setClosing(false)} />}
     </div>
   )

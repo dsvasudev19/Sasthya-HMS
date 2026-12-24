@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { Download, Pencil, Plus, Search, Upload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useAsk } from '../../components/Ask'
 import { useAuth } from '../../auth'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
@@ -63,6 +64,7 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
 }
 
 function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { can } = useAuth()
   const { data } = useQuery({ queryKey: ['batches', med.id], queryFn: () => api<{ batches: (Batch & { branch: { code: string } })[]; movements: { id: string; type: string; qty: number; createdAt: string; note: string | null; batch: { batchNo: string } | null }[] }>(`/medicines/${med.id}/batches`) })
@@ -84,7 +86,7 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
                 const expired = b.expiryDate.slice(0, 10) <= today
                 return (
                   <tr key={b.id}><td className="px-3 py-2 font-medium">{b.batchNo}</td><td className="px-3 py-2 text-muted">{b.branch.code}</td><td className={clsx('px-3 py-2', expired ? 'font-semibold text-red-600' : 'text-muted')}>{fmtDate(b.expiryDate)}{expired && ' (expired)'}</td><td className="px-3 py-2 text-muted">{b.costPaise === null ? '-' : rupees(b.costPaise)}</td><td className="px-3 py-2">{b.qtyOnHand}/{b.qtyReceived}</td>
-                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => { if (confirm(`Write off ${b.qtyOnHand} from batch ${b.batchNo}?`)) adjust.mutate({ batchId: b.id, qtyDelta: -b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }) }}>Write off</button>}</td></tr>
+                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => void ask({ title: `Write off ${b.qtyOnHand} from batch ${b.batchNo}?`, body: `They leave the stock as ${expired ? 'expired' : 'damaged'}. The movement stays in the history.`, yes: 'Write off', danger: true }).then((v) => v !== null && adjust.mutate({ batchId: b.id, qtyDelta: -b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }))}>Write off</button>}</td></tr>
                 )
               })}
               {data && data.batches.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted">No stock received yet.</td></tr>}
