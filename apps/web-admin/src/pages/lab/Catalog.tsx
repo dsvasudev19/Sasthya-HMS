@@ -3,14 +3,15 @@ import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
 import Select from '../../components/Select'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { Empty, Load, Problem } from '../../components/States'
+import { Button, Field, inputCls, Modal, numCls, SearchBox, Table, toast, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import type { LabRange, LabTest } from '../../lib/types'
 
 type SampleType = 'BLOOD' | 'URINE' | 'STOOL' | 'SWAB' | 'OTHER'
 const SAMPLES: { value: SampleType; label: string }[] = [{ value: 'BLOOD', label: 'Blood' }, { value: 'URINE', label: 'Urine' }, { value: 'STOOL', label: 'Stool' }, { value: 'SWAB', label: 'Swab' }, { value: 'OTHER', label: 'Other' }]
-const LIMITS = [['refLow', 'Reference low'], ['refHigh', 'Reference high'], ['critLow', 'Critical low'], ['critHigh', 'Critical high']] as const
+const LIMITS = [['refLow', 'Normal from'], ['refHigh', 'Normal to'], ['critLow', 'Critical at or below'], ['critHigh', 'Critical at or above']] as const
 type LimitKey = (typeof LIMITS)[number][0]
 type LimitText = Record<LimitKey, string>
 const NO_LIMITS: LimitText = { refLow: '', refHigh: '', critLow: '', critHigh: '' }
@@ -47,7 +48,7 @@ function EditTestModal({ test, onClose }: { test: LabTest; onClose: () => void }
       await api(`/lab/tests/${test.id}`, { method: 'PATCH', body: JSON.stringify({ pricePaise: Math.round(Number(price) * 100), ...(limitsChanged ? limitBody(limits) : {}) }) })
       if (touched) await api(`/lab/tests/${test.id}/ranges`, { method: 'PUT', body: JSON.stringify({ ranges: bands.map((b) => ({ sex: b.sex === 'ANY' ? null : b.sex, ageUnit: b.ageUnit, ageFrom: b.ageFrom === '' ? null : Number(b.ageFrom), ageTo: b.ageTo === '' ? null : Number(b.ageTo), ...limitBody(b.limits) })) }) })
     },
-    onSuccess: onClose,
+    onSuccess: () => { toast(`${test.name} saved`); onClose() },
     onSettled: () => qc.invalidateQueries({ queryKey: ['lab-tests'] }),
   })
   return (
@@ -76,7 +77,7 @@ function EditTestModal({ test, onClose }: { test: LabTest; onClose: () => void }
           ))}
           <Button variant="ghost" className="!py-2" onClick={() => { setTouched(true); setBands((bs) => [...bs, newBand()]) }}><Plus size={15} /> Add a range</Button>
         </section>
-        {save.error && <p role="alert" className="text-sm text-red-600">{save.error.message}</p>}
+        <Problem error={save.error} />
         <Button className="w-full" disabled={!(Number(price) >= 0) || price === '' || badNumber(limits) || bands.some((b) => badNumber(b.limits)) || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save test'}</Button>
       </div>
     </Modal>
@@ -112,7 +113,7 @@ function NewTestModal({ onClose }: { onClose: () => void }) {
           <Field label="Price (₹)"><input className={inputCls} inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
           <Field label="Turnaround (hours)"><input className={inputCls} inputMode="numeric" value={f.turnaroundHours} onChange={(e) => setF({ ...f, turnaroundHours: e.target.value.replace(/\D/g, '') })} /></Field>
         </div>
-        {create.error && <p role="alert" className="text-sm text-red-600">{create.error.message}</p>}
+        <Problem error={create.error} />
         <Button className="mt-2 w-full" disabled={f.name.trim().length < 2 || !codeOk || !(Number(f.price) > 0) || badNumber(limits) || create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Adding…' : 'Add test'}</Button>
       </div>
     </Modal>
@@ -126,35 +127,32 @@ export default function Catalog() {
   const mayEdit = can('lab:catalogue')
   const [edit, setEdit] = useState<LabTest | null>(null)
   const [adding, setAdding] = useState(false)
-  const { data, isLoading, error } = useQuery({ queryKey: ['lab-tests'], queryFn: () => api<LabTest[]>('/lab/tests') })
+  const [text, setText] = useState('')
+  const q = useQuery({ queryKey: ['lab-tests'], queryFn: () => api<LabTest[]>('/lab/tests') })
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
   return (
-    <div className="space-y-4">
-      {mayEdit && <div className="flex justify-end"><Button onClick={() => setAdding(true)}><Plus size={16} /> Add a test</Button></div>}
-      {error && <p role="alert" className="text-sm text-red-600">{error.message}</p>}
-      {isLoading && <p className="py-10 text-center text-sm text-muted">Loading tests…</p>}
-      {data?.length === 0 && <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted">No tests yet. Add the ones your laboratory runs.</p>}
-      {!!data?.length && (
-        <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="bg-surface text-xs font-semibold"><tr>{['Test', 'Department', 'Sample', 'Reference', 'Critical', 'Price', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line">
-              {data.map((t) => (
-                <tr key={t.id} className="hover:bg-surface/60">
-                  <td className="px-4 py-3.5 font-semibold">{t.name}<span className="ml-2 rounded bg-stone-100 px-1.5 py-0.5 text-xs font-normal text-muted">{t.code}</span>{t.method && <span className="block text-xs font-normal text-muted">{t.method}</span>}</td>
-                  <td className="px-4 py-3.5 text-muted">{t.department || '-'}</td>
-                  <td className="px-4 py-3.5 capitalize text-muted">{t.sampleType.toLowerCase()}</td>
-                  <td className="px-4 py-3.5 text-muted">{range(t)} {t.unit ?? ''}{t.ranges.length > 0 && <span className="block text-xs">and {t.ranges.length} by sex or age</span>}</td>
-                  <td className="px-4 py-3.5 text-muted">{[t.critLow !== null && `≤ ${t.critLow}`, t.critHigh !== null && `≥ ${t.critHigh}`].filter(Boolean).join(', ') || 'None set'}</td>
-                  <td className="px-4 py-3.5 font-medium">{rupees(t.pricePaise)}</td>
-                  <td className="px-4 py-3.5">{mayEdit && <button type="button" onClick={() => setEdit(t)} className="rounded-lg px-3 py-2 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`Edit ${t.name}`}>Edit</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+    <>
+      <Toolbar><SearchBox value={text} onChange={setText} label="Find a test" placeholder="Test, code or department" className="w-full sm:w-80" />{mayEdit && <Button variant="ghost" className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Add a test</Button>}</Toolbar>
+      <Load q={q} what="The test list">{(all) => {
+        const rows = all.filter((t) => words.every((w) => `${t.name} ${t.code} ${t.department ?? ''}`.toLowerCase().includes(w)))
+        return (
+          <Table label="Lab tests" minWidth={820} head={['Test', 'Sample', 'Normal range', 'Critical', { label: 'Report in', right: true }, { label: 'Price', right: true }, { label: '', sr: 'Action' }]} empty={rows.length === 0 ? <Empty>{all.length ? `No test matches “${text.trim()}”.` : 'No tests yet. Add the ones your laboratory runs.'}</Empty> : undefined}>
+            {rows.map((t) => (
+              <tr key={t.id}>
+                <td><b className="font-semibold">{t.name}</b><span className="block text-xs text-muted">{[t.code, t.department, t.method].filter(Boolean).join(' · ')}</span></td>
+                <td>{SAMPLES.find((x) => x.value === t.sampleType)?.label ?? t.sampleType}</td>
+                <td>{range(t)} {t.unit ?? ''}{t.ranges.length > 0 && <span className="block text-xs text-muted">and {t.ranges.length} by sex or age</span>}</td>
+                <td>{[t.critLow !== null && `${t.critLow} or less`, t.critHigh !== null && `${t.critHigh} or more`].filter(Boolean).join(', ') || <span className="text-muted">{t.refLow === null && t.refHigh === null ? '-' : 'Not set: nobody is alerted'}</span>}</td>
+                <td className={numCls}>{t.turnaroundHours ? `${t.turnaroundHours} h` : '-'}</td>
+                <td className={numCls}>{rupees(t.pricePaise)}</td>
+                <td className="text-right">{mayEdit && <Button type="button" size="sm" variant="quiet" onClick={() => setEdit(t)} aria-label={`Change ${t.name}`}>Change</Button>}</td>
+              </tr>
+            ))}
+          </Table>
+        )
+      }}</Load>
       {edit && <EditTestModal test={edit} onClose={() => setEdit(null)} />}
       {adding && <NewTestModal onClose={() => setAdding(false)} />}
-    </div>
+    </>
   )
 }

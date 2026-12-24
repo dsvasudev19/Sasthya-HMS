@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { FlaskConical, X } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import Floating from '../../components/Floating'
+import { useEffect, useRef, useState } from 'react'
 import { MoneyNotice } from '../../components/Money'
 import { Pill } from '../../components/States'
+import TestPicker from '../../components/TestPicker'
 import { Button, Field, inputCls, useLeaveWarning } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
@@ -30,11 +29,7 @@ export default function Tests({ appointmentId, c, locked, onPicked }: { appointm
   const tests = useQuery({ queryKey: ['lab-tests'], queryFn: () => api<LabTest[]>('/lab/tests') })
   const [picked, setPicked] = useState<LabTest[]>([])
   const [notes, setNotes] = useState('')
-  const [q, setQ] = useState('')
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
-  const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), id = useId()
-  const close = useCallback(() => setOpen(false), [])
+  const input = useRef<HTMLInputElement>(null)
   useEffect(() => onPicked?.(picked.length), [picked.length, onPicked])
   useLeaveWarning(picked.length > 0)
   const order = useMoney({
@@ -47,16 +42,7 @@ export default function Tests({ appointmentId, c, locked, onPicked }: { appointm
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const waiting = new Set((c?.labOrders ?? []).filter((o) => !['RELEASED', 'CANCELLED'].includes(o.status)).flatMap((o) => o.items.map((i) => i.testName)))
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
-  const list = (tests.data ?? []).filter((t) => !picked.includes(t) && words.every((w) => `${t.name} ${t.code} ${t.department ?? ''}`.toLowerCase().includes(w))).slice(0, 30)
-  const take = (t: LabTest) => { setPicked([...picked, t]); setQ(''); setActive(0); setOpen(false) }
   const send = () => { if (picked.length && !order.isPending) order.send() }
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((i) => Math.min(list.length - 1, i + 1)) } else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((i) => Math.max(0, i - 1)) }
-    else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (q.trim() && list[active]) take(list[active]); else if (!q.trim()) send() }
-    else if (e.key === 'Backspace' && !q && picked.length) setPicked(picked.slice(0, -1))
-    else if (e.key === 'Tab') close()
-  }
   if (locked && !c?.labOrders.length) return null
   return (
     <section aria-label="Lab tests" className="space-y-2">
@@ -64,15 +50,7 @@ export default function Tests({ appointmentId, c, locked, onPicked }: { appointm
       {(c?.labOrders ?? []).map((o) => <OrderLine key={o.id} o={o} />)}
       {!locked && (tests.error ? <p role="alert" className="flex items-center gap-2 text-sm text-red-600">The test list could not be loaded. <Button type="button" size="sm" variant="ghost" onClick={() => void tests.refetch()}>Try again</Button></p> : (
         <>
-          <div ref={box} onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.current?.focus() } }} className="flex flex-wrap items-center gap-1.5 rounded-xl border border-line bg-white px-2 py-1.5 transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
-            <FlaskConical size={16} className="mx-1.5 shrink-0 text-muted" aria-hidden />
-            {picked.map((t) => <span key={t.id} className="flex items-center gap-1 rounded-lg bg-surface py-1 pl-2.5 pr-1 text-sm font-medium ring-1 ring-line">{t.name}<button type="button" onClick={() => setPicked(picked.filter((x) => x !== t))} aria-label={`Remove ${t.name}`} className="rounded p-1 text-muted hover:text-red-600"><X size={13} /></button></span>)}
-            <input ref={input} role="combobox" aria-label="Order a lab test" aria-expanded={open} aria-controls={id} aria-activedescendant={open && list[active] ? `${id}-${active}` : undefined} autoComplete="off" value={q} onChange={(e) => { setQ(e.target.value); setActive(0); setOpen(true) }} onFocus={() => { if (!picked.length) setOpen(true) }} onClick={() => setOpen(true)} onBlur={close} onKeyDown={onKey} placeholder={picked.length ? 'Another test, or Enter to order' : 'Order a test: type its name'} className="min-w-48 flex-1 bg-transparent py-1 text-sm outline-none placeholder:text-slate-400" />
-            <kbd className="hidden shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted ring-1 ring-line sm:block">Alt L</kbd>
-          </div>
-          <Floating anchor={box} open={open && list.length > 0} onClose={close}>
-            <ul id={id} role="listbox" aria-label="Lab tests">{list.map((t, i) => <li key={t.id} id={`${id}-${i}`} role="option" aria-selected={i === active} onMouseEnter={() => setActive(i)} onMouseDown={(e) => { e.preventDefault(); take(t) }} className={clsx('flex cursor-pointer items-baseline justify-between gap-3 rounded-lg px-2.5 py-2 text-sm', i === active && 'bg-brand-50')}><span>{t.name}{waiting.has(t.name) && <span className="ml-2 text-xs text-amber-700">already ordered in this visit</span>}</span><span className="shrink-0 text-xs text-muted">{rupees(t.pricePaise)}</span></li>)}</ul>
-          </Floating>
+          <TestPicker tests={tests.data ?? []} picked={picked} onChange={setPicked} onDone={send} waiting={waiting} inputRef={input} hint={<kbd className="hidden shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted ring-1 ring-line sm:block">Alt L</kbd>} />
           {tests.data?.length === 0 && <p className="text-xs text-muted">The laboratory has not listed any tests yet.</p>}
           {picked.length > 0 && <div className="flex flex-wrap items-end gap-2"><Field label="Note for the laboratory (optional)" className="min-w-56 flex-1"><input className={inputCls} maxLength={500} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Fasting, on blood thinner…" /></Field><Button type="button" disabled={order.isPending || order.unsure} onClick={send}>{order.isPending ? 'Ordering…' : `Order ${picked.length} test${picked.length > 1 ? 's' : ''}, ${rupees(picked.reduce((s, t) => s + t.pricePaise, 0))}`}</Button></div>}
           <MoneyNotice m={order} />

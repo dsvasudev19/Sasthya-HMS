@@ -97,7 +97,9 @@ export class VisitDraft {
   private since = 0
   private tries = 0
   private running: Promise<void> | null = null
-  constructor(readonly id: string, readonly who: string) {}
+  readonly id: string
+  readonly who: string
+  constructor(id: string, who: string) { this.id = id; this.who = who }
 
   subscribe = (f: () => void) => { this.heard.add(f); return () => { this.heard.delete(f) } }
   private put(p: Partial<DraftState>) { this.state = { ...this.state, ...p }; this.heard.forEach((f) => f()) }

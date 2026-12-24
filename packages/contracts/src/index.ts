@@ -1,5 +1,6 @@
 import { z } from "zod";
 export * from "./dosage";
+export * from "./labFlag";
 import { GST_STATES, gstinProblem, isHsn } from "@hms/billing-core/gst";
 
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);

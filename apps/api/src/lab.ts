@@ -1,4 +1,4 @@
-import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
+import { labFlagFor, type LabFlagName, type LabLimits, type LabResultRow, type PaymentMethod } from "@hms/contracts";
 import { nextSeq, Prisma, type TenantTx } from "@hms/db";
 import { olderSql, type Before } from "./older";
 import { labSupervisors } from "@hms/db/lab";
@@ -12,19 +12,11 @@ import { httpError } from "./util";
 type Num = { toNumber(): number } | number | null | undefined;
 const n = (v: Num) => (v === null || v === undefined ? null : typeof v === "number" ? v : v.toNumber());
 
-export type Flag = "NORMAL" | "LOW" | "HIGH" | "CRITICAL_LOW" | "CRITICAL_HIGH";
+export type Flag = LabFlagName;
 export const isCritical = (f: string | null | undefined) => f === "CRITICAL_LOW" || f === "CRITICAL_HIGH";
 export interface Limits { refLow: Num; refHigh: Num; critLow: Num; critHigh: Num }
 
-/** Compares a numeric result with its reference and critical limits. Null when there is no reference range: nothing says it is normal. */
-export function flagFor(value: number, t: Limits): Flag | null {
-  const [cl, rl, rh, ch] = [n(t.critLow), n(t.refLow), n(t.refHigh), n(t.critHigh)];
-  if (cl !== null && value <= cl) return "CRITICAL_LOW";
-  if (ch !== null && value >= ch) return "CRITICAL_HIGH";
-  if (rl !== null && value < rl) return "LOW";
-  if (rh !== null && value > rh) return "HIGH";
-  return rl === null && rh === null ? null : "NORMAL";
-}
+export const flagFor = (value: number, t: Limits): Flag | null => labFlagFor(value, limitsOf(t));
 
 export const rangeText = (t: { refLow: Num; refHigh: Num }) => {
   const [lo, hi] = [n(t.refLow), n(t.refHigh)];

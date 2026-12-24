@@ -243,6 +243,7 @@ export interface LabItem extends LabLimits {
   method?: string | null
   sampleBarcode?: string | null
   resultedAt: string | null
+  test?: { turnaroundHours: number | null; sampleType: string }
 }
 export interface LabOrder {
   id: string
@@ -262,7 +263,10 @@ export interface LabOrder {
   verification: LabVerification | null
   versions: { version: number; reason: string | null; verification: LabVerification; issuedAt: string }[]
   cancelReason: string | null
+  /** The message that told the patient the report is ready, if one was made. Only with one order, not in a list. */
+  notice?: { status: string; createdAt: string; sentAt: string | null } | null
 }
+export interface LabPrevious { itemId: string; value: string | null; numeric: boolean; unit: string | null; flag: LabFlag | null; at: string; orderNo: string }
 export type LabVerification = 'SECOND_PERSON' | 'SAME_PERSON' | 'AMENDER' | 'NOT_RECORDED'
 export interface LabRange extends LabLimits { id: string; sex: 'MALE' | 'FEMALE' | 'OTHER' | null; ageUnit: 'DAYS' | 'MONTHS' | 'YEARS'; ageFrom: number | null; ageTo: number | null }
 export interface LabSettings { allowSameVerifier: boolean; criticalEscalateMinutes: number; verifiers: { id: string; name: string | null }[] }

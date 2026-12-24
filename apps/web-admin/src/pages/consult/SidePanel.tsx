@@ -9,14 +9,14 @@ import { Load, Pill, Problem, Tabs } from '../../components/States'
 import { Button } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
 import { drName, FLAG_CLS, FLAG_LABEL } from '../../lib/lab'
-import type { Amendment, LabFlag, NoteVersion, Vitals } from '../../lib/types'
+import type { Amendment, LabFlag, NoteVersion, Vitals, LabOrder } from '../../lib/types'
 import { VITALS, vitalsText } from '../../lib/visitDraft'
 import { shortDay } from './NoteEditor'
 import { ORDER_STATUS, STAND } from '../lab/status'
 import { Fold, NoteView } from './NoteView'
 
 type Visit = NoteVersion & { type: 'VISIT'; at: string; id: string; completed: boolean; channel: 'IN_PERSON' | 'TELE'; doctor: string | null; branch: string; rxNo: string | null; version: number; amendments: { version: number; at: string; by: string | null; reason: string; before: Amendment['before'] }[] }
-type Lab = { type: 'LAB'; at: string; id: string; orderNo: string; status: string; version: number; items: { id: string; testName: string; result: string | null; unit: string | null; refRange: string | null; flag: LabFlag | null }[] }
+type Lab = { type: 'LAB'; at: string; id: string; orderNo: string; status: LabOrder['status']; version: number; items: { id: string; testName: string; result: string | null; unit: string | null; refRange: string | null; flag: LabFlag | null }[] }
 type Event = Visit | Lab | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] } | ({ type: 'DOCUMENT'; at: string } & DocRow)
 export interface RecordData { patient: { chronicConditions: string[]; clinicalNotes: string | null; bloodGroup: string | null }; events: Event[]; vitals: ({ at: string } & Vitals)[]; counts: { visits: number; labs: number; documents: number } }
 export const useRecord = (patientId: string, exclude: string) => useQuery({ queryKey: ['patient-history', patientId, exclude], queryFn: () => api<RecordData>(`/patients/${patientId}/history?exclude=${exclude}`) })
