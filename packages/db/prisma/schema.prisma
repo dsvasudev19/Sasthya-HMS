@@ -134,6 +134,9 @@ model Tenant {
   patientAdvances        PatientAdvance[]
   agreements             TenantAgreement[]
   tenantLimits           TenantLimits[]
+  patientAllergies       PatientAllergy[]
+  safetyOverrides        SafetyOverride[]
+  interactionRules       InteractionRule[]
 
   @@map("tenants")
   @@schema("platform")
@@ -210,6 +213,10 @@ model Patient {
   // Standing clinical facts shown on every consultation: allergies and long-term conditions matter more than any single visit.
   bloodGroup        String?   @map("blood_group")
   allergies         String[]  @default([])
+  // NOT_RECORDED (nobody asked), NONE_KNOWN (asked, and who confirmed it) or RECORDED (the list above). Details are in PatientAllergy.
+  allergyStatus      String    @default("NOT_RECORDED") @map("allergy_status")
+  allergyConfirmedBy String?   @map("allergy_confirmed_by") @db.Uuid
+  allergyConfirmedAt DateTime? @map("allergy_confirmed_at") @db.Timestamptz(3)
   chronicConditions String[]  @default([]) @map("chronic_conditions")
   clinicalNotes     String?   @map("clinical_notes")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -236,6 +243,8 @@ model Patient {
   careContexts   AbdmCareContext[]
   consents       AbdmConsentArtifact[]
   advances       PatientAdvance[]
+  allergyRecords PatientAllergy[]
+  overrides      SafetyOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -674,6 +683,8 @@ model Consultation {
   // Assigned when the doctor signs off. rxCode lets anyone (a pharmacy, an insurer) confirm a printout is genuine.
   rxNo          String?   @map("rx_no")
   rxCode        String?   @unique @map("rx_code")
+  // What the safety check found at signing: the allergy status and list as they were, and every alert. Frozen with the prescription.
+  safetyCheck   Json?     @map("safety_check")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -685,6 +696,7 @@ model Consultation {
   items       PrescriptionItem[]
   dispenses   Dispense[]
   labOrders   LabOrder[]
+  overrides   SafetyOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, appointmentId])
@@ -712,6 +724,89 @@ model PrescriptionItem {
 
   @@index([tenantId, consultationId])
   @@map("prescription_items")
+  @@schema("hms")
+}
+
+// One recorded allergy. Closed when removed, never rewritten. Patient.allergies mirrors the open rows for every screen that reads the list.
+model PatientAllergy {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  patientId  String    @map("patient_id") @db.Uuid
+  text       String
+  reaction   String?
+  // MILD, MODERATE or SEVERE.
+  severity   String?
+  recordedBy String?   @map("recorded_by") @db.Uuid
+  recordedAt DateTime  @default(now()) @map("recorded_at") @db.Timestamptz(3)
+  endedBy    String?   @map("ended_by") @db.Uuid
+  endedAt    DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, patientId])
+  @@map("patient_allergies")
+  @@schema("hms")
+}
+
+// Why someone went ahead despite a safety alert, with the alert, medicine and allergy as they were. Append-only.
+model SafetyOverride {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  patientId      String?  @map("patient_id") @db.Uuid
+  // PRESCRIBE (a doctor signing) or DISPENSE (the counter handing over).
+  stage          String
+  consultationId String?  @map("consultation_id") @db.Uuid
+  dispenseId     String?  @map("dispense_id") @db.Uuid
+  alertKey       String   @map("alert_key")
+  kind           String
+  level          String
+  title          String
+  detail         String
+  medicine       String?
+  allergy        String?
+  source         String?
+  reason         String?
+  createdBy      String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  patient      Patient?      @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  consultation Consultation? @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  dispense     Dispense?     @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, consultationId])
+  @@index([tenantId, dispenseId])
+  @@index([tenantId, patientId])
+  @@map("safety_overrides")
+  @@schema("hms")
+}
+
+// An interaction the hospital wants flagged, with the source it took it from. Nothing is built in.
+model InteractionRule {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  a          String
+  b          String
+  aLabel     String    @map("a_label")
+  bLabel     String    @map("b_label")
+  severity   String
+  advice     String
+  source     String
+  active     Boolean   @default(true)
+  enteredBy  String    @map("entered_by") @db.Uuid
+  reviewedBy String?   @map("reviewed_by") @db.Uuid
+  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, active])
+  @@map("interaction_rules")
   @@schema("hms")
 }
 
@@ -841,6 +936,7 @@ model Dispense {
   shiftId        String?  @map("shift_id") @db.Uuid
   consultationId String?  @map("consultation_id") @db.Uuid
   invoiceId      String?  @map("invoice_id") @db.Uuid
+  safetyCheck    Json?    @map("safety_check")
   createdBy      String?  @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -852,6 +948,7 @@ model Dispense {
   invoice      Invoice?       @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   lines        DispenseLine[]
   returns      SaleReturn[]
+  overrides    SafetyOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceId])
