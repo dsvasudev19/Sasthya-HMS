@@ -20,7 +20,7 @@ test.describe.serial("operator", () => {
   });
 
   test("onboards a hospital, whose administrator joins with a password of their own", async () => {
-    link = await onboard(ops, { name: NAME, admin: "Dr Leela Sample", phone: PHONE, plan: /starter/i });
+    link = await onboard(ops, { name: NAME, admin: "Dr Leela Sample", phone: PHONE, plan: /unlimited/i });
     await join(owner, link, PASSWORD);
     await expect(owner.getByText(NAME).first()).toBeVisible();
     api = await apiAs({ login: PHONE, password: PASSWORD });
@@ -40,7 +40,7 @@ test.describe.serial("operator", () => {
     await invoicesPage(ops);
     await ops.getByRole("button", { name: /generate invoices/i }).click();
     await expect(ops.getByText(/\d+ invoices? created/i)).toBeVisible();
-    await expect(ops.getByRole("row", { name: new RegExp(NAME) })).toContainText(/₹\s?10,000.*DUE/);
+    await expect(ops.getByRole("row", { name: new RegExp(NAME) })).toContainText(/₹\s?20,000.*DUE/);
     await sql(id, "UPDATE platform.platform_invoices SET due_date = current_date - 45 WHERE tenant_id = $1", [id]);
     await ops.getByRole("button", { name: /run dunning/i }).click();
     await expect(ops.getByText(/1 (hospital )?suspended/i)).toBeVisible();
