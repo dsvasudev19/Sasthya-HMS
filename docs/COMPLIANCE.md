@@ -75,6 +75,8 @@ In the software (`packages/billing-core/src/gst.ts`, `src/tax.ts`, `src/gstRepor
 
 Left to the hospital: the category and rate of every item, with your accountant, before the first bill; filing returns; keeping books for the time section 36 of the CGST Act sets (72 months from the due date of the yearly return). The program does not make e-invoices (IRN) or e-way bills and does not connect to the GST portal. It refuses cash of ₹2 lakh or more from one person in a day (section 269ST of the Income-tax Act 1961; `tests/money-controls.test.ts`).
 
+**Sales in an internet cut** are given a provisional slip that says it is not a tax invoice. The tax invoice is made when the connection is back, with the time of the sale and the slip's number on it, at the rate that applied then. Section 31 of the CGST Act wants the invoice for goods at or before they are handed over: **ask your accountant whether this suits you**, or keep a numbered paper bill book for cuts.
+
 **Files for accounting software** are bookings made from the bills, credit notes, receipts and purchases here. They hold no patient's name unless someone asks for it. Which ledger is right, how much input tax a hospital may claim beside exempt care, and the opening balances are for the accountant. The file for Tally was made from its published format and **not tried with a real Tally**.
 
 **WhatsApp.** Messages go only to patients whose agreement is recorded, and only in texts Meta has approved. Meta processes the number, the words and any PDF: the hospital's privacy notice has to say so.
@@ -158,6 +160,8 @@ For the hospital's own register of data, and for patients who ask.
 | Text messages: number, words, delivery | Database, and your SMS company | Not deleted here; ask the company | People with the messages permission |
 | WhatsApp messages and the PDFs sent there | Database, and Meta, which keeps an uploaded PDF up to 30 days | Not deleted here; Meta's terms | As above; the patient |
 | WhatsApp agreement: who wrote it down, when, how | Database | Not deleted | People who see the patient |
+| For internet cuts, where the hospital switched it on: today's list, allergies and stock | Sealed in the browser of the computers it chose ([OFFLINE.md](OFFLINE.md)) | Until sign-out, or 24 hours without contact unless changed | The person, with their PIN |
+| What was entered in an internet cut | Database, as it was entered | Not deleted | The person; administrators |
 | Links to papers sent by SMS | Only a hash of the secret with the paper, and the link in the message until it is deleted | Stop working after 7 days | Whoever holds the link |
 | Files for the accountant | Only a note of days, totals and who made it | Not deleted | People who export for the whole hospital |
 | Phone notifications | Only that something is waiting, through Expo, Apple and Google, if switched on | Their terms | The person's phone |

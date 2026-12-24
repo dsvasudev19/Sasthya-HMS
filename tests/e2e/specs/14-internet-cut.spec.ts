@@ -128,6 +128,28 @@ test.describe.serial("an internet cut", () => {
     expect((await ok(api("GET", "/invoices?q=OFF-01-0003"))).map((i: { invoiceNo: string }) => i.invoiceNo)).toEqual([numbers[1]]);
   });
 
+  test("somebody who was registered already is not registered twice: a person decides", async () => {
+    await cut(true); await page.goto("/offline"); await unlock();
+    await page.getByRole("button", { name: /^new patient$/i }).click();
+    await page.getByLabel(/full name/i).fill(h.patients[0].fullName); await page.getByLabel(/mobile number/i).fill(h.patients[0].phone);
+    await expect(page.getByText(/already on today's list/i)).toBeVisible();
+    await pick(page, "Doctor", /any available/i);
+    const later = page.getByRole("button", { name: /^pay later$/i }); if (await later.count()) await later.click();
+    await page.getByRole("button", { name: /check in and print/i }).click();
+    await expect(page.getByText(/checked in with the provisional number/i)).toContainText("OFF-01-0004");
+    await cut(false);
+    await expect(page.getByText(/1 record needs somebody to decide/i)).toBeVisible({ timeout: 40_000 });
+    await open(page, "/offline-records", /records from internet cuts/i);
+    await page.getByRole("button", { name: /decide about OFF-01-0004/i }).click();
+    await look(page, "decide");
+    await page.getByRole("dialog").getByRole("button", { name: /^same person$/i }).click();
+    await expect(page.getByRole("dialog")).toContainText(/already here with token 1/i);
+    await page.getByRole("dialog").getByRole("button", { name: /^it is the same visit$/i }).click();
+    await expect(page.getByText(/nothing needs a decision/i)).toBeVisible();
+    expect(await rows("SELECT id FROM hms.patients WHERE phone = $1", [h.patients[0].phone])).toHaveLength(1);
+    expect(await rows("SELECT provisional_no FROM hms.appointments WHERE patient_id = $1", [h.patients[0].id])).toEqual([{ provisional_no: "OFF-01-0004" }]);
+  });
+
   test("signing out takes the stored lists with it", async () => {
     await page.goto("/"); await page.getByRole("button", { name: /your menu/i }).click(); await page.getByRole("menuitem", { name: /sign out/i }).click();
     await expect(page.getByRole("button", { name: /^sign in$/i })).toBeVisible();

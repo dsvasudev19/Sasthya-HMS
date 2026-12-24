@@ -55,7 +55,8 @@ async function expire() {
   const now = Math.max(Date.now(), m.clock)
   for (const p of await store.people()) if (p.pack && now - m.contactAt > p.hours * HOUR) await wipe(p.id, false)
 }
-async function wipe(personId: string, pinToo: boolean) { await store.patchPerson(personId, { pack: null, filledAt: null, ...(pinToo ? { lock: null, salt: null, tries: 0 } : {}) }); if (opened?.person.id === personId) lock(); await look(); tell() }
+/** Takes its turn with whatever is writing the same lists, so that nothing puts them back a moment later. */
+async function wipe(personId: string, pinToo: boolean) { await navigator.locks.request('hms-offline-write', () => store.patchPerson(personId, { pack: null, filledAt: null, ...(pinToo ? { lock: null, salt: null, tries: 0 } : {}) })); if (opened?.person.id === personId) lock(); await look(); tell() }
 
 const door = async <T>(path: string, body: object): Promise<T> => {
   const r = await fetch(`/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Device ${computer!.tenantId}.${computer!.key}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) })
@@ -110,14 +111,14 @@ const unpacked = (b: ArrayBuffer) => ({ iv: new Uint8Array(b.slice(0, 12)), data
 
 /** Runs while somebody is signed in: sends what waits, then brings the stored lists up to date. */
 async function refresh() {
-  if (!me?.can || !computer || view.reach !== 'online') return
+  const who = me; if (!who?.can || !computer || view.reach !== 'online') return
   await send()
-  const row = await store.person(me.id)
-  if (!row?.lock) return
+  if (!(await store.person(who.id))?.lock) return
   try {
     const { raw, pack } = await fetchPack(), dk = await importKey(raw); raw.fill(0)
     // Not over something entered a moment ago that the server has not seen: its stock would come back.
-    await navigator.locks.request('hms-offline-write', async () => { if ((await store.outbox()).some((x) => x.personId === me?.id)) return; await store.patchPerson(pack.person.id, { pack: await sealJson(dk, pack, `pack:${pack.person.id}`), filledAt: Date.now(), hours: pack.hours }) })
+    await navigator.locks.request('hms-offline-write', async () => { // Nor for somebody who has signed out while it was on its way.
+      if (me?.id !== who.id || pack.person.id !== who.id || (await store.outbox()).some((x) => x.personId === who.id)) return; await store.patchPerson(pack.person.id, { pack: await sealJson(dk, pack, `pack:${pack.person.id}`), filledAt: Date.now(), hours: pack.hours }) })
     await store.patchMeta({ contactAt: Date.now() }); await look()
   } catch (e) { if (e instanceof ApiError && (e.code === 'COMPUTER_ENDED' || e.code === 'OFF' || e.status === 403)) await contact(true) }
 }
@@ -177,15 +178,16 @@ export async function waitingEntries(): Promise<Entry[]> {
 // ───────────── afterwards ─────────────
 /** Sends in the order it was entered, one at a time, one window at a time. A record leaves this computer only after the server has said what became of it. */
 export async function send(): Promise<void> {
-  if (!me?.can || !computer || view.sending) return
+  const who = me; if (!who?.can || !computer || view.sending) return
   await navigator.locks.request('hms-offline-send', { ifAvailable: true }, async (got) => {
-    if (!got || !me) return
-    const mine = (await store.outbox()).filter((x) => x.personId === me!.id)
+    if (!got) return
+    const mine = (await store.outbox()).filter((x) => x.personId === who.id)
     if (mine.length) {
       show({ sending: true, problem: null })
       try {
         const key = await importKey(fromBase64((await api<{ key: string }>('/offline/key', { method: 'POST', body: JSON.stringify({ key: computer!.key }) })).key))
         for (const x of mine) {
+          if (me?.id !== who.id) return // signed out: the rest goes next time
           const entry = await openJson<Entry>(key, x.sealed, x.clientId)
           try { await api('/offline/entries', { method: 'POST', body: JSON.stringify({ key: computer!.key, entry }), signal: AbortSignal.timeout(45_000) }) } catch (e) {
             // No answer, or the server is unwell: it stays, and is sent again as it is. A plain no: it goes to the hospital's list instead.

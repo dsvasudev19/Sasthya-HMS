@@ -31,6 +31,8 @@ One part for each desk. Words in **bold** are on the screen. You see only what y
 
 **An outside paper.** Documents, **Scan or upload**. Choose the right patient and the right kind of paper. Papers signed by the patient go under Consent.
 
+**When the internet goes.** On a computer that is kept ready, a line at the top says so. Beforehand: **Set my PIN**, once. In a cut: **Work without internet**, your name, your PIN. Check in, vitals and medicine sales work there, for patients expected or seen today and for new ones. Everything gets a number like OFF-01-0001 and a provisional paper: write that number where you would write the token. Doctors write on paper. When the connection is back it goes in by itself; stay signed in until the line says nothing is waiting. Then look at **Records from internet cuts**: the real tokens and bills stand beside the provisional numbers, and anything marked **Decide** needs an answer. Do not clear the browser's data while something waits. Close the day only when nothing waits.
+
 ## Nurse
 
 **Readings before the doctor.** On **Today**, **Take vitals** beside the patient. Fill in what you measured, **Save vitals**. Leave empty what you did not measure.
@@ -185,6 +187,8 @@ After that the note is locked. **Correct this note** makes a new version with a 
 **Send a paper to the patient.** On a bill, a signed prescription or a released report: **Send to patient**. By SMS it is a private link that works for 7 days; on WhatsApp it is the PDF. The message names no illness, test or medicine. **Receipt after a payment** under Messages, Automatic sends receipts by itself.
 
 **Files for Tally.** Exports, **Tally and other accounts**. First give the ledgers the names your accountant uses. Choose the days (whole days that are over) and daily totals or bill by bill, and stay with one form. The page adds everything up a second way, against the GST summary and the day book, and makes no file if they differ. In Tally, import the ledgers first if they are new, then the vouchers, with "Overwrite voucher when a voucher with same GUID exists" set to Yes, so that a second import replaces and does not double. It has not been tried with a real Tally: use a copy of the company the first time. Opening balances are your accountant's to enter.
+
+**Internet cuts.** Settings, **Internet cuts**: switch it on, then open the same page on each computer that should go on without a connection, name it, and press **Keep this computer ready for an internet cut**. Choose computers that stay in the hospital. Try **Test print**. The list shows each one's last contact and what still waits there; **Take off the list** works from any computer. Records that did not fit wait under **Records from internet cuts** until you decide.
 
 **Look every morning at** Today, Needs attention. **Every month:** who has access; the GST summary with your accountant; Settings, Download records, once, to see that it works.
 

@@ -64,7 +64,7 @@ The apps were built and tested on computers. Nobody has yet used them for a day 
 
 - The demonstration hospital is marked: a yellow line on every page and "made up" on every paper. If the hospital you are about to use shows them, it is the wrong one.
 - Everyone does their own three commonest tasks from `docs/USER-GUIDE.md` in the demonstration hospital. Not in the real one: nothing entered there can be deleted afterwards, a test patient included.
-- Print the paper routine: what each desk does when the network is down. The staff app keeps some entries until it is back; the web screens need the network.
+- Print the paper routine: what each desk does when the network is down. The staff app keeps some entries until it is back. Computers made ready under Settings, Internet cuts, go on with arrivals, vitals and medicine sales: add them, let each person set a PIN, make the test print, then pull the network cable once and try it in the demonstration hospital. All other web screens need the network.
 - Put a name and a phone number at each desk: **[WHO HELPS, NUMBER, HOURS]**.
 - Start on a quiet weekday, one desk after the other. Keep the old system readable. Do not enter everything twice for longer than a week.
 
@@ -91,5 +91,6 @@ Said plainly, so that you can plan for it.
 - Speed was measured with made-up data (`docs/OPERATIONS.md`), not on your network.
 - No outside security test, no test with screen-reader users, no clinical approval.
 - The optional modules (blood bank, diet, ambulance, payroll, equipment, sterile supply, biomedical waste, radiology, medical records, intensive care, laboratory analysers, ABDM) are the newest part. No hospital has used one. Each is off until the operator switches it on, and each has something that a qualified person has to settle first: `docs/COMPLIANCE.md`, "Optional modules". Switch on one at a time.
+- Work through an internet cut was tried in a test browser with its network cut, not in a hospital. Ask your accountant about the provisional slips ([COMPLIANCE.md](COMPLIANCE.md)), and encrypt the disks of the computers you choose.
 - ABDM was never tried against the real gateway, and no real archive, X-ray, CT or ultrasound machine, laboratory analyser, bedside monitor or ventilator was connected.
 - Not in this version: e-invoices, claims sent to insurers electronically, single sign-on.
