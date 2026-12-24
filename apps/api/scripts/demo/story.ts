@@ -1,5 +1,5 @@
 import type { Patient, Stage } from "./hospital";
-import { PICTURES, type Role } from "./data";
+import { MEENA, PICTURES, RAMESH, type Role } from "./data";
 import { specimen } from "./papers";
 import { DAY, MIN } from "./world";
 
@@ -157,14 +157,17 @@ export async function story(s: Stage) {
   er(ago(48), { n: 50, complaint: "Fell from a swing, painful arm", triage: 3, vitals: { pulse: 106, spo2: 99, painScore: 6 }, seen: 11, doctor: "DIYA" });
   er(ago(130), { n: 55, complaint: "Wheezing after play", triage: 3, vitals: { pulse: 118, spo2: 93 }, seen: 9, doctor: "DIYA", then: "observe", after: 25 });
 
-  // ── today's queue ──
+  // ── today's queue: the quarters of an hour q(2) and q(4) stay free, for the patient who is booked while people watch ──
   plan(T(0, 8, 45), () => s.openTill());
   const grid = Math.floor((now - T(0, 0)) / (15 * MIN)), q = (k: number) => T(0, 0) + (grid + k) * 15 * MIN, early = T(0, 8, 50), some = (i: number) => () => s.others().filter((p) => p.last < T(-3, 0) || p.last > T(0, 0))[i] ?? s.others()[i]!;
   const grown = (i: number) => () => s.others().filter((p) => !p.child)[i]!, small = (i: number) => () => s.others().filter((p) => p.child)[i]!;
   visit(grown(11), q(-6), { picture: picture("bp"), bookAt: early }); visit(grown(12), q(-5), { picture: picture("cold"), bookAt: early }); visit(grown(13), q(-4), { picture: picture("acid"), bookAt: early, unpaid: true });
   visit(small(1), q(-6), { picture: picture("childfever"), bookAt: early }); visit(small(2), q(-4), { picture: picture("growth"), bookAt: early });
-  visit(grown(14), q(-5), { picture: picture("back"), walkOut: "NO_SHOW", bookAt: early }); visit(grown(15), T(0, 18), { picture: picture("cold"), stopAt: "SCHEDULED", bookAt: early });
+  visit(grown(14), q(-5), { picture: picture("back"), walkOut: "NO_SHOW", bookAt: early }); visit(grown(15), T(0, 20), { picture: picture("cold"), stopAt: "SCHEDULED", bookAt: early });
   plan(ago(70), async () => { const a = await send("RAVI", "POST", "/appointments", { patientId: grown(16)().id, doctorId: id("DEV"), scheduledAt: iso(q(6)), channel: "IN_PERSON", reason: "Blood pressure check" }); await send("RAVI", "PATCH", `/appointments/${a.id}`, { status: "CANCELLED" }); });
+  // Meena's blood count came back far too low and nobody has answered it. Ramesh has been seen up to the diagnosis, kept as a draft: penicillin again.
+  visit(() => byNo(MEENA), q(-3), { picture: picture("tired"), text: { reason: "Tired and short of breath", complaints: "Very tired for two months, short of breath on one flight of stairs.", diagnosis: "Anaemia, cause to be found" }, tests: ["HB"], fixed: { HB: 6.3 }, labStop: "RESULTED", labSpeed: 0.2, bookAt: early });
+  visit(() => byNo(RAMESH), q(-2), { picture: picture("cold"), text: { reason: "Cough with fever", complaints: "Cough with yellow phlegm and fever for four days.", diagnosis: "Chest infection" }, vitals: { bpSystolic: 134, bpDiastolic: 84, tempC: 38.2, pulse: 94, spo2: 97, weightKg: 72 }, stopAt: "DRAFT", bookAt: early });
   // Harish is with the doctor. He reacts to penicillin: add amoxicillin to his prescription and see what happens.
   visit(() => byNo(2), q(-1), { picture: picture("cold"), text: { reason: "Sore throat and fever", complaints: "Sore throat for three days, pain on swallowing, mild fever." }, vitals: { bpSystolic: 128, bpDiastolic: 82, tempC: 38.1, pulse: 90, spo2: 98, weightKg: 71 }, stopAt: "DRAFT", bookAt: early, arrives: 9 });
   // Kamala is next: her sugar over six months is on the screen.
@@ -172,7 +175,7 @@ export async function story(s: Stage) {
   visit(grown(17), q(1), { picture: picture("tired"), stopAt: "CHECKED_IN", arrives: 19 });
   visit(small(3), q(0), { picture: picture("loose"), stopAt: "VITALS", bookAt: early, arrives: 13 }); visit(small(4), q(1), { picture: picture("wheeze"), stopAt: "CHECKED_IN", arrives: 18 });
   visit(grown(18), q(3), { picture: picture("cold"), stopAt: "SCHEDULED", bookAt: early }); visit(grown(19), q(5), { picture: picture("bp"), stopAt: "SCHEDULED", bookAt: early }); visit(small(5), q(4), { picture: picture("childfever"), stopAt: "SCHEDULED", bookAt: early });
-  visit(grown(20), q(2), { picture: picture("bp"), text: { reason: "Video follow-up, blood pressure" }, tele: true, stopAt: "SCHEDULED", bookAt: early });
+  visit(grown(20), q(7), { picture: picture("bp"), text: { reason: "Video follow-up, blood pressure" }, tele: true, stopAt: "SCHEDULED", bookAt: early });
   for (const [i, d] of [1, 1, 1, 2, 3].entries()) plan(T(-1, 16, 5 * i), () => { const p = some(12 + i)(), doctor = p.child ? "DIYA" : p.picture.doctor; return send("RAVI", "POST", "/appointments", { patientId: p.id, doctorId: id(doctor), scheduledAt: iso(T(d, 10 + i, 15)), channel: "IN_PERSON", reason: p.picture.reason }); });
   plan(ago(55), async () => { await s.newcomer(ago(55)); });
   // Earlier visits of the people above, so that their records are not empty
@@ -183,7 +186,8 @@ export async function story(s: Stage) {
   order(ago(9), grown(21), ["FBS", "HBA1C"], { stop: "ORDERED" });
   order(ago(22), grown(22), ["TSH"], { stop: "COLLECTED" });
   order(ago(66), grown(23), ["CHOL", "CREAT"], { stop: "RESULTED", speed: 0.6 });
-  order(ago(58), () => byNo(28), ["HB", "WBC"], { stop: "RESULTED", fixed: { HB: 6.1, WBC: 7400 }, speed: 0.8 }); // far too low: somebody has to say what was done
+  order(ago(58), () => byNo(28), ["HB", "WBC"], { stop: "RESULTED", fixed: { HB: 6.1, WBC: 7400 }, speed: 0.6 }); // far too low: answered soon, as it should be
+  plan(ago(12), async () => { const p = byNo(28).id, a = ((await send("DEV", "GET", "/lab/alerts")) as { id: string; patient: { id: string } }[]).find((x) => x.patient.id === p)!; return send("DEV", "POST", `/lab/alerts/${a.id}/acknowledge`, { action: "Spoke to his son, coming in this afternoon for admission" }); });
   order(ago(100), grown(24), ["URINE"], { speed: 0.8 });
   plan(ago(85), async () => { const o = await send("LATA", "POST", "/lab/orders", { patientId: grown(25)().id, testIds: [test["WBC"]] }); await send("LATA", "POST", `/lab/orders/${o.id}/collect`, {}); await send("LATA", "POST", `/lab/orders/${o.id}/sample-reject`, { reason: "Sample had clotted, asked for a new one" }); });
   plan(ago(120), async () => { const o = await send("LATA", "POST", "/lab/orders", { patientId: grown(26)().id, testIds: [test["TSH"]] }); await send("LATA", "POST", `/lab/orders/${o.id}/cancel`, { reason: "Ordered twice by mistake" }); });

@@ -29,10 +29,10 @@ All end in `@demo.invalid`, an address that cannot exist.
 | `owner` | Overview, reports, approvals |
 | `admin` | Settings, people, price list |
 | `desk` | Queue, registration, bills |
-| `doctor` | General physician with today's queue |
+| `doctor` | Dr Anita Rao, general physician with today's queue; ₹400 a visit |
 | `child.doctor`, `surgeon`, `anaesthetist` | Children's clinic, theatre |
 | `nurse`, `night.nurse` | Emergency, wards |
-| `pharmacy` | Counter, stock, purchases |
+| `pharmacy` | Counter, stock, purchases. The morning shift is counted and closed: open the next one |
 | `lab`, `pathologist` | Samples and results; verifying and releasing |
 | `insurance` | Claims and companies |
 
@@ -44,12 +44,30 @@ Open two browsers, or one private window beside the other: one for the desk, one
 |---|---|
 | **Harish Udaharan** | With the doctor now, sore throat. **Allergic to penicillin**, severe |
 | **Kamala Namuna** | Next in the queue. Diabetes: HbA1c 9.4, 8.6, 7.9, 7.1 over six months |
-| **Ashok Kalpit** | Haemoglobin 6.1, critical, nobody has answered yet |
+| **Ramesh Kale**, 51 | Seen up to the diagnosis and kept as a draft. **Allergic to penicillin**: add Amoxicillin and complete the visit |
+| **Meena Joshi**, 36 | Haemoglobin 6.3, critical, the one result nobody has answered yet |
+| **Ashok Kalpit** | Haemoglobin 6.1 earlier today, answered: shows who did what, and when |
 | **Unidentified man, about 40** | Emergency, level 2, brought by the police, no record yet |
 | **Aarav Udaharan** | Emergency, waiting longer than his level allows |
 | **Suresh Namuna** | Came to emergency with chest pain today, admitted from there |
-| **Bharat, Sunita, Nikhil, Shanta, Ramesh** | The other five in beds: insured, going home tomorrow, on a package, moved to a private room, in theatre now |
+| **Bharat, Sulekha, Nikhil, Shanta, Rajendra** | The other five in beds: insured, going home tomorrow, on a package, moved to a private room, in theatre now |
 | **Savitri Kalpit** | Went home this morning, final bill not made |
+
+## One patient from the door to the owner
+
+The walk that shows most in the least time registers **Sunita Pawar**, 42, mobile 6000000001, in front of the audience, so nobody of that name is here. Dr Anita Rao has hours from 8 am to 9 pm on every day, Sunday too, and a free time within the hour.
+
+| Signed in as | Do |
+|---|---|
+| `desk` | Register and book her with Dr Anita Rao, check her in, take ₹400 |
+| `nurse` | Record the penicillin allergy; blood pressure 118/76, pulse 104, temperature 38.4 |
+| `doctor` | Diagnosis, Paracetamol and Amoxicillin: the allergy stops the visit. Order Haemoglobin and Total WBC, take the Amoxicillin out, complete |
+| `desk` | Take the ₹180 of the laboratory bill |
+| `lab`, `doctor`, `pathologist` | Haemoglobin 6.2 is critical; the doctor answers it; the pathologist releases the report |
+| `pharmacy` | Open a shift, load her prescription, take the cash |
+| `owner` | Billing, Day and closing: type ₹50 less than expected and see it ask why. Do not close the day. Then Overview |
+
+`apps/api/tests/demo-walk.test.ts` takes these steps on every test run. After a rehearsal, remove and load the hospital again: it comes back the same, without her.
 
 ## Twenty minutes with an owner
 
@@ -71,17 +89,17 @@ Open two browsers, or one private window beside the other: one for the desk, one
 | 0 to 2 | `doctor`, Workspace | The queue: who is here, who has readings |
 | 2 to 7 | Harish, Continue | Add **Amoxicillin** and complete the visit: it stops, because of the allergy, and asks for a reason in writing. Take it out and choose another. "It checks allergies and the same ingredient twice. It does not check doses, and it knows only the pairs of medicines your own doctors enter" |
 | 7 to 11 | Kamala, Open | Earlier visits, files, the course of HbA1c. Write the visit and print the prescription |
-| 11 to 13 | Bell, critical result | Ashok, 6.1. Write what was done; it is kept with name and time. Until then it goes on reminding |
+| 11 to 13 | Bell, critical result | Meena, 6.3. Write what was done; it is kept with name and time. Until then it goes on reminding |
 | 13 to 16 | Inpatients, Bharat | Chart, rounds, orders. Corrections are new entries, nothing is rubbed out |
 | 16 to 18 | Emergency | Sickest first; who has waited too long; the man without a name |
-| 18 to 20 | Operation theatre | Ramesh in progress. Try to book the surgeon at the same time: refused |
+| 18 to 20 | Operation theatre | Rajendra in progress. Try to book the surgeon at the same time: refused |
 
 ## Twenty minutes with a pharmacist
 
 | Min | Show | Say |
 |---|---|---|
 | 0 to 2 | `pharmacy`, Dashboard | Prescriptions waiting, low stock, expiry |
-| 2 to 7 | Point of sale | Load a waiting prescription. The batch that expires first goes first. Take cash and print |
+| 2 to 7 | Point of sale | Open the shift with ₹2,000. Load a waiting prescription. The batch that expires first goes first. Take cash and print |
 | 7 to 9 | Same, a Schedule H medicine without a prescription | It asks who prescribed |
 | 9 to 12 | Inventory, Expiry and alerts | Saline that has expired and cannot be sold; vitamin D that expires in three weeks. Write off the first |
 | 12 to 15 | Purchases | An order still on its way; a delivery received and part paid |

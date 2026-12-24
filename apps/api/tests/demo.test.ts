@@ -69,13 +69,13 @@ describe("the demonstration hospital", () => {
       critical: await tx.labResultAlert.count({ where: { acknowledgedAt: null } }), inBeds: await tx.admission.count({ where: { status: "ADMITTED" } }), discount: await tx.discountApproval.count({ where: { status: "PENDING" } }), hba1c: await tx.labOrderItem.count({ where: { test: { code: "HBA1C" }, order: { patient: { fullName: { startsWith: "Kamala" } }, status: "RELEASED" } } }),
       expired: await tx.stockBatch.count({ where: { expiryDate: { lt: from }, qtyOnHand: { gt: 0 } } }), soon: await tx.stockBatch.count({ where: { expiryDate: { gte: from, lt: new Date(demo.now + 30 * 86_400_000) }, qtyOnHand: { gt: 0 } } }), company: await tx.companyReceipt.count(), packages: await tx.patientPackage.count(), feedback: await tx.feedback.count({ where: { score: { not: null } } }), documents: await tx.patientDocument.count(), deposits: await tx.patientAdvance.count({ where: { balancePaise: { gt: 0 } } }), returns: await tx.saleReturn.count(),
     }));
-    assert.ok(n.critical >= 1 && n.inBeds === 6 && n.discount === 1 && n.hba1c === 4 && n.expired === 1 && n.soon === 1 && n.company === 1 && n.packages === 3 && n.feedback >= 15 && n.documents >= 10 && n.deposits >= 3 && n.returns === 1, JSON.stringify(n));
-    assert.ok(demo.counts["patients"]! >= 55 && demo.counts["patients"]! <= 60);
+    assert.ok(n.critical === 1 && n.inBeds === 6 && n.discount === 1 && n.hba1c === 4 && n.expired === 1 && n.soon === 1 && n.company === 1 && n.packages === 3 && n.feedback >= 15 && n.documents >= 10 && n.deposits >= 3 && n.returns === 1, JSON.stringify(n));
+    assert.ok(demo.counts["patients"]! >= 57 && demo.counts["patients"]! <= 62);
   });
 
   it("holds nobody real: invented surnames, numbers no operator has been given, sign-ins that cannot receive mail", async () => {
     const people = await raw((tx) => tx.patient.findMany({ select: { fullName: true, phone: true } }));
-    for (const p of people) { assert.match(p.fullName, / (Namuna|Udaharan|Kalpit|Example|Sample)$/); assert.match(p.phone!, /^65000\d{5}$/); }
+    for (const p of people) { assert.match(p.fullName, / (Namuna|Udaharan|Kalpit|Example|Sample)$|^(Ramesh Kale|Meena Joshi)$/); assert.match(p.phone!, /^65000\d{5}$/); }
     for (const s of demo.staff) assert.match(s.login, /@demo\.invalid$/);
   });
 

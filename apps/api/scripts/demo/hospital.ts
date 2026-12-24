@@ -1,7 +1,7 @@
 import { gstinCheckCharacter } from "@hms/billing-core";
 import { ConsoleProvider, deliverDue } from "@hms/notifications";
 import { resetClock, setClock } from "./clock";
-import { MEDICINES, NORMAL, OFF, PEOPLE, PICTURES, phoneOf, STAFF, type Person, type Picture, type Role } from "./data";
+import { MEDICINES, MEENA, NORMAL, OFF, PEOPLE, PICTURES, phoneOf, RAMESH, STAFF, type Person, type Picture, type Role } from "./data";
 import { clockTime, DAY, dice, MIN, openWorld, ymd, type Member, type World } from "./world";
 import { story } from "./story";
 import type { FileStore } from "../../src/storage";
@@ -27,7 +27,7 @@ export async function loadDemo(o: { at?: number; store?: FileStore; password?: s
 
 type Plan = (at: number, run: () => Promise<unknown>) => void;
 type Due = { id: string; duePaise: number; status: string };
-export interface VisitOptions { doctor?: Role; picture?: Picture; tele?: boolean; items?: Picture["items"]; tests?: string[]; fixed?: Record<string, number>; text?: Partial<Pick<Picture, "reason" | "complaints" | "diagnosis" | "advice">>; vitals?: object; unpaid?: boolean; walkOut?: "NO_SHOW" | "CANCELLED"; stopAt?: "SCHEDULED" | "CHECKED_IN" | "VITALS" | "DRAFT"; arrives?: number; bookAt?: number }
+export interface VisitOptions { doctor?: Role; picture?: Picture; tele?: boolean; items?: Picture["items"]; tests?: string[]; fixed?: Record<string, number>; text?: Partial<Pick<Picture, "reason" | "complaints" | "diagnosis" | "advice">>; vitals?: object; unpaid?: boolean; walkOut?: "NO_SHOW" | "CANCELLED"; stopAt?: "SCHEDULED" | "CHECKED_IN" | "VITALS" | "DRAFT"; arrives?: number; bookAt?: number; labStop?: LabStop; labSpeed?: number }
 export type LabStop = "ORDERED" | "COLLECTED" | "RESULTED";
 /** What the story needs from the builder. */
 export interface Stage {
@@ -43,11 +43,11 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
 
   // ── what an administrator sets up ──
   await send("OWNER", "PUT", "/settings/profile", { legalName: DEMO_NAME, address: "1 Example Road, Demo Nagar. Not a real place", phone: "00000 00000", gstStatus: "REGISTERED", gstin: `${NO_GSTIN}${gstinCheckCharacter(NO_GSTIN)}`, stateCode: "27", hsnDigits: 4, upiVpa: "demo@invalid", drugLicence: "DEMO-LICENCE-0000", pharmacistName: staff.PRIYA.name, pharmacistRegNo: "DEMO-0000", cardTax: { taxCategory: "TAXABLE", gstPercent: 18, hsnSac: "" } });
-  const week = (from: number, to: number) => [1, 2, 3, 4, 5, 6].map((d) => ({ weekday: d, startMinute: from * 60, endMinute: to * 60 }));
-  // Every weekday has hours, Sunday too, so that a demonstration on a Sunday also has a queue to show.
+  const week = (from: number, to: number) => [0, 1, 2, 3, 4, 5, 6].map((d) => ({ weekday: d, startMinute: from * 60, endMinute: to * 60 }));
+  // Every weekday has hours, Sunday too, and from early to late, so that a free time is always near when the product is shown.
   for (const [k, specialty, qualification, fee] of [["DEV", "General medicine", "MBBS, MD (specimen)", 40_000], ["DIYA", "Children", "MBBS, DCH (specimen)", 45_000], ["SUREN", "General surgery", "MBBS, MS (specimen)", 50_000]] as const) {
     await send("ADMIN", "PUT", `/doctor-profiles/${id(k)}`, { displayName: staff[k].name, specialty, qualification, registrationNo: `DEMO-${k}`, feeInPersonPaise: fee, feeTelePaise: fee - 10_000, slotMinutes: 15 });
-    await send("ADMIN", "PUT", `/doctor-profiles/${id(k)}/schedule`, { branchId, slots: [...week(9, 19), { weekday: 0, startMinute: 9 * 60, endMinute: 19 * 60 }] });
+    await send("ADMIN", "PUT", `/doctor-profiles/${id(k)}/schedule`, { branchId, slots: week(8, 21) });
   }
   await send("ADMIN", "PUT", `/doctor-profiles/${id("ANIKA")}`, { displayName: staff.ANIKA.name, specialty: "Anaesthesia", qualification: "MBBS, MD (specimen)", registrationNo: "DEMO-ANIKA" });
   const list = async () => (await send("ADMIN", "GET", "/price-list")).items as { id: string; code: string }[];
@@ -117,14 +117,14 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
     const vitals = v.vitals ?? { ...(x.vitals.bp && !p.child ? { bpSystolic: x.vitals.bp[0] + r.int(-6, 6), bpDiastolic: x.vitals.bp[1] + r.int(-4, 4) } : {}), ...(x.vitals.temp ? { tempC: Number((x.vitals.temp + r.int(-3, 3) / 10).toFixed(1)) } : {}), pulse: (x.vitals.pulse ?? 78) + r.int(-5, 5), spo2: x.vitals.spo2 ?? r.int(97, 99), weightKg: p.child ? Number((8 + p.age * 2.4 + r.int(0, 10) / 10).toFixed(1)) : (p.gender === "MALE" ? 66 : 57) + (p.n % 14) };
     if (!v.tele) plan(arrive + 3 * MIN, () => send("NISHA", "PUT", `/appointments/${a.id}/vitals`, vitals));
     if (v.stopAt === "VITALS") return;
-    plan(start, async () => { if (v.tele) await send(doctor, "POST", `/appointments/${a.id}/tele/start`, {}); await send(doctor, "PUT", `/appointments/${a.id}/consultation`, { complaints: x.complaints }); });
+    plan(start, async () => { if (v.tele) await send(doctor, "POST", `/appointments/${a.id}/tele/start`, {}); await send(doctor, "PUT", `/appointments/${a.id}/consultation`, { complaints: x.complaints, ...(v.stopAt === "DRAFT" && v.text?.diagnosis ? { diagnosis: v.text.diagnosis } : {}) }); });
     if (v.stopAt === "DRAFT") return;
     plan(end, async () => {
       const items = (v.items ?? x.items).filter(([k]) => med[k] && !(p.penicillin && k === "amox"));
       const back = x.follow && ymd(slot + x.follow * DAY);
       const c = await send(doctor, "PUT", `/appointments/${a.id}/consultation`, { diagnosis: x.diagnosis, advice: x.advice, ...(back ? { followUpOn: back } : {}), items: items.map(([k, dose, frequency, durationDays, quantity]) => ({ medicineId: med[k]!.id, name: med[k]!.name, dose, frequency, durationDays, quantity })) });
       const tests = v.tests ?? (x.tests && r.chance(0.55) ? x.tests : []);
-      if (tests.length) lab(await send(doctor, "POST", `/appointments/${a.id}/lab-orders`, { testIds: tests.map((t) => test[t]) }), end + r.int(8, 20) * MIN, { picture: x.key, fixed: v.fixed });
+      if (tests.length) lab(await send(doctor, "POST", `/appointments/${a.id}/lab-orders`, { testIds: tests.map((t) => test[t]) }), end + r.int(8, 20) * MIN, { picture: x.key, fixed: v.fixed, stop: v.labStop, speed: v.labSpeed });
       await careful(doctor, `/appointments/${a.id}/consultation/complete`, {}, "overrides");
       if (v.tele) { await send(doctor, "POST", `/appointments/${a.id}/tele/end`, {}); const inv = await raw((tx) => tx.invoice.findFirst({ where: { appointmentId: a.id } })); if (inv) await pay(await due(inv.id), "UPI"); }
       if (items.length && (v.items || r.chance(0.86))) plan(end + r.int(5, 16) * MIN, () => sell(items, { patient: p, consultationId: c.id }));
@@ -189,12 +189,12 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
   const hernia = (await send("ADMIN", "POST", "/packages", { code: "HERNIA", name: "Hernia repair, 3 days", kind: "PROCEDURE", pricePaise: 3_200_000, taxCategory: "EXEMPT", sacCode: "999312", validDays: 60, cancelFeePercent: 5, items: [{ kind: "FEE", feeItemId: fee["OT_THEATRE"] }, { kind: "FEE", feeItemId: fee["OT_SURGEON"] }, { kind: "FEE", feeItemId: fee["OT_ANAESTHESIA"] }, { kind: "ROOM_DAY", wardKind: "GENERAL", quantity: 3 }, { kind: "MEDICINE", limitPaise: 200_000 }] })).id;
 
   // ── people who come through the door ──
-  const ALLERGIC: Record<number, Partial<Patient>> = { 2: { allergy: "Penicillin", penicillin: true }, 21: { allergy: "Penicillin", penicillin: true }, 33: { allergy: "Sulfa" }, 49: { allergy: "Peanut" } };
+  const ALLERGIC: Record<number, Partial<Patient>> = { 2: { allergy: "Penicillin", penicillin: true }, 21: { allergy: "Penicillin", penicillin: true }, [RAMESH]: { allergy: "Penicillin", penicillin: true }, 33: { allergy: "Sulfa" }, 49: { allergy: "Peanut" } };
   // Grown-ups and children take turns at the door, about three to one.
   const adults = PEOPLE.slice(1).filter((p) => !p.child), children = PEOPLE.filter((p) => p.child), waitingToCome: Person[] = [];
   while (adults.length || children.length) waitingToCome.push(...adults.splice(0, 3), ...children.splice(0, 1));
   /** Those with a part of their own later on: patients in beds, in the emergency department, or in today's queue. */
-  const keep = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 20, 22, 23, 13, 14, 18, 19, 26, 28, 34, 47, 50, 55]);
+  const keep = new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 20, 22, 23, 13, 14, 18, 19, 26, 28, 34, 47, 50, 55, RAMESH, MEENA]);
   const byNo = (n: number) => { const p = patients.find((x) => x.n === n); if (!p) throw new Error(`Patient ${n} has not been registered yet`); return p; };
   const comeIn = (n: number, at: number) => plan(at, async () => { const i = waitingToCome.findIndex((p) => p.n === n); if (i >= 0) await register(waitingToCome.splice(i, 1)[0]!, at, ALLERGIC[n]); });
   [...keep].forEach((n, i) => comeIn(n, T(START + 1 + (i % 3), 12, 3 * (i % 19))));
@@ -250,6 +250,9 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
   for (let d = START + 1; d < 0; d += 10) { await play(T(d + 10, 0) - 1 < T(0, 0) ? T(d + 10, 0) - 1 : T(0, 0) - 1); log(`  up to ${on(Math.min(d + 9, -1))}`); }
   await play(now);
   book.length = 0; // a report due in an hour is still in the laboratory
+  // The counter's morning is counted and closed: whoever shows the pharmacy opens the next shift.
+  const till = await send("PRIYA", "GET", "/pos/shift");
+  if (till.shift) await send("PRIYA", "POST", `/pos/shifts/${till.shift.id}/close`, { countedCashPaise: till.expectedCashPaise, notes: "Morning shift, handed over" });
   await dates();
   setClock(now);
   // The desk's question to the administrator runs out after two hours. In a demonstration it waits for a month.

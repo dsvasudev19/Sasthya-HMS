@@ -4,10 +4,10 @@ export const STAFF: { key: Role; name: string; role: string; login: string; show
   { key: "OWNER", name: "Omkar Demo", role: "OWNER", login: "owner", shows: "everything" },
   { key: "ADMIN", name: "Aditi Demo", role: "ADMIN", login: "admin", shows: "running the hospital day to day, approvals, closing the day" },
   { key: "RAVI", name: "Ravi Demo", role: "RECEPTIONIST", login: "desk", shows: "front desk, booking, bills" },
-  { key: "DEV", name: "Dr Dev Demo", role: "DOCTOR", login: "doctor", shows: "general medicine: consultation, allergy check, diabetic trend" },
+  { key: "DEV", name: "Dr Anita Rao", role: "DOCTOR", login: "doctor", shows: "general medicine: the doctor of the demonstration script" },
   { key: "DIYA", name: "Dr Diya Demo", role: "DOCTOR", login: "child.doctor", shows: "children" },
   { key: "SUREN", name: "Dr Suren Demo", role: "DOCTOR", login: "surgeon", shows: "surgery and the theatre list" },
-  { key: "ANIKA", name: "Dr Anika Demo", role: "DOCTOR", login: "anaesthetist", shows: "anaesthesia" },
+  { key: "ANIKA", name: "Dr Mohit Demo", role: "DOCTOR", login: "anaesthetist", shows: "anaesthesia" },
   { key: "NISHA", name: "Nisha Demo", role: "NURSE", login: "nurse", shows: "ward, vitals, emergency board" },
   { key: "NAVEEN", name: "Naveen Demo", role: "NURSE", login: "night.nurse", shows: "ward at night" },
   { key: "PRIYA", name: "Priya Demo", role: "PHARMACIST", login: "pharmacy", shows: "counter, stock, purchases" },
@@ -25,16 +25,19 @@ export const phoneOf = (n: number) => `65000${String(n).padStart(5, "0")}`;
 
 const SURNAMES = ["Namuna", "Udaharan", "Kalpit", "Example", "Sample"];
 const ADULTS: [string, "F" | "M", number][] = [
-  ["Kamala", "F", 58], ["Harish", "M", 47], ["Sunita", "F", 34], ["Raghav", "M", 61], ["Meera", "F", 29], ["Dinesh", "M", 52], ["Lalita", "F", 66], ["Imran", "M", 38], ["Geeta", "F", 44], ["Bharat", "M", 71],
+  ["Kamala", "F", 58], ["Harish", "M", 47], ["Sulekha", "F", 34], ["Raghav", "M", 61], ["Meera", "F", 29], ["Dinesh", "M", 52], ["Lalita", "F", 66], ["Imran", "M", 38], ["Geeta", "F", 44], ["Bharat", "M", 71],
   ["Pooja", "F", 26], ["Joseph", "M", 55], ["Savitri", "F", 73], ["Nikhil", "M", 31], ["Farida", "F", 49], ["Mohan", "M", 63], ["Anjali", "F", 24], ["Gurpreet", "M", 42], ["Shanta", "F", 68], ["Vikas", "M", 36],
   ["Rekha", "F", 51], ["Tariq", "M", 45], ["Usha", "F", 60], ["Kiran", "M", 28], ["Mary", "F", 39], ["Suresh", "M", 57], ["Bhavna", "F", 33], ["Ashok", "M", 69], ["Nirmala", "F", 54], ["Yusuf", "M", 41],
-  ["Chitra", "F", 48], ["Pradeep", "M", 50], ["Jaya", "F", 37], ["Ramesh", "M", 65], ["Tara", "F", 30], ["Lokesh", "M", 46], ["Parvati", "F", 76], ["Deepak", "M", 27], ["Zeenat", "F", 43], ["Umesh", "M", 59],
+  ["Chitra", "F", 48], ["Pradeep", "M", 50], ["Jaya", "F", 37], ["Rajendra", "M", 65], ["Tara", "F", 30], ["Lokesh", "M", 46], ["Parvati", "F", 76], ["Deepak", "M", 27], ["Zeenat", "F", 43], ["Umesh", "M", 59],
   ["Sharda", "F", 62], ["Anil", "M", 35], ["Vimala", "F", 56], ["Govind", "M", 74], ["Kavita", "F", 32], ["Balram", "M", 53],
 ];
 const CHILDREN: [string, "F" | "M", number][] = [["Aarav", "M", 4], ["Ira", "F", 2], ["Kabir", "M", 7], ["Myra", "F", 9], ["Rohan", "M", 11], ["Sara", "F", 1], ["Vihaan", "M", 5], ["Diya", "F", 13], ["Arjun", "M", 8], ["Naina", "F", 3], ["Zoya", "F", 6], ["Om", "M", 10], ["Tanvi", "F", 12], ["Reyansh", "M", 2]];
 export interface Person { n: number; name: string; gender: "FEMALE" | "MALE"; age: number; child: boolean }
 export const PEOPLE: Person[] = [...ADULTS.map((a) => [...a, false] as const), ...CHILDREN.map((c) => [...c, true] as const)]
   .map(([first, g, age, child], i) => ({ n: i + 1, name: `${first} ${SURNAMES[i % SURNAMES.length]}`, gender: g === "F" ? "FEMALE" as const : "MALE" as const, age, child }));
+/** Two people the demonstration script calls by name (docs/DEMO.md). As made up as the rest. Its third, Sunita Pawar, is registered in front of the audience: nobody here may be called that. */
+export const RAMESH = 61, MEENA = 62;
+PEOPLE.push({ n: RAMESH, name: "Ramesh Kale", gender: "MALE", age: 51, child: false }, { n: MEENA, name: "Meena Joshi", gender: "FEMALE", age: 36, child: false });
 
 /** Prices are made up, per tablet or bottle, in paise. */
 export const MEDICINES: { key: string; name: string; strength?: string; generic: string; form?: string; unit?: string; pack: number; packLabel?: string; price: number; h?: "H" | "H1"; qty: number; reorder: number; months: number; rack: string }[] = [
