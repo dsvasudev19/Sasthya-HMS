@@ -34,12 +34,47 @@ function speak(s: { lang: string; text: string }): Promise<void> {
   })
 }
 
+/** A TV that belongs to no hospital yet: it shows a code, and starts by itself once an administrator has typed that code in the app. */
+function Join({ shell, ended, onKey }: { shell: string; ended: boolean; onKey: (key: string) => void }) {
+  const [code, setCode] = useState(''), [down, setDown] = useState(false)
+  useEffect(() => {
+    let stop = false, timer = 0, token = '', until = 0
+    const ask = async () => {
+      let next = 3_000
+      try {
+        if (!token || Date.now() > until) {
+          const r = await fetch('/api/public/display-pairings', { method: 'POST', headers: { 'x-requested-with': 'hms' }, credentials: 'omit', signal: AbortSignal.timeout(10_000) })
+          if (!r.ok) throw new Error(String(r.status))
+          const b = (await r.json()) as { code: string; token: string; expiresAt: string }
+          token = b.token; until = Date.now() + 9.5 * 60_000; setCode(b.code)
+        } else {
+          const r = await fetch('/api/public/display-pairings', { headers: { authorization: `Pairing ${token}` }, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(10_000) })
+          if (r.status === 404) { token = ''; next = 0 } else if (!r.ok) throw new Error(String(r.status))
+          else { const b = (await r.json()) as { key?: string }; if (b.key && !stop) return onKey(b.key) }
+        }
+        setDown(false)
+      } catch { setDown(true); next = 15_000 }
+      if (!stop) timer = window.setTimeout(() => void ask(), next)
+    }
+    void ask()
+    return () => { stop = true; clearTimeout(timer) }
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <main className={clsx(shell, 'items-center justify-center gap-8 p-10 text-center')}>
+      <h1 className="text-4xl font-semibold">{ended ? 'This screen was ended. Join it again?' : 'Join this screen to your hospital'}</h1>
+      <p className="font-mono text-8xl font-bold tracking-[0.15em]" aria-label={code ? `Code ${code.split('').join(' ')}` : undefined}>{code ? `${code.slice(0, 3)} ${code.slice(3)}` : '··· ···'}</p>
+      <p className="max-w-3xl text-xl leading-relaxed text-white/80">In Swasthya, an administrator opens <b>Waiting-room screens</b>, presses <b>Add a screen</b> and types this code. The screen then starts by itself.</p>
+      {down && <p role="status" className="flex items-center gap-3 text-lg text-amber-300"><WifiOff size={22} />No connection. Trying again…</p>}
+    </main>
+  )
+}
+
 /**
- * The waiting-room screen: tokens, doctors and rooms, for a TV that nobody touches for days. It is opened by its own link, holds no staff sign-in and never
+ * The waiting-room screen: tokens, doctors and rooms, for a TV that nobody touches for days. It is joined with a code or opened by its own link, holds no staff sign-in and never
  * leads to the rest of the app. It asks again every few seconds, finds its way back after a lost connection, and says so plainly when what it shows is old.
  */
 export default function Display() {
-  const [key] = useState(readKey), [board, setBoard] = useState<Board | null>(null), [got, setGot] = useState(0), [ended, setEnded] = useState(!key), [now, setNow] = useState(() => Date.now()), [loud, setLoud] = useState(false), [fresh, setFresh] = useState<string[]>([])
+  const [key, setKey] = useState(readKey), [board, setBoard] = useState<Board | null>(null), [got, setGot] = useState(0), [ended, setEnded] = useState(false), [now, setNow] = useState(() => Date.now()), [loud, setLoud] = useState(false), [fresh, setFresh] = useState<string[]>([])
   const heard = useRef<Set<string> | null>(null), queue = useRef<Promise<void>>(Promise.resolve()), idle = useRef(true)
 
   useEffect(() => {
@@ -95,7 +130,7 @@ export default function Display() {
   const age = now - got, stale = !!board && age > STALE, old = !board || age > TOO_OLD
   const time = new Date(now).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' }), day = new Date(now).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' })
   const shell = 'flex h-screen flex-col overflow-hidden bg-[#0b1a33] text-white'
-  if (ended) return <div className={clsx(shell, 'items-center justify-center p-10 text-center')}><h1 className="text-4xl font-semibold">This screen is not connected</h1><p className="mt-4 max-w-2xl text-xl text-white/75">Its link has ended or is not complete. An administrator can make a new one under “Waiting-room screens”.</p></div>
+  if (!key || ended) return <Join shell={shell} onKey={(k) => { try { localStorage.setItem(KEY, k) } catch { /* it joins again after a restart */ } window.history.replaceState(null, '', '/display'); heard.current = null; setEnded(false); setKey(k) }} ended={ended} />
   const l = board?.language ?? 'BOTH'
   const lines = new Map<string, { doctor: string | null; room: string | null; tokens: { token: number; name?: string }[] }>()
   for (const w of board?.waiting ?? []) { const k = w.doctor ?? ''; if (!lines.has(k)) lines.set(k, { doctor: w.doctor, room: w.room, tokens: [] }); lines.get(k)!.tokens.push(w) }

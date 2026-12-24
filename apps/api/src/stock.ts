@@ -44,13 +44,13 @@ export async function allocateFefo(tx: TenantTx, o: { branchId: string; medicine
 /** Adds stock to a batch (creating it if new) and writes the ledger row. */
 export async function receiveBatch(
   tx: TenantTx,
-  o: { tenantId: string; branchId: string; medicineId: string; batchNo: string; expiryDate: Date; qty: number; costPaise?: number | null; by?: string; type?: "RECEIPT" | "TRANSFER_IN"; refType?: string; refId?: string; note?: string },
+  o: { tenantId: string; branchId: string; medicineId: string; batchNo: string; expiryDate: Date; qty: number; costPaise?: number | null; mrpPaise?: number | null; by?: string; type?: "RECEIPT" | "TRANSFER_IN"; refType?: string; refId?: string; note?: string },
 ) {
   const existing = await tx.stockBatch.findUnique({ where: { tenantId_branchId_medicineId_batchNo: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchNo: o.batchNo } } });
   if (existing && existing.expiryDate.getTime() !== o.expiryDate.getTime()) throw httpError(409, `Batch ${o.batchNo} already exists with a different expiry date`);
   const b = existing
-    ? await tx.stockBatch.update({ where: { id: existing.id }, data: { qtyReceived: { increment: o.qty }, qtyOnHand: { increment: o.qty }, costPaise: o.costPaise ?? existing.costPaise } })
-    : await tx.stockBatch.create({ data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchNo: o.batchNo, expiryDate: o.expiryDate, qtyReceived: o.qty, qtyOnHand: o.qty, costPaise: o.costPaise ?? undefined } });
+    ? await tx.stockBatch.update({ where: { id: existing.id }, data: { qtyReceived: { increment: o.qty }, qtyOnHand: { increment: o.qty }, costPaise: o.costPaise ?? existing.costPaise, mrpPaise: o.mrpPaise ?? existing.mrpPaise } })
+    : await tx.stockBatch.create({ data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchNo: o.batchNo, expiryDate: o.expiryDate, qtyReceived: o.qty, qtyOnHand: o.qty, costPaise: o.costPaise ?? undefined, mrpPaise: o.mrpPaise ?? undefined } });
   await tx.stockMovement.create({
     data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchId: b.id, type: o.type ?? "RECEIPT", qty: o.qty, refType: o.refType, refId: o.refId, note: o.note, createdBy: o.by },
   });

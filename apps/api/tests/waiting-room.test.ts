@@ -31,6 +31,24 @@ describe("a screen in the waiting room", () => {
     assert.ok(!list.includes(key.split(".")[1]!) && !list.includes(kept.tokenHash));
   });
 
+  it("can be joined by the code on the TV: once, for ten minutes, by an administrator, and only that TV gets in", async () => {
+    const tv = (await app.inject({ method: "POST", url: "/public/display-pairings" })).json() as { code: string; token: string };
+    const ask = async (t: string) => { const r = await app.inject({ method: "GET", url: "/public/display-pairings", headers: { authorization: `Pairing ${t}` } }); return { status: r.statusCode, body: r.json() }; };
+    assert.match(tv.code, /^[A-Z0-9]{6}$/); assert.deepEqual((await ask(tv.token)).body, { waiting: true });
+    assert.equal((await ask("x".repeat(43))).status, 404);
+    assert.equal((await call(desk, "POST", "/waiting-displays", { name: "By code", code: tv.code })).status, 403);
+    assert.equal((await call(admin1, "POST", "/waiting-displays", { name: "By code", code: "ZZZZZZ" })).body.code, "NO_SUCH_CODE");
+    const typed = `${tv.code.slice(0, 3).toLowerCase()}-${tv.code.slice(3)}`, both = await Promise.all([1, 2].map(() => call(admin1, "POST", "/waiting-displays", { name: "By code", code: typed })));
+    assert.deepEqual(both.map((r) => r.status).sort(), [201, 404], "one press wins");
+    const made = both.find((r) => r.status === 201)!; assert.equal(made.body.key, undefined, "no link is handed out");
+    const got = (await ask(tv.token)).body.key as string; assert.equal(got, `${T.tenantId}.${tv.token}`);
+    assert.equal((await screen(got)).body.screen, "By code"); assert.equal((await screen(`${O.tenantId}.${tv.token}`)).status, 401);
+    const late = (await app.inject({ method: "POST", url: "/public/display-pairings" })).json() as { code: string; token: string };
+    await admin.displayPairing.update({ where: { code: late.code }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    assert.equal((await call(admin1, "POST", "/waiting-displays", { name: "Too late", code: late.code })).status, 404); assert.equal((await ask(late.token)).body.code, "CODE_OVER");
+    assert.equal((await call(admin1, "DELETE", `/waiting-displays/${made.body.display.id}`)).status, 200);
+  });
+
   it("shows tokens, doctors and rooms, and nothing that says who somebody is", async () => {
     await call(admin1, "PUT", "/settings/waiting-room", { rooms: { [T.doctor.id]: "Room 2" } });
     const mine = await arrive(NAME, T.doctor.id, PHONE), other = await arrive("Second Waiting", null);

@@ -13,11 +13,10 @@ import SaleReceipt from '../../components/SaleReceipt'
 import { SaleSafetyPanel, useSaleSafety } from '../../components/SaleSafety'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { Button, Field, inputCls, Modal, useLeaveWarning } from '../../components/ui'
 import { DiscountPanel, useDiscount } from '../../components/Discount'
 import { Hold, MoneyNotice } from '../../components/Money'
 import { api, ApiError, printPdf } from '../../lib/api'
-import { useDraft, writeDraft } from '../../lib/drafts'
 import { useScanner } from '../../lib/scan'
 import { fmtDate, rupees } from '../../lib/format'
 import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
@@ -69,13 +68,15 @@ export function ShiftModal({ mode, state, onClose }: { mode: 'open' | 'close'; s
 interface Line { m: Medicine; qty: number; /** sold by the whole pack (strip) rather than loose units */ pack?: boolean }
 const stepOf = (l: Line) => (l.pack ? l.m.packSize : 1)
 interface PayRow { method: 'CASH' | 'UPI' | 'CARD'; amount: string; reference: string }
-interface Held { id: string; at: number; lines: Line[]; patient: PatientRow | null; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES'; rxId?: string | null; prescriber?: string; script?: Script; buyer?: Buyer }
+interface Held { id: string; createdAt: string; patient: Pick<PatientRow, 'id' | 'fullName' | 'patientNo'> | null; consultationId?: string | null; lines: { medicineId: string; qty: number; pack?: boolean }[]; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES'; prescriber: string; script?: Script; buyer?: Buyer }
 /** The rest of the prescription's particulars, and who a business bill is made out to. */
 interface Script { address: string; regNo: string }
 interface Buyer { open: boolean; gstin: string; address: string; state: string }
 const NO_SCRIPT: Script = { address: '', regNo: '' }
 const NO_BUYER: Buyer = { open: false, gstin: '', address: '', state: '' }
 const NONE: Held[] = []
+/** Medicines by id, wherever they stand in a long list. */
+const byIds = (ids: string[]) => (ids.length ? api<Medicine[]>(`/medicines?ids=${[...new Set(ids)].join(',')}`) : Promise.resolve([]))
 const METHOD = { CASH: { label: 'Cash', icon: Banknote }, UPI: { label: 'UPI', icon: Smartphone }, CARD: { label: 'Card', icon: CreditCard } } as const
 
 export default function Pos() {
@@ -98,8 +99,9 @@ export default function Pos() {
   const [discount, setDiscount] = useState('')
   const [discountMode, setDiscountMode] = useState<'PERCENT' | 'RUPEES'>('PERCENT')
   const [pays, setPays] = useState<PayRow[]>([{ method: 'CASH', amount: '', reference: '' }])
-  // Held bills belong to this counter and this person: kept while they are signed in, never on the computer's disk.
-  const HELD = `pos-held:${branchId}`, held = useDraft<Held[]>(HELD) ?? NONE
+  // Held bills are one person's at one branch, for a day. The server keeps them, so a closed tab loses none and no name stays on this computer.
+  const heldKey = ['pos-held', branchId], heldQ = useQuery({ queryKey: heldKey, queryFn: () => api<Held[]>('/pos/held') }), held = heldQ.data ?? NONE
+  const [parking, setParking] = useState(false)
   const [receipt, setReceipt] = useState<{ id: string; change: number; warnings?: string[] } | null>(null)
   const [autoPrint, setAutoPrint] = useState(() => { try { return localStorage.getItem('hms.pos.autoprint') === '1' } catch { return false } })
   const [tab, setTab] = useState<'items' | 'rx'>(params.get('show') === 'rx' ? 'rx' : 'items')
@@ -200,7 +202,7 @@ export default function Pos() {
     setRxId(rx.id)
     setLines([])
     void (async () => {
-      const all = await api<Medicine[]>('/medicines')
+      const all = await byIds(found.map((f) => f.id))
       setLines(found.flatMap((f) => { const m = all.find((x) => x.id === f.id); return m && m.onHand > 0 ? [{ m, qty: Math.min(f.qty, m.onHand) }] : [] }))
       const missing = rx.items.filter((i) => !i.medicineId || !all.find((x) => x.id === i.medicineId && x.onHand > 0))
       setNotice(missing.length ? `Not available to add: ${missing.map((i) => i.name).join(', ')}` : null)
@@ -214,20 +216,27 @@ export default function Pos() {
 
   const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setScript(NO_SCRIPT); setBuyer(NO_BUYER); setRxId(null); setPackId(''); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null); safety.clear(); d.clear() }
   const holdRef = useRef<() => void>(() => undefined)
-  const hold = () => {
-    if (!lines.length || lockedRef.current) return
-    if (held.length >= 10) { setNotice('Ten bills are on hold. Finish or clear one before holding another.'); return }
-    writeDraft(HELD, [{ id: crypto.randomUUID(), at: Date.now(), lines, patient, name, phone, discount, discountMode, rxId, prescriber, script, buyer }, ...held])
-    reset(); toast('Bill on hold. Open it again from “Held bills”')
+  /** What is on the counter now, as the server keeps it: which medicines and how many. Price and stock are looked up again when it is opened. */
+  const park = () => api('/pos/held', { method: 'POST', body: JSON.stringify({ patientId: patient?.id ?? null, consultationId: rxId, lines: lines.map((l) => ({ medicineId: l.m.id, qty: l.qty, pack: l.pack })), name, phone, prescriber, script, buyer, discount, discountMode }) })
+  const busyHold = async (f: () => Promise<void>) => {
+    if (parking || lockedRef.current) return
+    setParking(true); setNotice(null)
+    try { await f() } catch (e) { setNotice((e as Error).message) } finally { setParking(false); void qc.invalidateQueries({ queryKey: heldKey }) }
   }
+  const hold = () => { if (lines.length) void busyHold(async () => { await park(); reset(); toast('Bill on hold for today. Open it again from “Held bills”') }) }
   holdRef.current = hold
-  const resume = (h: Held) => {
+  const resume = (h: Held) => void busyHold(async () => {
+    const all = await byIds(h.lines.map((l) => l.medicineId))
     // What is on the counter now is put on hold in its place, not thrown away.
-    const rest = held.filter((x) => x.id !== h.id)
-    writeDraft(HELD, lines.length ? [{ id: crypto.randomUUID(), at: Date.now(), lines, patient, name, phone, discount, discountMode, rxId, prescriber, script, buyer }, ...rest] : rest)
-    safety.clear(); d.clear(); setPackId(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null)
-    setLines(h.lines); setPatient(h.patient); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode); setRxId(h.rxId ?? null); setPrescriber(h.prescriber ?? ''); setScript(h.script ?? NO_SCRIPT); setBuyer(h.buyer ?? NO_BUYER)
-  }
+    if (lines.length) await park()
+    await api(`/pos/held/${h.id}`, { method: 'DELETE' })
+    reset(); safety.clear(); d.clear()
+    const now = h.lines.map((l) => ({ l, m: all.find((m) => m.id === l.medicineId) })), short = now.filter(({ l, m }) => !m || m.onHand < l.qty)
+    setLines(now.flatMap(({ l, m }) => { const qty = m ? Math.min(l.qty, m.onHand) : 0; return m && qty > 0 ? [{ m, qty, pack: l.pack && qty % m.packSize === 0 }] : [] }))
+    setPatient(h.patient as PatientRow | null); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode); setRxId(h.consultationId ?? null); setPrescriber(h.prescriber); setScript(h.script ?? NO_SCRIPT); setBuyer(h.buyer ?? NO_BUYER)
+    if (short.length) setNotice(`Less in stock than when this bill was put on hold: ${short.map(({ m }) => (m ? medName(m) : 'a medicine no longer sold')).join(', ')}. Check the quantities.`)
+  })
+  useLeaveWarning(lines.length > 0)
 
   const d = useDiscount({ context: 'POS', subtotalPaise: subtotal, offPaise: discountPaise, patientId: patient?.id, customerName: patient ? undefined : name })
   const given = useRef(0)
@@ -323,12 +332,12 @@ export default function Pos() {
           {tab === 'items' && view === 'list' ? (
             <div className="overflow-hidden rounded-2xl ring-1 ring-line">
               <div className="grid grid-cols-[1fr_64px_84px_116px_84px] gap-3 bg-surface px-4 py-2.5 text-xs font-semibold text-muted"><span>Medicine</span><span>Rack</span><span>Expiry</span><span className="text-right">Stock</span><span className="text-right">MRP</span></div>
-              <ul role="listbox" className="divide-y divide-line">
+              <ul role="listbox" aria-label="Medicines" className="divide-y divide-line">
                 {meds.map((m, i) => {
                   const soon = m.nextExpiry && new Date(m.nextExpiry).getTime() - Date.now() < 90 * 86_400_000
                   return (
                     <li key={m.id} id={`med-${i}`} role="option" aria-selected={i === cursor} onMouseEnter={() => setCursor(i)} onClick={() => { add(m); input.current?.focus() }}
-                      className={clsx('grid cursor-pointer grid-cols-[1fr_64px_84px_116px_84px] items-center gap-3 px-4 py-2.5 text-sm', i === cursor && 'bg-brand-50', m.onHand <= 0 && 'opacity-60')}>
+                      className={clsx('grid cursor-pointer grid-cols-[1fr_64px_84px_116px_84px] items-center gap-3 px-4 py-2.5 text-sm', i === cursor && 'bg-brand-50', m.onHand <= 0 && 'text-muted')}>
                       <span className="min-w-0"><span className="block truncate font-semibold">{medName(m)}<Schedule c={m.scheduleClass} /></span><span className="block truncate text-xs text-muted">{[m.genericName, m.manufacturer].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></span>
                       <span className="text-xs text-muted">{m.rack ?? '-'}</span>
                       <span className={clsx('text-xs', soon ? 'font-semibold text-amber-700' : 'text-muted')}>{m.nextExpiry ? monthYear(m.nextExpiry) : '-'}</span>
@@ -373,8 +382,8 @@ export default function Pos() {
         <Hold m={sale} className="flex min-h-0 flex-1 flex-col">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="mr-auto flex items-center gap-2 font-semibold"><ShoppingCart size={18} /> Current bill</h2>
-          {held.length > 0 && <Select value="" onChange={(id) => { const h = held.find((x) => x.id === id); if (h) resume(h) }} placeholder={`Held bills (${held.length})`} options={held.map((h) => ({ value: h.id, label: h.patient?.fullName ?? (h.name || 'Walk-in'), hint: `${h.lines.length} items · ${new Date(h.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` }))} className="!w-44 !py-2" />}
-          <button onClick={hold} disabled={!lines.length} className="rounded-lg p-2 text-muted hover:bg-white hover:text-ink disabled:opacity-40" title="Hold this bill" aria-label="Hold this bill"><PauseCircle size={18} /></button>
+          {held.length > 0 && <Select ariaLabel="Held bills" value="" onChange={(id) => { const h = held.find((x) => x.id === id); if (h) resume(h) }} placeholder={`Held bills (${held.length})`} options={held.map((h) => ({ value: h.id, label: h.patient?.fullName ?? (h.name || 'Walk-in'), hint: `${h.lines.length} item${h.lines.length === 1 ? '' : 's'} · ${new Date(h.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}` }))} className="!w-44 !py-2" />}
+          <button onClick={hold} disabled={!lines.length || parking} className="rounded-lg p-2 text-muted hover:bg-white hover:text-ink disabled:opacity-40" title="Hold this bill" aria-label="Hold this bill"><PauseCircle size={18} /></button>
           <button onClick={reset} disabled={!lines.length && !patient} className="rounded-full p-2 text-muted hover:bg-white hover:text-red-600 disabled:opacity-40" title="Clear" aria-label="Clear bill"><Trash2 size={17} /></button>
         </div>
 

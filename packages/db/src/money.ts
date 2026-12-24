@@ -33,6 +33,13 @@ export async function saveMoneySettings(tx: TenantTx, tenantId: string, s: Money
 export const ceilingFor = (s: MoneySettings, roles: string[]): number => Math.max(0, ...roles.map((r) => s.discountCeilings[r] ?? DEFAULT_CEILING));
 
 /** Forgets kept answers past their date. They hold names and amounts, so they are not kept longer than they are useful. */
+/** Bills nobody came back to. They are shown for a day, and hold a customer's name. */
+export async function purgeHeldBills(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<number> {
+  let n = 0;
+  for (const t of await db.tenant.findMany({ where: onlyTenants ? { id: { in: onlyTenants } } : {}, select: { id: true } }))
+    n += (await withTenant(db, t.id, (tx) => tx.heldBill.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - 86_400_000) } } }))).count;
+  return n;
+}
 export async function purgeIdempotencyKeys(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<number> {
   let n = 0;
   for (const t of await db.tenant.findMany({ where: onlyTenants ? { id: { in: onlyTenants } } : {}, select: { id: true } }))

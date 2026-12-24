@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { goodsReceiptInput, purchaseCloseInput, purchaseOrderInput, supplierInput, supplierPatch, supplierPaymentInput } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { authorize, inScope } from "../authz";
+import { authorize, inScope, need } from "../authz";
 import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
@@ -238,6 +238,8 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const odd = input.lines.find((l) => l.gstPercent && !rates.has(l.gstPercent));
       if (odd) throw httpError(400, `${odd.gstPercent}% GST was not a rate in force on the bill's date. Check batch ${odd.batchNo}.`);
       const total = input.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
+      // Changing what a medicine is sold at takes the right to change the medicine itself.
+      if (input.lines.some((l) => l.setPrice && l.mrpPaise)) await need(req, "pharmacy:write");
       authorize(req, "pharmacy:purchase", { amountPaise: total });
       if (input.payment && input.payment.amountPaise > total) throw httpError(400, "The payment is more than the bill");
       const seq = await nextSeq(tx, tenantId, `grn:${year()}`);
@@ -245,8 +247,17 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
         data: { tenantId, branchId, supplierId: input.supplierId, poId: input.poId, grnNo: `GRN-${branchCode}-${year()}-${pad(seq)}`, billNo: input.billNo, billDate: input.billDate ? new Date(`${input.billDate}T00:00:00Z`) : undefined, totalPaise: total, receivedBy: staff(req).sub },
       });
       for (const l of input.lines) {
-        const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, by: staff(req).sub, refType: "grn", refId: g.id });
-        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
+        // Free goods are stock too. What was paid is spread over all of them, so the margin on this batch is the true one.
+        const all = l.qty + l.freeQty, unitCost = Math.round((l.qty * l.costPaise) / all);
+        const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: all, costPaise: unitCost, mrpPaise: l.mrpPaise, by: staff(req).sub, refType: "grn", refId: g.id });
+        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, freeQty: l.freeQty, costPaise: l.costPaise, mrpPaise: l.mrpPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
+        if (l.setPrice && l.mrpPaise) {
+          const was = await tx.medicine.findUniqueOrThrow({ where: { id: l.medicineId }, select: { pricePaise: true } });
+          if (was.pricePaise !== l.mrpPaise) {
+            await tx.medicine.update({ where: { id: l.medicineId }, data: { pricePaise: l.mrpPaise } });
+            await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "medicine.price", entity: "medicine", entityId: l.medicineId, meta: { from: was.pricePaise, to: l.mrpPaise, grnNo: g.grnNo, batchNo: l.batchNo } } });
+          }
+        }
       }
       if (po) {
         for (const medicineId of ids) await tx.purchaseOrderLine.update({ where: { id: po.lines.find((l) => l.medicineId === medicineId)!.id }, data: { receivedQty: { increment: input.lines.filter((l) => l.medicineId === medicineId).reduce((a, l) => a + l.qty, 0) } } });

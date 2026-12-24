@@ -232,6 +232,11 @@ export interface LabItem extends LabLimits {
   revision: number
   rangeLabel: string | null
   resultedBy: string | null
+  /** Set when another laboratory does the test. */
+  outsideLab: string | null
+  outsideSentAt: string | null
+  outsideReceivedAt: string | null
+  outsideDocumentId: string | null
   testName: string
   unit: string | null
   refRange: string | null

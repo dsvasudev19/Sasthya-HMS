@@ -20,8 +20,8 @@ const KEY = ['waiting-displays']
 
 function ScreenModal({ screen, doctors, onClose }: { screen?: Screen; doctors: Doc[]; onClose: () => void }) {
   const qc = useQueryClient()
-  const [f, setF] = useState({ name: screen?.name ?? '', language: screen?.language ?? ('BOTH' as Language), doctorIds: screen?.doctorIds ?? [] }), [tried, setTried] = useState(false), [key, setKey] = useState('')
-  const save = useMutation({ mutationFn: () => api<{ key?: string }>(screen ? `/waiting-displays/${screen.id}` : '/waiting-displays', { method: screen ? 'PATCH' : 'POST', body: JSON.stringify({ ...f, name: f.name.trim() }) }), onSuccess: (r) => { void qc.invalidateQueries({ queryKey: KEY }); if (r.key) setKey(r.key); else { toast('Screen saved'); onClose() } } })
+  const [f, setF] = useState({ name: screen?.name ?? '', language: screen?.language ?? ('BOTH' as Language), doctorIds: screen?.doctorIds ?? [] }), [tried, setTried] = useState(false), [key, setKey] = useState(''), [code, setCode] = useState(''), [byLink, setByLink] = useState(false)
+  const save = useMutation({ mutationFn: () => api<{ key?: string }>(screen ? `/waiting-displays/${screen.id}` : '/waiting-displays', { method: screen ? 'PATCH' : 'POST', body: JSON.stringify({ ...f, name: f.name.trim(), ...(screen || byLink ? {} : { code }) }) }), onSuccess: (r) => { void qc.invalidateQueries({ queryKey: KEY }); if (r.key) setKey(r.key); else { toast(screen ? 'Screen saved' : 'The TV shows the waiting room in a few seconds'); onClose() } } })
   if (key) return (
     <Modal title={`Link for ${f.name}`} size="lg" onClose={onClose}>
       <div className="space-y-4">
@@ -33,16 +33,17 @@ function ScreenModal({ screen, doctors, onClose }: { screen?: Screen; doctors: D
       </div>
     </Modal>
   )
-  const short = f.name.trim().length < 2
+  const short = f.name.trim().length < 2, letters = code.replace(/[^a-z0-9]/gi, ''), noCode = !screen && !byLink && letters.length !== 6
   return (
     <Modal title={screen ? 'Change the screen' : 'Add a screen'} onClose={onClose}>
-      <form noValidate className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); setTried(true); if (!short) save.mutate() }}>
-        <Field label="Name" required error={tried && short ? 'Give the screen a name.' : null} hint="Shown at the top of the screen."><input className={inputCls} value={f.name} maxLength={60} placeholder="Ground floor" onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field>
+      <form noValidate className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); setTried(true); if (!short && !noCode) save.mutate() }}>
+        {!screen && !byLink && <Field label="Code on the TV" required error={tried && noCode ? 'Six letters and digits.' : null} hint={<>Open <b className="font-semibold">{window.location.host}/display</b> in the TV’s web browser. It shows a code that works for ten minutes. <button type="button" className="font-semibold text-brand-700 underline underline-offset-2" onClick={() => setByLink(true)}>Use a link instead</button></>}><input className={`${inputCls} font-mono text-lg uppercase tracking-[0.3em]`} value={code} maxLength={7} placeholder="ABC DEF" autoComplete="off" autoFocus onChange={(e) => setCode(e.target.value.toUpperCase())} /></Field>}
+        <Field label="Name" required error={tried && short ? 'Give the screen a name.' : null} hint="Shown at the top of the screen."><input className={inputCls} value={f.name} maxLength={60} placeholder="Ground floor" onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus={!!screen} /></Field>
         <Field label="Language, on the screen and spoken" group><Choice label="Language" value={f.language} onChange={(language) => language && setF({ ...f, language })} options={[{ value: 'EN', label: 'English' }, { value: 'HI', label: 'Hindi' }, { value: 'BOTH', label: 'Both' }]} /></Field>
         {doctors.length > 1 && <Field label="Doctors on this screen" group hint={f.doctorIds.length ? 'Patients who are not booked with a particular doctor are shown as well.' : 'None chosen: every doctor of the branch is shown.'}>
           <div className="max-h-56 divide-y divide-line overflow-y-auto rounded-xl ring-1 ring-line">{doctors.map((d) => <label key={d.id} className="flex cursor-pointer items-center gap-3 px-3.5 py-2.5 text-sm font-normal hover:bg-surface"><input type="checkbox" className="size-4 accent-brand-700" checked={f.doctorIds.includes(d.id)} onChange={(e) => setF({ ...f, doctorIds: e.target.checked ? [...f.doctorIds, d.id] : f.doctorIds.filter((x) => x !== d.id) })} /><span>{d.name}{d.specialty && <span className="text-muted">, {d.specialty}</span>}</span></label>)}</div></Field>}
         <Problem error={save.error} />
-        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : screen ? 'Save' : 'Make the link'}</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={save.isPending}>{save.isPending ? 'Saving…' : screen ? 'Save' : byLink ? 'Make the link' : 'Join the screen'}</Button></div>
       </form>
     </Modal>
   )

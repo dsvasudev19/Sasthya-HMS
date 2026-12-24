@@ -53,7 +53,7 @@ export async function labReport(db: PrismaClient, tenantId: string, where: Prism
     hospital,
     order: { orderNo: order.orderNo, sampleBarcode: order.sampleBarcode, collectedAt: order.collectedAt, doctor: order.consultation?.doctor?.fullName ?? order.consultation?.appointment.doctor?.fullName, clinicalNotes: order.clinicalNotes },
     patient: { name: order.patient.fullName, patientNo: order.patient.patientNo, gender: order.patient.gender, dob: order.patient.dateOfBirth },
-    items: order.items.map((i) => ({ testName: i.testName, unit: i.unit, refRange: i.refRange, rangeLabel: i.rangeLabel, resultText: i.resultText, resultValue: i.resultValue?.toString() ?? null, flag: i.flag, notes: i.notes, method: i.method, amended: amendedItems.has(i.id) })),
+    items: order.items.map((i) => ({ testName: i.testName, unit: i.unit, refRange: i.refRange, rangeLabel: i.rangeLabel, resultText: i.resultText, resultValue: i.resultValue?.toString() ?? null, flag: i.flag, notes: i.notes, method: [i.method, i.outsideLab && `Done at ${i.outsideLab}`].filter(Boolean).join(". ") || null, amended: amendedItems.has(i.id) })),
     issued: last ? { version: last.version, at: last.issuedAt, firstAt: order.versions[0]!.issuedAt, firstBy: name(order.versions[0]!.issuedBy), by: name(last.issuedBy), registrationNo: issuer?.registrationNo, verification: last.verification } : null,
     enteredBy: [...new Set(order.items.map((i) => name(i.resultedBy)).filter((x): x is string => !!x))],
     amendments: amendments.map((a) => ({ ...a, by: name(a.issuedBy) })),

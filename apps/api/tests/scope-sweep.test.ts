@@ -143,6 +143,7 @@ before(async () => {
   id.message = await inTenant(T, async (tx) => (await tx.message.create({ data: { tenantId: T.tenantId, patientId: id.patient, toPhone: "7000000000", template: "MANUAL", body: "Hello", status: "FAILED", dedupeKey: "sweep" } })).id);
   id.task = (await make("/tasks", { title: "Ring the lab" })).id;
   id.rule = (await make("/safety/rules", { a: "Warfarin", b: "Aspirin", severity: "SERIOUS", advice: "Watch for bleeding", source: "Hospital formulary" }, doctor)).id;
+  id.heldBill = (await make("/pos/held", { lines: [{ medicineId: id.medicine, qty: 1 }] })).id;
   id.display = (await make("/waiting-displays", { name: "Ground floor" })).display.id;
   id.role = (await make("/roles", { key: "SPARE", name: "Spare", permissions: ["patients:read"] })).id;
   id.policy = (await make("/policies", { name: "Night refunds", permission: "billing:refund", conditions: [{ attr: "amountPaise", op: "gt", value: 99_999_999 }], message: "Ask first" })).id;
@@ -227,11 +228,12 @@ const rows: Row[] = [
   // laboratory
   ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/previous", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
   ["PUT /lab/orders/:id/results", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 4.1, expectedRevision: 1 }], reason: "Read again" })], ["POST /lab/orders/:id/release", "labCritical", "branch", () => ({})], ["POST /lab/orders/:id/amend", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 5 }], reason: "Mixed up" })],
+  ["POST /lab/orders/:id/outside", "labCritical", "branch", () => ({ itemIds: [id.labItem], lab: "City Reference Lab" })], ["POST /lab/orders/:id/outside/received", "labCritical", "branch", () => ({ itemIds: [id.labItem] })],
   ["POST /lab/orders/:id/sample-reject", "labOrder", "branch", () => ({ reason: "Clotted" })], ["POST /lab/orders/:id/cancel", "labOrder", "branch", () => ({ reason: "Not needed" })],
   ["POST /lab/alerts/:id/phone", "labAlert", "branch", () => ({ informedName: "Sister", informedAt: new Date().toISOString(), readBack: true })], ["POST /lab/alerts/:id/acknowledge", "labAlert", "branch", () => ({ action: "Told the doctor" })],
   ["PATCH /lab/tests/:id", "labTest", "hospital", () => ({ pricePaise: 8_000 })], ["PUT /lab/tests/:id/ranges", "labTest", "hospital", () => ({ ranges: [] })],
   // pharmacy
-  ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
+  ["DELETE /pos/held/:id", "heldBill", "branch"], ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
   ["GET /purchase-orders/:id", "po", "branch"], ["GET /purchase-orders/:id/pdf", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
   ["GET /suppliers/:id/ledger", "supplier", "hospital"], ["PATCH /suppliers/:id", "supplier", "hospital", () => ({ phone: "1" })], ["POST /suppliers/:id/payments", "supplier", "hospital", () => ({ amountPaise: 1, method: "CASH" })],

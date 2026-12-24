@@ -100,6 +100,7 @@ export async function cleanupTenant(f: Fixture) {
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
     await tx.waitingDisplay.deleteMany();
+    await tx.heldBill.deleteMany();
     await tx.abdmGatewayRequest.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
@@ -171,6 +172,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.bed.deleteMany();
     await tx.ward.deleteMany();
     await tx.task.deleteMany();
+    await tx.labOrderItem.updateMany({ where: { outsideDocumentId: { not: null } }, data: { outsideDocumentId: null } });
     await tx.patientDocument.deleteMany();
     await tx.teleSession.deleteMany();
     await tx.creditNoteLine.deleteMany();

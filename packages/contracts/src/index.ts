@@ -508,6 +508,9 @@ export const labResultsInput = z.object({
   /** One reason for every correction in this save; a row's own reason wins. */
   reason: z.string().trim().max(300).optional(),
 });
+/** A test that another laboratory does for this one. */
+export const labOutsideInput = z.object({ itemIds: z.array(z.string().uuid()).min(1).max(60), lab: z.string().trim().min(2, "Write the name of the laboratory").max(100), sentAt: z.coerce.date().optional() });
+export const labOutsideBackInput = z.object({ itemIds: z.array(z.string().uuid()).min(1).max(60), documentId: z.string().uuid().optional(), receivedAt: z.coerce.date().optional() });
 export const labAmendInput = z.object({ results: z.array(labResultRow.omit({ reason: true })).min(1).max(30), reason: z.string().trim().min(3, "Say why the report is amended").max(300) });
 export const releaseInput = z.object({
   force: z.boolean().default(false),
@@ -799,9 +802,22 @@ export const goodsReceiptInput = z.object({
   /** This supplier's bill number is already in the books, and the person receiving the goods has seen that. */
   acceptSameBill: z.boolean().default(false),
   lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money,
+    /** Given on top of what is billed, such as the 1 of "10 + 1". */
+    freeQty: z.number().int().min(0).max(1_000_000).default(0),
+    /** Printed on the batch, for one unit. `setPrice` makes it the price the medicine is sold at from now on. */
+    mrpPaise: money.min(1).optional(), setPrice: z.boolean().default(false),
     // As printed on the supplier's bill; the cost per unit includes the tax.
     gstPercent: gstRate.optional(), hsnCode: hsnSchema.optional() })).min(1).max(100),
   payment: z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() }).optional(),
+});
+/** A bill put aside at the counter. Medicines are named by id only: price and stock are looked up again when it is opened. */
+export const heldBillInput = z.object({
+  patientId: z.string().uuid().nullable().optional(), consultationId: z.string().uuid().nullable().optional(),
+  lines: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(100_000), pack: z.boolean().optional() })).min(1).max(100),
+  name: z.string().trim().max(120).default(""), phone: z.string().trim().max(20).default(""), prescriber: z.string().trim().max(120).default(""),
+  script: z.object({ address: z.string().trim().max(300), regNo: z.string().trim().max(60) }).optional(),
+  buyer: z.object({ open: z.boolean(), gstin: z.string().trim().max(15), address: z.string().trim().max(300), state: z.string().max(2) }).optional(),
+  discount: z.string().max(12).default(""), discountMode: z.enum(["PERCENT", "RUPEES"]).default("PERCENT"),
 });
 export const supplierPaymentInput = z.object({ amountPaise: money.min(1), method: paymentMethodSchema, reference: z.string().trim().max(80).optional(), grnId: z.string().uuid().optional() });
 export const transferInput = z.object({ toBranchId: z.string().uuid(), items: z.array(z.object({ batchId: z.string().uuid(), qty: z.number().int().min(1).max(1_000_000) })).min(1).max(60), note: z.string().trim().max(200).optional() });

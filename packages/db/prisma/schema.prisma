@@ -188,6 +188,8 @@ model Tenant {
   deviceEntries          DeviceEntry[]
   familyLinks            FamilyLink[]
   patientRequests        PatientRequest[]
+  heldBills              HeldBill[]
+  displayPairings        DisplayPairing[]
   waitingDisplays        WaitingDisplay[]
   observationPlans       ObservationPlan[]
   deteriorationAlerts    DeteriorationAlert[]
@@ -340,6 +342,8 @@ model Patient {
   familyLinks       FamilyLink[]
   appRequests       PatientRequest[]      @relation("Asker")
   linkedBy          PatientRequest[]      @relation("LinkedMember")
+
+  heldBills HeldBill[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -1164,6 +1168,7 @@ model StockBatch {
   qtyReceived Int      @map("qty_received")
   qtyOnHand   Int      @map("qty_on_hand")
   costPaise   Int?     @map("cost_paise")
+  mrpPaise    Int?     @map("mrp_paise")
   receivedAt  DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id])
@@ -1387,39 +1392,48 @@ model LabOrder {
 }
 
 model LabOrderItem {
-  id            String      @id @default(uuid(7)) @db.Uuid
-  tenantId      String      @map("tenant_id") @db.Uuid
-  orderId       String      @map("order_id") @db.Uuid
-  testId        String      @map("test_id") @db.Uuid
-  testName      String      @map("test_name")
-  sampleBarcode String?     @map("sample_barcode")
-  method        String?
-  unit          String?
-  refRange      String?     @map("ref_range")
-  pricePaise    Int         @map("price_paise")
-  resultText    String?     @map("result_text")
-  resultValue   Decimal?    @map("result_value") @db.Decimal(12, 3)
-  flag          ResultFlag?
-  notes         String?
-  resultedBy    String?     @map("resulted_by") @db.Uuid
-  resultedAt    DateTime?   @map("resulted_at") @db.Timestamptz(3)
+  id                String      @id @default(uuid(7)) @db.Uuid
+  tenantId          String      @map("tenant_id") @db.Uuid
+  orderId           String      @map("order_id") @db.Uuid
+  testId            String      @map("test_id") @db.Uuid
+  testName          String      @map("test_name")
+  sampleBarcode     String?     @map("sample_barcode")
+  method            String?
+  unit              String?
+  refRange          String?     @map("ref_range")
+  pricePaise        Int         @map("price_paise")
+  resultText        String?     @map("result_text")
+  resultValue       Decimal?    @map("result_value") @db.Decimal(12, 3)
+  flag              ResultFlag?
+  notes             String?
+  resultedBy        String?     @map("resulted_by") @db.Uuid
+  resultedAt        DateTime?   @map("resulted_at") @db.Timestamptz(3)
   // The number of the LabResultRevision the fields above came from; 0 when nothing has been entered.
-  revision      Int         @default(0)
+  revision          Int         @default(0)
   // The limits this result is flagged against, copied when the test was ordered.
-  refLow        Decimal?    @map("ref_low") @db.Decimal(12, 3)
-  refHigh       Decimal?    @map("ref_high") @db.Decimal(12, 3)
-  critLow       Decimal?    @map("crit_low") @db.Decimal(12, 3)
-  critHigh      Decimal?    @map("crit_high") @db.Decimal(12, 3)
-  rangeLabel    String?     @map("range_label")
+  refLow            Decimal?    @map("ref_low") @db.Decimal(12, 3)
+  refHigh           Decimal?    @map("ref_high") @db.Decimal(12, 3)
+  critLow           Decimal?    @map("crit_low") @db.Decimal(12, 3)
+  critHigh          Decimal?    @map("crit_high") @db.Decimal(12, 3)
+  rangeLabel        String?     @map("range_label")
+  // Done by another laboratory: which one, when the sample went and when the report came back, and the report itself.
+  outsideLab        String?     @map("outside_lab")
+  outsideSentAt     DateTime?   @map("outside_sent_at") @db.Timestamptz(3)
+  outsideSentBy     String?     @map("outside_sent_by") @db.Uuid
+  outsideReceivedAt DateTime?   @map("outside_received_at") @db.Timestamptz(3)
+  outsideReceivedBy String?     @map("outside_received_by") @db.Uuid
+  outsideDocumentId String?     @map("outside_document_id") @db.Uuid
 
-  tenant    Tenant              @relation(fields: [tenantId], references: [id])
-  order     LabOrder            @relation(fields: [tenantId, orderId], references: [tenantId, id])
-  test      LabTest             @relation(fields: [tenantId, testId], references: [tenantId, id])
-  revisions LabResultRevision[]
-  alerts    LabResultAlert[]
+  tenant          Tenant              @relation(fields: [tenantId], references: [id])
+  order           LabOrder            @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  test            LabTest             @relation(fields: [tenantId, testId], references: [tenantId, id])
+  outsideDocument PatientDocument?    @relation(fields: [tenantId, outsideDocumentId], references: [tenantId, id])
+  revisions       LabResultRevision[]
+  alerts          LabResultAlert[]
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
+  @@index([tenantId, outsideDocumentId])
   @@index([orderId])
   @@map("lab_order_items")
   @@schema("hms")
@@ -2007,7 +2021,8 @@ model Branch {
   active        Boolean  @default(true)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  waitingDisplays   WaitingDisplay[]
+  heldBills           HeldBill[]
+  waitingDisplays     WaitingDisplay[]
   tenant              Tenant               @relation(fields: [tenantId], references: [id])
   appointments        Appointment[]
   invoices            Invoice[]
@@ -2237,6 +2252,10 @@ model GoodsReceiptLine {
   // As printed on the supplier's bill. The cost includes it.
   gstPercent Int?     @map("gst_percent")
   hsnCode    String?  @map("hsn_code")
+  // Given on top of what was billed. Stock like the rest, at no cost.
+  freeQty    Int      @default(0) @map("free_qty")
+  // Printed on this batch, for one unit as it is counted.
+  mrpPaise   Int?     @map("mrp_paise")
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id])
   grn      GoodsReceipt @relation(fields: [tenantId, grnId], references: [tenantId, id])
@@ -2385,6 +2404,8 @@ model PatientDocument {
   consultation   Consultation?   @relation(fields: [tenantId, consultationId], references: [tenantId, id])
   claimDocuments ClaimDocument[]
   companyLetters CompanyCharge[]
+
+  labItems LabOrderItem[]
 
   @@unique([tenantId, id])
   @@index([tenantId, patientId, createdAt])
@@ -4835,4 +4856,41 @@ model SurgeryCheck {
   @@unique([tenantId, correctsId])
   @@map("surgery_checks")
   @@schema("hms")
+}
+
+/// A bill put aside at the counter: one person's, in one branch, for a day at most. Nothing is reserved or owed.
+model HeldBill {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  heldBy    String   @map("held_by") @db.Uuid
+  patientId String?  @map("patient_id") @db.Uuid
+  content   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  branch  Branch   @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, heldBy])
+  @@index([tenantId, patientId])
+  @@map("held_bills")
+  @@schema("hms")
+}
+
+/// A TV waiting to be joined to a hospital. The code works once, for a few minutes; the TV's own secret is kept as a hash.
+model DisplayPairing {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  tokenHash String   @unique @map("token_hash")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  tenantId  String?  @map("tenant_id") @db.Uuid
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("display_pairings")
+  @@schema("platform")
 }

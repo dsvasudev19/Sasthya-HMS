@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertCircle, Eye, History, PenLine, Printer, Share2, ShieldCheck, Tag } from 'lucide-react'
+import { AlertCircle, Eye, History, PenLine, Printer, Send, Share2, ShieldCheck, Tag } from 'lucide-react'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useAuth } from '../../auth'
 import { useAsk } from '../../components/Ask'
@@ -15,6 +15,7 @@ import { dueOf, useMoney } from '../../lib/money'
 import { useScanner } from '../../lib/scan'
 import { sharePdf } from '../../lib/share'
 import type { LabFlag, LabItem, LabOrder, LabPrevious, LabSettings, LabVerification } from '../../lib/types'
+import OutsideTests, { SendOut } from './Outside'
 import { ORDER_STATUS, STATUS_WORD } from './status'
 
 interface Revision { id: string; itemId: string; testName: string; revision: number; kind: 'ENTRY' | 'CORRECTION' | 'AMENDMENT' | 'WITHDRAWN' | 'CARRIED_OVER'; resultValue: string | null; resultText: string | null; flag: LabItem['flag']; unit: string | null; notes: string | null; reason: string | null; reportVersion: number | null; enteredByName: string | null; enteredAt: string }
@@ -94,7 +95,7 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
   const [barcode, setBarcode] = useState(order.sampleBarcode ?? '')
   const [mode, setMode] = useState<null | 'reject' | 'cancel' | 'amend'>(null)
   const [reason, setReason] = useState('')
-  const [showHistory, setShowHistory] = useState(false)
+  const [showHistory, setShowHistory] = useState(false), [sending, setSending] = useState(false)
   const boxes = useRef<HTMLDivElement>(null), saveBtn = useRef<HTMLButtonElement>(null)
 
   const mayWrite = can('lab:write'), mayVerify = can('lab:verify')
@@ -187,6 +188,7 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
         <RowMenu label={`More for ${order.orderNo}`} items={[
           order.status !== 'CANCELLED' && { label: 'Print the sample labels', icon: <Tag size={15} />, onSelect: () => file.mutate('labels') },
           seesValues && { label: showHistory ? 'Hide the history' : 'Show the history', icon: <History size={15} />, hint: 'Every value entered, by whom and why', onSelect: () => setShowHistory(!showHistory) },
+          editable && order.items.some((i) => resultOf(i) === '' && !i.outsideReceivedAt) && { label: 'Send to an outside laboratory', icon: <Send size={15} />, hint: 'For a test that is not done here', onSelect: () => setSending(true) },
           mayWrite && ['COLLECTED', 'RESULTED'].includes(order.status) && { label: 'Reject the sample', danger: true, onSelect: () => turn('reject') },
           mayWrite && (order.status === 'ORDERED' || (order.status === 'COLLECTED' && !hasAny)) && { label: 'Cancel the order', danger: true, onSelect: () => turn('cancel') },
         ]} />
@@ -205,6 +207,9 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
           </div>
         )}
         {hasAny && (order.status === 'COLLECTED' || order.status === 'RESULTED') && seesValues && <p className="text-sm font-medium text-amber-800">Not verified yet. Nothing here has gone out as a report.</p>}
+
+        {sending && editable && <SendOut order={order} onDone={(o) => { toast('Written down'); done(o) }} onClose={() => setSending(false)} />}
+        {seesValues && order.status !== 'CANCELLED' && <OutsideTests order={order} edit={editable && changed.length === 0} onDone={(o) => { toast('Report received'); done(o) }} />}
 
         <div ref={boxes} className="divide-y divide-line rounded-xl ring-1 ring-line">
           {order.items.map((i) => <ResultRow key={i.id} i={i} value={vals[i.id] ?? ''} onChange={(v) => setVals((x) => ({ ...x, [i.id]: v }))} edit={editable || amending} previous={previous.data?.find((x) => x.itemId === i.id)} seesValues={seesValues} status={order.status} onNext={next} />)}

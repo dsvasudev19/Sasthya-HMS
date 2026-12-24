@@ -27,11 +27,11 @@ import { useSuppliers } from './Suppliers'
 import { STOCK_KEYS } from './WriteOff'
 
 /** GST and HSN are copied from the supplier's bill. They go to the purchase report and never change the medicine's own rate. */
-interface Line { key: string; ordered?: { qty: number; pending: number }; medicineId: string; name: string; unit?: string; batchNo: string; expiry: string; qty: string; cost: string; gst: string; hsn: string }
+interface Line { key: string; ordered?: { qty: number; pending: number }; medicineId: string; name: string; unit?: string; batchNo: string; expiry: string; qty: string; /** On top of what is billed. */ free: string; cost: string; /** Printed on the batch, for one. */ mrp: string; /** What it is sold at now, and whether the printed price takes its place. */ price?: number; setPrice?: boolean; gst: string; hsn: string }
 interface Sheet { supplierId: string; billNo: string; billDate: string; lines: Line[]; pay: Tender | null; amount: string; ref: string }
 const BLANK: Sheet = { supplierId: '', billNo: '', billDate: '', lines: [], pay: null, amount: '', ref: '' }
-const lineOf = (m: Medicine, p: Partial<Line> = {}): Line => ({ key: crypto.randomUUID(), medicineId: m.id, name: medName(m), unit: m.unitLabel, batchNo: '', expiry: '', qty: '', cost: '', gst: '', hsn: m.hsnCode ?? '', ...p })
-const COLS = 'grid grid-cols-[minmax(180px,1.6fr)_110px_92px_76px_92px_64px_100px_96px_60px] items-center gap-2'
+const lineOf = (m: Medicine, p: Partial<Line> = {}): Line => ({ key: crypto.randomUUID(), medicineId: m.id, name: medName(m), unit: m.unitLabel, batchNo: '', expiry: '', qty: '', free: '', cost: '', mrp: '', price: m.pricePaise, gst: '', hsn: m.hsnCode ?? '', ...p })
+const COLS = 'grid grid-cols-[minmax(170px,1.6fr)_104px_88px_70px_60px_86px_86px_58px_92px_92px_60px] items-start gap-2'
 
 /**
  * Booking in a delivery, laid out like the supplier's bill. Enter goes to the next box and, after the last one, back to the medicine search, so a
@@ -41,17 +41,17 @@ export default function Receive() {
   const [params] = useSearchParams()
   const poId = params.get('po')
   const po = useQuery({ queryKey: ['purchase-orders', poId], queryFn: () => api<PO>(`/purchase-orders/${poId}`), enabled: !!poId })
-  const meds = useQuery({ queryKey: ['medicines', 'all'], queryFn: () => api<Medicine[]>('/medicines?all=1'), enabled: !!poId })
+  const meds = useQuery({ queryKey: ['medicines', 'order', poId], queryFn: () => api<Medicine[]>(`/medicines?all=1&ids=${[...new Set(po.data!.lines.map((l) => l.medicineId))].join(',')}`), enabled: !!po.data })
   if (!poId) return <Entry key="new" po={null} />
   return <Load q={po} what="The order">{(o) => <Load q={meds} what="The medicines">{(m) => <Entry key={poId} po={o} meds={m} />}</Load>}</Load>
 }
 
 function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
   const qc = useQueryClient(), nav = useNavigate(), ask = useAsk()
-  const { branch, branchId } = useAuth()
+  const { branch, branchId, can } = useAuth()
   const { data: suppliers } = useSuppliers()
   const draft = `receive:${branchId}:${po?.id ?? 'new'}`
-  const [f, setF] = useState<Sheet>(() => readDraft<Sheet>(draft) ?? (po ? { ...BLANK, supplierId: po.supplierId, lines: po.lines.filter((l) => l.pendingQty > 0).map((l) => { const m = meds.find((x) => x.id === l.medicineId), p = { ordered: { qty: l.qty, pending: l.pendingQty }, qty: String(l.pendingQty), cost: String(l.costPaise / 100) }; return m ? lineOf(m, p) : { key: l.id, medicineId: l.medicineId, name: 'Medicine', batchNo: '', expiry: '', gst: '', hsn: '', ...p } }) } : BLANK))
+  const [f, setF] = useState<Sheet>(() => readDraft<Sheet>(draft) ?? (po ? { ...BLANK, supplierId: po.supplierId, lines: po.lines.filter((l) => l.pendingQty > 0).map((l) => { const m = meds.find((x) => x.id === l.medicineId), p = { ordered: { qty: l.qty, pending: l.pendingQty }, qty: String(l.pendingQty), cost: String(l.costPaise / 100) }; return m ? lineOf(m, p) : { key: l.id, medicineId: l.medicineId, name: 'Medicine', batchNo: '', expiry: '', free: '', mrp: '', gst: '', hsn: '', ...p } }) } : BLANK))
   const [resumed] = useState(() => !!readDraft(draft))
   const [touched, setTouched] = useState(resumed)
   const set = useCallback((p: Partial<Sheet>) => { setTouched(true); setF((x) => ({ ...x, ...p })) }, [])
@@ -85,7 +85,7 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
     scope: `goods-receipt:${po?.id ?? 'new'}`, label: `Goods received, ${rupees(total)}`, path: '/goods-receipts',
     body: (v) => ({
       supplierId: f.supplierId, poId: po?.id, ...v, billNo: f.billNo.trim() || undefined, billDate: f.billDate || undefined,
-      lines: f.lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo.trim(), expiryDate: l.expiry, qty: Number(l.qty), costPaise: paiseOf(l.cost), gstPercent: l.gst === '' ? undefined : Number(l.gst), hsnCode: l.hsn || undefined })),
+      lines: f.lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo.trim(), expiryDate: l.expiry, qty: Number(l.qty), freeQty: Number(l.free || 0), costPaise: paiseOf(l.cost), mrpPaise: paiseOf(l.mrp) || undefined, setPrice: !!l.setPrice && paiseOf(l.mrp) > 0, gstPercent: l.gst === '' ? undefined : Number(l.gst), hsnCode: l.hsn || undefined })),
       payment: f.pay && paid > 0 ? { method: f.pay, amountPaise: paid, reference: f.ref.trim() || undefined } : undefined,
     }),
     onSuccess: (r) => { for (const k of [...STOCK_KEYS, 'purchase-orders', 'goods-receipts', 'suppliers', 'supplier-ledger']) void qc.invalidateQueries({ queryKey: [k] }); writeDraft(draft, null); setTouched(false); toast(`${r.grnNo} saved. ${f.lines.length} ${f.lines.length === 1 ? 'item is' : 'items are'} in stock`); nav('/pharmacy/purchases?tab=receipts', { replace: true }) },
@@ -104,7 +104,7 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
   }, [save.error]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const missing = !f.supplierId ? 'Choose the supplier' : !f.lines.length ? 'Add what was delivered' : f.lines.some((l) => !l.batchNo.trim() || !l.expiry || !Number(l.qty) || l.cost === '') ? 'Fill in batch, expiry, quantity and cost on every line'
-    : f.lines.some((l) => l.expiry <= today) ? 'One of these batches has already expired' : f.lines.some((l) => !hsnReady(l.hsn)) ? HSN_HINT : paid > total ? 'The payment is more than the bill' : null
+    : f.lines.some((l) => l.expiry <= today) ? 'One of these batches has already expired' : f.lines.some((l) => l.mrp && paiseOf(l.mrp) < paiseOf(l.cost)) ? 'An MRP is below the cost. Check that both are for one' : f.lines.some((l) => !hsnReady(l.hsn)) ? HSN_HINT : paid > total ? 'The payment is more than the bill' : null
   const drop = () => void ask({ title: 'Clear this delivery?', body: 'Everything typed here is lost.', yes: 'Clear it', danger: true }).then((v) => { if (v === null) return; writeDraft(draft, null); setTouched(false); nav('/pharmacy/purchases') })
   const cell = '!px-2.5 !py-2'
   return (
@@ -120,8 +120,8 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
           <Field label="Bill date"><input type="date" className={inputCls} max={today} min={addDaysTo(today, -366)} value={f.billDate} onChange={(e) => set({ billDate: e.target.value })} /></Field>
         </div>
         <div>
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><div className="min-w-[980px]" ref={sheet} onKeyDown={onKey}>
-            <div className={`${COLS} bg-surface px-3 py-2.5 text-xs font-semibold text-muted`}><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span className="text-right">Quantity</span><span className="text-right">Cost of one ₹</span><span className="text-right">GST %</span><span>HSN</span><span className="text-right">Amount</span><span className="sr-only">Actions</span></div>
+          <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><div className="min-w-[1080px]" ref={sheet} onKeyDown={onKey}>
+            <div className={`${COLS} bg-surface px-3 py-2.5 text-xs font-semibold text-muted`}><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span className="text-right">Quantity</span><span className="text-right">Free</span><span className="text-right">Cost of one ₹</span><span className="text-right">MRP of one ₹</span><span className="text-right">GST %</span><span>HSN</span><span className="text-right">Amount</span><span className="sr-only">Actions</span></div>
             <div className="divide-y divide-line">
               {f.lines.map((l) => (
                 <div key={l.key} data-line={l.key} className={`${COLS} px-3 py-2 text-sm`}>
@@ -129,12 +129,22 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
                   <input data-cell="batch" className={clsx(inputCls, cell)} maxLength={40} value={l.batchNo} onChange={(e) => setLine(l.key, { batchNo: e.target.value.toUpperCase() })} aria-label={`Batch number of ${l.name}`} />
                   <ExpiryInput data-cell="expiry" className={clsx(cell, l.expiry && l.expiry <= today && '!border-red-400')} value={l.expiry} onChange={(expiry) => setLine(l.key, { expiry })} aria-label={`Expiry of ${l.name}`} />
                   <input data-cell="qty" className={clsx(inputCls, cell, 'text-right tabular-nums')} inputMode="numeric" value={l.qty} onChange={(e) => setLine(l.key, { qty: e.target.value.replace(/\D/g, '') })} aria-label={`Quantity of ${l.name}`} />
+                  <input data-cell="free" className={clsx(inputCls, cell, 'text-right tabular-nums')} inputMode="numeric" placeholder="0" value={l.free} onChange={(e) => setLine(l.key, { free: e.target.value.replace(/\D/g, '') })} aria-label={`Free quantity of ${l.name}`} />
                   <input data-cell="cost" className={clsx(inputCls, cell, 'text-right tabular-nums')} inputMode="decimal" value={l.cost} onChange={(e) => setLine(l.key, { cost: onlyAmount(e.target.value) })} aria-label={`Cost of one ${l.name}, GST included`} />
+                  <span className="min-w-0">
+                    <input data-cell="mrp" className={clsx(inputCls, cell, 'text-right tabular-nums', l.mrp && paiseOf(l.mrp) < paiseOf(l.cost) && '!border-red-400')} inputMode="decimal" value={l.mrp} onChange={(e) => setLine(l.key, { mrp: onlyAmount(e.target.value) })} aria-label={`MRP of one ${l.name}`} />
+                    {l.mrp && l.price !== undefined && paiseOf(l.mrp) !== l.price && (
+                      <label className={clsx('mt-1 flex items-start gap-1.5 text-xs leading-4', !l.setPrice && paiseOf(l.mrp) < l.price ? 'text-red-700' : 'text-muted')}>
+                        {can('pharmacy:write') && <input type="checkbox" className="mt-0.5 size-3.5 accent-brand-700" checked={!!l.setPrice} onChange={(e) => setLine(l.key, { setPrice: e.target.checked })} />}
+                        <span>{l.setPrice ? 'New selling price' : `Sells at ${rupees(l.price)}. ${can('pharmacy:write') ? 'Sell at MRP' : 'Tell whoever sets prices'}`}</span>
+                      </label>
+                    )}
+                  </span>
                   <input data-cell="gst" className={clsx(inputCls, cell, 'text-right tabular-nums')} inputMode="numeric" maxLength={2} value={l.gst} onChange={(e) => setLine(l.key, { gst: e.target.value.replace(/\D/g, '') })} aria-label={`GST percent on the bill for ${l.name}`} />
                   <span data-hsn><HsnInput className={cell} value={l.hsn} onChange={(hsn) => setLine(l.key, { hsn })} ariaLabel={`HSN code on the bill for ${l.name}`} /></span>
-                  <span className={numCls}>{rupees(Number(l.qty || 0) * paiseOf(l.cost))}</span>
+                  <span className={clsx(numCls, 'pt-2')}>{rupees(Number(l.qty || 0) * paiseOf(l.cost))}</span>
                   <span className="flex justify-end">
-                    <button type="button" className="rounded-lg p-1.5 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-2 focus-visible:ring-brand-500" title="Another batch of the same medicine" aria-label={`Another batch of ${l.name}`} onClick={() => { const n = { ...l, key: crypto.randomUUID(), ordered: undefined, batchNo: '', expiry: '', qty: '' }, i = f.lines.indexOf(l); next.current = n.key; set({ lines: [...f.lines.slice(0, i + 1), n, ...f.lines.slice(i + 1)] }) }}><Copy size={15} /></button>
+                    <button type="button" className="rounded-lg p-1.5 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-2 focus-visible:ring-brand-500" title="Another batch of the same medicine" aria-label={`Another batch of ${l.name}`} onClick={() => { const n = { ...l, key: crypto.randomUUID(), ordered: undefined, batchNo: '', expiry: '', qty: '', free: '', mrp: '', setPrice: false }, i = f.lines.indexOf(l); next.current = n.key; set({ lines: [...f.lines.slice(0, i + 1), n, ...f.lines.slice(i + 1)] }) }}><Copy size={15} /></button>
                     <button type="button" className="rounded-lg p-1.5 text-muted outline-none hover:bg-surface hover:text-red-700 focus-visible:ring-2 focus-visible:ring-brand-500" title="Take this line out" aria-label={`Take out ${l.name}`} onClick={() => set({ lines: f.lines.filter((x) => x !== l) })}><Trash2 size={15} /></button>
                   </span>
                 </div>
@@ -144,7 +154,7 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
           </div></div>
           {po ? <p className="mt-2 text-xs text-muted">Take out what did not come: the order stays open for the rest. Something that was not on the order is received separately.</p>
             : <div ref={search} className="mt-3 max-w-xl"><MedicineSearch placeholder="Medicine name, or scan the carton" onPick={add} quiet /></div>}
-          <p className="mt-2 text-xs text-muted">Enter moves to the next box. Cost is for one {f.lines[0]?.unit ?? 'tablet or bottle'} with GST included. Expiry as printed: 08/27.</p>
+          <p className="mt-2 text-xs text-muted">Enter moves to the next box. Quantity, cost and MRP are for one {f.lines[0]?.unit ?? 'tablet or bottle'}; the cost includes GST. For “10 + 1 free” write 10 and 1. Expiry as printed: 08/27.</p>
         </div>
         <div className="grid items-start gap-5 lg:grid-cols-[1fr_340px]">
           <div className="max-w-2xl space-y-3">
