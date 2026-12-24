@@ -42,6 +42,7 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   radiology: { page: "/radiology", starts: [["POST", "/radiology/studies", {}], ["POST", "/radiology/rooms", {}], ["POST", "/radiology/orders", {}], ["PATCH", "/radiology/settings", {}]] },
   records: { page: "/records", starts: [["PATCH", "/records/settings", {}], ["POST", "/records/mlc", {}], ["POST", "/records/births", {}], ["POST", "/records/deaths", {}], ["POST", "/records/releases", {}]] },
   payroll: { page: "/payroll", starts: [["POST", "/payroll/rules", {}], ["PUT", `/payroll/people/${NONE}`, {}], ["POST", "/payroll/runs", {}]] },
+  icu: { page: "/icu", starts: [["PUT", `/icu/beds/${NONE}`, {}], ["POST", "/icu/bundles", {}], ["PUT", "/icu/settings", {}], ["POST", "/icu/devices", {}], ["POST", `/icu/admissions/${NONE}/readings`, {}], ["POST", `/icu/admissions/${NONE}/lines`, {}]] },
   feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
 };
 const KEYS = FEATURE_CATALOG.map((f) => f.key);

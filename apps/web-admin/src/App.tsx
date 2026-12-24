@@ -31,6 +31,8 @@ const PatientRequests = page(() => import('./pages/PatientRequests'))
 const Patients = page(() => import('./pages/Patients'))
 const Documents = page(() => import('./pages/Documents'))
 const AdmissionDetail = page(() => import('./pages/ipd/AdmissionDetail'))
+const Icu = page(() => import('./pages/icu/Icu'))
+const IcuChart = page(() => import('./pages/icu/IcuChart'))
 const Ipd = page(() => import('./pages/ipd/Ipd'))
 const Emergency = page(() => import('./pages/emergency/Emergency'))
 const Exports = page(() => import('./pages/Exports'))
@@ -132,6 +134,8 @@ export default function App() {
               <Route path="exports" element={<Exports />} />
               <Route path="security" element={<Security />} />
               <Route path="executive" element={<Executive />} />
+              <Route path="icu" element={<Icu />} />
+              <Route path="icu/:id" element={<IcuChart />} />
               <Route path="ipd" element={<Ipd />} />
               <Route path="ipd/:id" element={<AdmissionDetail />} />
               <Route path="blood" element={<BloodBank />} />

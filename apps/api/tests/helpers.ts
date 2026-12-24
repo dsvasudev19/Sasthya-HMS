@@ -185,6 +185,8 @@ export async function cleanupTenant(f: Fixture) {
     await tx.theatre.deleteMany();
     await tx.safetyOverride.deleteMany({ where: { medicineOrderId: { not: null } } });
     // Corrections point at what they correct, and may themselves be corrected: the newest go first.
+    while ((await tx.icuInfusionRate.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.icuInfusion.deleteMany();
     while ((await tx.medicineDose.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     while ((await tx.medicineOrder.deleteMany({ where: { replacedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.erEntry.deleteMany({ where: { correctsId: { not: null } } });
@@ -203,6 +205,17 @@ export async function cleanupTenant(f: Fixture) {
     await tx.dischargePlan.deleteMany();
     await tx.shiftHandover.deleteMany();
     while ((await tx.fluidEntry.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.icuDeviceReading.deleteMany();
+    await tx.icuDeviceBed.deleteMany();
+    await tx.icuDevice.deleteMany();
+    await tx.icuScore.deleteMany();
+    await tx.icuGoal.deleteMany();
+    while ((await tx.icuBundleCheck.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
+    await tx.icuBundle.deleteMany();
+    await tx.icuLine.deleteMany();
+    await tx.icuVentilation.deleteMany();
+    await tx.icuLimit.deleteMany();
+    while ((await tx.icuReading.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }
     await tx.deteriorationAlert.deleteMany();
     await tx.observationPlan.deleteMany();
     while ((await tx.admissionNote.deleteMany({ where: { correctedBy: { is: null } } })).count) { /* until none is left */ }

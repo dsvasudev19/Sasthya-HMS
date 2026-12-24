@@ -59,6 +59,8 @@ import mfaRoutes from "./routes/mfa";
 import ipdRoutes from "./routes/ipd";
 import wardCareRoutes from "./routes/wardCare";
 import wardMedicineRoutes from "./routes/wardMedicines";
+import icuRoutes from "./routes/icu";
+import icuDeviceRoutes from "./routes/icuDevices";
 import platformAnalyticsRoutes from "./routes/platformAnalytics";
 import platformOpsRoutes, { announcementRoutes } from "./routes/platformOps";
 import teamRoutes from "./routes/team";
@@ -187,6 +189,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(ipdRoutes, { db });
   await app.register(wardCareRoutes, { db });
   await app.register(wardMedicineRoutes, { db });
+  await app.register(icuRoutes, { db });
+  await app.register(icuDeviceRoutes, { db });
   await app.register(mfaRoutes, { db, secret: opts.jwtSecret });
   await app.register(exportRoutes, { db });
   await app.register(feedbackRoutes, { db });

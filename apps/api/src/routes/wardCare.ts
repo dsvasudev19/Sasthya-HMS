@@ -10,6 +10,7 @@ import { staff, staffGuard, todayIst } from "../guards";
 import { closedStay, alertView, holdStay, latestPlan, lastSeen, saveReadings, vitals, watch, withdrawNote, type StoredScore } from "../observations";
 import { noteView } from "../patients";
 import { dueDoses } from "../wardMedicines";
+import { hourly, infusionsOf } from "../icu/fluids";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -124,7 +125,7 @@ export default async function wardCareRoutes(app: FastifyInstance, { db }: { db:
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       const s = await getWardSettings(tx, staff(req).tid);
       return (await tx.deteriorationAlert.findMany({ where: { status: "OPEN", ...inScope(req) }, include: { admission: { select: { id: true, admissionNo: true, doctorId: true, patient: { select: { fullName: true, patientNo: true } }, bed: { select: { code: true, ward: { select: { id: true, name: true } } } } } }, note: { select: { vitals: true, score: true, recordedAt: true, createdAt: true } } }, orderBy: [{ level: "desc" }, { since: "asc" }], take: 200 }))
-        .map((x) => ({ ...alertView(x, s), admissionId: x.admissionId, admission: x.admission, vitals: x.note.vitals, points: (x.note.score as StoredScore | null)?.points ?? {}, mine: x.admission.doctorId === staff(req).sub }));
+        .map((x) => ({ ...alertView(x, s), admissionId: x.admissionId, admission: x.admission, vitals: x.note?.vitals ?? null, points: (x.note?.score as StoredScore | null)?.points ?? {}, mine: x.admission.doctorId === staff(req).sub }));
     });
     const who = await names(rows.map((r) => r.admission.doctorId));
     return rows.map((r) => ({ ...r, doctorName: who.get(r.admission.doctorId) ?? null }));
@@ -159,20 +160,22 @@ export default async function wardCareRoutes(app: FastifyInstance, { db }: { db:
   app.get("/ipd/admissions/:id/fluids", read, async (req) => {
     const { id } = idParam.parse(req.params);
     const q = z.object({ day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
-    const { rows, s, day, week } = await withTenant(db, staff(req).tid, async (tx) => {
+    const { rows, s, day, week, runs } = await withTenant(db, staff(req).tid, async (tx) => {
       const a = await stay(tx, req, id), s = await getWardSettings(tx, staff(req).tid);
       // Before the chart's day begins, it is still yesterday's chart.
       const day = q.day ?? new Date((a.dischargedAt ?? new Date()).getTime() + 19_800_000 - s.fluidDayStartsAt * 3_600_000).toISOString().slice(0, 10);
       const { from, to } = dayOf(day, s.fluidDayStartsAt), weekFrom = new Date(to.getTime() - 7 * 86_400_000);
-      const live = { admissionId: id, correctedBy: { is: null }, ml: { gt: 0 } };
-      return { day, s, rows: await tx.fluidEntry.findMany({ where: { ...live, at: { gte: from, lt: to } }, include: { corrects: { select: { ml: true, recordedBy: true } } }, orderBy: { at: "desc" } }), week: await tx.fluidEntry.findMany({ where: { ...live, at: { gte: weekFrom, lt: to } }, select: { at: true, direction: true, ml: true } }) };
+      const live = { admissionId: id, correctedBy: { is: null }, OR: [{ ml: { gt: 0 } }, { measuredZero: true }] };
+      return { day, s, runs: await infusionsOf(tx, [id]), rows: await tx.fluidEntry.findMany({ where: { ...live, at: { gte: from, lt: to } }, include: { corrects: { select: { ml: true, recordedBy: true } } }, orderBy: { at: "desc" } }), week: await tx.fluidEntry.findMany({ where: { ...live, at: { gte: weekFrom, lt: to } }, select: { at: true, direction: true, ml: true } }) };
     });
     const who = await names(rows.map((r) => r.recordedBy)), { from, to } = dayOf(day, s.fluidDayStartsAt);
     const sum = (list: { direction: string; ml: number }[], d: string) => list.filter((r) => r.direction === d).reduce((n, r) => n + r.ml, 0);
+    // What the pumps gave is worked out from their rates (intensive care). It counts as intake here too, so that no two screens disagree.
+    const pumped = (a: Date, b: Date) => Math.round(runs.reduce((n, r) => n + hourly(r.steps, a, b), 0)), infusedMl = pumped(from, to), inMl = sum(rows, "IN") + infusedMl;
     return {
-      day, from, to, startsAt: s.fluidDayStartsAt, entries: rows.map((r) => ({ id: r.id, direction: r.direction, kind: r.kind, ml: r.ml, at: r.at, note: r.note, by: who.get(r.recordedBy) ?? null, corrected: r.corrects ? { reason: r.correctionReason, was: r.corrects.ml } : null })),
-      inMl: sum(rows, "IN"), outMl: sum(rows, "OUT"), balanceMl: sum(rows, "IN") - sum(rows, "OUT"),
-      days: Array.from({ length: 7 }, (_, n) => { const f = new Date(from.getTime() - (6 - n) * 86_400_000), list = week.filter((r) => r.at >= f && r.at.getTime() < f.getTime() + 86_400_000); return { day: new Date(f.getTime() + 19_800_000).toISOString().slice(0, 10), inMl: sum(list, "IN"), outMl: sum(list, "OUT") }; }).filter((d, n) => n === 6 || d.inMl || d.outMl),
+      day, from, to, infusedMl, startsAt: s.fluidDayStartsAt, entries: rows.map((r) => ({ id: r.id, direction: r.direction, kind: r.kind, ml: r.ml, at: r.at, note: r.note, by: who.get(r.recordedBy) ?? null, corrected: r.corrects ? { reason: r.correctionReason, was: r.corrects.ml } : null })),
+      inMl, outMl: sum(rows, "OUT"), balanceMl: inMl - sum(rows, "OUT"),
+      days: Array.from({ length: 7 }, (_, n) => { const f = new Date(from.getTime() - (6 - n) * 86_400_000), list = week.filter((r) => r.at >= f && r.at.getTime() < f.getTime() + 86_400_000); return { day: new Date(f.getTime() + 19_800_000).toISOString().slice(0, 10), inMl: sum(list, "IN") + pumped(f, new Date(f.getTime() + 86_400_000)), outMl: sum(list, "OUT") }; }).filter((d, n) => n === 6 || d.inMl || d.outMl),
     };
   });
   const fluid = z.object({ direction: z.enum(["IN", "OUT"]), kind: z.string(), ml, at: z.coerce.date().optional(), note: z.string().trim().max(200).optional() })

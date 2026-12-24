@@ -28,7 +28,7 @@ export interface Account {
   stayPaise: number; otherPaise: number; depositPaise: number; toPayPaise: number; toReturnPaise: number
 }
 interface Stay { id: string; patient: { id: string; fullName: string } }
-const FROM: Record<string, string> = { ER: 'Emergency', OT: 'Operation theatre', LAB: 'Laboratory' }
+const FROM: Record<string, string> = { ER: 'Emergency', OT: 'Operation theatre', LAB: 'Laboratory', VENT_DAY: 'Intensive care chart', VENT_HOUR: 'Intensive care chart' }
 
 const KEYS = ['ipd', 'invoices', 'invoice', 'advances', 'patient-advances', 'collections', 'inbox', 'patient', 'unbilled']
 export const useAccount = (id: string, companyId = '') => useQuery({ queryKey: ['ipd', 'account', id, companyId], queryFn: () => api<Account>(`/ipd/admissions/${id}/account${companyId ? `?companyId=${companyId}` : ''}`), placeholderData: (d) => d })

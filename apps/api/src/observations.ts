@@ -4,6 +4,7 @@ import { ageOn, news2, RESPONSE, whyNoScore, type Level, type News2, type NoScor
 import type { Admission, AdmissionNote, DeteriorationAlert, ObservationPlan, Patient, TenantTx } from "@hms/db";
 import { getWardSettings, remindersDue, tellWard, type OwnRange, type WardSettings } from "@hms/db/ward";
 import { staff } from "./guards";
+import { settleLimits, type Crossed } from "./icu/limits";
 import { httpError } from "./util";
 
 /**
@@ -101,11 +102,12 @@ export async function saveReadings(tx: TenantTx, req: FastifyRequest, a: Stay, o
   const score = scoreOf(o.vitals, a.patient, await latestPlan(tx, a.id), settings, when);
   const note = await tx.admissionNote.create({ data: { tenantId, admissionId: a.id, kind: "VITALS", vitals: o.vitals as never, score: JSON.parse(JSON.stringify(score)) as never, recordedAt: o.at, authorId: sub, correctsId: o.correctsId, reason: o.reason } });
   await settleAlert(tx, a, note.id, score, when, o.correctsId);
+  await settleLimits(tx, a, o.correctsId ? [o.correctsId] : []);
   return note;
 }
 
 async function settleAlert(tx: TenantTx, a: Admission, noteId: string, score: StoredScore, at: Date, correctsId?: string): Promise<void> {
-  const open = await tx.deteriorationAlert.findFirst({ where: { admissionId: a.id, status: "OPEN" } });
+  const open = await tx.deteriorationAlert.findFirst({ where: { admissionId: a.id, status: "OPEN", kind: "SCORE" } });
   const newest = (await lastSeen(tx, [a.id])).get(a.id)?.latest;
   // An older set that arrives late changes nobody's day: what counts is the newest one. Correcting the set an alert came from settles that alert again.
   if (a.status !== "ADMITTED" || (newest && newest.id !== noteId && open?.noteId !== correctsId)) return;
@@ -114,7 +116,7 @@ async function settleAlert(tx: TenantTx, a: Admission, noteId: string, score: St
     return; // looking better does not answer an alert: a person does
   }
   if (!open) {
-    const last = await tx.deteriorationAlert.findFirst({ where: { admissionId: a.id, status: "ACKNOWLEDGED" }, orderBy: { acknowledgedAt: "desc" } });
+    const last = await tx.deteriorationAlert.findFirst({ where: { admissionId: a.id, status: "ACKNOWLEDGED", kind: "SCORE" }, orderBy: { acknowledgedAt: "desc" } });
     // Somebody has come already and it is no worse: the next observations stay due, but nobody is called again for the same thing.
     if (last && last.level >= score.level && last.score >= score.atLeast && !(await tx.admissionNote.count({ where: { admissionId: a.id, kind: "VITALS", createdAt: { gt: last.raisedAt }, withdrawn: false, correctedBy: { is: null }, score: { path: ["level"], lt: 2 } } }))) return;
   } else await tx.deteriorationAlert.update({ where: { id: open.id }, data: { status: "SUPERSEDED" } });
@@ -132,21 +134,23 @@ export async function withdrawNote(tx: TenantTx, req: FastifyRequest, a: Admissi
     // The set before it is the newest again, and may itself need someone.
     const s = (await lastSeen(tx, [a.id])).get(a.id)?.latest;
     if (s?.score && s.score.level >= 2 && !(await tx.deteriorationAlert.count({ where: { admissionId: a.id, noteId: s.id, status: "ACKNOWLEDGED" } }))) await settleAlert(tx, a, s.id, s.score, s.at);
+    await settleLimits(tx, a, [n.id]);
   }
   return made;
 }
 
 /** Everything a board or a chart needs to say how a patient is doing and what is due. */
 export interface Watch { plan: Plan; latest: { id: string; at: Date; score: StoredScore | null; vitals: Vitals } | null; due: Due; alert: AlertView | null }
-export type AlertView = Pick<DeteriorationAlert, "id" | "level" | "score" | "complete" | "since" | "raisedAt"> & { reminders: number; overdue: boolean };
-export const alertView = (x: DeteriorationAlert, s: WardSettings, now = new Date()): AlertView => { const n = remindersDue(x.since, s.remindMinutes, now); return { id: x.id, level: x.level, score: x.score, complete: x.complete, since: x.since, raisedAt: x.raisedAt, reminders: n, overdue: n > 0 }; };
+export type AlertView = Pick<DeteriorationAlert, "id" | "level" | "score" | "complete" | "since" | "raisedAt"> & { reminders: number; overdue: boolean; kind: "SCORE" | "LIMIT"; /** Which readings lie outside which limit, for a LIMIT alert. */ crossed: Crossed[] };
+export const alertView = (x: DeteriorationAlert, s: WardSettings, now = new Date()): AlertView => { const n = remindersDue(x.since, s.remindMinutes, now); return { id: x.id, level: x.level, score: x.score, complete: x.complete, since: x.since, raisedAt: x.raisedAt, reminders: n, overdue: n > 0, kind: x.kind as AlertView["kind"], crossed: (x.detail as Crossed[] | null) ?? [] }; };
 
 export async function watch(tx: TenantTx, tenantId: string, stays: Pick<Admission, "id" | "admittedAt">[], now = new Date()): Promise<Map<string, Watch>> {
   const ids = stays.map((s) => s.id);
   if (ids.length === 0) return new Map();
   const settings = await getWardSettings(tx, tenantId), seen = await lastSeen(tx, ids);
   const plans = new Map((await tx.observationPlan.findMany({ where: { admissionId: { in: ids } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] })).map((p) => [p.admissionId, p]));
-  const alerts = new Map((await tx.deteriorationAlert.findMany({ where: { admissionId: { in: ids }, status: "OPEN" } })).map((x) => [x.admissionId, x]));
+  // One of each kind can be open. The score comes first: it is what these screens are about.
+  const alerts = new Map((await tx.deteriorationAlert.findMany({ where: { admissionId: { in: ids }, status: "OPEN" }, orderBy: { kind: "asc" } })).map((x) => [x.admissionId, x]));
   return new Map(stays.map((s) => {
     const v = seen.get(s.id), plan = plans.get(s.id) ?? null, x = alerts.get(s.id);
     return [s.id, { plan, latest: v?.latest ?? null, due: nextDue({ admittedAt: s.admittedAt, latest: v?.latest ?? null, complete: v?.complete ?? null, plan, settings }, now), alert: x ? alertView(x, settings, now) : null }];

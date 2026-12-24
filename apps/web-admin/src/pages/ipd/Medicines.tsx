@@ -11,12 +11,13 @@ import { Button, Field, inputCls, Modal, RowMenu, toast } from '../../components
 import { useAsk } from '../../components/Ask'
 import { api, ApiError, openFile } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
+import { useAuth } from '../../auth'
 import { alertsIn, openAlerts, toOverrides, type ReasonedAnswers, type SafetyAlert, type SafetyResult } from '../../lib/safety'
 import { dr, how, inWords, localInput, minutesFrom, post, refreshStay, when, type Adm } from './care'
 
 export interface DoseRow { id: string; dueAt: string | null; outcome: 'GIVEN' | 'WITHHELD' | 'REFUSED' | 'NOT_DONE'; at: string; dose: string | null; reason: string | null; by: string | null; second: string | null; corrected: { why: string; was: string | null; wasAt: string | null; wasBy: string | null } | null }
 export interface OrderRow {
-  id: string; medicineId: string | null; name: string; dose: string; route: string; kind: 'REGULAR' | 'PRN' | 'ONCE'; times: string[]; everyDays: number; when: string; startAt: string; stopAt: string | null; prnReason: string | null; prnMaxPerDay: number | null; prnGapMinutes: number | null; instructions: string | null; secondCheck: boolean
+  id: string; medicineId: string | null; name: string; dose: string; route: string; kind: 'REGULAR' | 'PRN' | 'ONCE' | 'INFUSION'; times: string[]; everyDays: number; when: string; startAt: string; stopAt: string | null; prnReason: string | null; prnMaxPerDay: number | null; prnGapMinutes: number | null; instructions: string | null; secondCheck: boolean
   orderedBy: string | null; writtenBy: string | null; createdAt: string; replacesId: string | null; stopped: { at: string; by: string | null; reason: string } | null; active: boolean; overrides: { title: string; level: string; reason: string | null }[]
   slots: { dueAt: string; dose: DoseRow | null; state: 'DONE' | 'NEXT' | 'DUE' | 'LATE' }[]; doses: DoseRow[]; lastGiven: { at: string; by: string | null } | null; givenInDay: number; nextAllowedAt: string | null
 }
@@ -44,10 +45,10 @@ export function MedicineField({ value, onChange, autoFocus }: { value: { medicin
   return <MedicineSearch autoFocus={autoFocus} placeholder="Name of the medicine" onPick={(m) => onChange({ medicineId: m.id, name: [m.name, m.strength].filter(Boolean).join(' ') })} onFreeText={(name) => onChange({ name })} />
 }
 
-function OrderModal({ a, change, onClose }: { a: Adm; change?: OrderRow; onClose: () => void }) {
-  const qc = useQueryClient()
+export function OrderModal({ a, change, kind, onClose }: { a: Pick<Adm, 'id' | 'patient' | 'status'>; change?: OrderRow; /** What a new order starts as. */ kind?: OrderRow['kind']; onClose: () => void }) {
+  const qc = useQueryClient(), icu = useAuth().hasFeature('icu')
   const [med, setMed] = useState<{ medicineId?: string; name: string } | null>(change ? { medicineId: change.medicineId ?? undefined, name: change.name } : null)
-  const [f, setF] = useState({ dose: change?.dose ?? '', route: change?.route ?? 'By mouth', kind: change?.kind ?? ('REGULAR' as OrderRow['kind']), times: change?.times ?? [], everyDays: String(change?.everyDays ?? 1), days: '', prnReason: change?.prnReason ?? '', prnMax: String(change?.prnMaxPerDay ?? ''), prnGap: change?.prnGapMinutes ? String(change.prnGapMinutes / 60) : '', instructions: change?.instructions ?? '', second: change?.secondCheck ?? false, start: '' })
+  const [f, setF] = useState({ dose: change?.dose ?? '', route: change?.route ?? (kind === 'INFUSION' ? 'IV' : 'By mouth'), kind: change?.kind ?? kind ?? ('REGULAR' as OrderRow['kind']), times: change?.times ?? [], everyDays: String(change?.everyDays ?? 1), days: '', prnReason: change?.prnReason ?? '', prnMax: String(change?.prnMaxPerDay ?? ''), prnGap: change?.prnGapMinutes ? String(change.prnGapMinutes / 60) : '', instructions: change?.instructions ?? '', second: change?.secondCheck ?? false, start: '' })
   const [time, setTime] = useState(''), [reason, setReason] = useState(''), [key] = useState(() => crypto.randomUUID())
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p }))
   const safety = useSafety(med ? () => post<SafetyResult>(`/ipd/admissions/${a.id}/medicines/check`, { ...med, replacesId: change?.id }) : null, `${a.id}:${med?.medicineId ?? ''}:${med?.name ?? ''}:${change?.id ?? ''}`)
@@ -69,10 +70,10 @@ function OrderModal({ a, change, onClose }: { a: Adm; change?: OrderRow; onClose
         {safety.error && <Problem error={safety.error} retry={safety.retry} />}
         {safety.panel}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Dose" hint="As it is given: 500 mg, 2 tablets, 500 ml at 75 ml an hour"><input className={inputCls} maxLength={60} value={f.dose} onChange={(e) => set({ dose: e.target.value })} /></Field>
+          <Field label="Dose" hint={f.kind === 'INFUSION' ? 'The dose or range, and what it aims at: 0.05 to 0.2 mcg/kg/min, MAP above 65' : 'As it is given: 500 mg, 2 tablets, 500 ml at 75 ml an hour'}><input className={inputCls} maxLength={60} value={f.dose} onChange={(e) => set({ dose: e.target.value })} /></Field>
           <Field label="How" group><Select value={f.route} onChange={(route) => set({ route })} ariaLabel="How it is given" options={ROUTES.map((r) => ({ value: r, label: r }))} /></Field>
         </div>
-        <Field label="When" group><div className="flex flex-wrap gap-2">{([['REGULAR', 'Regular'], ['PRN', 'When needed'], ['ONCE', 'One dose only']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={f.kind === k} className={chip(f.kind === k)} onClick={() => set({ kind: k })}>{l}</button>)}</div></Field>
+        <Field label="When" group><div className="flex flex-wrap gap-2">{([['REGULAR', 'Regular'], ['PRN', 'When needed'], ['ONCE', 'One dose only'], ...(icu ? [['INFUSION', 'Running infusion'] as const] : [])] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={f.kind === k} className={chip(f.kind === k)} onClick={() => set({ kind: k })}>{l}</button>)}</div></Field>
         {f.kind === 'REGULAR' && (
           <div className="space-y-3 rounded-xl bg-surface p-3.5">
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="How often">{FREQUENCIES.map((x) => <button key={x.code} type="button" aria-pressed={freq?.code === x.code} title={x.code} className={clsx(chip(freq?.code === x.code), '!min-h-9 !text-xs')} onClick={() => set({ times: x.times })}>{x.label}</button>)}</div>
@@ -168,6 +169,7 @@ function OrderCard({ a, o, c, today, onGive, onChange }: { a: Adm; o: OrderRow; 
             return press ? <button key={s.dueAt} className={clsx(cls, 'hover:shadow')} onClick={() => onGive(s.dueAt)}>{inner}</button> : <span key={s.dueAt} title={s.dose ? `${s.dose.by}${s.dose.reason ? `: ${s.dose.reason}` : ''}` : undefined} className={cls}>{inner}</span>
           })}
           {o.kind === 'REGULAR' && !o.slots.length && <span className="text-xs text-muted">Nothing due this day</span>}
+          {o.kind === 'INFUSION' && <span className="text-right text-xs text-muted">Rates are on the<span className="block">intensive care chart</span></span>}
           {o.kind === 'PRN' && <span className="text-right text-xs text-muted">{o.givenInDay} of {o.prnMaxPerDay} in 24 hours{o.lastGiven && <span className="block">Last {when(o.lastGiven.at)}</span>}</span>}
           {o.kind === 'PRN' && o.active && c.may.give && today && (wait ? <span className="rounded-xl bg-surface px-3 py-2 text-sm font-medium text-muted ring-1 ring-line">Not before {when(wait)}</span> : <Button onClick={() => onGive(null)}>Give</Button>)}
           {(c.may.order && o.active) || o.doses.length > 0 ? <RowMenu label={`Actions for ${o.name}`} items={[c.may.order && o.active && { label: 'Change the order', onSelect: onChange }, c.may.order && o.active && { label: 'Stop it', danger: true, onSelect: stop }, o.doses.length > 0 && { label: more ? 'Hide the doses' : 'Show who gave what', onSelect: () => setMore(!more) }]} /> : null}
@@ -196,7 +198,7 @@ export default function Medicines({ a }: { a: Adm }) {
       </div>
       <Problem error={pdf.error} />
       {!live.length && <div className="rounded-2xl bg-surface px-6 py-10 text-center text-sm"><p className="font-semibold">No medicines {today ? 'running' : 'on this day'}</p><p className="mt-1 text-muted">{c.may.order ? 'What you order here is checked against allergies and appears on the ward’s list when it is due.' : 'The doctor orders them here. They then appear on the ward’s list when they are due.'}</p></div>}
-      {group('Regular', live.filter((o) => o.kind === 'REGULAR'))}{group('One dose only', live.filter((o) => o.kind === 'ONCE'))}{group('When needed', live.filter((o) => o.kind === 'PRN'))}
+      {group('Regular', live.filter((o) => o.kind === 'REGULAR'))}{group('One dose only', live.filter((o) => o.kind === 'ONCE'))}{group('Running infusions', live.filter((o) => o.kind === 'INFUSION'))}{group('When needed', live.filter((o) => o.kind === 'PRN'))}
       {past.length > 0 && <div><button className="text-sm font-semibold text-brand-700" aria-expanded={old} onClick={() => setOld(!old)}>{old ? 'Hide' : 'Show'} {past.length} stopped or finished</button>{old && <div className="mt-2">{group('Stopped or finished', past)}</div>}</div>}
       {a.may.medicines && !c.may.order && today && <p className="text-xs text-muted">A dose counts as late {c.doseLateMinutes} minutes after its time. Giving a dose adds nothing to the bill; the pharmacy bills what it hands over.</p>}
       {ordering && <OrderModal a={a} change={ordering === true ? undefined : ordering} onClose={() => setOrdering(null)} />}

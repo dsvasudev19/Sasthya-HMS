@@ -1,4 +1,4 @@
-import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
@@ -21,6 +21,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
   { title: 'Care', items: [
     { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, feature: 'emergency', words: 'er casualty triage' },
     { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd', words: 'ipd wards beds admission discharge' },
+    { to: '/icu', label: 'Intensive care', icon: <HeartPulse size={18} />, feature: 'icu', optional: true, words: 'icu ccu critical ventilator monitor flowsheet sofa infusion' },
     { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot', words: 'ot surgery operation' },
     { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab', words: 'tests samples results reports' },
     { to: '/radiology', label: 'Radiology', icon: <Radiation size={18} />, feature: 'radiology', optional: true, words: 'scan x-ray ct mri ultrasound images report form f' },

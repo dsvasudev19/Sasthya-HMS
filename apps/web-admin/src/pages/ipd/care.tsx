@@ -10,7 +10,7 @@ export interface Vitals { respRate?: number; spo2?: number; oxygen?: boolean; ox
 export type Reading = 'respRate' | 'spo2' | 'systolic' | 'diastolic' | 'pulse' | 'temperatureC'
 export interface Score extends Pick<News2, 'scale' | 'points' | 'missing' | 'total' | 'atLeast' | 'level'> { why: NoScore | null; outside: { reading: Reading; side: 'LOW' | 'HIGH' }[] }
 export interface Due { dueAt: string; state: 'OK' | 'DUE' | 'LATE'; everyMinutes: number | null; continuous: boolean; planned: boolean; why: 'NEVER' | 'INCOMPLETE' | null }
-export interface AlertInfo { id: string; level: Level; score: number; complete: boolean; since: string; raisedAt: string; reminders: number; overdue: boolean }
+export interface AlertInfo { id: string; level: Level; score: number; complete: boolean; since: string; raisedAt: string; reminders: number; overdue: boolean; /** LIMIT: a reading outside a limit set in intensive care. */ kind?: 'SCORE' | 'LIMIT'; crossed?: { field: string; side: 'LOW' | 'HIGH'; value: number; limit: number; at: string }[] }
 export interface PlanInfo { spo2Scale: 1 | 2; pregnant: boolean | null; intervalMinutes: number | null; reason: string | null; createdAt: string; by?: string | null }
 export interface Watch { plan: PlanInfo | null; latest: { at: string; score: Score | null; vitals?: Vitals } | null; due: Due; alert: AlertInfo | null }
 export interface WardSettings {
@@ -23,7 +23,7 @@ export interface Replaced extends Note { withdrawn: boolean; why: string | null;
 export interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
 export interface Adm {
   id: string; admissionNo: string; status: 'ADMITTED' | 'DISCHARGED' | 'CANCELLED'; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null; billStatus: string
-  summary: Record<string, unknown> & { diagnosis: string } | null; invoiceId: string | null; doctorId: string; doctorName: string | null; bed: { id: string; code: string; ward: string } | null; stays: Stay[]; bedChargesPaise: number; notes: Note[]; replaced: Replaced[]
+  summary: Record<string, unknown> & { diagnosis: string } | null; invoiceId: string | null; doctorId: string; doctorName: string | null; bed: { id: string; code: string; ward: string } | null; /** In an intensive care bed at some time of this stay. */ intensive: boolean; stays: Stay[]; bedChargesPaise: number; notes: Note[]; replaced: Replaced[]
   emergency: { id: string; arrivalNo: string; arrivedAt: string } | null
   /** What this person may do on this page, from the server. */
   may: { readNotes: boolean; nursingNotes: boolean; doctorNotes: boolean; medicines: boolean; summaryPdf: boolean }

@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, HeartPulse, ReceiptText } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import ButtonLink from '../../components/ButtonLink'
 import { RunningCharges } from '../../components/Charges'
 import LabAlerts from '../../components/LabAlerts'
 import PatientPackages from '../../components/PatientPackages'
@@ -91,6 +92,7 @@ function Stay({ a }: { a: Adm }) {
       <PageHeader back={<Link to="/ipd" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Inpatients</Link>}
         title={<>{a.patient.fullName} <Pill className={open ? 'bg-sky-100 text-sky-800' : 'bg-surface text-muted ring-1 ring-line'}>{open ? `Day ${dayNo(a.admittedAt)}` : `${outcomeName(a.dischargeType) || 'Discharged'}, ${fmtDate(a.dischargedAt)}`}</Pill></>}
         sub={[[age, sex].filter(Boolean).join(', '), a.patient.patientNo, a.admissionNo].filter(Boolean).join(' · ')}>
+        {a.intensive && can('icu:read') && clinical && <ButtonLink to={`/icu/${a.id}`} variant="ghost">Intensive care chart</ButtonLink>}
         {open && a.may.nursingNotes && <Button onClick={() => setMode('readings')}><HeartPulse size={16} /> Record observations</Button>}
         {!open && a.may.summaryPdf && tab !== 'discharge' && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> {pdf.isPending ? 'Opening…' : 'Discharge summary'}</Button>}
         {!open && a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line hover:bg-surface"><ReceiptText size={15} /> Final bill</Link>}

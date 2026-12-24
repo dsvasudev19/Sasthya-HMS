@@ -1,5 +1,5 @@
 /** When the doses of an order fall due. Pure functions over the clock in India (UTC+5:30, no summer time), so every edge can be tested on its own. */
-export interface DoseSchedule { /** REGULAR, PRN or ONCE. */ kind: string; times: string[]; everyDays: number; startAt: Date; stopAt: Date | null; stoppedAt: Date | null }
+export interface DoseSchedule { /** REGULAR, PRN, ONCE or INFUSION (which has no doses). */ kind: string; times: string[]; everyDays: number; startAt: Date; stopAt: Date | null; stoppedAt: Date | null }
 
 const IST = 5.5 * 3_600_000, DAY = 86_400_000;
 const istMidnight = (d: Date) => Math.floor((d.getTime() + IST) / DAY) * DAY - IST;
@@ -10,7 +10,7 @@ export const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export function slotsBetween(o: DoseSchedule, from: Date, to: Date): Date[] {
   const end = Math.min(to.getTime(), ...[o.stopAt, o.stoppedAt].filter((x): x is Date => !!x).map((x) => x.getTime() - 1));
   const begin = Math.max(from.getTime(), o.startAt.getTime());
-  if (o.kind === "PRN") return [];
+  if (o.kind === "PRN" || o.kind === "INFUSION") return [];
   if (o.kind === "ONCE") return o.startAt.getTime() >= from.getTime() && o.startAt.getTime() <= end ? [o.startAt] : [];
   const first = istMidnight(o.startAt), out: Date[] = [];
   const times = [...new Set(o.times)].map(minutes).sort((a, b) => a - b);
@@ -35,6 +35,7 @@ const h12 = (t: string) => { const h = Number(t.slice(0, 2)); return `${h % 12 |
 /** "Twice a day (8 am, 8 pm)", "8 am and 1 pm every 2 days", "When needed for pain, at most 4 in 24 hours". */
 export function sayWhen(o: { kind: string; times: string[]; everyDays: number; prnReason?: string | null; prnMaxPerDay?: number | null; prnGapMinutes?: number | null }): string {
   if (o.kind === "ONCE") return "One dose only";
+  if (o.kind === "INFUSION") return "Running infusion";
   if (o.kind === "PRN") {
     const gap = o.prnGapMinutes ? `, at least ${o.prnGapMinutes % 60 ? `${o.prnGapMinutes} minutes` : `${o.prnGapMinutes / 60} hour${o.prnGapMinutes === 60 ? "" : "s"}`} apart` : "";
     return `When needed for ${/^[A-Z][a-z]/.test(o.prnReason ?? "") ? o.prnReason![0]!.toLowerCase() + o.prnReason!.slice(1) : o.prnReason}, at most ${o.prnMaxPerDay} in 24 hours${gap}`;
