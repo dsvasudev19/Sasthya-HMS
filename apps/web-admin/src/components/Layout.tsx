@@ -21,25 +21,21 @@ import Select from './Select'
 import { canOpen, PAGE_NEEDS, pageOf } from '../lib/access'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
-const groups: { title: string; items: { to: string; label: string; icon: ReactNode; soon?: boolean; feature?: string }[] }[] = [
+const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string }[] }[] = [
   {
-    title: 'General',
+    title: 'Front office',
     items: [
       { to: '/', label: 'Workspace', icon: <LayoutGrid size={18} /> },
-      { to: '/patients', label: 'Patients', icon: <Users size={18} /> },
       { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, feature: 'scan' },
       { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} /> },
-      { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
-      { to: '/packages', label: 'Packages', icon: <Package size={18} /> },
-      { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
-      { to: '/executive', label: 'Executive', icon: <Gauge size={18} />, feature: 'reports' },
-      { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
-      { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
+      { to: '/patients', label: 'Patients', icon: <Users size={18} /> },
+      { to: '/consultations', label: 'Video visits', icon: <Video size={18} />, feature: 'tele' },
+      { to: '/patient-requests', label: 'Patient requests', icon: <Inbox size={18} /> },
       { to: '/tasks', label: 'Tasks', icon: <CheckSquare size={18} />, feature: 'tasks' },
     ],
   },
   {
-    title: 'Clinical data',
+    title: 'Care',
     items: [
       { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, feature: 'emergency' },
       { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd' },
@@ -50,18 +46,27 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
     ],
   },
   {
-    title: 'Communication',
+    title: 'Money',
     items: [
-      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
-      { to: '/patient-requests', label: 'Patient requests', icon: <Inbox size={18} /> },
-      { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
-      { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
-      { to: '/security', label: 'Security', icon: <Lock size={18} /> },
-      { to: '/audit', label: 'Audit trail', icon: <Shield size={18} /> },
-      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
-      { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
-      { to: '/consultations', label: 'Tele-consultations', icon: <Video size={18} />, feature: 'tele' },
+      { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
+      { to: '/packages', label: 'Packages', icon: <Package size={18} /> },
       { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} /> },
+      { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
+    ],
+  },
+  {
+    title: 'Management',
+    items: [
+      { to: '/executive', label: 'Overview', icon: <Gauge size={18} />, feature: 'reports' },
+      { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
+      { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
+      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
+      { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
+      { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
+      { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
+      { to: '/audit', label: 'Audit trail', icon: <Shield size={18} /> },
+      { to: '/security', label: 'Security', icon: <Lock size={18} /> },
+      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
     ],
   },
 ]
@@ -89,7 +94,6 @@ function Sidebar({ drawer = false }: { drawer?: boolean }) {
                     <NavLink to={locked ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && !locked)}>
                       {i.icon}
                       <span className="flex-1">{i.label}</span>
-                      {i.soon && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-semibold text-slate-300">Soon</span>}
                       {locked && <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-xs font-semibold text-amber-300"><Lock size={9} />Upgrade</span>}
                       {readOnly && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-semibold text-slate-200"><BookOpen size={9} />Read only</span>}
                     </NavLink>

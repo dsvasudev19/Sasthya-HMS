@@ -32,8 +32,8 @@ export function LineChart({ labels, series, height = 200, format = (n) => String
       <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={series.map((s) => s.name).join(', ')} onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); const px = ((e.clientX - r.left) / r.width) * W; setHover(Math.max(0, Math.min(n - 1, Math.round(((px - padL) / (W - padL - padR)) * (n - 1))))) }}>
         <defs>{series.map((s, i) => <linearGradient key={i} id={`${id}-${i}`} x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={s.color ?? chartColor(i)} stopOpacity="0.22" /><stop offset="100%" stopColor={s.color ?? chartColor(i)} stopOpacity="0" /></linearGradient>)}</defs>
-        {ticks.map((t, i) => <g key={i}><line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : '3 4'} /><text x={padL - 6} y={y(t) + 3} textAnchor="end" fontSize="11" fill="#64748b">{format(t)}</text></g>)}
-        {labels.map((l, i) => (i % step === 0 && (n - 1 - i >= step * 0.6 || i === n - 1)) && <text key={i} x={x(i)} y={H - 6} textAnchor="middle" fontSize="11" fill="#64748b">{l}</text>)}
+        {ticks.map((t, i) => <g key={i}><line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e2e8f0" strokeDasharray={i === 0 ? undefined : '3 4'} /><text x={padL - 6} y={y(t) + 3} textAnchor="end" fontSize="13" fill="#64748b">{format(t)}</text></g>)}
+        {labels.map((l, i) => (i % step === 0 && (n - 1 - i >= step * 0.6 || i === n - 1)) && <text key={i} x={x(i)} y={H - 6} textAnchor="middle" fontSize="13" fill="#64748b">{l}</text>)}
         {area && series.slice(0, 1).map((s, i) => <path key={i} d={`${path(s.values)} L${x(n - 1)},${y(0)} L${x(0)},${y(0)} Z`} fill={`url(#${id}-${i})`} />)}
         {series.map((s, i) => <path key={i} d={path(s.values)} fill="none" stroke={s.color ?? chartColor(i)} strokeWidth="2.25" strokeDasharray={s.dashed ? '5 4' : undefined} strokeLinejoin="round" strokeLinecap="round" />)}
         {hover !== null && <><line x1={x(hover)} x2={x(hover)} y1={padT} y2={H - padB} stroke="#94a3b8" strokeDasharray="3 3" />{series.map((s, i) => <circle key={i} cx={x(hover)} cy={y(s.values[hover] ?? 0)} r="4" fill="#fff" stroke={s.color ?? chartColor(i)} strokeWidth="2" />)}</>}
@@ -57,7 +57,7 @@ export function Bars({ items, height = 150, format = (n) => String(n), highlight
       {items.map((it, i) => (
         <div key={i} className="group relative flex h-full min-w-0 flex-1 flex-col justify-end" title={`${it.label}: ${format(it.value)}`}>
           <div className={clsx('w-full rounded-t-md transition', i === highlight ? 'bg-brand-600' : 'bg-brand-300 group-hover:bg-brand-500')} style={{ height: `${Math.max(it.value ? 4 : 1, (it.value / max) * 100)}%` }} />
-          <span className="mt-1 truncate text-center text-[10px] text-muted">{it.label}</span>
+          <span className="mt-1 truncate text-center text-xs text-muted">{it.label}</span>
         </div>
       ))}
     </div>
