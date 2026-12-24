@@ -21,7 +21,7 @@ export async function verifyPassword(password: string, stored: string): Promise<
 /** A role key. Built-in keys (OWNER, ADMIN, ...) exist in every hospital; hospitals can define more. */
 export type Role = string;
 
-export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "LAB_TECH", "RECEPTIONIST"];
+export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST"];
 export const primaryRole = (roles: Role[]): Role => ROLE_ORDER.find((r) => roles.includes(r)) ?? roles[0]!;
 
 /** Hospital staff token: tied to one hospital. A person can hold several roles there (for example owner and doctor). */
@@ -98,7 +98,9 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "pharmacy:reports", group: "Pharmacy", label: "Pharmacy reports and stock value" },
   { key: "lab:read", group: "Laboratory", label: "View lab orders and results" },
   { key: "lab:order", group: "Laboratory", label: "Order tests" },
-  { key: "lab:write", group: "Laboratory", label: "Collect samples, enter and release results" },
+  { key: "lab:write", group: "Laboratory", label: "Collect samples and enter results" },
+  { key: "lab:verify", group: "Laboratory", label: "Verify, release and amend lab reports; receives overdue critical results" },
+  { key: "lab:policy", group: "Laboratory", label: "Decide whether one person may both enter and verify lab results" },
   { key: "lab:release_override", group: "Laboratory", label: "Release a report before the bill is paid" },
   { key: "messages:read", group: "Messages", label: "View messages" },
   { key: "messages:write", group: "Messages", label: "Send and retry messages" },
@@ -138,7 +140,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 
 export type Permission = string;
 export const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
-const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export"];
+const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy"];
 
 export interface RoleDef { key: string; name: string; description: string; permissions: string[] }
 
@@ -151,7 +153,8 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
   { key: "CASHIER", name: "Pharmacy cashier", description: "Sells at the counter and takes returns, nothing else", permissions: ["patients:read", "pharmacy:read", "pharmacy:pos", "pharmacy:returns"] },
-  { key: "LAB_TECH", name: "Lab technician", description: "Collects samples and reports results", permissions: ["patients:read", "lab:read", "lab:write", "documents:read", "documents:write"] },
+  { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "documents:read"] },
+  { key: "LAB_TECH", name: "Lab technician", description: "Collects samples and enters results", permissions: ["patients:read", "lab:read", "lab:write", "documents:read", "documents:write"] },
 ];
 
 const matches = (granted: string, wanted: string) => granted === "*" || granted === wanted || (granted.endsWith(":*") && wanted.startsWith(granted.slice(0, -1)));

@@ -11,7 +11,7 @@ import { requireAnswers, runCheck, snapshot } from "../safety";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const consultInclude = { items: true, overrides: { where: { stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } }, labOrders: { include: { items: true, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
+const consultInclude = { items: true, overrides: { where: { stage: "PRESCRIBE" as const }, orderBy: { createdAt: "asc" as const } }, labOrders: { include: { items: { orderBy: { testName: "asc" as const } }, versions: { orderBy: { version: "asc" as const } }, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
 
 async function loadAppointment(tx: TenantTx, id: string, branchIds: string[]) {
   const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } } } });
@@ -126,14 +126,14 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
   // Doctors order tests during the visit; the bill is created at once.
   app.post("/appointments/:id/lab-orders", { config: { care: visitOrderCare }, preHandler: [featureGate(db, "lab"), staffGuard("lab:order")] }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const { testIds } = labOrderInput.parse(req.body);
+    const { testIds, sampleBarcode, clinicalNotes } = labOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
     const order = await withTenant(db, tenantId, async (tx) => {
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
       const c = await ensureConsultation(tx, tenantId, appt, staff(req).sub);
       assertEditable(appt.status, c.completedAt);
-      return createLabOrder(tx, { tenantId, prefix, branch: { id: appt.branchId, code: req.access!.allowed.find((b) => b.id === appt.branchId)!.code }, patientId: appt.patientId, consultationId: c.id, testIds, orderedBy: staff(req).sub });
+      return createLabOrder(tx, { tenantId, prefix, branch: { id: appt.branchId, code: req.access!.allowed.find((b) => b.id === appt.branchId)!.code }, patientId: appt.patientId, consultationId: c.id, testIds, sampleBarcode, clinicalNotes, orderedBy: staff(req).sub });
     });
     return reply.code(201).send(order);
   });

@@ -5,7 +5,7 @@ import { GRACE_DAYS } from "@hms/billing-core";
 import { enforceBilling } from "@hms/db/platform-billing";
 import { clearTenantCache } from "../src/gates";
 import { PATIENT_TABLES } from "../src/patientExport";
-import { PASSWORD, addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
+import { PASSWORD, addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, patientToken, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 const DAY = 86_400_000;
@@ -40,7 +40,7 @@ async function hospital(name: string) {
   const lab = await staffToken(app, (await addStaff(T, "LAB_TECH", "Lab")).phone);
   const rec = await staffToken(app, T.receptionist.phone), doc = await staffToken(app, T.doctor.phone);
   const ok = async <R = any>(p: ReturnType<typeof call>): Promise<R> => { const r = await p; assert.ok(r.status < 300, `${r.status} ${JSON.stringify(r.body)}`); return r.body as R; };
-  const person = (fullName: string) => ok(call(adm, "POST", "/patients", { fullName }));
+  const person = async (fullName: string) => noKnownAllergies(T, await ok(call(adm, "POST", "/patients", { fullName })));
   const [inpatient, casualty, outpatient, planned] = [await person("In Bed"), await person("In Casualty"), await person("At The Clinic"), await person("Coming Next Week")];
   const ward = await ok(call(adm, "POST", "/ipd/wards", { name: "General", kind: "GENERAL", dailyRatePaise: 100_000, bedCount: 6 }));
   const beds = async () => (await ok(call(nurse, "GET", "/ipd/overview"))).wards[0].beds.filter((b: { status: string }) => b.status === "AVAILABLE").map((b: { id: string }) => b.id) as string[];

@@ -56,7 +56,8 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
   if (res.status === 403 && body?.code === 'MFA_SETUP_REQUIRED' && !window.location.pathname.startsWith('/security')) window.location.assign('/security?required=1')
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText, body)
+  // A refused form names the field's problem in words; "ValidationError" on its own helps nobody.
+  if (!res.ok) throw new ApiError(res.status, (body?.error === 'ValidationError' && body.issues?.[0]?.message) || body?.error || res.statusText, body)
   return body as T
 }
 

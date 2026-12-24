@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { Panel } from '../components/charts'
+import LabAlerts from '../components/LabAlerts'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
@@ -74,6 +75,8 @@ export default function Tasks() {
         {([['mine', 'Assigned to me'], ['created', 'Created by me'], ...(manager ? [['all', 'Everyone']] : [])] as [typeof scope, string][]).map(([k, l]) => <button key={k} onClick={() => setScope(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', scope === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}
       </div>
 
+      {can('lab:read') && <LabAlerts mine />}
+
       <div className={clsx('grid gap-6', manager && 'xl:grid-cols-[minmax(0,1fr)_360px]')}>
         <div className="space-y-2">
           {tasks.map((t) => (
@@ -99,7 +102,7 @@ export default function Tasks() {
 
         {manager && (
           <Panel title="Suggested work" action={<Lightbulb size={16} className="text-amber-500" />}>
-            <p className="mb-3 text-xs text-muted">Found in your data: overdue follow-ups, unpaid bills, slow lab results, expiring cards and missed visits.</p>
+            <p className="mb-3 text-xs text-muted">Found in your data: critical results nobody has acknowledged, overdue follow-ups, unpaid bills, slow lab results, expiring cards and missed visits.</p>
             <ul className="space-y-2.5">
               {sugg.data?.map((s) => (
                 <li key={s.key} className="rounded-xl bg-surface p-3">

@@ -16,7 +16,7 @@ export default function NotificationBell() {
   const { branchId } = useAuth()
   const [open, setOpen] = useState(false)
   const btn = useRef<HTMLButtonElement>(null)
-  const { data } = useQuery({ queryKey: ['inbox', branchId], queryFn: () => api<{ alerts: Alert[]; count: number }>('/inbox'), refetchInterval: 60_000 })
+  const { data } = useQuery({ queryKey: ['inbox', branchId], queryFn: () => api<{ alerts: Alert[]; count: number }>('/inbox'), refetchInterval: 30_000 })
   return (
     <>
       <button ref={btn} onClick={() => setOpen((o) => !o)} className="relative rounded-xl p-2.5 text-slate-600 hover:bg-surface hover:text-ink" aria-label={`Notifications${data?.count ? `, ${data.count} need attention` : ''}`} aria-expanded={open}>

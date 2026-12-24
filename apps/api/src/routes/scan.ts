@@ -6,6 +6,7 @@ import { hasPermission, inScope } from "../authz";
 import { featureGate } from "../gates";
 import { nextToken } from "../booking";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
+import { collectSample, lockOrder } from "../lab";
 import { httpError } from "../util";
 
 type Kind = "APPOINTMENT" | "PATIENT" | "HEALTH_CARD" | "LAB_ORDER" | "INVOICE" | "PRESCRIPTION" | "MEDICINE" | "UNKNOWN";
@@ -153,12 +154,12 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         }
         case "LAB_ORDER": {
           const o = await tx.labOrder.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, items: { select: { testName: true } } } });
+          if (!req.access!.branchIds.includes(o.branchId)) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: "Another branch", message: "That sample belongs to a different branch. Switch branch to use it." };
           const who = patientBrief(o.patient);
           const facts = [{ label: "Tests", value: o.items.map((i) => i.testName).join(", ") }, { label: "Status", value: o.status.toLowerCase() }];
           if (o.status === "ORDERED") {
             if (!hasPermission(req, "lab:write")) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: o.orderNo, message: "You do not have permission to collect samples.", patient: who };
-            await tx.labOrder.update({ where: { id: o.id }, data: { status: "COLLECTED", collectedAt: new Date() } });
-            await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "lab.collect", entity: "lab_order", entityId: o.id, meta: { via: "scan" } } });
+            await collectSample(tx, { tenantId, order: await lockOrder(tx, o.id, req.access!.branchIds), by: staff(req).sub, via: "scan" });
             return { kind: "LAB_ORDER", outcome: "DONE", tone: "success", title: `${o.orderNo} · ${o.patient.fullName}`, message: "Sample marked as collected. Results can be entered now.", patient: who, facts, open: undefined };
           }
           if (o.status === "CANCELLED") return { kind: "LAB_ORDER", outcome: "INFO", tone: "warning", title: o.orderNo, message: "This order was cancelled.", patient: who, facts };

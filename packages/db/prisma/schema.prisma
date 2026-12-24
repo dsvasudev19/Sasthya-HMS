@@ -85,6 +85,10 @@ model Tenant {
   labTests               LabTest[]
   labOrders              LabOrder[]
   labOrderItems          LabOrderItem[]
+  labTestRanges          LabTestRange[]
+  labResultRevisions     LabResultRevision[]
+  labReportVersions      LabReportVersion[]
+  labResultAlerts        LabResultAlert[]
   messages               Message[]
   tenantSettings         TenantSetting[]
   platformInvoices       PlatformInvoice[]
@@ -249,6 +253,7 @@ model Patient {
   consultations  Consultation[]
   dispenses      Dispense[]
   labOrders      LabOrder[]
+  labAlerts      LabResultAlert[]
   messages       Message[]
   careContexts   AbdmCareContext[]
   consents       AbdmConsentArtifact[]
@@ -1041,6 +1046,7 @@ model LabTest {
 
   tenant Tenant         @relation(fields: [tenantId], references: [id])
   items  LabOrderItem[]
+  ranges LabTestRange[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1065,13 +1071,23 @@ model LabOrder {
   collectedAt     DateTime?      @map("collected_at") @db.Timestamptz(3)
   releasedAt      DateTime?      @map("released_at") @db.Timestamptz(3)
   releasedBy      String?        @map("released_by") @db.Uuid
+  // 0 until the first release; goes up by one each time the report is amended.
+  reportVersion   Int            @default(0) @map("report_version")
+  // How the version in force was checked: SECOND_PERSON, SAME_PERSON (allowed by the owner), AMENDER, or NOT_RECORDED (released before this was kept).
+  verification    String?
+  cancelledAt     DateTime?      @map("cancelled_at") @db.Timestamptz(3)
+  cancelledBy     String?        @map("cancelled_by") @db.Uuid
+  cancelReason    String?        @map("cancel_reason")
 
-  tenant       Tenant         @relation(fields: [tenantId], references: [id])
-  branch       Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  consultation Consultation?  @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  invoice      Invoice?       @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant       Tenant              @relation(fields: [tenantId], references: [id])
+  branch       Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient      Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  consultation Consultation?       @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  invoice      Invoice?            @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   items        LabOrderItem[]
+  revisions    LabResultRevision[]
+  versions     LabReportVersion[]
+  alerts       LabResultAlert[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, orderNo])
@@ -1099,13 +1115,148 @@ model LabOrderItem {
   notes         String?
   resultedBy    String?     @map("resulted_by") @db.Uuid
   resultedAt    DateTime?   @map("resulted_at") @db.Timestamptz(3)
+  // The number of the LabResultRevision the fields above came from; 0 when nothing has been entered.
+  revision      Int         @default(0)
+  // The limits this result is flagged against, copied when the test was ordered.
+  refLow        Decimal?    @map("ref_low") @db.Decimal(12, 3)
+  refHigh       Decimal?    @map("ref_high") @db.Decimal(12, 3)
+  critLow       Decimal?    @map("crit_low") @db.Decimal(12, 3)
+  critHigh      Decimal?    @map("crit_high") @db.Decimal(12, 3)
+  rangeLabel    String?     @map("range_label")
+
+  tenant    Tenant              @relation(fields: [tenantId], references: [id])
+  order     LabOrder            @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  test      LabTest             @relation(fields: [tenantId, testId], references: [tenantId, id])
+  revisions LabResultRevision[]
+  alerts    LabResultAlert[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, orderId])
+  @@map("lab_order_items")
+  @@schema("hms")
+}
+
+// Optional limits for one sex and age band, filled in by the hospital. A row is retired, not edited. Ages are completed units, both ends included.
+model LabTestRange {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  testId    String   @map("test_id") @db.Uuid
+  sex       Gender?
+  ageUnit   String   @default("YEARS") @map("age_unit") // DAYS, MONTHS or YEARS
+  ageFrom   Int?     @map("age_from")
+  ageTo     Int?     @map("age_to")
+  refLow    Decimal? @map("ref_low") @db.Decimal(12, 3)
+  refHigh   Decimal? @map("ref_high") @db.Decimal(12, 3)
+  critLow   Decimal? @map("crit_low") @db.Decimal(12, 3)
+  critHigh  Decimal? @map("crit_high") @db.Decimal(12, 3)
+  active    Boolean  @default(true)
+  createdBy String?  @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant  @relation(fields: [tenantId], references: [id])
+  test   LabTest @relation(fields: [tenantId, testId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, testId])
+  @@map("lab_test_ranges")
+  @@schema("hms")
+}
+
+// Every value ever entered for an ordered test. Append-only: the app role cannot update or delete a row.
+model LabResultRevision {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  tenantId      String      @map("tenant_id") @db.Uuid
+  orderId       String      @map("order_id") @db.Uuid
+  itemId        String      @map("item_id") @db.Uuid
+  revision      Int
+  kind          String // ENTRY, CORRECTION (before release), AMENDMENT (after release), WITHDRAWN (sample rejected), CARRIED_OVER
+  resultValue   Decimal?    @map("result_value") @db.Decimal(12, 3)
+  resultText    String?     @map("result_text")
+  flag          ResultFlag?
+  notes         String?
+  unit          String?
+  refRange      String?     @map("ref_range")
+  refLow        Decimal?    @map("ref_low") @db.Decimal(12, 3)
+  refHigh       Decimal?    @map("ref_high") @db.Decimal(12, 3)
+  critLow       Decimal?    @map("crit_low") @db.Decimal(12, 3)
+  critHigh      Decimal?    @map("crit_high") @db.Decimal(12, 3)
+  rangeLabel    String?     @map("range_label")
+  reason        String?
+  reportVersion Int?        @map("report_version")
+  enteredBy     String?     @map("entered_by") @db.Uuid
+  enteredAt     DateTime    @default(now()) @map("entered_at") @db.Timestamptz(3)
+
+  tenant Tenant          @relation(fields: [tenantId], references: [id])
+  order  LabOrder        @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  item   LabOrderItem    @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  alert  LabResultAlert?
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, itemId, revision])
+  @@index([tenantId, orderId])
+  @@map("lab_result_revisions")
+  @@schema("hms")
+}
+
+// Each time a report was issued: by whom, how it was checked and, for an amendment, why. Append-only.
+model LabReportVersion {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  orderId      String   @map("order_id") @db.Uuid
+  version      Int
+  reason       String?
+  verification String
+  issuedBy     String?  @map("issued_by") @db.Uuid
+  issuedAt     DateTime @default(now()) @map("issued_at") @db.Timestamptz(3)
 
   tenant Tenant   @relation(fields: [tenantId], references: [id])
   order  LabOrder @relation(fields: [tenantId, orderId], references: [tenantId, id])
-  test   LabTest  @relation(fields: [tenantId, testId], references: [tenantId, id])
 
+  @@unique([tenantId, id])
+  @@unique([tenantId, orderId, version])
+  @@map("lab_report_versions")
+  @@schema("hms")
+}
+
+// Something a doctor must see: a critical value, or a change to a result they may have acted on. The app role can close one, never edit or delete it.
+model LabResultAlert {
+  id                   String    @id @default(uuid(7)) @db.Uuid
+  tenantId             String    @map("tenant_id") @db.Uuid
+  branchId             String    @map("branch_id") @db.Uuid
+  patientId            String    @map("patient_id") @db.Uuid
+  orderId              String    @map("order_id") @db.Uuid
+  itemId               String    @map("item_id") @db.Uuid
+  revision             Int
+  previousRevision     Int?      @map("previous_revision")
+  kind                 String    @default("CRITICAL") // CRITICAL or CHANGED
+  status               String    @default("OPEN") // OPEN, ACKNOWLEDGED or SUPERSEDED
+  doctorId             String?   @map("doctor_id") @db.Uuid
+  admissionDoctorId    String?   @map("admission_doctor_id") @db.Uuid
+  raisedBy             String?   @map("raised_by") @db.Uuid
+  raisedAt             DateTime  @default(now()) @map("raised_at") @db.Timestamptz(3)
+  escalatedAt          DateTime? @map("escalated_at") @db.Timestamptz(3)
+  acknowledgedBy       String?   @map("acknowledged_by") @db.Uuid
+  acknowledgedAt       DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  ackVia               String?   @map("ack_via") // SCREEN or PHONE
+  actionTaken          String?   @map("action_taken")
+  informedName         String?   @map("informed_name")
+  informedAt           DateTime? @map("informed_at") @db.Timestamptz(3)
+  supersededAt         DateTime? @map("superseded_at") @db.Timestamptz(3)
+  supersededByRevision Int?      @map("superseded_by_revision")
+
+  tenant  Tenant            @relation(fields: [tenantId], references: [id])
+  branch  Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  order   LabOrder          @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  item    LabOrderItem      @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  result  LabResultRevision @relation(fields: [tenantId, itemId, revision], references: [tenantId, itemId, revision])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, itemId, revision])
+  @@index([tenantId, status, raisedAt])
+  @@index([tenantId, patientId])
   @@index([tenantId, orderId])
-  @@map("lab_order_items")
+  @@map("lab_result_alerts")
   @@schema("hms")
 }
 
@@ -1404,6 +1555,7 @@ model Branch {
   stockMovements  StockMovement[]
   dispenses       Dispense[]
   labOrders       LabOrder[]
+  labAlerts       LabResultAlert[]
   staffBranches   StaffBranch[]
   doctorSchedules DoctorSchedule[]
   purchaseOrders  PurchaseOrder[]

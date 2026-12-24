@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import PatientAllergies from '../components/AllergyEditor'
+import LabAlerts from '../components/LabAlerts'
 import MedicineSearch from '../components/MedicineSearch'
 import PatientRecord from '../components/PatientRecord'
 import { AlertAnswers, AlertNote, SafetyScope } from '../components/Safety'
@@ -149,6 +150,8 @@ export default function Consultation() {
           {!!patientAlerts?.chronicConditions?.length && <p className="text-xs">Long-term conditions: <b>{patientAlerts.chronicConditions.join(', ')}</b></p>}
         </PatientAllergies>
       </div>
+
+      {can('lab:read') && <div className="print:hidden empty:hidden"><LabAlerts patientId={p.id} /></div>}
 
       {!locked && isDoctor && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm print:hidden">
@@ -320,10 +323,11 @@ export default function Consultation() {
               <h2 className="mb-3 text-sm font-semibold">Lab tests</h2>
               {(c?.labOrders ?? []).map((o) => (
                 <div key={o.id} className="mb-3 rounded-xl bg-surface p-3 text-sm">
-                  <div className="flex items-center justify-between"><b>{o.orderNo}</b><span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold ring-1 ring-line">{o.status}</span></div>
+                  <div className="flex items-center justify-between"><b>{o.orderNo}</b><span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold ring-1 ring-line">{o.status !== 'RELEASED' && o.items.some((i) => i.resultedAt) ? 'PROVISIONAL' : o.reportVersion > 1 ? `AMENDED, version ${o.reportVersion}` : o.status}</span></div>
                   <ul className="mt-1 space-y-0.5 text-xs">
                     {o.items.map((i) => <li key={i.id} className="flex justify-between"><span>{i.testName}</span><span className={i.flag ? FLAG[i.flag] : 'text-muted'}>{o.status === 'RELEASED' || i.resultedAt ? `${i.resultValue ?? i.resultText} ${i.unit ?? ''}` : 'pending'}</span></li>)}
                   </ul>
+                  {o.reportVersion > 1 && <p className="mt-1 text-xs text-red-700">Amended: {o.versions[o.versions.length - 1]?.reason}. The previous values are in the patient record.</p>}
                 </div>
               ))}
               {!locked && (

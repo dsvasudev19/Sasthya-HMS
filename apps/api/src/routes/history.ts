@@ -6,6 +6,7 @@ import { recordAbha } from "../abha";
 import { hasPermission } from "../authz";
 import { staff, staffGuard } from "../guards";
 import { setAllergies } from "../safety";
+import { amendmentsOf } from "../labReport";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -25,7 +26,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
         include: { items: true, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true } } } } },
         orderBy: { createdAt: "desc" }, take: 60,
       });
-      const labs = await tx.labOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { items: { orderBy: { testName: "asc" } } }, orderBy: { createdAt: "desc" }, take: 40 });
+      const labs = await tx.labOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } }, orderBy: { createdAt: "desc" }, take: 40 });
       const dispenses = await tx.dispense.findMany({ where: { patientId: id }, include: { lines: true }, orderBy: { createdAt: "desc" }, take: 30 });
       const meds = dispenses.length ? await tx.medicine.findMany({ where: { id: { in: [...new Set(dispenses.flatMap((d) => d.lines.map((l) => l.medicineId)))] } }, select: { id: true, name: true, strength: true } }) : [];
       const docs = withDocs ? await tx.patientDocument.findMany({ where: { patientId: id, removedAt: null }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, appointmentId: true, createdAt: true, uploadedBy: true }, orderBy: { createdAt: "desc" }, take: 100 }) : [];
@@ -41,7 +42,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
         doctor: c.doctorId ? people.get(c.doctorId) ?? null : null, complaints: c.complaints, diagnosis: c.diagnosis, advice: c.advice, vitals: c.vitals, followUpOn: c.followUpOn, rxNo: c.rxNo,
         items: c.items.map((i) => ({ name: i.name, dose: i.dose, frequency: i.frequency, durationDays: i.durationDays, instructions: i.instructions, quantity: i.quantity })),
       })),
-      ...data.labs.map((o): Event => ({ type: "LAB", at: o.releasedAt ?? o.createdAt, id: o.id, orderNo: o.orderNo, status: o.status, items: o.items.map((i) => ({ testName: i.testName, result: i.resultText ?? (i.resultValue === null ? null : String(i.resultValue)), unit: i.unit, refRange: i.refRange, flag: i.flag })) })),
+      ...data.labs.map((o): Event => ({ type: "LAB", at: o.releasedAt ?? o.createdAt, id: o.id, orderNo: o.orderNo, status: o.status, version: o.reportVersion, amendments: amendmentsOf(o).map((a) => ({ version: a.version, at: a.at, reason: a.reason, changes: a.changes.map((c) => ({ testName: c.testName, from: c.from, to: c.to })) })), items: o.items.map((i) => ({ id: i.id, testName: i.testName, result: i.resultText ?? (i.resultValue === null ? null : String(i.resultValue)), unit: i.unit, refRange: i.refRange, flag: i.flag })) })),
       ...data.dispenses.map((d): Event => ({ type: "DISPENSE", at: d.createdAt, id: d.id, items: d.lines.map((l) => { const m = data.meds.find((x) => x.id === l.medicineId); return { name: m ? `${m.name}${m.strength ? ` ${m.strength}` : ""}` : "Medicine", qty: l.qty }; }) })),
       ...data.docs.map((d): Event => ({ type: "DOCUMENT", at: d.createdAt, ...d, uploadedByName: people.get(d.uploadedBy) ?? null })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime());

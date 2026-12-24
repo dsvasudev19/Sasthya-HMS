@@ -69,7 +69,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       if (lab) {
         attention["labAwaitingResult"] = await tx.labOrder.count({ where: { ...inScope(req), status: { in: ["ORDERED", "COLLECTED"] } } });
         attention["labToRelease"] = await tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } });
-        attention["criticalResults"] = await tx.labOrderItem.count({ where: { flag: { in: ["CRITICAL_LOW", "CRITICAL_HIGH"] }, order: { ...inScope(req), status: { in: ["RESULTED", "RELEASED"] }, createdAt: { gte: new Date(Date.now() - 2 * DAY) } } } });
+        attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
       }
       if (pharmacy) {
         const [s] = await tx.$queryRaw<{ low: bigint; soon: bigint; expired: bigint }[]>`

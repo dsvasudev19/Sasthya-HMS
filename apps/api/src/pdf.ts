@@ -453,37 +453,72 @@ export function dischargeSummaryPdf(d: {
   });
 }
 
-/** Official Diagnostic Test / Pathology Report PDF with reference intervals and flags. */
-export function labReportPdf(d: {
+export interface LabReportData {
   hospital: { name: string; branchName?: string; address?: string | null; phone?: string | null; gstin?: string | null };
-  order: { orderNo: string; sampleBarcode?: string | null; createdAt: Date; collectedAt?: Date | null; releasedAt?: Date | null; doctor?: string | null; clinicalNotes?: string | null };
-  patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null; phone?: string | null };
-  items: { testName: string; department?: string | null; unit?: string | null; refRange?: string | null; resultText?: string | null; resultValue?: number | string | null; flag?: string | null; notes?: string | null; method?: string | null }[];
-  releasedBy?: { name?: string | null };
-}): Promise<Buffer> {
+  order: { orderNo: string; sampleBarcode?: string | null; collectedAt?: Date | null; doctor?: string | null; clinicalNotes?: string | null };
+  patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null };
+  items: { testName: string; unit?: string | null; refRange?: string | null; rangeLabel?: string | null; resultText?: string | null; resultValue?: string | null; flag?: string | null; notes?: string | null; method?: string | null; amended?: boolean }[];
+  /** Null until someone has verified the report: it then prints as provisional, with no name under it. */
+  issued: { version: number; at: Date; firstAt: Date; firstBy?: string | null; by: string | null; registrationNo?: string | null; verification: string } | null;
+  enteredBy: string[];
+  /** Every reissue, oldest first, with what each value was before. */
+  amendments: { version: number; at: Date; reason: string; by: string | null; changes: { testName: string; from: string; to: string }[] }[];
+}
+
+/** What the report may honestly say about who checked it. No qualification is printed: the system does not hold one it could vouch for. */
+export function verificationLines(i: LabReportData["issued"]): [string, string] {
+  if (!i) return ["Not verified", "No one has verified these results yet"];
+  const who = i.by ?? "Name not recorded";
+  if (i.verification === "SECOND_PERSON") return [`Verified by ${who}`, "Checked by a second person"];
+  if (i.verification === "SAME_PERSON") return [`Verified by ${who}`, "Entered and verified by the same person, as this hospital allows"];
+  if (i.verification === "AMENDER") return [`Amended by ${who}`, "Corrected value entered and issued by this person"];
+  return [`Released by ${who}`, "How it was verified was not recorded"];
+}
+
+/** Laboratory report with reference intervals and flags. Says plainly when it is provisional and when it replaces an earlier one. */
+export function labReportPdf(d: LabReportData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } });
+    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `${d.issued ? "" : "PROVISIONAL "}Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } });
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));
     pdf.on("error", reject);
+    const amended = !!d.issued && d.issued.version > 1;
 
     const brand = "#0369a1"; // Diagnostic Blue
-    // Hospital Header
-    pdf.fillColor(brand).font("Helvetica-Bold").fontSize(18).text(d.hospital.name, 44, 44);
+    pdf.fillColor(brand).font("Helvetica-Bold").fontSize(18).text(d.hospital.name, 44, 44, { width: 280 });
     pdf.fillColor("#444").font("Helvetica").fontSize(8.5);
-    if (d.hospital.branchName) pdf.text(d.hospital.branchName);
-    if (d.hospital.address) pdf.text(d.hospital.address);
-    pdf.text([d.hospital.phone && `Tel: ${d.hospital.phone}`, d.hospital.gstin && `GSTIN: ${d.hospital.gstin}`].filter(Boolean).join("  ·  "));
+    if (d.hospital.branchName) pdf.text(d.hospital.branchName, { width: 280 });
+    if (d.hospital.address) pdf.text(d.hospital.address, { width: 280 });
+    pdf.text([d.hospital.phone && `Tel: ${d.hospital.phone}`, d.hospital.gstin && `GSTIN: ${d.hospital.gstin}`].filter(Boolean).join("  ·  "), { width: 280 });
+    const left = pdf.y;
 
     pdf.fillColor(brand).font("Helvetica-Bold").fontSize(15).text("DIAGNOSTIC TEST REPORT", 330, 44, { width: 220, align: "right" });
     pdf.fillColor("#444").font("Helvetica").fontSize(9).text(`Order No: ${d.order.orderNo}`, 330, 66, { width: 220, align: "right" });
     if (d.order.sampleBarcode) pdf.text(`Barcode: ${d.order.sampleBarcode}`, 330, 79, { width: 220, align: "right" });
-    pdf.text(`Reported: ${date(d.order.releasedAt ?? new Date())}`, 330, 92, { width: 220, align: "right" });
+    pdf.text(d.issued ? `Reported: ${date(d.issued.firstAt)}` : `Printed: ${date(new Date())}`, 330, 92, { width: 220, align: "right" });
 
-    pdf.moveTo(44, 114).lineTo(551, 114).strokeColor("#cbd5e1").stroke();
+    let py = Math.max(114, left + 4);
+    pdf.moveTo(44, py).lineTo(551, py).strokeColor("#cbd5e1").stroke();
+    py += 8;
 
-    // Patient Details Box
+    // A band nobody can miss: this is not final, or this replaces the one you already have.
+    if (!d.issued) {
+      pdf.rect(44, py, 507, 30).fill("#fef3c7");
+      pdf.fillColor("#92400e").font("Helvetica-Bold").fontSize(11).text("PROVISIONAL", 54, py + 5);
+      pdf.font("Helvetica").fontSize(8).text("Not verified. Values may change before the final report is released.", 54, py + 18);
+      py += 38;
+    } else if (amended) {
+      const a = d.amendments[d.amendments.length - 1];
+      const line = `Amended report, version ${d.issued.version}, on ${date(d.issued.at)}. Reason: ${a?.reason ?? "not recorded"}`;
+      pdf.font("Helvetica-Bold").fontSize(9.5);
+      const h = pdf.heightOfString(line, { width: 487 });
+      pdf.rect(44, py, 507, h + 24).fill("#fee2e2");
+      pdf.fillColor("#991b1b").text(line, 54, py + 6, { width: 487 });
+      pdf.font("Helvetica").fontSize(8).text("This replaces every earlier version. Previous values are listed below the results.", 54, py + h + 10, { width: 487 });
+      py += h + 32;
+    }
+
     const age = d.patient.dob ? `${Math.floor((Date.now() - new Date(d.patient.dob).getTime()) / (365.25 * 86_400_000))} Y` : "-";
     const patientDetails: [string, string][] = [
       ["Patient Name", d.patient.name],
@@ -491,10 +526,8 @@ export function labReportPdf(d: {
       ["Age / Gender", `${age} / ${(d.patient.gender ?? "-").toUpperCase()}`],
       ["Referring Doctor", d.order.doctor ? `Dr. ${d.order.doctor.replace(/^Dr\.? /i, "")}` : "Self / Walk-in"],
       ["Sample Collected", d.order.collectedAt ? date(d.order.collectedAt) : "-"],
-      ["Sample Status", "Verified & Released"],
+      ["Report Status", !d.issued ? "Provisional" : amended ? `Amended (version ${d.issued.version})` : "Final"],
     ];
-
-    let py = 122;
     patientDetails.forEach(([lbl, val], idx) => {
       const col = idx % 2 === 0 ? 44 : 310;
       pdf.fillColor("#64748b").font("Helvetica").fontSize(7.5).text(lbl.toUpperCase(), col, py);
@@ -504,64 +537,80 @@ export function labReportPdf(d: {
 
     py += 10;
     pdf.moveTo(44, py).lineTo(551, py).strokeColor("#cbd5e1").stroke();
-
-    // Table Header
     py += 8;
-    pdf.rect(44, py, 507, 20).fill("#f1f5f9");
-    pdf.fillColor("#1e293b").font("Helvetica-Bold").fontSize(8.5);
-    pdf.text("INVESTIGATION / TEST", 50, py + 5, { width: 190 });
-    pdf.text("OBSERVED VALUE", 245, py + 5, { width: 100 });
-    pdf.text("UNITS", 350, py + 5, { width: 60 });
-    pdf.text("REFERENCE INTERVAL", 415, py + 5, { width: 130 });
+    /** Moves to a new page when `need` points do not fit above the footer. */
+    const room = (need: number) => { if (py + need > 770) { pdf.addPage(); py = 50; } };
+    const head = () => {
+      pdf.rect(44, py, 507, 20).fill("#f1f5f9");
+      pdf.fillColor("#1e293b").font("Helvetica-Bold").fontSize(8.5);
+      pdf.text("INVESTIGATION / TEST", 50, py + 5, { width: 190 });
+      pdf.text("OBSERVED VALUE", 245, py + 5, { width: 100 });
+      pdf.text("UNITS", 350, py + 5, { width: 60 });
+      pdf.text("REFERENCE INTERVAL", 415, py + 5, { width: 130 });
+      py += 24;
+    };
+    head();
 
-    py += 24;
-
-    // Results rows
-    d.items.forEach((item) => {
+    let unflagged = false;
+    for (const item of d.items) {
       const isCritical = item.flag === "CRITICAL_LOW" || item.flag === "CRITICAL_HIGH";
       const isAbnormal = isCritical || item.flag === "LOW" || item.flag === "HIGH";
+      const value = item.resultValue ?? item.resultText;
+      const bare = !!value && !item.flag;
+      unflagged ||= bare;
+      const cells: { text: string; x: number; w: number; font: string; size: number; color: string }[] = [
+        { text: `${item.testName}${item.amended ? " (amended)" : ""}`, x: 50, w: 190, font: isAbnormal ? "Helvetica-Bold" : "Helvetica", size: 9, color: "#0f172a" },
+        { text: value ? `${value}${isCritical ? ` (${item.flag!.replace("_", " ")})` : isAbnormal ? ` (${item.flag})` : bare ? " *" : ""}` : "Pending", x: 245, w: 100, font: "Helvetica-Bold", size: 9.5, color: isCritical ? "#dc2626" : isAbnormal ? "#ea580c" : "#0f172a" },
+        { text: item.unit ?? "-", x: 350, w: 60, font: "Helvetica", size: 8.5, color: "#475569" },
+        { text: [item.refRange ?? "-", item.refRange ? item.rangeLabel : null].filter(Boolean).join("\n"), x: 415, w: 130, font: "Helvetica", size: 8.5, color: "#475569" },
+      ];
+      const small = [item.method && `Method: ${item.method}`, item.notes && `Note: ${item.notes}`].filter(Boolean).join("\n");
+      const h = Math.max(...cells.map((c) => pdf.font(c.font).fontSize(c.size).heightOfString(c.text, { width: c.w })));
+      const smallH = small ? pdf.font("Helvetica-Oblique").fontSize(7).heightOfString(small, { width: 490 }) + 2 : 0;
+      if (py + h + smallH + 8 > 770) { pdf.addPage(); py = 50; head(); }
+      for (const c of cells) pdf.fillColor(c.color).font(c.font).fontSize(c.size).text(c.text, c.x, py, { width: c.w });
+      if (small) pdf.fillColor("#64748b").font("Helvetica-Oblique").fontSize(7).text(small, 50, py + h + 1, { width: 490 });
+      py += h + smallH + 7;
+      pdf.moveTo(44, py - 3).lineTo(551, py - 3).strokeColor("#f1f5f9").stroke();
+    }
+    const para = (text: string, o: { font?: string; size?: number; color?: string } = {}) => {
+      pdf.font(o.font ?? "Helvetica").fontSize(o.size ?? 8.5);
+      const h = pdf.heightOfString(text, { width: 490 });
+      room(h);
+      pdf.fillColor(o.color ?? "#334155").text(text, 50, py, { width: 490 });
+      py += h + 3;
+    };
+    if (unflagged) { py += 2; para("* Not auto-flagged: given in words, or this test has no reference range set. A person has to judge it.", { size: 7.5, color: "#64748b" }); }
 
-      pdf.fillColor("#0f172a").font(isAbnormal ? "Helvetica-Bold" : "Helvetica").fontSize(9);
-      pdf.text(item.testName, 50, py, { width: 190 });
-      if (item.method) {
-        pdf.fillColor("#64748b").font("Helvetica-Oblique").fontSize(7).text(`Method: ${item.method}`, 50, py + 10, { width: 190 });
+    if (d.amendments.length) {
+      py += 6;
+      para("PREVIOUS VALUES", { font: "Helvetica-Bold", size: 8, color: "#991b1b" });
+      if (d.issued) para(`Version 1, ${date(d.issued.firstAt)}, released by ${d.issued.firstBy ?? "a person not recorded"}.`);
+      for (const a of d.amendments) {
+        para(`Version ${a.version}, ${date(a.at)}${a.by ? `, by ${a.by}` : ""}. Reason: ${a.reason}`);
+        for (const c of a.changes) para(`   ${c.testName}: was ${c.from}, corrected to ${c.to}`);
       }
-
-      // Value with flag
-      const valStr = String(item.resultValue ?? item.resultText ?? "-");
-      const flagStr = isCritical ? ` (${item.flag?.replace("_", " ")})` : isAbnormal ? ` (${item.flag})` : "";
-      pdf.fillColor(isCritical ? "#dc2626" : isAbnormal ? "#ea580c" : "#0f172a").font("Helvetica-Bold").fontSize(9.5);
-      pdf.text(`${valStr}${flagStr}`, 245, py, { width: 100 });
-
-      // Units
-      pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text(item.unit ?? "-", 350, py, { width: 60 });
-
-      // Reference interval
-      pdf.fillColor("#475569").font("Helvetica").fontSize(8.5).text(item.refRange ?? "-", 415, py, { width: 130 });
-
-      py += item.method ? 24 : 18;
-      pdf.moveTo(44, py - 2).lineTo(551, py - 2).strokeColor("#f1f5f9").stroke();
-    });
-
+    }
     if (d.order.clinicalNotes) {
       py += 6;
-      pdf.fillColor("#64748b").font("Helvetica-Bold").fontSize(8).text("CLINICAL NOTES / INTERPRETATION:", 50, py);
-      pdf.fillColor("#334155").font("Helvetica").fontSize(8.5).text(d.order.clinicalNotes, 50, py + 10, { width: 490 });
-      py += 26;
+      para("CLINICAL NOTES", { font: "Helvetica-Bold", size: 8, color: "#64748b" });
+      para(d.order.clinicalNotes);
     }
 
-    // Signatures at bottom
-    const sigY = Math.max(py + 40, 710);
-    pdf.moveTo(44, sigY).lineTo(180, sigY).strokeColor("#94a3b8").stroke();
-    pdf.fillColor("#475569").font("Helvetica").fontSize(8).text("Medical Lab Technologist", 44, sigY + 4);
+    // Real names only, or a plain statement that there is none.
+    room(80);
+    const sigY = Math.max(py + 24, 700);
+    pdf.moveTo(44, sigY).lineTo(230, sigY).strokeColor("#94a3b8").stroke();
+    pdf.fillColor("#475569").font("Helvetica").fontSize(8).text(`Results entered by: ${d.enteredBy.join(", ") || "not recorded"}`, 44, sigY + 4, { width: 240 });
+    const [who, how] = verificationLines(d.issued);
+    pdf.moveTo(330, sigY).lineTo(551, sigY).strokeColor("#94a3b8").stroke();
+    pdf.fillColor(d.issued ? "#0f172a" : "#92400e").font("Helvetica-Bold").fontSize(8.5).text(who, 330, sigY + 4, { width: 221, align: "right" });
+    pdf.fillColor("#64748b").font("Helvetica").fontSize(7.5);
+    if (d.issued?.by && d.issued.registrationNo) pdf.text(`Registration No. ${d.issued.registrationNo}`, { width: 221, align: "right" });
+    pdf.text(how, { width: 221, align: "right" });
 
-    pdf.moveTo(380, sigY).lineTo(551, sigY).strokeColor("#94a3b8").stroke();
-    pdf.fillColor("#0f172a").font("Helvetica-Bold").fontSize(8.5).text(d.releasedBy?.name ?? "Consultant Pathologist", 380, sigY + 4, { width: 171, align: "right" });
-    pdf.fillColor("#64748b").font("Helvetica").fontSize(7.5).text("MBBS, MD (Pathology / Lab Medicine)", 380, sigY + 16, { width: 171, align: "right" });
-
-    // Footer
     pdf.moveTo(44, 785).lineTo(551, 785).strokeColor("#e2e8f0").stroke();
-    pdf.fillColor("#94a3b8").fontSize(7.5).text("This diagnostic laboratory report is digitally authorized. Partial reproduction of this report is not permitted.", 44, 792, { width: 507, align: "center" });
+    pdf.fillColor("#94a3b8").fontSize(7.5).text(`${d.issued ? "" : "PROVISIONAL. "}Printed from the hospital's laboratory record. Please do not reproduce this report in part.`, 44, 789, { width: 507, align: "center", lineBreak: false });
 
     pdf.end();
   });

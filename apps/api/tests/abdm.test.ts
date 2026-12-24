@@ -6,7 +6,7 @@ import { buildFhirDocumentBundle, type FhirVisit } from "../src/abdm/fhir";
 import { isFromGateway, type AbdmGateway, type DiscoveryResult } from "../src/abdm/gateway";
 import { sameName } from "../src/routes/abdmGateway";
 import { seal, unseal } from "../src/sealed";
-import { addStaff, admin, appDb, APP_SECRET, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, APP_SECRET, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 const caller = (app: App) => async (token: string | null, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object, headers: Record<string, string> = {}) => {
@@ -370,6 +370,7 @@ describe("FHIR file, who may have it", () => {
     branchB = (await withTenant(admin, f.tenantId, (tx) => tx.branch.create({ data: { tenantId: f.tenantId, code: "B2", name: "Second" } }))).id;
     desk = await staffToken(app, f.receptionist.phone); doc = await staffToken(app, f.doctor.phone); nurse = await staffToken(app, (await addStaff(f, "NURSE", "Nurse")).phone); admin_ = await staffToken(app, (await addStaff(f, "ADMIN", "Admin")).phone);
     const p = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone: newPhone() })).body;
+    await noKnownAllergies(f, p);
     await call(desk, "PUT", `/patients/${p.id}/abha`, { abhaNumber: abha() });
     const a = (await call(desk, "POST", "/appointments", { patientId: p.id, scheduledAt: new Date().toISOString() })).body;
     await call(desk, "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" });
