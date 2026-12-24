@@ -72,6 +72,7 @@ import scanRoutes from "./routes/scan";
 import setupRoutes from "./routes/setup";
 import rateLimit from "@fastify/rate-limit";
 import safetyRoutes from "./routes/safety";
+import shortcutRoutes from "./routes/shortcuts";
 import taskRoutes from "./routes/tasks";
 import teleRoutes from "./routes/tele";
 import { createFileStore, type FileStore } from "./storage";
@@ -189,6 +190,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(documentRoutes, { db, store });
   await app.register(historyRoutes, { db });
   await app.register(safetyRoutes, { db });
+  await app.register(shortcutRoutes, { db });
   await app.register(analyticsRoutes, { db });
   await app.register(taskRoutes, { db });
   await app.register(scanRoutes, { db });

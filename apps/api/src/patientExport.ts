@@ -4,7 +4,7 @@ import { cell, CSV_BOM, type Cell } from "./exports";
 
 /** Every table that is part of a patient's record or bill, under the name a hospital would give it. Each becomes one spreadsheet with every column. */
 export const PATIENT_TABLES = {
-  patients: "Patients", appointments: "Appointments", consultations: "Consultations", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
+  patients: "Patients", appointments: "Appointments", consultations: "Consultations", consultation_amendments: "Consultations corrected after signing", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
   patient_allergies: "Allergies and how they changed", safety_overrides: "Medicine safety alerts answered",
   lab_orders: "Lab orders", lab_order_items: "Lab results", lab_result_revisions: "Lab results, every entry", lab_report_versions: "Lab reports issued", lab_result_alerts: "Critical result alerts", admissions: "Admissions", admission_notes: "Inpatient notes, vitals and orders", bed_stays: "Beds used", er_visits: "Emergency visits", surgeries: "Surgeries",
   care_charges: "Emergency and theatre charges", admission_charges: "Inpatient charges", charge_decisions: "Care given without charge", patient_merges: "Patient records joined",

@@ -11,6 +11,7 @@ export function useOlder<T extends Row>(key: unknown[], path: string, size: numb
     initialPageParam: '',
     queryFn: ({ pageParam }) => api<T[]>(pageParam ? `${path}${path.includes('?') ? '&' : '?'}before=${encodeURIComponent(pageParam)}` : path),
     getNextPageParam: (last) => (last.length < size ? undefined : `${last[last.length - 1]!.createdAt}~${last[last.length - 1]!.id}`),
+    networkMode: 'always', // without a connection it says so, instead of waiting in silence and looking like an empty list
     ...o,
   })
   // A row that arrives between two pages would otherwise be shown twice.
@@ -21,5 +22,5 @@ export function useOlder<T extends Row>(key: unknown[], path: string, size: numb
       {q.isFetchNextPageError && <p role="alert" className="mt-2 text-sm text-red-600">The older ones could not be loaded. Try again.</p>}
     </div>
   ) : null
-  return { data: rows, error: q.isFetchNextPageError ? null : q.error, isLoading: q.isLoading, refetch: q.refetch, older }
+  return { data: rows, error: q.isFetchNextPageError ? null : q.error, isLoading: q.isPending, refetch: q.refetch, older }
 }

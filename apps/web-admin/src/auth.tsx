@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
+import { IdleWarning, LockScreen, tabChannel, toast, useIdle, type LockReason } from '@hms/ui-web'
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
 import { forgetDrafts } from './lib/drafts'
 import { moneyUser } from './lib/money'
+import { draftUser, flushDrafts, resumeDrafts } from './lib/visitDraft'
 
 export interface Tenant {
   id: string
@@ -89,12 +90,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const apply = useCallback((r: Me & { token: string }) => {
     session.setToken(r.token)
     moneyUser(r.user.id)
+    draftUser(r.user.id)
     const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
     session.show(whoKey(next))
     session.setLocked(false)
     session.noteIdle(false)
     lockedRef.current = false
     setLocked(null)
+    resumeDrafts()
     setMe(next)
     choose(next.branches, next.permissions, read())
   }, [choose])
@@ -158,7 +161,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tabs.send({ type: 'signed-in', who: whoKey(r) })
   }, [apply])
 
+  const askedAt = useRef(0)
   const logout = useCallback(async () => {
+    // Visit notes that could not be saved are lost with the sign-in, so the first press says so and the second one means it.
+    if (!(await flushDrafts()) && Date.now() - askedAt.current > 15_000) { askedAt.current = Date.now(); toast('Notes of a visit are not saved yet, because the connection is down or they need your answer. Open the visit to finish, or press Sign out again to lose them.', 'bad'); return }
+    draftUser(null)
     await api('/auth/logout', { method: 'POST', body: '{}' }).catch(() => undefined)
     session.setToken(null)
     session.setBranch(null)

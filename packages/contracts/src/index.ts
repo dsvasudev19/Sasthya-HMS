@@ -1,4 +1,6 @@
 import { z } from "zod";
+export * from "./dosage";
+export * from "./labFlag";
 import { GST_STATES, gstinProblem, isHsn } from "@hms/billing-core/gst";
 
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);
@@ -246,19 +248,63 @@ export const prescriptionItemInput = z.object({
   instructions: z.string().trim().max(160).optional(),
   quantity: z.number().int().min(1).max(1000).default(1),
 });
-export const consultationInput = z.object({
+/** In a note, an emptied box takes the reading out again: null is "remove", not sent is "leave". */
+const vitalsEdit = z.object(Object.fromEntries(Object.entries(vitalsSchema.shape).map(([k, v]) => [k, v.nullable()])) as { [K in keyof typeof vitalsSchema.shape]: z.ZodNullable<(typeof vitalsSchema.shape)[K]> });
+const noteFields = {
   complaints: z.string().trim().max(2000).optional(),
-  vitals: vitalsSchema.optional(),
+  findings: z.string().trim().max(4000).optional(),
+  vitals: vitalsEdit.optional(),
   diagnosis: z.string().trim().max(1000).optional(),
   advice: z.string().trim().max(2000).optional(),
-  followUpOn: ymdSchema.refine((d) => d >= istDate(), "The follow-up date has already passed").refine((d) => d <= addDaysTo(istDate(), 730), "The follow-up date is more than two years away").optional().nullable(),
   items: z.array(prescriptionItemInput).max(30).optional(),
+};
+const followUpSoon = (d: string) => d <= addDaysTo(istDate(), 730);
+export const consultationInput = z.object({
+  ...noteFields,
+  followUpOn: ymdSchema.refine((d) => d >= istDate(), "The follow-up date has already passed").refine(followUpSoon, "The follow-up date is more than two years away").optional().nullable(),
+  /** The draft this save started from. With it, a save never writes over what someone else saved in between. */
+  expectedRev: z.number().int().min(0).optional(),
+});
+/** Changes to a signed note. A date that has passed since is still what was advised, so it may stay. */
+export const consultationAmendInput = z.object({
+  ...noteFields,
+  followUpOn: ymdSchema.refine(followUpSoon, "The follow-up date is more than two years away").optional().nullable(),
+  reason: z.string().trim().min(5, "Say why the note is corrected").max(300),
+  expectedVersion: z.number().int().min(1),
+  overrides: z.lazy(() => safetyAcknowledgements),
 });
 
+// ── a doctor's own shortcuts ──
+const shortcutName = z.string().trim().min(1, "Give it a name").max(60);
+export const noteTemplateBody = z.object({ complaints: noteFields.complaints, findings: noteFields.findings, diagnosis: noteFields.diagnosis, advice: noteFields.advice, followUpDays: z.number().int().min(1).max(365).optional() })
+  .refine((b) => Object.values(b).some((v) => (typeof v === "string" ? v.length > 0 : v !== undefined)), "The template is empty");
+export const medicineSetBody = z.object({ items: z.array(prescriptionItemInput).min(1, "Add at least one medicine").max(30) });
+export const shortcutInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("MEDICINE"), name: shortcutName, body: prescriptionItemInput }),
+  z.object({ kind: z.literal("SET"), name: shortcutName, body: medicineSetBody }),
+  z.object({ kind: z.literal("NOTE"), name: shortcutName, body: noteTemplateBody }),
+]);
+export type ShortcutKind = z.infer<typeof shortcutInput>["kind"];
+
 // ── prescription safety ──
+/** Why someone goes ahead despite an alert. Chosen from this list, with their own words where the reason alone does not say enough. */
+export const OVERRIDE_REASONS = {
+  TOLERATED: "The patient has taken it before without a reaction",
+  NOT_ALLERGY: "The recorded reaction was a side effect, not an allergy",
+  BENEFIT: "The benefit outweighs the risk, and the patient will be watched",
+  NO_ALTERNATIVE: "No suitable alternative",
+  INTENDED: "The combination is intended",
+  OTHER: "Another reason",
+} as const;
+export type OverrideReason = keyof typeof OVERRIDE_REASONS;
+export const overrideReasonSchema = z.enum(Object.keys(OVERRIDE_REASONS) as [OverrideReason, ...OverrideReason[]]);
 /** The alerts someone has read and is going ahead with. A STOP needs its reason; whether that is good enough is decided with the alert. */
-export const safetyAcknowledgements = z.array(z.object({ key: z.string().min(1).max(400), reason: z.string().trim().max(500).optional() })).max(200).default([]);
-export const consultationCompleteInput = z.object({ overrides: safetyAcknowledgements });
+export const safetyAcknowledgements = z.array(z.object({ key: z.string().min(1).max(400), code: overrideReasonSchema.optional(), reason: z.string().trim().max(500).optional() })).max(200).default([]);
+export const consultationCompleteInput = z.object({
+  overrides: safetyAcknowledgements,
+  /** The draft that was on screen, so that nobody signs words they have not seen. */
+  expectedRev: z.number().int().min(0).optional(),
+});
 export const safetyCheckInput = z.object({ items: z.array(z.object({ medicineId: z.string().uuid().optional(), name: z.string().trim().min(1).max(120) })).max(30) });
 export const posSafetyCheckInput = z.object({ patientId: z.string().uuid().optional(), consultationId: z.string().uuid().optional(), items: z.array(z.object({ medicineId: z.string().uuid() })).max(60) });
 export const allergiesInput = z.object({

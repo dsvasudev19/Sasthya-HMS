@@ -16,6 +16,7 @@ import { amendmentsOf } from "../labReport";
 import { confirmAppointment, forgetReminder } from "../notify";
 import { eachHospital, knowsPerson, listed, mayOpen, mySelf, patientWrites, peopleAt, registeredUnder, who, askYear } from "../patientAccess";
 import { possibleDuplicates } from "../patients";
+import { IN_ORDER } from "../safety";
 import { joinWindow } from "../tele";
 import { httpError } from "../util";
 
@@ -311,7 +312,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       const hospital = { id: h.tenant.id, name: h.tenant.name };
       const consultations = q.only === "labs" ? [] : await tx.consultation.findMany({
         where: { patientId: { in: h.ids }, completedAt: q.before && q.only ? { lt: q.before } : { not: null } },
-        include: { items: true, doctor: { select: { fullName: true } } },
+        include: { items: { orderBy: IN_ORDER }, doctor: { select: { fullName: true } } },
         orderBy: { completedAt: "desc" },
         take: q.limit,
       });
@@ -322,7 +323,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
         take: q.limit,
       });
       return {
-        consultations: consultations.map((c) => ({ id: c.id, rxNo: c.rxNo, date: c.completedAt, hospital, patient: h.of(c.patientId), doctor: c.doctor?.fullName ?? null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, vitals: c.vitals, items: c.items })),
+        consultations: consultations.map((c) => ({ id: c.id, rxNo: c.rxNo, date: c.completedAt, hospital, patient: h.of(c.patientId), doctor: c.doctor?.fullName ?? null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, vitals: c.vitals, items: c.items, version: c.noteVersion })),
         // Only what the printed report says. An amended report says so, why, and what each value was before.
         labReports: labReports.map((o) => ({
           id: o.id, orderNo: o.orderNo, date: o.releasedAt, hospital, patient: h.of(o.patientId), version: o.reportVersion,

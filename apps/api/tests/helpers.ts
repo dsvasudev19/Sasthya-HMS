@@ -23,6 +23,8 @@ export const appDb = createDb();
 
 export const provider = new ConsoleProvider();
 
+// A made-up video server, so that a test can open a room. Nothing is ever sent to it.
+process.env["TELE_BASE_URL"] ??= "https://video.example.org";
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
 /** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
@@ -185,6 +187,8 @@ export async function cleanupTenant(f: Fixture) {
     await tx.dispense.deleteMany();
     await tx.stockMovement.deleteMany();
     await tx.stockBatch.deleteMany();
+    await tx.consultationAmendment.deleteMany();
+    await tx.doctorShortcut.deleteMany();
     await tx.prescriptionItem.deleteMany();
     await tx.consultation.deleteMany();
     await tx.refund.deleteMany();

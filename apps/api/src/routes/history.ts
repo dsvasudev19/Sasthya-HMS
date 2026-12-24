@@ -5,7 +5,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { recordAbha } from "../abha";
 import { hasPermission } from "../authz";
 import { staff, staffGuard } from "../guards";
-import { setAllergies } from "../safety";
+import { IN_ORDER, setAllergies } from "../safety";
 import { amendmentsOf } from "../labReport";
 import { httpError } from "../util";
 
@@ -23,7 +23,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
       if (!patient) throw httpError(404, "Patient not found");
       const consultations = await tx.consultation.findMany({
         where: { patientId: id, ...(exclude ? { NOT: { appointmentId: exclude } } : {}) },
-        include: { items: true, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true } } } } },
+        include: { items: { orderBy: IN_ORDER }, amendments: { orderBy: { version: "asc" } }, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true } } } } },
         orderBy: { createdAt: "desc" }, take: 60,
       });
       const labs = await tx.labOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } }, orderBy: { createdAt: "desc" }, take: 40 });
@@ -33,13 +33,13 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "history.view", entity: "patient", entityId: id } });
       return { patient, consultations, labs, dispenses, meds, docs };
     });
-    const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([...data.consultations.map((c) => c.doctorId), ...data.docs.map((d) => d.uploadedBy)].filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+    const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([...data.consultations.map((c) => c.doctorId), ...data.docs.map((d) => d.uploadedBy), ...data.consultations.flatMap((c) => c.amendments.map((a) => a.amendedBy))].filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
     type Event = { type: "VISIT" | "LAB" | "DISPENSE" | "DOCUMENT"; at: Date; [k: string]: unknown };
     const events: Event[] = [
       ...data.consultations.map((c): Event => ({
         type: "VISIT", at: c.completedAt ?? c.createdAt, id: c.id, appointmentId: c.appointmentId, completed: !!c.completedAt, channel: c.appointment.channel, branch: c.appointment.branch.name,
-        doctor: c.doctorId ? people.get(c.doctorId) ?? null : null, complaints: c.complaints, diagnosis: c.diagnosis, advice: c.advice, vitals: c.vitals, followUpOn: c.followUpOn, rxNo: c.rxNo,
+        doctor: c.doctorId ? people.get(c.doctorId) ?? null : null, complaints: c.complaints, findings: c.findings, diagnosis: c.diagnosis, advice: c.advice, vitals: c.vitals, followUpOn: c.followUpOn, rxNo: c.rxNo, version: c.noteVersion, amendments: c.amendments.map((a) => ({ version: a.version, at: a.amendedAt, by: people.get(a.amendedBy) ?? null, reason: a.reason, changed: a.changed, before: a.before })),
         items: c.items.map((i) => ({ name: i.name, dose: i.dose, frequency: i.frequency, durationDays: i.durationDays, instructions: i.instructions, quantity: i.quantity })),
       })),
       ...data.labs.map((o): Event => ({ type: "LAB", at: o.releasedAt ?? o.createdAt, id: o.id, orderNo: o.orderNo, status: o.status, version: o.reportVersion, amendments: amendmentsOf(o).map((a) => ({ version: a.version, at: a.at, reason: a.reason, changes: a.changes.map((c) => ({ testName: c.testName, from: c.from, to: c.to })) })), items: o.items.map((i) => ({ id: i.id, testName: i.testName, result: i.resultText ?? (i.resultValue === null ? null : String(i.resultValue)), unit: i.unit, refRange: i.refRange, flag: i.flag })) })),

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Plus, Trash2 } from 'lucide-react'
+import { AlertOctagon, AlertTriangle, CircleHelp, Plus, ShieldCheck, Trash2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import { refreshAllergies, type AllergyInfo, type AllergySeverity } from '../lib/safety'
@@ -62,6 +62,13 @@ function Editor({ patientId, info, onClose }: { patientId: string; info: Allergy
   )
 }
 
+/** The editor by itself, for a dialog that found the allergies missing. */
+export function AllergyEditor({ patientId, onClose }: { patientId: string; onClose: () => void }) {
+  const { data, error } = useQuery({ queryKey: ['allergies', patientId], queryFn: () => api<AllergyInfo>(`/patients/${patientId}/allergies`) })
+  if (data) return <Editor patientId={patientId} info={data} onClose={onClose} />
+  return <Modal title="Allergies" onClose={onClose}>{error ? <p role="alert" className="text-sm text-red-600">Allergies could not be loaded. Close this and try again.</p> : <p role="status" className="text-sm text-muted">Loading…</p>}</Modal>
+}
+
 /** A patient's allergies with the editor behind them, for any page about one patient. */
 export default function PatientAllergies({ patientId, canEdit, children }: { patientId: string; canEdit: boolean; children?: React.ReactNode }) {
   const [editing, setEditing] = useState(false)
@@ -73,5 +80,33 @@ export default function PatientAllergies({ patientId, canEdit, children }: { pat
       <AllergyCard info={data} onEdit={canEdit ? () => setEditing(true) : undefined}>{children}</AllergyCard>
       {editing && <Editor patientId={patientId} info={data} onClose={() => setEditing(false)} />}
     </>
+  )
+}
+
+/**
+ * The same facts in the space of a line or two, for a bar that stays on screen. Four things that must never look alike: allergies, asked and none
+ * known, not asked yet, and could not be loaded.
+ */
+export function AllergyStrip({ patientId, canEdit }: { patientId: string; canEdit: boolean }) {
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const { data, error, isLoading, refetch, isFetching } = useQuery({ queryKey: ['allergies', patientId], queryFn: () => api<AllergyInfo>(`/patients/${patientId}/allergies`) })
+  const none = useMutation({ mutationFn: () => api(`/patients/${patientId}/allergies`, { method: 'PUT', body: JSON.stringify({ status: 'NONE_KNOWN', allergies: [], basedOn: [] }) }), onSuccess: () => refreshAllergies(qc) })
+  if (isLoading) return <p role="status" className="text-sm text-muted">Loading allergies…</p>
+  if (error || !data) return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-700"><span><AlertOctagon size={15} className="mr-1.5 inline align-[-2px]" />Allergies could not be loaded. Do not assume there are none.</span> <Button size="sm" variant="ghost" disabled={isFetching} onClick={() => void refetch()}>Try again</Button></p>
+  const listed = data.allergies.length > 0
+  return (
+    <div className="text-sm">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {listed ? <p className="flex items-start gap-1.5 font-semibold text-red-700"><AlertTriangle size={15} className="mt-0.5 shrink-0" /><span>{data.allergies.map((a) => { const said = [a.reaction, a.severity?.toLowerCase()].filter(Boolean).join(', '); return said ? `${a.text} (${said})` : a.text }).join('; ')}</span></p>
+          : data.status === 'NONE_KNOWN' ? <p className="flex items-center gap-1.5 font-medium"><ShieldCheck size={15} className="shrink-0 text-brand-700" /> None known</p>
+          : <p className="flex items-center gap-1.5 font-semibold text-amber-800"><CircleHelp size={15} className="shrink-0" /> Not asked yet</p>}
+        {canEdit && data.status === 'NOT_RECORDED' && <Button size="sm" variant="ghost" disabled={none.isPending} onClick={() => none.mutate()}>I asked: none known</Button>}
+        {canEdit && <Button size="sm" variant="quiet" className="!px-2" onClick={() => setEditing(true)}>{data.status === 'NOT_RECORDED' ? 'Record allergies' : 'Change'}</Button>}
+      </div>
+      {data.allergies.some((a) => !a.recognised) && <p className="text-xs text-amber-800">{data.allergies.filter((a) => !a.recognised).map((a) => `“${a.text}”`).join(', ')} cannot be checked automatically.</p>}
+      {none.error && <p role="alert" className="text-xs text-red-600">{none.error.message}</p>}
+      {editing && <Editor patientId={patientId} info={data} onClose={() => setEditing(false)} />}
+    </div>
   )
 }

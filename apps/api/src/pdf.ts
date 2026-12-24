@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { frequencyWords } from "@hms/contracts";
 
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
@@ -8,8 +9,10 @@ export interface RxData {
   patient: { fullName: string; patientNo: string; phone?: string | null; gender?: string | null; ageYears?: number | null; allergies: string[]; bloodGroup?: string | null;
     /** NOT_RECORDED must not read as "none". `since` lists what was added after signing. */ allergyStatus?: string; since?: string[] };
   /** Alerts the doctor went ahead with, and why, for whichever pharmacy fills this. */ safetyNotes?: { title: string; reason: string | null }[];
+  /** A note corrected after signing says so on paper; an earlier version printed for the record says that it is no longer in force. */
+  correction?: { version: number; replacedBy?: number; at?: Date; by?: string | null; reason?: string; changed?: string[] };
   date: Date; rxNo: string | null; signed: boolean; channel: "IN_PERSON" | "TELE";
-  vitals: Record<string, number> | null; complaints?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null;
+  vitals: Record<string, number> | null; complaints?: string | null; findings?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null;
   items: { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity: number }[];
   qrPng?: Buffer; verifyCode?: string | null;
 }
@@ -41,6 +44,14 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     pdf.font("Helvetica").fontSize(9).fillColor("#444").text([d.patient.patientNo, age, d.patient.gender ? d.patient.gender[0] + d.patient.gender.slice(1).toLowerCase() : "", d.patient.phone ?? "", d.patient.bloodGroup ? `Blood group ${d.patient.bloodGroup}` : ""].filter(Boolean).join("  ·  "));
     pdf.text(`${d.date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}${d.channel === "TELE" ? "  ·  Video consultation" : ""}${d.rxNo ? `   Rx ${d.rxNo}` : ""}`, 330, y + 2, { width: 221, align: "right" });
     y = Math.max(pdf.y, y + 28) + 4;
+    if (d.correction) {
+      const x = d.correction, old = x.replacedBy !== undefined;
+      const when = x.at ? `${x.at.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}, ${x.at.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}` : "";
+      const text = old ? `REPLACED. This is version ${x.version}, kept for the record. Version ${x.replacedBy} is in force. Do not give medicines from this copy.` : `CORRECTED, version ${x.version}. ${when}${x.by ? `, ${x.by}` : ""}. Changed: ${x.changed?.join(", ")}. Reason: ${x.reason}. Throw away earlier copies.`;
+      pdf.font("Helvetica-Bold").fontSize(9);
+      const h = pdf.heightOfString(text, { width: 490 }) + 10;
+      pdf.rect(44, y, 507, h).lineWidth(1).strokeColor(old ? "#b91c1c" : "#b45309").stroke(); pdf.fillColor(old ? "#b91c1c" : "#92400e").text(text, 52, y + 6, { width: 490 }); y += h + 8;
+    }
     const allergyLine = d.patient.allergies.length ? `ALLERGIES: ${d.patient.allergies.join(", ")}` : allergyText(d.patient.allergyStatus);
     const allergyLines = [allergyLine, d.patient.since?.length ? `RECORDED SINCE SIGNING: ${d.patient.since.join(", ")}` : ""].filter(Boolean).join("\n");
     if (allergyLines) {
@@ -52,11 +63,11 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
 
     const v = d.vitals;
     if (v && Object.keys(v).length) {
-      const bits = [v["bpSystolic"] && v["bpDiastolic"] ? `BP ${v["bpSystolic"]}/${v["bpDiastolic"]}` : "", v["pulse"] ? `Pulse ${v["pulse"]}` : "", v["tempC"] ? `Temp ${v["tempC"]}°C` : "", v["spo2"] ? `SpO2 ${v["spo2"]}%` : "", v["weightKg"] ? `Wt ${v["weightKg"]} kg` : ""].filter(Boolean);
+      const bits = [v["bpSystolic"] && v["bpDiastolic"] ? `BP ${v["bpSystolic"]}/${v["bpDiastolic"]}` : "", v["pulse"] ? `Pulse ${v["pulse"]}` : "", v["tempC"] ? `Temp ${v["tempC"]}°C` : "", v["spo2"] ? `SpO2 ${v["spo2"]}%` : "", v["weightKg"] ? `Wt ${v["weightKg"]} kg` : "", v["heightCm"] ? `Ht ${v["heightCm"]} cm` : ""].filter(Boolean);
       if (bits.length) { pdf.fillColor(mute).font("Helvetica").fontSize(9).text(`Vitals: ${bits.join("   ")}`, 44, y); y = pdf.y + 6; }
     }
     const block = (label: string, text?: string | null) => { if (!text?.trim()) return; pdf.fillColor(green).font("Helvetica-Bold").fontSize(9).text(label.toUpperCase(), 44, y); pdf.fillColor("#111").font("Helvetica").fontSize(10).text(text, 44, pdf.y + 1, { width: 507 }); y = pdf.y + 8; };
-    block("Complaints", d.complaints); block("Diagnosis", d.diagnosis);
+    block("Complaints", d.complaints); block("Findings", d.findings); block("Diagnosis", d.diagnosis);
 
     pdf.fillColor(green).font("Helvetica-BoldOblique").fontSize(20).text("Rx", 44, y - 2, { continued: false });
     y = pdf.y + 4;
@@ -65,9 +76,10 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
       pdf.text("#", 50, y + 5).text("Medicine", 68, y + 5).text("Dose", 280, y + 5).text("How often", 340, y + 5).text("Days", 430, y + 5).text("Qty", 470, y + 5);
       y += 22; pdf.font("Helvetica").fillColor("#111").fontSize(9.5);
       d.items.forEach((i, n) => {
-        if (y > 700) { pdf.addPage(); y = 50; }
-        const h = pdf.heightOfString(i.name, { width: 205 });
-        pdf.text(String(n + 1), 50, y).text(i.name, 68, y, { width: 205 }).text(i.dose ?? "-", 280, y, { width: 55 }).text(i.frequency ?? "-", 340, y, { width: 85 }).text(i.durationDays ? String(i.durationDays) : "-", 430, y).text(String(i.quantity), 470, y);
+        if (y > 690) { pdf.addPage(); y = 50; }
+        const often = [i.frequency ?? "-", frequencyWords(i.frequency)].filter(Boolean).join("\n");
+        const h = Math.max(pdf.heightOfString(i.name, { width: 205 }), pdf.heightOfString(i.dose ?? "-", { width: 55 }), pdf.heightOfString(often, { width: 85 }));
+        pdf.text(String(n + 1), 50, y).text(i.name, 68, y, { width: 205 }).text(i.dose ?? "-", 280, y, { width: 55 }).text(often, 340, y, { width: 85 }).text(i.durationDays ? String(i.durationDays) : "-", 430, y).text(String(i.quantity), 470, y);
         let rowH = Math.max(h, 12);
         if (i.instructions) { pdf.fillColor(mute).fontSize(8.5).text(i.instructions, 68, y + rowH, { width: 460 }); rowH += pdf.heightOfString(i.instructions, { width: 460 }); pdf.fillColor("#111").fontSize(9.5); }
         y += rowH + 8;
@@ -75,7 +87,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     } else { pdf.fillColor(mute).font("Helvetica").fontSize(9.5).text("No medicines prescribed.", 44, y); y = pdf.y + 8; }
 
     if (d.safetyNotes?.length) {
-      const text = d.safetyNotes.map((n) => `${n.title}. ${n.reason ? `Doctor's reason: ${n.reason}` : "Seen by the doctor."}`).join("\n");
+      const text = [...new Set(d.safetyNotes.map((n) => `${n.title}. ${n.reason ? `Doctor's reason: ${n.reason}` : "Seen by the doctor."}`))].join("\n");
       if (y + pdf.font("Helvetica").fontSize(10).heightOfString(text, { width: 507 }) > 700) { pdf.addPage(); y = 50; }
       block("Safety notes for the pharmacist", text);
     }
@@ -86,7 +98,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     if (d.signed && d.qrPng) { pdf.image(d.qrPng, 44, foot - 6, { width: 64 }); pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(`Scan to verify\n${d.verifyCode ?? ""}`, 112, foot + 10); }
     pdf.moveTo(380, foot + 30).lineTo(551, foot + 30).lineWidth(0.6).strokeColor("#9ca3af").stroke();
     pdf.fillColor("#111").font("Helvetica-Bold").fontSize(9).text(d.doctor?.name ?? "", 380, foot + 34, { width: 171, align: "center" });
-    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.signed ? "Digitally signed on Swasthya HMS. Scan the code to confirm this prescription is genuine." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
+    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.correction?.replacedBy !== undefined ? "Kept for the record. Not in force." : d.signed ? "Signed by the doctor in Swasthya HMS. Scan the code to confirm this prescription is genuine." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
     pdf.end();
   });
 }

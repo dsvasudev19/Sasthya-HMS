@@ -10,7 +10,7 @@ import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
-import { allergyView, checkSale, prescriberReasons } from "../safety";
+import { allergyView, checkSale, IN_ORDER, prescriberReasons } from "../safety";
 import { checkRate, gstRules, inpatientExempt, issuerOf, medicineLine } from "../tax";
 import { prescribedBy } from "../rule65";
 import { medicineTaxIssues, nilMedicine, ratesFor, inForce } from "@hms/billing-core";
@@ -146,7 +146,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       const rows = await tx.consultation.findMany({
         where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: { voidedAt: null } }, appointment: inScope(req) },
         // The counter needs the medicines and the allergies, not the diagnosis or the notes.
-        select: { id: true, rxNo: true, completedAt: true, items: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
+        select: { id: true, rxNo: true, completedAt: true, items: { orderBy: IN_ORDER }, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
         orderBy: { completedAt: "asc" },
       });
       const medIds = [...new Set(rows.flatMap((r) => r.items.map((i) => i.medicineId).filter(Boolean) as string[]))];

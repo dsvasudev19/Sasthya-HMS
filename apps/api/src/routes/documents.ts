@@ -131,7 +131,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const doc = await withTenant(db, tenantId, async (tx) => {
-      const d = await tx.patientDocument.findFirst({ where: { id, removedAt: null, ...readableDocuments(req) } });
+      const d = await tx.patientDocument.findFirst({ where: { id, ...(hasPermission(req, "audit:read") ? {} : { removedAt: null }), ...readableDocuments(req) } });
       if (!d) throw httpError(404, "Document not found");
       await audit(tx, tenantId, staff(req).sub, "document.view", d.id, { patientId: d.patientId });
       return d;
@@ -158,10 +158,35 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const { reason } = z.object({ reason: z.string().trim().min(3).max(200) }).parse(req.body ?? {});
     const tenantId = staff(req).tid;
     await withTenant(db, tenantId, async (tx) => {
-      const done = await tx.patientDocument.updateMany({ where: { id, removedAt: null, ...readableDocuments(req) }, data: { removedAt: new Date(), removedBy: staff(req).sub } });
+      const done = await tx.patientDocument.updateMany({ where: { id, removedAt: null, ...readableDocuments(req) }, data: { removedAt: new Date(), removedBy: staff(req).sub, removedReason: reason } });
       if (done.count === 0) throw httpError(404, "Document not found");
       await audit(tx, tenantId, staff(req).sub, "document.remove", id, { reason });
     });
     return { removed: true };
+  });
+
+  // Files taken out of records, for whoever answers for the records: to look at one, and to put it back when it was removed by mistake.
+  const keeper = [staffGuard("documents:read"), staffGuard("audit:read")];
+  app.get("/documents/removed", { preHandler: keeper }, async (req) => {
+    const { before } = z.object({ before: beforeParam }).parse(req.query);
+    const rows = await withTenant(db, staff(req).tid, (tx) =>
+      tx.patientDocument.findMany({
+        where: { removedAt: { not: null }, AND: [readableDocuments(req), olderThan(before)] },
+        select: { ...listSelect, removedAt: true, removedBy: true, removedReason: true, patient: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: NEWEST_FIRST, take: 100,
+      }));
+    const by = await names(rows.flatMap((r) => [r.uploadedBy, ...(r.removedBy ? [r.removedBy] : [])]));
+    return rows.map((r) => ({ ...r, uploadedByName: by.get(r.uploadedBy) ?? null, removedByName: r.removedBy ? by.get(r.removedBy) ?? null : null }));
+  });
+
+  app.post("/documents/:id/restore", { config: { care: "always" }, preHandler: keeper }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      const d = await tx.patientDocument.findFirst({ where: { id, removedAt: { not: null }, ...readableDocuments(req) } });
+      if (!d) throw httpError(404, "Document not found");
+      if (await tx.patientDocument.findFirst({ where: { patientId: d.patientId, sha256: d.sha256, removedAt: null } })) throw httpError(409, "The same file has been added to this record again since. There is nothing to put back.", { code: "THERE_AGAIN" });
+      await audit(tx, tenantId, staff(req).sub, "document.restore", id, { removedAt: d.removedAt, reason: d.removedReason });
+      return tx.patientDocument.update({ where: { id }, data: { removedAt: null, removedBy: null, removedReason: null }, select: listSelect });
+    });
   });
 }
