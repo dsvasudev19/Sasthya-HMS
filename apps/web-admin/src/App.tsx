@@ -35,6 +35,10 @@ import Insurance from './pages/insurance/Insurance'
 import Packages from './pages/Packages'
 import Security from './pages/Security'
 import Theatre from './pages/Theatre'
+import AssetPage from './pages/plant/AssetPage'
+import Cssd from './pages/plant/Cssd'
+import Equipment from './pages/plant/Equipment'
+import Waste from './pages/plant/Waste'
 import Workforce from './pages/Workforce'
 import Executive from './pages/Executive'
 import Organization from './pages/Organization'
@@ -92,6 +96,10 @@ export default function App() {
               <Route path="insurance/companies/:id" element={<CompanyPage />} />
               <Route path="packages" element={<Packages />} />
               <Route path="theatre" element={<Theatre />} />
+              <Route path="equipment" element={<Equipment />} />
+              <Route path="equipment/:id" element={<AssetPage />} />
+              <Route path="sterile-supply" element={<Cssd />} />
+              <Route path="waste" element={<Waste />} />
               <Route path="emergency" element={<Emergency />} />
               <Route path="staff" element={<Workforce />} />
               <Route path="feedback" element={<Feedback />} />

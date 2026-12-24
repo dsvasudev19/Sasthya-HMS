@@ -5,16 +5,19 @@ import { useState } from 'react'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
 import PatientSearch from '../components/PatientSearch'
+import SurgerySupplies from '../components/SurgerySupplies'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { CareChargesModal, ChargeDecision, decisionBody, undecided, type CareCharges, type Decision } from '../components/Charges'
-import { LoadError, Loading } from '../components/States'
-import { api } from '../lib/api'
+import { LoadError, Loading, Notice } from '../components/States'
+import { useAsk } from '../components/Ask'
+import { api, type ApiError } from '../lib/api'
 import type { PatientRow } from '../lib/types'
 
 interface Theatre { id: string; name: string }
 interface Surgery { id: string; theatreId: string; procedure: string; status: string; scheduledStart: string; scheduledEnd: string; startedAt: string | null; endedAt: string | null; anaesthesia: string | null; outcome: string | null; notes: string | null; patient: { id: string; fullName: string; patientNo: string }; surgeon: string | null; anaesthetist: string | null }
-interface Day { theatres: Theatre[]; surgeries: Surgery[] }
+interface Down { id: string; assetNo: string; name: string; theatreId: string; statusNote: string | null }
+interface Day { theatres: Theatre[]; surgeries: Surgery[]; /** Machines a theatre cannot do without that are out of order, when the hospital keeps its equipment here. */ equipmentDown?: Down[] }
 interface Util { completed: number; cancelled: number; postponed: number; avgDurationHours: number | null; avgStartDelayMinutes: number | null; onTimeStartPct: number | null; byTheatre: { id: string; name: string; surgeries: number; hoursUsed: number; utilisationPct: number }[] }
 const TONE: Record<string, string> = { SCHEDULED: 'border-sky-300 bg-sky-50', IN_PROGRESS: 'border-amber-400 bg-amber-50', COMPLETED: 'border-emerald-300 bg-emerald-50', CANCELLED: 'border-slate-300 bg-slate-100 text-slate-500 line-through', POSTPONED: 'border-slate-300 bg-slate-100' }
 const hm = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
@@ -51,17 +54,21 @@ function Book({ date, theatres, onClose }: { date: string; theatres: Theatre[]; 
 
 function SurgeryModal({ s, onClose }: { s: Surgery; onClose: () => void }) {
   const qc = useQueryClient()
-  const { can } = useAuth()
+  const { can, hasFeature, isReadOnly } = useAuth()
+  const ask = useAsk()
   const [text, setText] = useState('')
   const [anaesthesia, setAnaesthesia] = useState(s.anaesthesia ?? '')
   const [decision, setDecision] = useState<Decision>(undecided)
   const [charging, setCharging] = useState(false)
+  const supplies = (hasFeature('cssd') || isReadOnly('cssd')) && can('cssd:use', 'cssd:read', 'ot:read')
   const base = `/ot/surgeries/${s.id}`, running = s.status === 'IN_PROGRESS'
   const already = useQuery({ queryKey: ['care-charges', base], queryFn: () => api<CareCharges>(`${base}/charges`), enabled: running && can('ot:write') })
-  const act = useMutation({ mutationFn: (action: string) => api(`/ot/surgeries/${s.id}/act`, { method: 'POST', body: JSON.stringify({ action, anaesthesia: anaesthesia || undefined, ...(action === 'complete' ? { outcome: text, ...decisionBody(decision) } : { notes: text || undefined }) }) }), onSuccess: () => { for (const k of ['ot', 'ipd', 'invoices', 'unbilled', 'care-charges']) qc.invalidateQueries({ queryKey: [k] }); onClose() } })
+  const act = useMutation({ mutationFn: ({ action, equipmentReason }: { action: string; equipmentReason?: string }) => api(`/ot/surgeries/${s.id}/act`, { method: 'POST', body: JSON.stringify({ action, equipmentReason, anaesthesia: anaesthesia || undefined, ...(action === 'complete' ? { outcome: text, ...decisionBody(decision) } : { notes: text || undefined }) }) }), onSuccess: () => { for (const k of ['ot', 'ipd', 'invoices', 'unbilled', 'care-charges']) qc.invalidateQueries({ queryKey: [k] }); onClose() } })
   const open = ['SCHEDULED', 'POSTPONED'].includes(s.status)
+  // Something the theatre cannot do without is out of order: an emergency can go ahead, with the reason on record.
+  const start = () => act.mutateAsync({ action: 'start' }).catch((e: ApiError) => { if (e.code === 'EQUIPMENT_DOWN') { act.reset(); void ask({ title: 'Equipment is out of order', body: e.message, yes: 'Start all the same', danger: true, input: { label: 'Why can it go ahead?', max: 300 }, run: (equipmentReason) => act.mutateAsync({ action: 'start', equipmentReason }) }) } })
   return (
-    <Modal title={s.procedure} onClose={onClose} size={running && can('ot:write') ? 'lg' : 'md'}>
+    <Modal title={s.procedure} onClose={onClose} size={supplies || (running && can('ot:write')) ? 'lg' : 'md'}>
       <div className="space-y-4 text-sm">
         <p><span className="font-semibold">{s.patient.fullName}</span> · {s.patient.patientNo}<br /><span className="text-muted">{hm(s.scheduledStart)} to {hm(s.scheduledEnd)} · Surgeon {s.surgeon}{s.anaesthetist ? ` · Anaesthetist ${s.anaesthetist}` : ''}</span></p>
         {s.outcome && <p className="rounded-xl bg-surface p-3">{s.outcome}</p>}
@@ -73,11 +80,12 @@ function SurgeryModal({ s, onClose }: { s: Surgery; onClose: () => void }) {
             {running && !already.isLoading && <ChargeDecision value={decision} onChange={setDecision} already={already.data} first={['THEATRE', 'CONSUMABLE']} optional="If you leave this empty, the billing desk is reminded that the operation has no charges." />}
             {act.error && <p className="text-red-600">{(act.error as Error).message}</p>}
             <div className="flex flex-wrap gap-2">
-              {s.status === 'SCHEDULED' && <Button onClick={() => act.mutate('start')}>Start surgery</Button>}
-              {s.status === 'IN_PROGRESS' && <Button disabled={!text.trim() || act.isPending || (decision.none && decision.reason.trim().length < 3)} onClick={() => act.mutate('complete')}>Complete</Button>}
-              {open && <><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate('postpone')}>Postpone</Button><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate('cancel')}>Cancel</Button></>}
+              {s.status === 'SCHEDULED' && <Button onClick={() => void start()}>Start surgery</Button>}
+              {s.status === 'IN_PROGRESS' && <Button disabled={!text.trim() || act.isPending || (decision.none && decision.reason.trim().length < 3)} onClick={() => act.mutate({ action: 'complete' })}>Complete</Button>}
+              {open && <><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate({ action: 'postpone' })}>Postpone</Button><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate({ action: 'cancel' })}>Cancel</Button></>}
             </div>
           </div>)}
+        {supplies && <SurgerySupplies surgeryId={s.id} status={s.status} />}
         {(running || s.status === 'COMPLETED') && can('ot:write', 'billing:write') && <Button variant="ghost" onClick={() => setCharging(true)}><IndianRupee size={14} /> {s.status === 'COMPLETED' ? 'Charges' : 'Note charges now'}</Button>}
         {charging && <CareChargesModal base={base} title={s.procedure} first={['THEATRE', 'CONSUMABLE']} onClose={() => setCharging(false)} />}
       </div>
@@ -111,6 +119,7 @@ export default function Theatre() {
           {d.theatres.map((t) => (
             <section key={t.id} className="rounded-2xl p-4 ring-1 ring-line">
               <h2 className="mb-3 font-semibold">{t.name}</h2>
+              {!!d.equipmentDown?.some((x) => x.theatreId === t.id) && <div className="mb-3"><Notice title="Out of order here" items={d.equipmentDown.filter((x) => x.theatreId === t.id).map((x) => `${x.name} (${x.assetNo})${x.statusNote ? `: ${x.statusNote}` : ''}`)} /></div>}
               <ul className="space-y-2">{d.surgeries.filter((s) => s.theatreId === t.id).map((s) => (
                 <li key={s.id}><button onClick={() => setOpen(s)} className={clsx('w-full rounded-xl border p-3 text-left text-sm', TONE[s.status])}><span className="flex justify-between font-semibold"><span>{hm(s.scheduledStart)}-{hm(s.scheduledEnd)}</span><span className="text-xs">{s.status.replace('_', ' ').toLowerCase()}</span></span><span className="block truncate">{s.procedure}</span><span className="block text-xs text-muted">{s.patient.fullName} · {s.surgeon}</span></button></li>))}
                 {d.surgeries.filter((s) => s.theatreId === t.id).length === 0 && <li className="py-4 text-center text-sm text-muted">Free all day</li>}</ul>
