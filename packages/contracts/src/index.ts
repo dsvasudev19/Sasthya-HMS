@@ -554,6 +554,25 @@ export const platformTenantPatch = z.object({
   closeWithPatients: z.boolean().optional(),
 });
 export const generateInvoicesInput = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), tenantIds: z.array(z.string().uuid()).max(500).optional() });
+// ── offers on our own plans ──
+const offerBilling = z.enum(["MONTHLY", "UPFRONT"]);
+const whyInput = z.string().trim().min(3, "Say why").max(200);
+const openDates = { openFrom: ymdSchema, openUntil: ymdSchema.nullable() };
+const offerDates = (v: { openFrom: string; openUntil: string | null }, ctx: z.RefinementCtx) => { if (v.openUntil && v.openUntil < v.openFrom) ctx.addIssue({ code: "custom", path: ["openUntil"], message: "The last day is before the first" }); };
+/** The price is either an amount for the whole period or a percentage off, never both. */
+export const planOfferInput = z.object({
+  name: z.string().trim().min(3, "Give the offer a name").max(60), planCode: z.enum(["STARTER", "UNLIMITED"]), months: z.number().int().min(1).max(36), billing: offerBilling,
+  pricePaise: z.number().int().min(100).max(1_000_000_000).nullable(), percentOff: z.number().int().min(1).max(99).nullable(), ...openDates, reason: whyInput,
+}).superRefine((v, ctx) => {
+  if ((v.pricePaise === null) === (v.percentOff === null)) ctx.addIssue({ code: "custom", path: ["pricePaise"], message: "Enter a price or a percentage off" });
+  offerDates(v, ctx);
+});
+/** Switching on is where the way of billing and the last day are decided. */
+export const planOfferOnInput = z.object({ billing: offerBilling, ...openDates, reason: whyInput }).superRefine(offerDates);
+export const planOfferOffInput = z.object({ reason: whyInput });
+export const givePlanPriceInput = z.object({ offerId: z.string().uuid(), billing: offerBilling, reason: whyInput });
+export const planPriceReasonInput = z.object({ reason: whyInput });
+export const settlePlanPriceInput = z.object({ note: z.string().trim().min(3, "Say what was decided").max(300) });
 export const enforceInput = z.object({ tenantIds: z.array(z.string().uuid()).max(500).optional() });
 export const payPlatformInvoiceInput = z.object({ paymentRef: z.string().trim().min(2).max(80) });
 

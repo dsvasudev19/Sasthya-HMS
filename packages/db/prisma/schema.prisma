@@ -147,6 +147,7 @@ model Tenant {
   consentArtifacts       AbdmConsentArtifact[]
   patientAdvances        PatientAdvance[]
   agreements             TenantAgreement[]
+  planPrices             TenantPlanPrice[]
   tenantLimits           TenantLimits[]
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
@@ -1627,11 +1628,15 @@ model PlatformInvoice {
   // Razorpay payment link created for this invoice, if the owner chose to pay online.
   gatewayRef     String?               @map("gateway_ref")
   paymentLinkUrl String?               @map("payment_link_url")
+  /// MONTH: a calendar month, one per hospital. TERM: a period of an offer paid ahead, one per promised price unless cancelled. (Partial unique indexes, in SQL.)
+  kind           String                @default("MONTH")
+  planPriceId    String?               @map("plan_price_id") @db.Uuid
   createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
+  tenant    Tenant           @relation(fields: [tenantId], references: [id])
+  planPrice TenantPlanPrice? @relation(fields: [planPriceId], references: [id])
 
-  @@unique([tenantId, periodStart])
+  @@index([tenantId, periodStart])
   @@index([status, dueDate])
   @@map("platform_invoices")
   @@schema("platform")
@@ -2506,6 +2511,65 @@ model TenantLimits {
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
   @@map("tenant_limits")
+  @@schema("platform")
+}
+
+/// A lower price on a plan for a hospital's first months. Only one can be switched on per plan (partial unique index, in SQL).
+model PlanOffer {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  name        String
+  planCode    PlanCode  @map("plan_code")
+  /// The price of the whole period before GST, or else a percentage off the plan's price.
+  pricePaise  Int?      @map("price_paise")
+  percentOff  Int?      @map("percent_off")
+  months      Int
+  billing     String // MONTHLY, UPFRONT
+  openFrom    DateTime  @map("open_from") @db.Date
+  openUntil   DateTime? @map("open_until") @db.Date
+  active      Boolean   @default(false)
+  /// When an operator confirmed the way it is billed and its last day.
+  confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  createdBy   String?   @map("created_by") @db.Uuid
+  updatedBy   String?   @map("updated_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  prices TenantPlanPrice[]
+
+  @@map("plan_offers")
+  @@schema("platform")
+}
+
+/// The price one hospital was promised, as it was that day. The app role can fill in its dates and its end, never the price.
+model TenantPlanPrice {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  offerId      String    @map("offer_id") @db.Uuid
+  planCode     PlanCode  @map("plan_code")
+  pricePaise   Int       @map("price_paise")
+  months       Int
+  billing      String // MONTHLY, UPFRONT
+  source       String // SIGNUP, ONBOARD, PLAN_CHANGE, OPERATOR
+  reason       String
+  grantedBy    String?   @map("granted_by") @db.Uuid
+  grantedAt    DateTime  @default(now()) @map("granted_at") @db.Timestamptz(3)
+  startsOn     DateTime? @map("starts_on") @db.Date
+  endsOn       DateTime? @map("ends_on") @db.Date
+  endedOn      DateTime? @map("ended_on") @db.Date
+  endedReason  String?   @map("ended_reason")
+  endedBy      String?   @map("ended_by") @db.Uuid
+  reviewReason String?   @map("review_reason")
+  reviewedAt   DateTime? @map("reviewed_at") @db.Timestamptz(3)
+  reviewedBy   String?   @map("reviewed_by") @db.Uuid
+  reviewNote   String?   @map("review_note")
+
+  tenant   Tenant            @relation(fields: [tenantId], references: [id])
+  offer    PlanOffer         @relation(fields: [offerId], references: [id])
+  invoices PlatformInvoice[]
+
+  @@index([tenantId, grantedAt])
+  @@index([offerId])
+  @@map("tenant_plan_prices")
   @@schema("platform")
 }
 

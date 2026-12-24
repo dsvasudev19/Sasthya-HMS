@@ -1,3 +1,5 @@
+import { subscriptionLines, type AgreedPrice, type CalendarMonth } from "./offers";
+
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
 export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback";
 
@@ -59,6 +61,8 @@ export const HANDOVER_DAYS = 90;
 export const MAX_HANDOVER_DAYS = 365;
 /** Hospitals are warned this many days before a trial ends. */
 export const TRIAL_WARNING_DAYS = 7;
+/** And this many days before a lower price for its first months ends. */
+export const PRICE_NOTICE_DAYS = [60, 15];
 
 /** When an unpaid invoice locks the account: the due date plus the standard grace, or later if the operator gave more time. */
 export const lockDate = (dueDate: Date, graceUntil?: Date | null) => new Date(Math.max(dueDate.getTime() + GRACE_DAYS * 86_400_000, graceUntil?.getTime() ?? 0));
@@ -78,17 +82,23 @@ export function resolveFeatures(plan: PlanCode, overrides: Record<string, boolea
 
 export interface InvoiceLine { description: string; quantity: number; unitPaise: number; amountPaise: number }
 
-/** What a hospital owes for one calendar month. Pay-per-patient hospitals pay for patients registered in the month. */
-export function computePlatformInvoice(o: { plan: PlanCode; patientsAdded: number; messagesSent: number; gstPercent?: number }) {
-  const p = PLANS[o.plan];
-  const lines: InvoiceLine[] = [];
-  if (p.monthlyPaise > 0) lines.push({ description: `${p.label} plan, monthly subscription`, quantity: 1, unitPaise: p.monthlyPaise, amountPaise: p.monthlyPaise });
+/** GST on an amount of our own, and the two together. */
+export const withGst = (paise: number, gstPercent: number) => { const gstPaise = Math.round((paise * gstPercent) / 100); return { paise, gstPaise, totalPaise: paise + gstPaise }; };
+
+/**
+ * What a hospital owes for one calendar month. Pay-per-patient hospitals pay for patients registered in the month. `agreed` is the price it was
+ * promised for its first months, when that covers a part of `month` (see offers.ts).
+ */
+export function computePlatformInvoice(o: { plan: PlanCode; patientsAdded: number; messagesSent: number; gstPercent?: number; month?: CalendarMonth; agreed?: AgreedPrice | null }) {
+  const sub = subscriptionLines(o.plan, o.month ?? monthOf(new Date()), o.agreed ?? null);
+  const p = PLANS[sub.plan];
+  const lines = sub.lines;
   if (p.perPatientPaise > 0 && o.patientsAdded > 0) lines.push({ description: "New patient registrations", quantity: o.patientsAdded, unitPaise: p.perPatientPaise, amountPaise: o.patientsAdded * p.perPatientPaise });
   const over = Math.max(0, o.messagesSent - p.messageQuota);
   if (over > 0 && p.messageQuota > 0) lines.push({ description: `Messages above the ${p.messageQuota} included`, quantity: over, unitPaise: MESSAGE_OVERAGE_PAISE, amountPaise: over * MESSAGE_OVERAGE_PAISE });
   const subtotalPaise = lines.reduce((s, l) => s + l.amountPaise, 0);
-  const gstPaise = Math.round((subtotalPaise * (o.gstPercent ?? PLATFORM_GST_PERCENT)) / 100);
-  return { lines, subtotalPaise, gstPaise, totalPaise: subtotalPaise + gstPaise };
+  const { gstPaise, totalPaise } = withGst(subtotalPaise, o.gstPercent ?? PLATFORM_GST_PERCENT);
+  return { plan: sub.plan, lines, subtotalPaise, gstPaise, totalPaise };
 }
 
 /** Tax contained in a tax-inclusive amount: amount - amount / (1 + rate). */
@@ -116,3 +126,4 @@ export function readOnlyReason(t: TenantPlanState, suspendedReason?: string | nu
 }
 export * from "./gst";
 export * from "./gateway";
+export * from "./offers";
