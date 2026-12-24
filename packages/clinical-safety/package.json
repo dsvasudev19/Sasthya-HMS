@@ -11,7 +11,9 @@
     ".": "./src/index.ts",
     "./news2": "./src/news2.ts",
     "./doses": "./src/doses.ts",
-    "./surgery": "./src/surgery.ts"
+    "./surgery": "./src/surgery.ts",
+    "./icu": "./src/icu.ts",
+    "./sofa": "./src/sofa.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
