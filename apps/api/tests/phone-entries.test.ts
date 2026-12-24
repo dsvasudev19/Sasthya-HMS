@@ -170,6 +170,13 @@ describe("a phone that lost the answer to its renewal", () => {
     assert.equal((await renew(s.refreshToken)).statusCode, 401);
   });
 
+  it("an emergency arrival sent again after a lost answer is registered once", async () => {
+    const key = randomUUID(), body = { patientLabel: "Unknown man, blue shirt", complaint: "Road accident", triage: 2 };
+    const [one, two] = [await call(nurse, "POST", "/er/visits", body, key), await call(nurse, "POST", "/er/visits", body, key)];
+    assert.deepEqual([one.status, two.status, two.body.id], [201, 201, one.body.id]);
+    assert.equal((await call(nurse, "GET", "/er/board")).body.visits.length, 1);
+  });
+
   it("a visit is not closed over a doctor's unsigned note, which would lock it", async () => {
     const { a } = await book("Unsigned Note");
     const move = (status: string) => call(desk, "PATCH", `/appointments/${a}`, { status });

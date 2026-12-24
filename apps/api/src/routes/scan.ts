@@ -174,7 +174,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
           if (!req.access!.branchIds.includes(o.branchId)) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: "Another branch", message: "That sample belongs to a different branch. Switch branch to use it." };
           const who = patientBrief(o.patient);
           const facts = [{ label: "Tests", value: o.items.map((i) => i.testName).join(", ") }, { label: "Status", value: o.status.toLowerCase() }];
-          if (input.action === "look" && o.status === "ORDERED") return { kind: "LAB_ORDER", outcome: "INFO", tone: "info", title: o.patient.fullName, message: "Check the name with the patient before you collect.", patient: who, order: { id: o.id, orderNo: o.orderNo, status: o.status }, facts };
+          if (input.action === "look") return { kind: "LAB_ORDER", outcome: "INFO", tone: o.status === "ORDERED" ? "info" : "warning", title: o.patient.fullName, message: o.status === "ORDERED" ? "Check the name with the patient before you collect." : `${o.orderNo} is already ${o.status.toLowerCase()}.`, patient: who, order: { id: o.id, orderNo: o.orderNo, status: o.status }, facts };
           if (o.status === "ORDERED") {
             if (!may(req, "lab:write")) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: o.orderNo, message: "You do not have permission to collect samples.", patient: who };
             await collectSample(tx, { tenantId, order: await lockOrder(tx, o.id, req.access!.branchIds), by: staff(req).sub, via: "scan" });
