@@ -35,7 +35,7 @@ describe("a pharmacy with more medicines than one page holds", () => {
     await h.raw((tx) => tx.medicine.update({ where: { id: last.id }, data: { reorderLevel: 20 } }));
     await h.raw((tx) => tx.medicine.updateMany({ where: { tenantId: h.T.tenantId, name: { startsWith: "Amoxy" } }, data: { active: false } }));
     assert.deepEqual((await names("?low=1")).map((m) => m.id), [last.id]);
-    assert.equal((await names("?low=1&all=1")).length, 200, "with the ones no longer sold");
+    assert.equal((await names("?low=1&all=1")).length, 231, "with the ones no longer sold, past the first page of 200");
     await h.raw((tx) => tx.medicine.updateMany({ where: { tenantId: h.T.tenantId, name: { startsWith: "Amoxy" } }, data: { active: true } }));
   });
   it("counts them for the home screen: on sale, at or below the level, with nothing expired counted as stock", async () => {
