@@ -12,12 +12,11 @@
     "db:migrate:new": "pnpm --filter @hms/db migrate:new",
     "db:migrate:dev": "pnpm --filter @hms/db migrate:dev",
     "db:migrate:deploy": "pnpm --filter @hms/db migrate:deploy",
-    "db:check": "pnpm --filter @hms/db check:policy",
+    "db:check": "pnpm --filter @hms/db check:policy && pnpm --filter @hms/db check:schema",
     "mobile:staff": "pnpm --filter @hms/mobile-staff start",
     "mobile:patient": "pnpm --filter @hms/mobile-patient start",
     "test": "pnpm --filter @hms/api test",
-    "db:seed": "pnpm --filter @hms/db seed",
-    "db:seed:history": "pnpm --filter @hms/db seed:history"
+    "db:seed": "pnpm --filter @hms/db seed"
   },
   "devDependencies": {
     "prettier": "3.9.6",

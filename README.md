@@ -32,8 +32,8 @@ pnpm install
 pnpm db:bootstrap        # creates roles hms_migrator / hms_app, empty DB swasthya_hms, writes packages/db/.env
 grep DATABASE_URL= packages/db/.env > apps/api/.env   # app-role URL for the API (see apps/api/.env.example)
 pnpm db:migrate:dev      # applies migrations (platform + hms schemas)
-pnpm db:seed             # demo hospital "Sunrise Rural Hospital": staff 9000000001-5 (owner, doctor, reception, pharmacist, lab tech), patients, a health card (password: see packages/db/scripts/seed.ts)
-pnpm db:check            # asserts: nothing in public, RLS forced on every hms table, app role cannot bypass RLS
+PLATFORM_ADMIN_EMAIL=you@example.com pnpm db:seed   # creates the platform operator and prints a one-time password (set PLATFORM_ADMIN_PASSWORD to choose it)
+pnpm db:check            # asserts: nothing in public, RLS forced on every hms table, app role cannot bypass RLS, and the migrations build everything schema.prisma declares
 pnpm dev                 # api :4000, web-admin :5173, web-platform :5174
 pnpm test                # API tests: tenant isolation, health cards, patient app (needs the local database)
 pnpm mobile:staff        # Expo dev server (staff app); pnpm mobile:patient for the patient app
@@ -132,8 +132,7 @@ Everything is configured per hospital in Settings, nothing is fixed in code exce
 ## Dashboard pages
 
 Dashboard (live queue, takings, what needs attention, my tasks), Reports and analytics (revenue, visits, patients, clinical, lab, by branch, CSV), Tasks (with
-suggestions found in your data), Audit trail, the notification bell, Documents, Tele-consultations, Pharmacy workspace. `pnpm db:seed:history` fills the demo
-hospital with two months of activity so the charts have something to show (local development only).
+suggestions found in your data), Audit trail, the notification bell, Documents, Tele-consultations, Pharmacy workspace.
 
 ## Medical record, documents and tele-consultation
 
@@ -183,7 +182,7 @@ hospital with two months of activity so the charts have something to show (local
   read-only (reads work, writes return 402) and is reactivated the moment the operator records the payment.
 - **Operator console** (`apps/web-platform`, port 5174): overview (MRR, patients, messages, outstanding), hospitals (change plan,
   extend trial, suspend, close), invoices (generate, record payment, void, run dunning). Operators sign in at `/auth/platform/login`;
-  the demo operator is phone 9000000000. Operator accounts can only be created with the owner database role (never through the app).
+  operator accounts are made by `pnpm db:seed`. They can only be created with the owner database role (never through the app).
 
 ## Security notes
 

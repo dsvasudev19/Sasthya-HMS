@@ -132,6 +132,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.payment.deleteMany();
     await tx.invoiceLine.deleteMany();
     await tx.invoice.deleteMany();
+    await tx.patientAdvance.deleteMany();
     await tx.dailyClosing.deleteMany();
     await tx.feeItem.deleteMany();
     await tx.counter.deleteMany();

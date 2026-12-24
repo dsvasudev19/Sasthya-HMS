@@ -9,6 +9,7 @@
     "migrate:deploy": "prisma migrate deploy",
     "migrate:status": "prisma migrate status",
     "check:policy": "tsx scripts/check-db-policy.ts",
+    "check:schema": "tsx scripts/check-schema-drift.ts",
     "typecheck": "tsc --noEmit",
     "seed": "tsx scripts/seed.ts"
   },
