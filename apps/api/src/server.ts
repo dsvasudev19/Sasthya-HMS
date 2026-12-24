@@ -2,7 +2,9 @@ import { createDb } from "@hms/db";
 import { syncSystemRoles } from "@hms/db/access";
 import { createGateway } from "@hms/billing-core";
 import { createProvider } from "@hms/notifications";
-import { createLogger, DATABASE_RULES, DOCUMENT_RULES, internalServer, is, joinCaches, leaveCaches, MESSAGING_RULES, Metrics, requireEnv } from "@hms/ops";
+import { createLogger, DATABASE_RULES, DOCUMENT_RULES, internalServer, is, JobRunner, joinCaches, leaveCaches, MESSAGING_RULES, Metrics, requireEnv } from "@hms/ops";
+import { createAbdm } from "./abdm/config";
+import { abdmJob } from "./abdm/jobs";
 import { buildApp } from "./app";
 import { clearAuthzCache } from "./authz";
 import { readiness } from "./observe";
@@ -34,10 +36,16 @@ const redis = env["REDIS_URL"] ? new (await import("ioredis")).Redis(env["REDIS_
 redis?.on("error", (err) => log.warn({ err }, "redis"));
 
 const app = await buildApp(db, {
-  jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
+  jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), abdm: createAbdm(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
   push: env["PUSH_PROVIDER"] === "expo", devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"] }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
 });
 const inside = env["METRICS_PORT"] ? internalServer({ metrics, ready: readiness(db, store, closing), token: env["METRICS_TOKEN"] }).listen(Number(env["METRICS_PORT"]), env["METRICS_HOST"] ?? "127.0.0.1") : null;
+
+// The regular ABDM work of every hospital that uses it. It opens sealed keys and records, which the worker cannot, so it runs here. The lease in the
+// database lets one server at a time do it for a hospital, and the operator's system page shows how it goes, like any other background work.
+const abdmWork = new JobRunner(db, [abdmJob(app.abdm!)], log, { concurrency: 2, metrics });
+let round: Promise<unknown> | null = null;
+setInterval(() => { if (!closing.closing) round ??= abdmWork.drain().catch((err) => log.error({ err }, "abdm")).finally(() => { round = null; }); }, 20_000).unref();
 
 /**
  * Asked to stop: say "not ready" first and wait, so the proxy sends new requests elsewhere; then finish what is running, write out the log and leave.
@@ -51,7 +59,7 @@ async function stop(why: string, code = 0) {
   await new Promise((r) => setTimeout(r, Number(env["SHUTDOWN_DELAY_MS"] ?? 0)));
   // A browser keeps its connection open long after the answer; those are closed as they fall idle, or closing would wait for them.
   const idle = setInterval(() => app.server.closeIdleConnections(), 100);
-  await app.close().catch((err) => log.error({ err }, "closing"));
+  await round; await app.close().catch((err) => log.error({ err }, "closing"));
   clearInterval(idle);
   await flushLogs();
   await leaveCaches(); inside?.close(); redis?.disconnect();

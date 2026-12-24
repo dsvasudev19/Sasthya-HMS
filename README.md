@@ -211,6 +211,8 @@ The files to copy, with an explanation of each line: `apps/api/.env.example`, `a
 | `SMTP_URL`, `SMTP_FROM` | API, worker | Email |
 | `PUSH_PROVIDER`, `EXPO_ACCESS_TOKEN` | API, worker | `expo` switches phone notifications on |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | API | Online payment; all three or none. Webhook address: `/webhooks/razorpay` |
+| `ABDM_PUBLIC_URL`, `ABDM_SANDBOX_TOKEN_ISSUER`, `ABDM_SANDBOX_TOKEN_CALLER`, `ABDM_SANDBOX_JWKS_URL`, `ABDM_PRODUCTION_TOKEN_ISSUER`, `ABDM_PRODUCTION_TOKEN_CALLER`, `ABDM_PRODUCTION_JWKS_URL`, `ABDM_CONSENT_SIGNATURE` | API | Where ABDM reaches this server and how to know its messages. Without them no hospital can go live. Each hospital's own client ID and secret are entered in Settings |
+| `IMAGING_MAX_FILE_MB` | API | Largest scan image, 512 unless set |
 | `TELE_BASE_URL`, `TELE_JWT_APP_ID`, `TELE_JWT_SECRET` | API | Your Jitsi server and the key that signs its links |
 | `LOG_LEVEL`, `METRICS_PORT`, `METRICS_HOST`, `METRICS_TOKEN`, `HMS_VERSION` | API, worker | Logs, numbers for monitoring, the version shown |
 | `WORKER_CONCURRENCY` | worker | How many hospitals at the same time |

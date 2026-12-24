@@ -73,14 +73,15 @@ export async function mergePatients(tx: TenantTx, req: FastifyRequest, o: { kept
   const asked = [kept, retired].find((p) => p.allergyStatus === "NONE_KNOWN");
   const merge = (a: string[], b: string[]) => [...a, ...b.filter((x) => !a.some((y) => y.toLowerCase() === x.toLowerCase()))];
   // The number must be free before the other record can carry it: it is unique in a hospital.
-  await tx.patient.update({ where: { id: retired.id }, data: { mergedIntoId: kept.id, mergedAt: new Date(), identityId: null, abhaNumber: null, abhaAddress: null, abhaStatus: null, abhaCapturedAt: null, abhaCapturedBy: null } });
+  await tx.patient.update({ where: { id: retired.id }, data: { mergedIntoId: kept.id, mergedAt: new Date(), identityId: null, abhaNumber: null, abhaAddress: null, abhaStatus: null, abhaCapturedAt: null, abhaCapturedBy: null, abhaVerifiedAt: null, abhaVerifiedVia: null, abhaVerificationRef: null, abhaSharingAgreedAt: null, abhaSharingAgreedBy: null } });
+  await tx.abdmLinkToken.deleteMany({ where: { patientId: { in: [kept.id, retired.id] } } }); // made for one of the two addresses; a new one is asked for when needed
   const takeBirth = !kept.dateOfBirth || (kept.dobEstimated && retired.dateOfBirth && !retired.dobEstimated);
   await tx.patient.update({
     where: { id: kept.id },
     data: {
       phone: kept.phone ?? retired.phone, gender: kept.gender ?? retired.gender, bloodGroup: kept.bloodGroup ?? retired.bloodGroup, identityId: kept.identityId ?? retired.identityId, reminderOptOut: kept.reminderOptOut || retired.reminderOptOut,
       ...(takeBirth ? { dateOfBirth: retired.dateOfBirth, dobEstimated: retired.dobEstimated } : {}),
-      ...(!kept.abhaNumber && retired.abhaNumber ? { abhaNumber: retired.abhaNumber, abhaAddress: retired.abhaAddress, abhaStatus: retired.abhaStatus, abhaCapturedAt: retired.abhaCapturedAt, abhaCapturedBy: retired.abhaCapturedBy } : {}),
+      ...(!kept.abhaNumber && !(kept.abhaAddress && kept.abhaStatus !== "UNVERIFIED") && retired.abhaNumber ? { abhaNumber: retired.abhaNumber, abhaAddress: retired.abhaAddress, abhaStatus: retired.abhaStatus, abhaCapturedAt: retired.abhaCapturedAt, abhaCapturedBy: retired.abhaCapturedBy, abhaVerifiedAt: retired.abhaVerifiedAt, abhaVerifiedVia: retired.abhaVerifiedVia, abhaVerificationRef: retired.abhaVerificationRef, abhaSharingAgreedAt: retired.abhaSharingAgreedAt, abhaSharingAgreedBy: retired.abhaSharingAgreedBy } : {}),
       chronicConditions: merge(kept.chronicConditions, retired.chronicConditions),
       clinicalNotes: [kept.clinicalNotes, retired.clinicalNotes && `From ${retired.patientNo}: ${retired.clinicalNotes}`].filter(Boolean).join("\n") || null,
       allergies: open.map((a) => a.text),

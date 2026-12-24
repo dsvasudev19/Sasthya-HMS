@@ -7,7 +7,7 @@ import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AbdmGateway } from "../src/abdm/gateway";
+import type { AbdmPlatform } from "../src/abdm/config";
 import { buildApp } from "../src/app";
 import { LocalFileStore } from "../src/storage";
 
@@ -28,7 +28,7 @@ process.env["TELE_BASE_URL"] ??= "https://video.example.org";
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
 /** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
-export async function makeApp(o: { abdm?: AbdmGateway; video?: boolean; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
+export async function makeApp(o: { abdm?: AbdmPlatform; video?: boolean; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
   return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, video: o.video, provider: o.provider ?? provider, store: testStore, rateLimit: false, systemLog: false, logger: false, messagingLive: o.messagingLive, devCodes: o.devCodes ?? true, operatorSecondStep: o.operatorSecondStep ?? false });
 }
 
@@ -105,7 +105,15 @@ export async function cleanupTenant(f: Fixture) {
     await tx.waitingDisplay.deleteMany();
     await tx.heldBill.deleteMany();
     await tx.abdmGatewayRequest.deleteMany();
+    await tx.abdmExchange.deleteMany();
+    await tx.abdmExternalRecord.deleteMany();
+    await tx.abdmTransfer.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
+    await tx.abdmConsentRequest.deleteMany();
+    await tx.abdmLinkSession.deleteMany();
+    await tx.abdmLinkToken.deleteMany();
+    await tx.abdmProfileShare.deleteMany();
+    await tx.abdmAbhaSession.deleteMany();
     await tx.abdmCareContext.deleteMany();
     await tx.abdmFacilityConfig.deleteMany();
     await tx.bloodReaction.deleteMany();

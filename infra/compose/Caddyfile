@@ -18,7 +18,13 @@
 	encode gzip
 	# No access log here: addresses can hold a patient's name or a signed link. The API writes its own, without them.
 	handle_path /api/* {
-		request_body {
+		# Scan images are streamed and can be large (IMAGING_MAX_FILE_MB, 512 unless set); records from other hospitals come in pages of up to 48 MB.
+		@large path /radiology/orders/*/files /abdm/push/*
+		@rest not path /radiology/orders/*/files /abdm/push/*
+		request_body @large {
+			max_size 540MB
+		}
+		request_body @rest {
 			max_size 12MB
 		}
 		reverse_proxy {

@@ -31,7 +31,7 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   ot: { page: "/theatre", starts: [["POST", "/ot/theatres", {}], ["POST", "/ot/surgeries", {}]] },
   emergency: { page: "/emergency", starts: [["POST", "/er/visits", { complaint: "Fever", triage: 3, patientLabel: "Someone" }]] },
   workforce: { page: null, starts: [["POST", "/roster/shifts", {}], ["POST", "/attendance/punch", {}], ["POST", "/leave", {}], ["PUT", "/payouts/shares", {}]] },
-  abdm: { page: null, starts: [["PUT", "/abdm/facility-config", {}]] },
+  abdm: { page: "/outside-records", starts: [["PUT", "/abdm/facility-config", {}], ["POST", "/abdm/live", { on: true }], ["POST", "/abdm/abha/sessions", {}], ["POST", `/patients/${NONE}/consent-requests`, {}], ["POST", `/patients/${NONE}/abdm/link`, {}]] },
   // In no plan: each is switched on for the hospitals that want it.
   blood_bank: { page: "/blood", starts: [["PUT", "/blood/setup", {}], ["POST", "/blood/units", {}], ["POST", "/blood/donors", {}], ["POST", "/blood/requests", {}]] },
   diet: { page: "/diet", starts: [["POST", "/diet/types", {}], ["PUT", "/diet/meals", {}], ["POST", `/diet/admissions/${NONE}/orders`, {}]] },
@@ -93,7 +93,7 @@ describe("what a plan names", () => {
 });
 
 describe("the modules in no plan", () => {
-  const OWN: Partial<Record<Feature, string>> = { blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people", equipment: "/equipment/assets", cssd: "/cssd/sets", waste: "/waste/bags", radiology: "/radiology/orders", records: "/records/files" };
+  const OWN: Partial<Record<Feature, string>> = { abdm: "/abdm/consents", blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people", equipment: "/equipment/assets", cssd: "/cssd/sets", waste: "/waste/bags", radiology: "/radiology/orders", records: "/records/files" };
   it("are marked so in the menu, which then never offers them, and nothing else is", () => {
     const marked = [...web("lib/nav.tsx").matchAll(/feature: '(\w+)', optional: true/g)].map((m) => m[1]!);
     for (const f of OPTIONAL_FEATURES) if (MODULES[f].page) assert.ok(marked.includes(f), f);

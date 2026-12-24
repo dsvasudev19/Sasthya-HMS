@@ -175,6 +175,9 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "feedback:read", group: "Administration", label: "View patient feedback" },
   { key: "abdm:read", group: "Health ID (ABDM)", label: "View the hospital's ABDM settings" },
   { key: "abdm:write", group: "Health ID (ABDM)", label: "Export a visit as a FHIR file (with clinical access)" },
+  { key: "abdm:abha", group: "Health ID (ABDM)", label: "Create and check ABHA numbers, and link visits to them", feature: "abdm" },
+  { key: "abdm:external", group: "Health ID (ABDM)", label: "Ask patients for their records from other hospitals (with clinical access)", feature: "abdm" },
+  { key: "abdm:golive", group: "Health ID (ABDM)", label: "Switch the hospital's ABDM connection on and off", feature: "abdm" },
   { key: "exports:read", group: "Administration", label: "Download exports and manage scheduled reports" },
   { key: "patients:export", group: "Administration", label: "Download the hospital's complete patient records" },
   { key: "security:manage", group: "Administration", label: "Sign-in security for the organization" },
@@ -209,7 +212,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 
 export type Permission = string;
 export const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
-const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy", "radiology:policy", "billing:controls"];
+const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy", "radiology:policy", "billing:controls", "abdm:golive"];
 
 /** What an administrator does not get by default: who earns what, and what a donor tested positive for. The organization admin can give it. */
 const CONFIDENTIAL = ["payroll:read", "payroll:write", "payroll:approve", "blood:results"];
@@ -220,9 +223,9 @@ export interface RoleDef { key: string; name: string; description: string; permi
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
   { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p) && !CONFIDENTIAL.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:medicines", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write", "blood:read", "blood:request", "blood:transfuse", "diet:read", "diet:write", "ambulance:read", "cssd:use", "equipment:incidents", "radiology:read", "radiology:order", "records:mlc"] },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:medicines", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write", "blood:read", "blood:request", "blood:transfuse", "diet:read", "diet:write", "ambulance:read", "cssd:use", "equipment:incidents", "radiology:read", "radiology:order", "records:mlc", "abdm:external"] },
   { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "ipd:medicines", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write", "blood:read", "blood:transfuse", "diet:read", "diet:write", "diet:serve", "ambulance:read", "cssd:use", "equipment:incidents", "waste:read", "waste:write", "radiology:read"] },
-  { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write", "ambulance:read", "ambulance:write", "radiology:read", "radiology:schedule"] },
+  { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write", "ambulance:read", "ambulance:write", "radiology:read", "radiology:schedule", "abdm:abha"] },
   { key: "INSURANCE_DESK", name: "Insurance desk", description: "Policies, claims, company bills and what payers owe", permissions: ["insurance:read", "insurance:write", "patients:read", "appointments:read", "ipd:read", "billing:read", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
   { key: "CASHIER", name: "Pharmacy cashier", description: "Sells at the counter and takes returns, nothing else", permissions: ["patients:read", "pharmacy:read", "pharmacy:pos", "pharmacy:returns"] },

@@ -26,6 +26,7 @@ const Join = page(() => import('./pages/Join'))
 const ResetPassword = page(() => import('./pages/ResetPassword'))
 const Messages = page(() => import('./pages/Messages'))
 const PatientDetail = page(() => import('./pages/PatientDetail'))
+const OutsideRequests = page(() => import('./pages/OutsideRequests'))
 const PatientRequests = page(() => import('./pages/PatientRequests'))
 const Patients = page(() => import('./pages/Patients'))
 const Documents = page(() => import('./pages/Documents'))
@@ -105,6 +106,7 @@ export default function App() {
               <Route path="patients" element={<Patients />} />
               <Route path="patients/:id" element={<PatientDetail />} />
               <Route path="patient-requests" element={<PatientRequests />} />
+              <Route path="outside-records" element={<OutsideRequests />} />
               <Route path="appointments" element={<Appointments />} />
               <Route path="cards" element={<Cards />} />
               <Route path="billing" element={<Billing />} />

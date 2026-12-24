@@ -72,7 +72,10 @@ import rxRoutes from "./routes/rx";
 import printableRoutes from "./routes/printables";
 import abdmRoutes from "./routes/abdm";
 import abdmGatewayRoutes from "./routes/abdmGateway";
-import type { AbdmGateway } from "./abdm/gateway";
+import abdmAbhaRoutes from "./routes/abdmAbha";
+import abdmRecordRoutes from "./routes/abdmRecords";
+import { Background, type Abdm } from "./abdm/client";
+import type { AbdmPlatform } from "./abdm/config";
 import scanRoutes from "./routes/scan";
 import radiologyRoutes from "./routes/radiology";
 import imagingFileRoutes from "./routes/imagingFiles";
@@ -99,7 +102,9 @@ import equipmentRoutes from "./routes/equipment";
 import surgerySupplyRoutes from "./routes/surgerySupplies";
 import wasteRoutes from "./routes/waste";
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
+declare module "fastify" { interface FastifyInstance { /** Null when this installation has no ABDM connection. */ abdm: Abdm | null } }
+
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmPlatform | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
   if (opts.devCodes && process.env["NODE_ENV"] === "production") throw new Error("AUTH_DEV_CODES must not be set in production: it returns one-time codes to whoever asks");
   configureAuthz(db);
@@ -231,8 +236,16 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(taskRoutes, { db });
   await app.register(scanRoutes, { db });
   await app.register(printableRoutes, { db });
-  await app.register(abdmRoutes, { db, secret: opts.jwtSecret, gatewayAvailable: !!opts.abdm });
-  if (opts.abdm) await app.register(abdmGatewayRoutes, { db, gateway: opts.abdm }); // off: these addresses do not exist
+  // The connection to the National Health Authority. Its parts do nothing until a hospital saves credentials of its own; without a platform the callback addresses do not exist.
+  if (opts.abdm?.kind === "STAND-IN" && process.env["NODE_ENV"] === "production") throw new Error("The ABDM stand-in is for tests and development only");
+  const warn = (m: string) => (logger ? logger.warn(m) : console.error(m));
+  const abdm: Abdm | null = opts.abdm ? { db, secret: opts.jwtSecret, platform: opts.abdm, provider: opts.provider, messagingLive: opts.messagingLive ?? false, store, work: new Background(warn), warn } : null;
+  app.decorate("abdm", abdm);
+  if (abdm) app.addHook("onClose", () => abdm.work.idle());
+  await app.register(abdmRoutes, { db, secret: opts.jwtSecret, x: abdm });
+  await app.register(abdmAbhaRoutes, { db, x: abdm });
+  await app.register(abdmRecordRoutes, { db, x: abdm });
+  if (abdm) await app.register(abdmGatewayRoutes, abdm);
   await app.register(setupRoutes, { db, messagingLive: opts.messagingLive ?? false, paymentsLive: !!opts.gateway });
   await app.register(rxRoutes, { db });
   await app.register(teleRoutes, { db });

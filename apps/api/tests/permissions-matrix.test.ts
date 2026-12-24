@@ -32,12 +32,13 @@ const HAS: Record<string, string> = {
   "blood:read": "OADNHL", "blood:request": "OAD", "blood:bank": "OAHL", "blood:results": "OH", "blood:release": "OAH", "blood:transfuse": "OADN", "blood:manage": "OA",
   "diet:read": "OADNI", "diet:write": "OADNI", "diet:serve": "OANIK", "ambulance:read": "OADNR", "ambulance:write": "OAR", "ambulance:manage": "OA", "payroll:read": "OT", "payroll:write": "OT", "payroll:approve": "O",
   "equipment:read": "OAB", "equipment:write": "OAB", "equipment:approve": "OA", "equipment:incidents": "OADNB", "cssd:read": "OAS", "cssd:write": "OAS", "cssd:use": "OADN", "waste:read": "OAN", "waste:write": "OAN",
+  "abdm:abha": "OAR", "abdm:external": "OAD", "abdm:golive": "O",
 };
 
 const ROUTES: Record<string, string> = {
   // What everyone on the staff does for themselves, whatever their role.
   "signed-in": "GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace, GET /equipment/lookup, POST /equipment/faults",
-  "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf",
+  "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf, GET /patients/:id/abdm",
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, DELETE /patients/:id/app-access/own/:linkId, PATCH /patients/:id, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
   "patients:export": "GET /exports/patient-data, GET /exports/patient-data/:set",
@@ -45,7 +46,7 @@ const ROUTES: Record<string, string> = {
   "appointments:write": "POST /appointments, PATCH /appointments/:id, POST /appointments/:id/move, GET /desk/patient, POST /desk/arrivals",
   "clinical:write|vitals:write|appointments:write": "POST /desk/call-next, POST /appointments/:id/call",
   "tele:conduct": "POST /appointments/:id/tele/start, POST /appointments/:id/tele/end",
-  "clinical:read": "GET /appointments/:id/diagnoses, GET /ipd/admissions/:id/diagnoses, GET /er/visits/:id/diagnoses, GET /ipd/admissions/:id/procedures, GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf",
+  "clinical:read": "GET /appointments/:id/diagnoses, GET /ipd/admissions/:id/diagnoses, GET /er/visits/:id/diagnoses, GET /ipd/admissions/:id/procedures, GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf, GET /patients/:id/consent-requests, GET /patients/:id/external-records, GET /abdm/external-records/:id, GET /abdm/external-records/:id/files/:n",
   "clinical:read & abdm:write": "GET /consultations/:id/fhir",
   "clinical:write": "PUT /appointments/:id/consultation, POST /appointments/:id/consultation/complete, POST /appointments/:id/consultation/amend, GET /clinical/shortcuts, POST /clinical/shortcuts, PUT /clinical/shortcuts/:id, DELETE /clinical/shortcuts/:id, PUT /patients/:id/clinical-profile, POST /appointments/:id/safety-check",
   "clinical:safety": "POST /safety/rules, PATCH /safety/rules/:id, POST /safety/rules/:id/review",
@@ -126,8 +127,8 @@ const ROUTES: Record<string, string> = {
   "roster:manage": "POST /roster/shifts, DELETE /roster/shifts/:id, POST /leave/:id/decide",
   "payouts:read": "GET /payouts/shares, GET /payouts/statement, GET /payouts/statement.pdf",
   "payouts:manage": "PUT /payouts/shares, POST /payouts/approve, POST /payouts/:id/pay",
-  "settings:write": "PUT /settings/logo, PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config, PUT /settings/waiting-room, GET /waiting-displays, POST /waiting-displays, PATCH /waiting-displays/:id, DELETE /waiting-displays/:id, PATCH /radiology/settings, PUT /radiology/pacs, POST /radiology/worklist-key, POST /radiology/pacs/test",
-  "abdm:read": "GET /abdm/facility-config",
+  "settings:write": "PUT /settings/logo, PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config, PUT /settings/waiting-room, GET /waiting-displays, POST /waiting-displays, PATCH /waiting-displays/:id, DELETE /waiting-displays/:id, PATCH /radiology/settings, PUT /radiology/pacs, POST /radiology/worklist-key, POST /radiology/pacs/test, POST /abdm/connection/check, POST /abdm/connection/callback",
+  "abdm:read": "GET /abdm/facility-config, GET /abdm/counter-qr, GET /abdm/consents",
   "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, POST /team/invites/:id/renew, DELETE /team/invites/:id, PUT /team/:id/paused, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
   "roles:manage": "POST /roles, PATCH /roles/:id, DELETE /roles/:id, POST /team/:id/overrides, DELETE /team/:id/overrides/:oid",
   "policies:manage": "GET /policies, POST /policies, PUT /policies/:id, DELETE /policies/:id, POST /policies/simulate",
@@ -165,6 +166,9 @@ const ROUTES: Record<string, string> = {
   "records:read": "GET /records/files, GET /records/files/:id, GET /records/deficiencies, GET /records/births/:id/extract.pdf, GET /records/deaths/:id/extract.pdf, GET /records/releases, GET /records/statistics, GET /records/statistics.csv",
   "records:manage|clinical:write": "POST /records/files/:id/amend, POST /records/births, POST /records/deaths",
   "records:mlc": "GET /records/mlc, GET /records/mlc/:id, POST /records/mlc, PATCH /records/mlc/:id, GET /records/mlc/:id/extract.pdf",
+  "abdm:golive": "POST /abdm/live",
+  "abdm:abha": "GET /abdm/abha/consent, POST /abdm/abha/sessions, GET /abdm/abha/sessions/:id, POST /abdm/abha/sessions/:id/code, POST /abdm/abha/sessions/:id/choose, POST /abdm/abha/sessions/:id/address, POST /abdm/abha/sessions/:id/link, GET /abdm/abha/sessions/:id/card, DELETE /abdm/abha/sessions/:id, POST /patients/:id/abdm/link, POST /patients/:id/abdm/stop, GET /abdm/shares, POST /abdm/shares/:id/link, POST /abdm/shares/:id/dismiss",
+  "abdm:external & clinical:read": "GET /abdm/consent-requests, POST /patients/:id/consent-requests, POST /abdm/consent-requests/:id/refresh, POST /abdm/consents/:id/fetch",
   "blood:read": "GET /blood/setup, GET /blood/summary, GET /blood/units, GET /blood/units/:id, GET /blood/requests, GET /blood/requests/:id, GET /blood/issues, GET /blood/issues/:id/slip.pdf, GET /blood/reactions",
   "blood:manage": "PUT /blood/setup",
   "blood:bank": "POST /blood/units, POST /blood/units/:id/discard, GET /blood/donors, POST /blood/donors, PATCH /blood/donors/:id, GET /blood/donors/:id, POST /blood/donors/:id/deferrals, POST /blood/donors/:id/donations, GET /blood/donations, POST /blood/donations/:id/components, POST /blood/requests/:id/grouping, POST /blood/requests/:id/crossmatch, POST /blood/requests/:id/issue, POST /blood/issues/:id/return, GET /blood/registers/:name",
@@ -189,7 +193,7 @@ const ROUTES: Record<string, string> = {
   "payroll:approve": "POST /payroll/runs/:id/approve",
 };
 /** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
-const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
+const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/(api\/v3|push)\/.*)$/;
 
 const table = Object.entries(ROUTES).flatMap(([needs, list]) => list.split(", ").map((route) => ({ route, needs })));
 /** The roles that meet "a|b & c". */

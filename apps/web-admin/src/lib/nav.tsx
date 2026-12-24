@@ -1,4 +1,4 @@
-import { Ambulance, BarChart3, BedDouble, Biohazard, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
@@ -27,6 +27,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/blood', label: 'Blood bank', icon: <Droplet size={18} />, feature: 'blood_bank', optional: true, words: 'transfusion donors cross-match bags' },
     { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy', words: 'medicines stock counter' },
     { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents', words: 'files scans papers' },
+    { to: '/outside-records', label: 'Outside records', icon: <Building size={18} />, feature: 'abdm', optional: true, words: 'abdm abha other hospitals consent requests' },
     { to: '/records', label: 'Medical records', icon: <FolderArchive size={18} />, feature: 'records', optional: true, words: 'mrd case files coding icd births deaths medico-legal mlc copies statistics' },
   ] },
   { title: 'Hospital services', items: [

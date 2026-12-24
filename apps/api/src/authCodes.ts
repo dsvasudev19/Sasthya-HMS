@@ -16,7 +16,7 @@ export const maskPhone = (p: string) => `••••••${p.slice(-4)}`;
 export const maskEmail = (e: string) => `${e.slice(0, 1)}•••@${e.split("@")[1] ?? ""}`;
 export const mask = (channel: Channel, value: string) => (channel === "PHONE" ? maskPhone(value) : maskEmail(value));
 
-const SUBJECT: Record<AccountTemplate, string> = { OTP: "Your Swasthya code", INVITE: "You are invited to join a hospital on Swasthya", RESET_CODE: "Your code to choose a new password", RESET_LINK: "Choose a new password", CONTACT_CODE: "Confirm this email address", PASSWORD_CHANGED: "Your password was changed", CONTACT_CHANGED: "Your sign-in details were changed" };
+const SUBJECT: Record<AccountTemplate, string> = { OTP: "Your Swasthya code", INVITE: "You are invited to join a hospital on Swasthya", RESET_CODE: "Your code to choose a new password", RESET_LINK: "Choose a new password", CONTACT_CODE: "Confirm this email address", ABHA_LINK_CODE: "Your code to link your visits to your ABHA", PASSWORD_CHANGED: "Your password was changed", CONTACT_CHANGED: "Your sign-in details were changed" };
 
 /** The channels this installation can really reach a person on, mobile first. */
 export const reachable = (d: AuthDeps, c: Contact): { channel: Channel; value: string }[] =>

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import NewPatientModal from '../components/NewPatientModal'
+import SharedProfiles from '../components/SharedProfiles'
 import PatientImport from '../components/PatientImport'
 import { Empty, LoadError, Loading } from '../components/States'
 import { Button, PageHeader, rowCls, SearchBox, Table, Toolbar } from '../components/ui'
@@ -26,6 +27,7 @@ export default function Patients() {
         {registers && <Button onClick={() => setAdding(true)} disabled={!canStart()}><Plus size={16} /> Register a patient</Button>}
       </PageHeader>
       <Toolbar><SearchBox value={text} onChange={setText} label="Search patients by name, phone or number" placeholder="Name, phone or patient number" className="w-full sm:w-96" autoFocus /></Toolbar>
+      <SharedProfiles />
       {error ? <LoadError error={error} retry={() => void refetch()} what="The patient list" /> : (
         <Table label="Patients" minWidth={620} head={['Name', 'Number', 'Age', 'Gender', 'Phone']}
           empty={isLoading ? <Loading /> : data.length === 0 && (saved ? <Empty action={registers && <Button variant="ghost" onClick={() => setAdding(true)}>Register “{saved}”</Button>}>No patient matches “{saved}”.</Empty> : <Empty>No patient is registered yet.</Empty>)}>

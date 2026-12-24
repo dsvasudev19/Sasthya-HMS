@@ -13,7 +13,7 @@ import { fieldError, restOf } from '../../lib/unsaved'
 
 interface Sched { id: string; branchId: string; weekday: number; startMinute: number; endMinute: number }
 interface Leave { id: string; fromDate: string; toDate: string; reason: string | null }
-interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
+interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; hprId: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
 interface Branch { id: string; code: string; name: string }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -25,12 +25,12 @@ const clock = (m: number) => { const h = Math.floor(m / 60) % 24, x = m % 60; re
 const hoursText = (list: Sched[]) => { const by = new Map<string, number[]>(); for (const x of [...list].sort((a, b) => a.startMinute - b.startMinute || a.weekday - b.weekday)) { const k = `${clock(x.startMinute)} to ${clock(x.endMinute)}`; by.set(k, [...(by.get(k) ?? []), x.weekday]) } return [...by].map(([k, d]) => `${d.map((n) => DAYS[n]).join(', ')} ${k}`) }
 
 function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
-  const qc = useQueryClient()
-  const start = { displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.hasProfile ? d.active : true }
+  const qc = useQueryClient(), { hasFeature } = useAuth(), abdm = hasFeature('abdm')
+  const start = { displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', hprId: d.hprId ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.hasProfile ? d.active : true }
   const [f, setF] = useState(start)
   const save = useMutation({
     mutationFn: () => api(`/doctor-profiles/${d.id}`, { method: 'PUT', body: JSON.stringify({
-      displayName: f.displayName, specialty: f.specialty, qualification: f.qualification, registrationNo: f.registrationNo,
+      displayName: f.displayName, specialty: f.specialty, qualification: f.qualification, registrationNo: f.registrationNo, ...(abdm ? { hprId: f.hprId.trim() || null } : {}),
       feeInPersonPaise: f.inPerson === '' ? null : toPaise(f.inPerson), feeTelePaise: f.tele === '' ? null : toPaise(f.tele), slotMinutes: Number(f.slotMinutes), active: f.active,
     }) }),
     onSuccess: () => { toast(`${f.displayName} saved`); void qc.invalidateQueries({ queryKey: ['doctor-profiles'] }); onClose() },
@@ -45,6 +45,7 @@ function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
           <Field label="Qualification" error={e('qualification')}><input className={inputCls} maxLength={120} value={f.qualification} onChange={(x) => setF({ ...f, qualification: x.target.value })} placeholder="MBBS, MD" /></Field>
         </div>
         <Field label="Medical registration number" error={e('registrationNo')} hint="Printed on prescriptions with the signature"><input className={inputCls} maxLength={40} value={f.registrationNo} onChange={(x) => setF({ ...f, registrationNo: x.target.value })} /></Field>
+        {abdm && <Field label="HPR ID, if they have one" error={e('hprId')} hint="The 14-digit number from the Healthcare Professionals Registry. ABDM names the doctor by it on shared records. It is saved as typed and not checked with the registry."><input className={inputCls} inputMode="numeric" maxLength={20} value={f.hprId} onChange={(x) => setF({ ...f, hprId: x.target.value })} placeholder="71-1234-5678-9012" /></Field>}
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Fee for a visit (₹)" error={e('feeInPersonPaise')} hint="Empty means the hospital’s fee"><MoneyInput value={f.inPerson} onChange={(inPerson) => setF({ ...f, inPerson })} placeholder="Hospital’s fee" /></Field>
           <Field label="Fee for a video visit (₹)" error={e('feeTelePaise')} hint="Empty means the hospital’s fee"><MoneyInput value={f.tele} onChange={(tele) => setF({ ...f, tele })} placeholder="Hospital’s fee" /></Field>

@@ -15,7 +15,7 @@ export interface PatientRow {
   phone: string | null
   abhaNumber?: string | null
   abhaAddress?: string | null
-  /** UNVERIFIED unless the national gateway confirmed it. */
+  /** VERIFIED only when the national service confirmed it. SANDBOX and TEST are not real accounts; everything else is UNVERIFIED. */
   abhaStatus?: string | null
   abhaCapturedAt?: string | null
   allergies?: string[]

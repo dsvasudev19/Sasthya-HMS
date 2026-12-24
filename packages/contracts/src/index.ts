@@ -712,6 +712,8 @@ export const doctorProfileInput = z.object({
   specialty: clearable(z.string().trim().max(80)),
   qualification: clearable(z.string().trim().max(120)),
   registrationNo: clearable(z.string().trim().max(40)),
+  /** The doctor's number in the Healthcare Professionals Registry, as typed: 14 digits. ABDM names the doctor by it. */
+  hprId: z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^(\d{14})?$/, "An HPR ID has 14 digits")).transform((v) => v || null).nullable().optional(),
   feeInPersonPaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   feeTelePaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   slotMinutes: z.number().int().min(5).max(120).default(15),

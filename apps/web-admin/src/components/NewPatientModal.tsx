@@ -11,10 +11,10 @@ import { Avatar, Button, Modal, toast } from './ui'
 
 export const describe = (p: PatientRow) => [p.patientNo, p.phone, ageText(p), p.gender ? p.gender[0] + p.gender.slice(1).toLowerCase() : null].filter(Boolean).join(' · ')
 
-export default function NewPatientModal({ initialName = '', erVisitId, onClose, onCreated }: { initialName?: string; /** Gives an unidentified emergency arrival a record and links it to that visit. */ erVisitId?: string; onClose: () => void; onCreated?: (p: PatientRow) => void }) {
+export default function NewPatientModal({ initialName = '', initial, erVisitId, onClose, onCreated }: { initialName?: string; /** Filled in from somewhere else, for the desk to check. */ initial?: PatientForm; /** Gives an unidentified emergency arrival a record and links it to that visit. */ erVisitId?: string; onClose: () => void; onCreated?: (p: PatientRow) => void }) {
   const qc = useQueryClient(), nav = useNavigate()
   const digits = /^\d+$/.test(initialName)
-  const [f, setF] = useState<PatientForm>({ ...emptyPatient, fullName: digits ? '' : initialName, phone: digits ? initialName.slice(0, 10) : '' })
+  const [f, setF] = useState<PatientForm>(initial ?? { ...emptyPatient, fullName: digits ? '' : initialName, phone: digits ? initialName.slice(0, 10) : '' })
   const create = useMutation({
     mutationFn: (notDuplicate: boolean) => api<PatientRow>('/patients', { method: 'POST', body: JSON.stringify({ fullName: f.fullName, phone: f.phone || undefined, gender: f.gender || undefined, ...birthOf(f), erVisitId, notDuplicate }) }),
     // On its own, registering leads to the record that was made.

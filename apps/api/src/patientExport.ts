@@ -17,6 +17,8 @@ export const PATIENT_TABLES = {
   patient_packages: "Packages bought", patient_package_items: "What each package included", package_uses: "Package use",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  abdm_consent_requests: "ABDM requests for outside records", abdm_transfers: "ABDM record transfers", abdm_external_records: "Records from other hospitals (list)", abdm_link_tokens: "ABDM linking permissions",
+  abdm_link_sessions: "ABDM linking by patients", abdm_abha_sessions: "ABHA created or checked", abdm_profile_shares: "ABHA profiles shared at the desk",
   imaging_orders: "Scan orders", imaging_reports: "Scan reports, every version", imaging_alerts: "Critical finding alerts", imaging_form_f: "Form F particulars", imaging_files: "Scan images (list)",
   diagnoses: "Diagnoses", procedures_done: "Procedures", record_files: "Case files", record_file_items: "Case file checklist", record_deficiencies: "Missing from case files", record_movements: "Case file movements", record_amendments: "Late additions to records", record_releases: "Copies of records given out",
   mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register", register_changes: "Corrections in the registers",
@@ -31,7 +33,7 @@ export const PATIENT_TABLES = {
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
-const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room"]);
+const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc"]);
 const PAGE = 500;
 
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */

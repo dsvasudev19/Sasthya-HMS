@@ -41,11 +41,13 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
       const meds = dispenses.length ? await tx.medicine.findMany({ where: { id: { in: [...new Set(dispenses.flatMap((d) => d.lines.map((l) => l.medicineId)))] } }, select: { id: true, name: true, strength: true } }) : [];
       const docs = withDocs ? await tx.patientDocument.findMany({ where: { patientId: id, removedAt: null }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, appointmentId: true, fromPatient: true, createdAt: true, uploadedBy: true }, orderBy: { createdAt: "desc" }, take: 100 }) : [];
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "history.view", entity: "patient", entityId: id } });
-      return { patient, consultations, labs, scans, diagnoses, dispenses, meds, docs };
+      // From other hospitals, under a consent that still stands. Marked as such everywhere, and never mixed into our own notes.
+      const outside = await tx.abdmExternalRecord.findMany({ where: { patientId: id, erasedAt: null, eraseAt: { gt: new Date() } }, orderBy: { receivedAt: "desc" }, take: 100, select: { id: true, hiType: true, title: true, recordDate: true, sourceName: true, sourceId: true, receivedAt: true, eraseAt: true } });
+      return { patient, consultations, labs, scans, diagnoses, dispenses, meds, docs, outside };
     });
     const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([...data.consultations.map((c) => c.doctorId), ...data.docs.map((d) => d.uploadedBy), ...data.consultations.flatMap((c) => c.amendments.map((a) => a.amendedBy))].filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
-    type Event = { type: "VISIT" | "LAB" | "IMAGING" | "DISPENSE" | "DOCUMENT"; at: Date; [k: string]: unknown };
+    type Event = { type: "VISIT" | "LAB" | "IMAGING" | "DISPENSE" | "DOCUMENT" | "EXTERNAL"; at: Date; [k: string]: unknown };
     const events: Event[] = [
       ...data.consultations.map((c): Event => ({
         type: "VISIT", at: c.completedAt ?? c.createdAt, id: c.id, appointmentId: c.appointmentId, completed: !!c.completedAt, channel: c.appointment.channel, branch: c.appointment.branch.name,
@@ -56,6 +58,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
       ...data.scans.map((o): Event => ({ type: "IMAGING", at: o.releasedAt ?? o.performedAt ?? o.createdAt, id: o.id, accessionNo: o.accessionNo, study: o.studyName, modality: o.modality, status: o.status, version: o.reportVersion, impression: o.reports[0]?.impression ?? null, critical: o.reports[0]?.critical ?? false, images: o._count.files })),
       ...data.dispenses.map((d): Event => ({ type: "DISPENSE", at: d.createdAt, id: d.id, items: d.lines.map((l) => { const m = data.meds.find((x) => x.id === l.medicineId); return { name: m ? `${m.name}${m.strength ? ` ${m.strength}` : ""}` : "Medicine", qty: l.qty }; }) })),
       ...data.docs.map((d): Event => ({ type: "DOCUMENT", at: d.createdAt, ...d, uploadedByName: people.get(d.uploadedBy) ?? null })),
+      ...data.outside.map((o): Event => ({ type: "EXTERNAL", at: o.recordDate ?? o.receivedAt, id: o.id, title: o.title, hiType: o.hiType, source: o.sourceName ?? o.sourceId, receivedAt: o.receivedAt, eraseAt: o.eraseAt })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime());
 
     // Numbers worth charting across visits, oldest first.

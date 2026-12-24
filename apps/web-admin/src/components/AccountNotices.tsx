@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import { PAGES } from '../lib/nav'
 
 export interface ModuleUse { feature: string; label: string; activePatients: number }
 interface Notices {
@@ -89,6 +90,13 @@ const HOW: Record<string, string> = {
   tasks: 'Open tasks can be finished. New ones need the module.',
   equipment: 'Jobs already open can be finished. New equipment, plans and fault reports need the module.',
   cssd: 'Loads and sets already out can be finished and taken back. New ones need the module.',
+  blood_bank: 'Blood already issued can be given, watched and returned, and open requests closed. New requests, donors and bags need the module.',
+  diet: 'Diet orders already running can be served and stopped. New ones need the module.',
+  ambulance: 'Calls already open can be finished. New ones need the module.',
+  payroll: 'Payslips and past months can be read. New runs need the module.',
+  radiology: 'Scans already ordered can be done, reported and corrected. New orders need the module.',
+  records: 'Case files and registers can be read, and copies out can be taken back. New entries need the module.',
+  abdm: 'Records already received can be read until their consent ends. Nothing new is asked for, linked or sent.',
   waste: 'The register can be read and exported. New entries need the module.',
 }
 
@@ -96,5 +104,5 @@ const HOW: Record<string, string> = {
 export function ModuleNotice({ feature }: { feature?: string }) {
   const { isReadOnly, can } = useAuth()
   if (!feature || !isReadOnly(feature)) return null
-  return <Notice tone="amber" icon={<BookOpen size={17} />}><b>Read only: this module is not switched on for your hospital.</b> Everything in it stays open. {HOW[feature]} {can('subscription:manage') && <Link to="/settings?tab=subscription" className="font-semibold underline">Plan and billing</Link>}</Notice>
+  return <Notice tone="amber" icon={<BookOpen size={17} />}><b>Read only: this module is not switched on for your hospital.</b> Everything in it stays open. {HOW[feature]} {PAGES.some((p) => p.feature === feature && p.optional) ? 'Swasthya support can switch it on again.' : can('subscription:manage') && <Link to="/settings?tab=subscription" className="font-semibold underline">Plan and billing</Link>}</Notice>
 }

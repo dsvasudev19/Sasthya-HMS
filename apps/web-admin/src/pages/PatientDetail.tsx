@@ -6,6 +6,7 @@ import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
 import { ArrivalModal } from '../components/Arrival'
 import PatientAllergies from '../components/AllergyEditor'
+import AbdmLinks from '../components/AbdmLinks'
 import AbhaModal from '../components/AbhaModal'
 import AppAccess from '../components/AppAccess'
 import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
@@ -155,6 +156,7 @@ export default function PatientDetail() {
             <div className="mt-2 space-y-1 text-sm">
               <div className="flex flex-wrap items-center gap-2">{p.abhaNumber && <span className="text-lg font-bold tracking-wide">{formatAbha(p.abhaNumber)}</span>}<AbhaStatus status={p.abhaStatus} /></div>
               {p.abhaAddress && <p className="text-muted">{p.abhaAddress}</p>}
+              {hasFeature('abdm') && p.abhaStatus !== 'UNVERIFIED' && <AbdmLinks patientId={p.id} />}
             </div>
           ) : <p className="mt-2 text-sm text-muted">None recorded.</p>}
         </div>}
