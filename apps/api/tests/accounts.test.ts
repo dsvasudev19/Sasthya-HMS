@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { hashPassword } from "@hms/auth";
+import { hashPassword, hashToken } from "@hms/auth";
 import { generateInvoices, enforceBilling } from "@hms/db/platform-billing";
 import { monthOf } from "@hms/billing-core";
-import { addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, PASSWORD, staffToken, type Fixture } from "./helpers";
+import { acceptInvite, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, PASSWORD, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App;
@@ -123,12 +123,12 @@ describe("plans and seats", () => {
 });
 
 describe("team and passwords", () => {
-  it("adds staff with a temporary password that must be changed, and protects owners", async () => {
+  it("adds staff with a one-time password that must be changed, and protects owners", async () => {
     const { body, phone } = await signup("Team Hospital", "HOSPITAL", "STARTER");
     const owner = body.token as string;
     const addPhone = newPhone();
     phones.push(addPhone);
-    const add = await call(owner, "POST", "/team", { phone: addPhone, fullName: "New Nurse", roles: ["NURSE"] });
+    const add = await call(owner, "POST", "/team", { phone: addPhone, fullName: "New Nurse", roles: ["NURSE"], oneTimePassword: true });
     assert.equal(add.status, 201);
     const temp = add.body.temporaryPassword as string;
     assert.ok(temp && temp.length >= 12);
@@ -136,6 +136,7 @@ describe("team and passwords", () => {
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: addPhone, password: temp } });
     assert.equal(login.statusCode, 200);
     assert.equal(login.json().mustChangePassword, true);
+    assert.equal((await call(login.json().token, "GET", "/patients")).body.code, "PASSWORD_CHANGE_REQUIRED", "nothing opens before they choose their own");
     const weak = await app.inject({ method: "POST", url: "/auth/change-password", headers: auth(login.json().token), payload: { currentPassword: temp, newPassword: "short" } });
     assert.equal(weak.statusCode, 400);
     const changed = await app.inject({ method: "POST", url: "/auth/change-password", headers: auth(login.json().token), payload: { currentPassword: temp, newPassword: "NewSecret42" } });
@@ -148,15 +149,14 @@ describe("team and passwords", () => {
     assert.equal((await call(owner, "DELETE", `/team/${ownerId}`)).status, 409, "cannot remove yourself");
     const adminPhone = newPhone();
     phones.push(adminPhone);
-    const adminAdd = await call(owner, "POST", "/team", { phone: adminPhone, fullName: "Admin Person", roles: ["ADMIN"] });
-    const adminTok = (await app.inject({ method: "POST", url: "/auth/login", payload: { phone: adminPhone, password: adminAdd.body.temporaryPassword } })).json().token as string;
+    const adminTok = (await acceptInvite(app, (await call(owner, "POST", "/team", { phone: adminPhone, fullName: "Admin Person", roles: ["ADMIN"] })).body)).token;
     assert.equal((await call(adminTok, "POST", "/team", { phone: newPhone(), fullName: "Another Owner", roles: ["OWNER"] })).status, 403, "admins cannot create owners");
     assert.equal((await call(adminTok, "DELETE", `/team/${ownerId}`)).status, 403, "admins cannot remove owners");
     assert.equal((await call(adminTok, "GET", "/team")).status, 200);
     void phone;
 
     // removing staff ends their sessions
-    const nurse = add.body.identityId as string;
+    const nurse = login.json().user.id as string;
     const nurseLogin = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: addPhone, password: "NewSecret42", client: "mobile" } });
     const refreshTok = nurseLogin.json().refreshToken as string;
     assert.equal((await call(owner, "DELETE", `/team/${nurse}`)).status, 200);
@@ -180,7 +180,8 @@ describe("sessions", () => {
     const next = r1.cookies.find((c) => c.name === "hms_rt")!;
     assert.notEqual(next.value, cookie.value, "the token rotates");
 
-    // replaying the old token is theft: everything in the family dies
+    // replaying the old token once the short time allowed for a race has passed is theft: everything in the family dies
+    await admin.refreshToken.updateMany({ where: { tokenHash: hashToken(cookie.value) }, data: { usedAt: new Date(Date.now() - 2 * 60_000) } });
     const replay = await app.inject({ method: "POST", url: "/auth/refresh", headers: { ...jar(cookie.value), "x-requested-with": "hms" } });
     assert.equal(replay.statusCode, 401);
     const after = await app.inject({ method: "POST", url: "/auth/refresh", headers: { ...jar(next.value), "x-requested-with": "hms" } });

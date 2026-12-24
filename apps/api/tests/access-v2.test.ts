@@ -97,11 +97,10 @@ describe("audit trail", () => {
     // 1. Update staff profile details
     const patchRes = await call(owner, "PATCH", `/team/${recId}`, {
       fullName: "Updated Receptionist Name",
-      email: "updated.rec@hospital.com",
     });
     assert.equal(patchRes.status, 200);
     assert.equal(patchRes.body.fullName, "Updated Receptionist Name");
-    assert.equal(patchRes.body.email, "updated.rec@hospital.com");
+    assert.equal((await call(owner, "PATCH", `/team/${recId}`, { email: "updated.rec@hospital.com" })).status, 403, "how they sign in is theirs to change");
 
     // 2. Fetch workforce stats
     const statsRes = await call(owner, "GET", "/team/stats");

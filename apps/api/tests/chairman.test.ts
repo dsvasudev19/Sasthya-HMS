@@ -245,7 +245,7 @@ describe("two-step sign-in", () => {
     assert.equal((await login(totp(setup.secret, step + 1), ch)).statusCode, 401, "nor can this one");
     const stolen = ch.split(".").map((x, i) => (i === 2 ? "x".repeat(x.length) : x)).join(".");
     assert.equal((await login(totp(setup.secret, step + 1), stolen)).statusCode, 401, "a forged ticket is useless");
-    assert.equal((await app.inject({ method: "GET", url: "/me", headers: auth(ch) })).statusCode, 403, "a sign-in ticket is not an access token");
+    assert.equal((await app.inject({ method: "GET", url: "/me", headers: auth(ch) })).statusCode, 401, "a sign-in ticket is not an access token");
 
     const rc = on.body.recoveryCodes[0] as string;
     assert.equal((await login(rc, (await login()).json().challenge)).statusCode, 200, "a recovery code works");
@@ -266,6 +266,8 @@ describe("two-step sign-in", () => {
     assert.ok(pol.people.every((p: { phone: string }) => p.phone.startsWith("••••")));
     const rs = await call(owner, "POST", `/security/mfa/${T.receptionist.id}/reset`);
     assert.equal(rs.body.reset, true, "lost phone: the admin resets it");
+    assert.equal((await call(rec, "GET", "/patients")).status, 401, "their sessions end");
+    rec = await staffToken(app, T.receptionist.phone);
     assert.equal((await call(rec, "GET", "/patients")).body.code, "MFA_SETUP_REQUIRED", "and they must set it up again");
     assert.equal((await call(owner, "PUT", "/security/policy", { require2fa: false })).status, 200);
     void ownerId;
