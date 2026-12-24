@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CalendarPlus, Combine, IdCard, Pencil, Receipt, UserCheck } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, Combine, IdCard, Pencil, Receipt, Star, UserCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -20,7 +20,8 @@ import { Empty, LoadError, Loading, Pill, Problem, Tabs } from '../components/St
 import ButtonLink from '../components/ButtonLink'
 import PatientPackages from '../components/PatientPackages'
 import Policies from '../components/Policies'
-import { Avatar, Button, RowMenu, rowCls, Table } from '../components/ui'
+import { useAsk } from '../components/Ask'
+import { Avatar, Button, RowMenu, rowCls, Table, toast } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageText, fmtDate, fmtDob, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
@@ -47,7 +48,7 @@ interface Detail extends PatientRow {
 export default function PatientDetail() {
   const { id } = useParams()
   const { can, canStart, hasFeature, isReadOnly } = useAuth()
-  const clinical = can('clinical:read')
+  const clinical = can('clinical:read'), ask = useAsk()
   const [chosen, setTab] = useState<'visits' | 'bills' | 'packages' | 'insurance' | 'record' | null>(null)
   const [booking, setBooking] = useState(false), [arriving, setArriving] = useState(false)
   const [billing, setBilling] = useState(false)
@@ -97,6 +98,7 @@ export default function PatientDetail() {
           <RowMenu label={`More for ${p.fullName}`} items={[
             can('patients:write') && { label: 'Correct their details', icon: <Pencil size={16} />, onSelect: () => setEditing(true) },
             { label: 'Print the patient card', icon: <IdCard size={16} />, disabled: card.isPending, onSelect: () => card.mutate() },
+            can('messages:write') && hasFeature('feedback') && !!p.phone && { label: 'Ask for feedback', icon: <Star size={16} />, onSelect: () => void ask({ title: `Ask ${p.fullName} how it went?`, body: `A text with a link goes to ${p.phone}. They can give a mark and write a comment.`, yes: 'Send the link', run: () => api('/feedback/requests', { method: 'POST', body: JSON.stringify({ patientId: p.id }) }) }).then((v) => v !== null && toast('The link is on its way')) },
             can('patients:merge') && { label: 'Join a duplicate record', icon: <Combine size={16} />, onSelect: () => setJoining(true) },
           ]} />
         </div>

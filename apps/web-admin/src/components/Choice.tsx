@@ -15,7 +15,7 @@ export default function Choice<T extends string>({ value, onChange, options, lab
     <div ref={box} role="radiogroup" aria-label={label} onKeyDown={onKey} className="flex rounded-xl bg-surface p-1 ring-1 ring-line">
       {options.map((o, i) => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} disabled={disabled} tabIndex={value === o.value || (!value && i === 0) ? 0 : -1} onClick={() => (clearable && value === o.value ? onChange('') : onChange(o.value))}
-          className={clsx('flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium outline-none transition focus-visible:ring-4 focus-visible:ring-brand-200', value === o.value ? 'bg-white text-brand-700 shadow-sm ring-1 ring-line' : 'text-muted hover:text-ink')}>{o.label}</button>
+          className={clsx('flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium pointer-coarse:min-h-10 outline-none transition focus-visible:ring-4 focus-visible:ring-brand-200', value === o.value ? 'bg-white text-brand-700 shadow-sm ring-1 ring-line' : 'text-muted hover:text-ink')}>{o.label}</button>
       ))}
     </div>
   )

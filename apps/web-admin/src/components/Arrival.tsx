@@ -57,6 +57,21 @@ function DoctorChoice({ doctors, anyFee, value, onChange, now }: { doctors: Desk
   )
 }
 
+/** While the form is filled in: people already here on this phone, or with this very name. Only a pointer; the server asks again, more carefully, before it makes a second record. */
+function Namesakes({ f, onPick }: { f: PatientForm; onPick: (id: string) => void }) {
+  const name = f.fullName.trim().replace(/\s+/g, ' '), typed = f.phone.length === 10 ? f.phone : name.length >= 4 ? name : '', [ask, setAsk] = useState('')
+  useEffect(() => { const t = setTimeout(() => setAsk(typed), 400); return () => clearTimeout(t) }, [typed])
+  const q = useQuery({ queryKey: ['patients', 'same', ask], queryFn: () => api<PatientRow[]>(`/patients?q=${encodeURIComponent(ask)}`), enabled: !!ask && ask === typed, staleTime: 10_000 })
+  const same = ask === typed ? (q.data ?? []).filter((p) => p.phone === f.phone || p.fullName.toLowerCase() === name.toLowerCase()).slice(0, 3) : []
+  if (!same.length) return null
+  return (
+    <div role="status" className="rounded-xl bg-amber-50 px-3.5 py-3 text-sm text-amber-900 ring-1 ring-amber-200">
+      <p className="font-semibold">{same.length === 1 ? 'Already registered?' : 'One of these?'}</p>
+      <ul className="mt-1 space-y-1">{same.map((p) => <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 flex-1"><b>{p.fullName}</b>, {describe(p)}</span><Button type="button" size="sm" variant="ghost" onClick={() => onPick(p.id)}>Use this record</Button></li>)}</ul>
+    </div>
+  )
+}
+
 /**
  * Everything the desk does for one person, on one sheet: who they are, whom they see, and how they pay. The press that says how they pay does all of it at once:
  * registers someone new, books, checks in, bills and takes the fee. If any part cannot be done, none of it is.
@@ -131,6 +146,8 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
     return () => window.removeEventListener('keydown', onKey)
   }, [go, done, similar, pays, bare])
   useEffect(() => { if (done) next.current?.focus() }, [done])
+  // Somebody known: the sheet itself takes the focus, so that Escape and the keys work, and no way of paying is chosen by pressing Enter twice.
+  useEffect(() => { if (ready && who.kind === 'known' && !sheet.current?.contains(document.activeElement)) sheet.current?.focus() }, [ready, who.kind])
 
   const frame = bare ? '' : 'rounded-2xl border border-line bg-white p-5 shadow-sm'
   if (done) {
@@ -180,7 +197,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
 
   const p = k?.patient
   return (
-    <section ref={sheet} aria-label="Check in" className={frame} onKeyDown={(e) => {
+    <section ref={sheet} tabIndex={-1} aria-label="Check in" className={clsx(frame, 'outline-none')} onKeyDown={(e) => {
       if (e.key === 'Escape' && !bare) { e.preventDefault(); void leave() }
       // Enter goes on: from the fields to the doctors, from the doctors to how they pay.
       if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); if (problem) { setTried(true); onward('[aria-invalid=true]') } else onward(doctorId ? '[data-pay] button' : '[data-doctor][tabindex="0"]') }
@@ -191,7 +208,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
       {here && <div className="mb-4 rounded-xl bg-sky-50 px-3.5 py-3 text-sm text-sky-900 ring-1 ring-sky-200"><p className="font-semibold">Already here with token {visit.tokenNo}{visit.doctor ? `, for ${visit.doctor}` : ''}.</p><p>{visit.status === 'IN_PROGRESS' ? 'They are with the doctor now.' : 'They are waiting to be called.'}</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="ghost" onClick={() => void print.run(() => printPdf(`/appointments/${visit.id}/slip.pdf`))}><Printer size={14} /> Print the slip again</Button><Button size="sm" variant="ghost" onClick={() => { setAnother(true); setDoctor(undefined) }}>They need another visit today</Button></div></div>}
       {!here && (
         <Hold m={send} className="space-y-5">
-          {who.kind === 'new' && <div className="space-y-4"><PatientFields f={f} set={setF} autoFocus wide show={tried} /></div>}
+          {who.kind === 'new' && <div className="space-y-4"><PatientFields f={f} set={setF} autoFocus wide show={tried} /><Namesakes f={f} onPick={(id) => onKnown(id, doctorId === ANY ? null : doctorId, reason)} /></div>}
           {visit ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl bg-surface px-4 py-3 text-sm ring-1 ring-line">
               <span className="flex items-center gap-2 font-semibold"><Clock size={16} className="text-brand-700" />{fmtTime(visit.scheduledAt)}, token {visit.tokenNo}</span><span>{visit.doctor ?? 'Any available doctor'}</span>

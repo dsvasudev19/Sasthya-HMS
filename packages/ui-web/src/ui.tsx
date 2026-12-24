@@ -10,7 +10,7 @@ type Look = { /** primary: the one thing this page or form is for. danger: canno
 /** The look of a button, for a link that is shown as one. */
 export const buttonCls = ({ variant = 'primary', size = 'md' }: Look = {}, className?: string) => clsx(
   'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl font-semibold transition focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-200 disabled:cursor-not-allowed disabled:opacity-50',
-  size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2.5 text-sm',
+  size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2.5 text-sm', 'pointer-coarse:min-h-11', // a finger needs more room than a mouse
   { primary: 'bg-brand-700 text-white shadow-sm hover:bg-brand-800', ghost: 'bg-white text-ink ring-1 ring-line hover:bg-surface', danger: 'bg-red-600 text-white shadow-sm hover:bg-red-700', quiet: 'text-brand-700 hover:bg-brand-50' }[variant],
   className,
 )

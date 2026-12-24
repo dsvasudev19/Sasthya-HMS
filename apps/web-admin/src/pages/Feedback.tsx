@@ -14,7 +14,7 @@ export default function Feedback() {
   const q = useQuery({ queryKey: ['feedback'], queryFn: () => api<F>('/feedback') })
   return (
     <div className="space-y-5 pb-6">
-      <PageHeader title="Feedback" sub={q.data ? `What patients answered in the last ${q.data.days} days. They are sent a link after a visit or a stay.` : 'What patients answered after a visit or a stay.'} />
+      <PageHeader title="Feedback" sub={q.data ? `What patients answered in the last ${q.data.days} days.` : 'What patients answered after a visit or a stay.'} />
       <Load q={q} what="The feedback">{(f) => {
         // A week without answers has no score, which is not the same as a score of zero.
         const weeks = f.weeks.filter((w) => w.nps !== null)
@@ -26,7 +26,7 @@ export default function Feedback() {
               <Kpi label="Answers" value={f.responses} sub={f.sent ? `${f.responseRatePct}% of ${f.sent} asked` : 'nobody was asked yet'} />
               <Kpi label="Unhappy patients" value={f.detractors} tone={f.detractors ? 'warn' : 'plain'} sub="gave 0 to 6" />
             </div>
-            {f.responses === 0 ? <div className="rounded-2xl ring-1 ring-line"><Empty>No answers yet. The link goes out with the messages after a visit, once messages are connected.</Empty></div> : (
+            {f.responses === 0 ? <div className="rounded-2xl ring-1 ring-line"><Empty>No answers yet. Patients answer in their app after a visit, or through a link that you send from their page under “More”.</Empty></div> : (
               <>
                 <Panel title="What patients wrote, the unhappiest first">
                   {f.comments.length === 0 ? <p className="text-sm text-muted">Nobody has written a comment yet.</p> : <ul className="divide-y divide-line">{f.comments.map((c) => <li key={c.id} className="flex gap-3 py-3 text-sm first:pt-0 last:pb-0"><span className={clsx('grid size-9 shrink-0 place-items-center rounded-xl font-bold tabular-nums', c.score <= 6 ? 'bg-amber-100 text-amber-800' : 'bg-brand-100 text-brand-800')} title={`${c.score} of 10`}>{c.score}</span><div><p>{c.comment}</p><p className="mt-0.5 text-xs text-muted">{[c.patient ?? 'Name not given', CONTEXT[c.context], fmtDate(c.at)].filter(Boolean).join(', ')}</p></div></li>)}</ul>}

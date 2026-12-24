@@ -61,7 +61,7 @@ export function RowMenu({ items, label }: { items: (MenuItem | false | null | un
   const move = (d: number) => { const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role=menuitem]:not(:disabled)') ?? []); all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus() }
   return (
     <>
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="rounded-lg p-2 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200"><MoreHorizontal size={18} /></button>
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} className="inline-grid place-items-center rounded-lg p-2 text-muted outline-none hover:bg-surface pointer-coarse:min-h-11 pointer-coarse:min-w-11 hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200"><MoreHorizontal size={18} /></button>
       <Floating anchor={btn} open={open} onClose={close} minWidth={220}>
         <div ref={box} role="menu" aria-label={label} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) } else if (e.key === 'Tab') { close(); btn.current?.focus() } }}>
           {list.map((i) => (
