@@ -6,11 +6,13 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
 import PatientSearch from '../components/PatientSearch'
+import { AllergyLine } from '../components/Safety'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { ER_INTERVENTION_PRESETS } from '../lib/ipdTemplates'
 import { rupees } from '../lib/format'
+import type { AllergyStatus } from '../lib/safety'
 import type { PatientRow } from '../lib/types'
 
 interface Visit {
@@ -28,7 +30,7 @@ interface Visit {
   waitMinutes: number
   breached: boolean
   notes: string | null
-  patient: { id: string; fullName: string; patientNo: string; allergies: string[] } | null
+  patient: { id: string; fullName: string; patientNo: string; allergies: string[]; allergyStatus: AllergyStatus } | null
 }
 
 interface Board {
@@ -528,11 +530,7 @@ export default function Emergency() {
 
                   <p className="font-medium text-slate-800">{v.complaint}</p>
 
-                  {v.patient && v.patient.allergies.length > 0 && (
-                    <p className="font-bold text-red-700 text-xs">
-                      ⚠️ ALLERGIC TO: {v.patient.allergies.join(', ')}
-                    </p>
-                  )}
+                  {v.patient ? <AllergyLine className="text-xs" status={v.patient.allergyStatus} allergies={v.patient.allergies} /> : <p className="text-xs font-semibold text-amber-700">Allergies unknown: no patient record linked</p>}
 
                   {v.vitals && (
                     <div className="flex flex-wrap gap-x-3 gap-y-1 rounded-xl bg-surface/80 px-3 py-1.5 text-xs font-medium text-slate-700">

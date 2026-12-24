@@ -1,18 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertTriangle, ArrowLeft, BookOpen, Camera, FileDown, Plus, Shield, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowLeft, BookOpen, Camera, FileDown, Plus, Shield, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
+import PatientAllergies from '../components/AllergyEditor'
 import MedicineSearch from '../components/MedicineSearch'
 import PatientRecord from '../components/PatientRecord'
+import { AlertAnswers, AlertNote, SafetyScope } from '../components/Safety'
 import ScanModal from '../components/ScanModal'
 import TeleCall from '../components/TeleCall'
 import Select from '../components/Select'
-import { Avatar, Button, Field, inputCls, StatusBadge } from '../components/ui'
+import { Avatar, Button, Field, inputCls, Modal, StatusBadge } from '../components/ui'
 import { api, openFile } from '../lib/api'
 import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
 import { ageOf, fmtDate, rupees } from '../lib/format'
+import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyResult } from '../lib/safety'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
 
 const FREQ = ['1-0-0', '0-1-0', '0-0-1', '1-0-1', '1-1-1', 'SOS'].map((f) => ({ value: f, label: f === 'SOS' ? 'SOS (when needed)' : `${f} (morning-noon-night)` }))
@@ -44,6 +47,7 @@ export default function Consultation() {
   const [loaded, setLoaded] = useState(false)
   const [scanning, setScanning] = useState(false)
   const [icdQuery, setIcdQuery] = useState('')
+  const [answers, setAnswers] = useState<Answers>({})
 
   const filteredIcd = useMemo(() => {
     if (!icdQuery.trim()) return COMMON_ICD10_CODES.slice(0, 14)
@@ -53,7 +57,7 @@ export default function Consultation() {
 
   const historyQuery = useQuery({
     queryKey: ['patient-alert-summary', data?.appointment?.patient?.id],
-    queryFn: () => api<{ patient: { allergies: string[]; chronicConditions: string[] } }>(`/patients/${data!.appointment.patient.id}/history`),
+    queryFn: () => api<{ patient: { chronicConditions: string[] } }>(`/patients/${data!.appointment.patient.id}/history`),
     enabled: !!data?.appointment?.patient?.id,
   })
   const patientAlerts = historyQuery.data?.patient
@@ -71,6 +75,18 @@ export default function Consultation() {
   }, [data, loaded])
 
   const locked = !!data?.consultation?.completedAt || !['CHECKED_IN', 'IN_PROGRESS'].includes(data?.appointment.status ?? '')
+  // The names and stock links decide what the check says; doses and notes do not, so typing those does not ask again.
+  const checkKey = JSON.stringify(items.map((i) => ({ medicineId: i.medicineId ?? undefined, name: i.name })))
+  const [checked, setChecked] = useState('[]')
+  useEffect(() => { const t = setTimeout(() => setChecked(checkKey), 300); return () => clearTimeout(t) }, [checkKey])
+  const safety = useQuery({
+    queryKey: ['safety-check', appointmentId, checked],
+    queryFn: () => api<SafetyResult>(`/appointments/${appointmentId}/safety-check`, { method: 'POST', body: `{"items":${checked}}` }),
+    enabled: isDoctor && loaded && !locked && checked !== '[]',
+    placeholderData: (prev) => prev,
+  })
+  // Notes point at lines by position, so they are shown only while they describe the list on screen.
+  const live = items.length > 0 && checked === checkKey && !safety.isPlaceholderData ? safety.data : undefined
   const vitalsPayload = useMemo(() => Object.fromEntries(Object.entries(vitals).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])), [vitals])
   const refresh = () => { qc.invalidateQueries({ queryKey: ['consult', appointmentId] }); qc.invalidateQueries({ queryKey: ['today'] }); qc.invalidateQueries({ queryKey: ['appointments'] }) }
 
@@ -86,9 +102,11 @@ export default function Consultation() {
   })
   const saveVitals = useMutation({ mutationFn: () => api(`/appointments/${appointmentId}/vitals`, { method: 'PUT', body: JSON.stringify(vitalsPayload) }), onSuccess: refresh })
   const complete = useMutation({
-    mutationFn: async () => { await save.mutateAsync(); return api(`/appointments/${appointmentId}/consultation/complete`, { method: 'POST' }) },
-    onSuccess: refresh,
+    mutationFn: async (overrides: { key: string; reason?: string }[]) => { await save.mutateAsync(); return api(`/appointments/${appointmentId}/consultation/complete`, { method: 'POST', body: JSON.stringify({ overrides }) }) },
+    onSuccess: () => { refresh(); nav('/') },
   })
+  // The server decides at the moment of signing. What it refused with is what has to be answered.
+  const refused = alertsIn(complete.error)
   const printRx = useMutation({
     mutationFn: async () => { const c = await save.mutateAsync() as { id: string }; await openFile(`/consultations/${c.id}/prescription.pdf`) },
   })
@@ -101,7 +119,7 @@ export default function Consultation() {
   const { appointment: a, consultation: c } = data
   const p = a.patient
   const age = ageOf(p.dateOfBirth)
-  const err = (save.error || complete.error || saveVitals.error || order.error || printRx.error) as Error | null
+  const err = (save.error || (refused ? null : complete.error) || saveVitals.error || order.error || printRx.error) as Error | null
   const setItem = (i: number, patch: Partial<RxItem>) => setItems((xs) => xs.map((x, j) => {
     if (j !== i) return x
     const next = { ...x, ...patch }
@@ -125,23 +143,11 @@ export default function Consultation() {
         {a.feeWaived && <span className="rounded-full bg-brand-100 px-3 py-1 text-xs font-semibold text-brand-700">Card covered</span>}
       </div>
 
-      {patientAlerts && ((patientAlerts.allergies && patientAlerts.allergies.length > 0) || (patientAlerts.chronicConditions && patientAlerts.chronicConditions.length > 0)) && (
-        <div className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-red-300 bg-red-50/90 p-4 text-sm shadow-sm print:hidden">
-          <AlertTriangle className="size-5 shrink-0 text-red-600 animate-pulse" />
-          <div className="flex-1 min-w-0">
-            {patientAlerts.allergies && patientAlerts.allergies.length > 0 && (
-              <p className="font-bold text-red-800">
-                ⚠️ DRUG / SUBSTANCE ALLERGIES: <span className="underline">{patientAlerts.allergies.join(', ')}</span>
-              </p>
-            )}
-            {patientAlerts.chronicConditions && patientAlerts.chronicConditions.length > 0 && (
-              <p className="text-xs text-red-700 mt-0.5">
-                Chronic Health Conditions: <span className="font-semibold">{patientAlerts.chronicConditions.join(', ')}</span>
-              </p>
-            )}
-          </div>
-        </div>
-      )}
+      <div className="print:hidden">
+        <PatientAllergies patientId={p.id} canEdit={canVitals}>
+          {!!patientAlerts?.chronicConditions?.length && <p className="text-xs">Long-term conditions: <b>{patientAlerts.chronicConditions.join(', ')}</b></p>}
+        </PatientAllergies>
+      </div>
 
       {!locked && isDoctor && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm print:hidden">
@@ -266,6 +272,7 @@ export default function Consultation() {
                     <input className={`${inputCls} !py-2`} placeholder="Qty" inputMode="numeric" disabled={locked} value={it.quantity} onChange={(e) => setItem(i, { quantity: Math.max(1, Number(e.target.value.replace(/\D/g, '')) || 1) })} />
                   </div>
                   <input className={`${inputCls} mt-2 !py-2`} placeholder="Instructions (after food…)" disabled={locked} value={it.instructions ?? ''} onChange={(e) => setItem(i, { instructions: e.target.value })} />
+                  {live && <div className="mt-2 space-y-1.5 empty:hidden print:hidden">{live.alerts.filter((x) => x.lines.includes(i)).map((x) => <AlertNote key={x.key} alert={x} />)}</div>}
                   {!locked && (
                     <div className="mt-2 space-y-1.5 pt-1 border-t border-slate-100 print:hidden">
                       <div className="flex flex-wrap items-center gap-1">
@@ -300,6 +307,11 @@ export default function Consultation() {
               ))}
               {items.length === 0 && <p className="text-sm text-muted">No medicines yet.</p>}
             </div>
+            {live && <div className="mt-3 space-y-1.5 print:hidden">{live.alerts.filter((x) => x.lines.length === 0).map((x) => <AlertNote key={x.key} alert={x} />)}<SafetyScope rules={live.rules} /></div>}
+            {!locked && isDoctor && items.length > 0 && safety.error && <p role="alert" className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200 print:hidden">The safety check is not answering, so nothing here has been compared with the allergies. It runs again when you complete the visit.</p>}
+            {!!c?.overrides?.length && (
+              <div className="mt-3 space-y-1 rounded-xl bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-amber-200"><p className="font-semibold">Safety notes at signing</p>{c.overrides.map((o) => <p key={o.id}>{o.title}.{o.reason ? ` Reason: ${o.reason}` : ' Checked by the doctor.'}</p>)}</div>
+            )}
             {!locked && isDoctor && (
               <div className="mt-3 print:hidden">
                 <MedicineSearch placeholder="Add medicine" onPick={(m) => setItems((xs) => [...xs, { medicineId: m.id, name: `${m.name}${m.strength ? ` ${m.strength}` : ''}`, quantity: 1 }])} onFreeText={(t) => setItems((xs) => [...xs, { name: t, quantity: 1 }])} />
@@ -345,8 +357,21 @@ export default function Consultation() {
       {isDoctor && !locked && (
         <div className="sticky bottom-0 -mx-1 flex justify-end gap-3 bg-white/90 py-3 backdrop-blur print:hidden">
           <Button variant="ghost" disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save draft'}</Button>
-          <Button disabled={complete.isPending} onClick={async () => { await complete.mutateAsync(); nav('/') }}>Complete visit</Button>
+          <Button disabled={complete.isPending} onClick={() => complete.mutate([])}>{complete.isPending ? 'Checking and signing…' : 'Complete visit'}</Button>
         </div>
+      )}
+      {refused && (
+        <Modal title="Before you sign" onClose={() => complete.reset()} size="lg">
+          <div className="space-y-4">
+            <p className="text-sm">The prescription is not signed yet. Change it, or say why you are going ahead. Your reasons are kept with the prescription and shown to the pharmacist.</p>
+            <AlertAnswers alerts={refused.alerts} answers={answers} onAnswer={(k, v) => setAnswers((x) => { const next = { ...x }; if (v === undefined) delete next[k]; else next[k] = v; return next })} autoFocus />
+            <SafetyScope rules={refused.rules} />
+            <div className="flex flex-wrap justify-end gap-3">
+              <Button variant="ghost" onClick={() => complete.reset()}>Go back and change</Button>
+              <Button disabled={complete.isPending || unanswered(refused.alerts, answers).length > 0} onClick={() => complete.mutate(toAcknowledgements(refused.alerts, answers))}>{complete.isPending ? 'Signing…' : 'Sign with these reasons'}</Button>
+            </div>
+          </div>
+        </Modal>
       )}
       {c?.completedAt && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-200 print:hidden">

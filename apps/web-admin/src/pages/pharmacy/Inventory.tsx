@@ -40,7 +40,7 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="sm:col-span-2"><Field label="Name"><input className={inputCls} required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field></div>
           <Field label="Strength"><input className={inputCls} placeholder="500 mg" value={f.strength} onChange={(e) => setF({ ...f, strength: e.target.value })} /></Field>
-          <Field label="Generic name"><input className={inputCls} value={f.genericName} onChange={(e) => setF({ ...f, genericName: e.target.value })} /></Field>
+          <Field label="Generic name (needed for allergy checks)"><input className={inputCls} placeholder="Amoxicillin + Clavulanic acid" value={f.genericName} onChange={(e) => setF({ ...f, genericName: e.target.value })} /></Field>
           <Field label="Form"><Select value={f.form} onChange={(v) => setF({ ...f, form: v })} options={FORMS} /></Field>
           <Field label="Sold per"><input className={inputCls} value={f.unitLabel} onChange={(e) => setF({ ...f, unitLabel: e.target.value })} /></Field>
           <Field label="Units in one pack"><input className={inputCls} inputMode="numeric" value={f.packSize} onChange={(e) => setF({ ...f, packSize: e.target.value.replace(/\D/g, '') })} placeholder="10 tablets to a strip" /></Field>

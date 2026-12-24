@@ -8,12 +8,12 @@ import { inputCls } from '../components/ui'
 interface Row { id: string; action: string; entity: string; entityId: string | null; actorName: string | null; meta: Record<string, unknown> | null; createdAt: string }
 interface Page { rows: Row[]; next: string | null }
 
-const GROUPS = [{ k: '', label: 'Everything' }, { k: 'access.', label: 'Access changes' }, { k: 'document.', label: 'Documents' }, { k: 'history.', label: 'Record views' }, { k: 'prescription.', label: 'Prescriptions' }, { k: 'plan.', label: 'Plan' }] as const
+const GROUPS = [{ k: '', label: 'Everything' }, { k: 'access.', label: 'Access changes' }, { k: 'document.', label: 'Documents' }, { k: 'history.', label: 'Record views' }, { k: 'prescription.', label: 'Prescriptions' }, { k: 'safety', label: 'Safety alerts and rules' }, { k: 'plan.', label: 'Plan' }] as const
 const WORDS: Record<string, string> = {
   'access.role.create': 'Created a role', 'access.role.update': 'Changed a role', 'access.role.delete': 'Deleted a role', 'access.policy.create': 'Created a policy', 'access.policy.update': 'Changed a policy', 'access.policy.delete': 'Deleted a policy',
   'access.override.create': 'Gave a personal exception', 'access.override.remove': 'Removed a personal exception', 'access.team.roles': 'Changed someone\'s roles', 'access.team.branches': 'Changed someone\'s branches',
   'document.upload': 'Added a document', 'document.view': 'Opened a document', 'document.update': 'Edited a document', 'document.remove': 'Hid a document', 'document.view.patient': 'Patient opened a document',
-  'history.view': 'Opened a patient record', 'prescription.print': 'Printed a prescription', 'clinical_profile.update': 'Edited allergies and conditions', 'plan.change': 'Changed the plan', 'fee.update': 'Changed a price', 'payment.unmatched': 'Unmatched online payment',
+  'history.view': 'Opened a patient record', 'prescription.print': 'Printed a prescription', 'clinical_profile.update': 'Edited conditions and blood group', 'allergies.update': 'Changed recorded allergies', 'safety.prescribe_override': 'Signed despite a safety alert', 'safety.dispense_override': 'Handed over despite a safety alert', 'safety_rule.create': 'Added an interaction rule', 'safety_rule.update': 'Changed an interaction rule', 'safety_rule.review': 'Reviewed an interaction rule', 'plan.change': 'Changed the plan', 'fee.update': 'Changed a price', 'payment.unmatched': 'Unmatched online payment',
 }
 const icon = (a: string) => (a.startsWith('access.') ? <UserCog size={15} /> : a.startsWith('document.') || a.startsWith('prescription.') ? <FileText size={15} /> : a.startsWith('payment.') ? <ShieldAlert size={15} /> : <Shield size={15} />)
 const detail = (r: Row) => {

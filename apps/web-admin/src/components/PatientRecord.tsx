@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertTriangle, Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Stethoscope, Trash2, Video } from 'lucide-react'
+import { Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Stethoscope, Trash2, Video } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../auth'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from './DocumentViewer'
 import ScanModal from './ScanModal'
@@ -52,17 +53,16 @@ function Spark({ label, unit, points, color = '#17915c', second }: { label: stri
 
 function ProfileModal({ h, onClose }: { h: History['patient']; onClose: () => void }) {
   const qc = useQueryClient()
-  const [f, setF] = useState({ bloodGroup: h.bloodGroup ?? '', allergies: h.allergies.join(', '), conditions: h.chronicConditions.join(', '), notes: h.clinicalNotes ?? '', abha: h.abhaNumber ?? '', abhaAddress: h.abhaAddress ?? '' })
+  const [f, setF] = useState({ bloodGroup: h.bloodGroup ?? '', conditions: h.chronicConditions.join(', '), notes: h.clinicalNotes ?? '', abha: h.abhaNumber ?? '', abhaAddress: h.abhaAddress ?? '' })
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
   const save = useMutation({
-    mutationFn: () => api(`/patients/${h.id}/clinical-profile`, { method: 'PUT', body: JSON.stringify({ bloodGroup: f.bloodGroup || null, allergies: list(f.allergies), chronicConditions: list(f.conditions), clinicalNotes: f.notes.trim() || null, abhaNumber: f.abha.trim() || null, abhaAddress: f.abhaAddress.trim() || null }) }),
+    mutationFn: () => api(`/patients/${h.id}/clinical-profile`, { method: 'PUT', body: JSON.stringify({ bloodGroup: f.bloodGroup || null, chronicConditions: list(f.conditions), clinicalNotes: f.notes.trim() || null, abhaNumber: f.abha.trim() || null, abhaAddress: f.abhaAddress.trim() || null }) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['patient-history'] }); onClose() },
   })
   return (
-    <Modal title="Allergies and conditions" onClose={onClose}>
+    <Modal title="Conditions, blood group and ABHA" onClose={onClose}>
       <div className="space-y-4">
         <Field label="Blood group"><div className="flex flex-wrap gap-1.5">{BLOOD.map((b) => <button key={b} type="button" onClick={() => setF({ ...f, bloodGroup: f.bloodGroup === b ? '' : b })} className={clsx('rounded-full border px-3 py-1.5 text-xs font-semibold', f.bloodGroup === b ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white')}>{b}</button>)}</div></Field>
-        <Field label="Allergies (comma separated)"><input className={inputCls} value={f.allergies} onChange={(e) => setF({ ...f, allergies: e.target.value })} placeholder="Penicillin, peanuts" autoFocus /></Field>
         <Field label="Long-term conditions"><input className={inputCls} value={f.conditions} onChange={(e) => setF({ ...f, conditions: e.target.value })} placeholder="Type 2 diabetes, hypertension" /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="ABHA number (health ID)"><input className={inputCls} inputMode="numeric" value={f.abha} onChange={(e) => setF({ ...f, abha: e.target.value })} placeholder="12-3456-7890-1234" /></Field>
@@ -103,16 +103,15 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
 
   return (
     <div className={clsx('space-y-4', className)}>
-      <section className={clsx('rounded-2xl p-4 ring-1', p.allergies.length ? 'bg-red-50 ring-red-200' : 'bg-surface ring-line')}>
+      <PatientAllergies patientId={patientId} canEdit={can('vitals:write')} />
+      <section className="rounded-2xl bg-surface p-4 ring-1 ring-line">
         <div className="flex items-start gap-3">
-          <AlertTriangle size={18} className={p.allergies.length ? 'mt-0.5 text-red-600' : 'mt-0.5 text-muted'} />
           <div className="min-w-0 flex-1 text-sm">
-            <p className={clsx('font-semibold', p.allergies.length && 'text-red-700')}>{p.allergies.length ? `Allergic to ${p.allergies.join(', ')}` : 'No allergies recorded'}</p>
             <p className="mt-0.5 text-xs text-muted">{[p.bloodGroup && `Blood group ${p.bloodGroup}`, p.chronicConditions.length ? p.chronicConditions.join(', ') : 'No long-term conditions recorded'].filter(Boolean).join(' · ')}</p>
             {p.clinicalNotes && <p className="mt-1 text-xs">{p.clinicalNotes}</p>}
             {p.abhaNumber && <p className="mt-1 text-xs text-muted">ABHA {p.abhaNumber.replace(/(\d{2})(\d{4})(\d{4})(\d{4})/, '$1-$2-$3-$4')}{p.abhaAddress ? ` · ${p.abhaAddress}` : ''}</p>}
           </div>
-          {can('clinical:write') && <button onClick={() => setEditing(true)} className="rounded-full p-2 text-muted hover:bg-white hover:text-ink" aria-label="Edit allergies and conditions"><Pencil size={15} /></button>}
+          {can('clinical:write') && <button onClick={() => setEditing(true)} className="rounded-full p-2 text-muted hover:bg-white hover:text-ink" aria-label="Edit conditions, blood group and ABHA"><Pencil size={15} /></button>}
         </div>
       </section>
 

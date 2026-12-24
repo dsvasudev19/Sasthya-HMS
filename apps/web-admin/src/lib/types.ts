@@ -1,3 +1,5 @@
+import type { AllergyInfo, AllergyStatus, PrescriberReason } from './safety'
+
 export interface PatientRow {
   id: string
   patientNo: string
@@ -7,6 +9,8 @@ export interface PatientRow {
   phone: string | null
   abhaNumber?: string | null
   abhaAddress?: string | null
+  allergies?: string[]
+  allergyStatus?: AllergyStatus
   createdAt: string
 }
 
@@ -203,6 +207,8 @@ export interface Consultation {
   completedAt: string | null
   rxNo?: string | null
   items: RxItem[]
+  /** Alerts the doctor went ahead with, and why. */
+  overrides?: { id: string; level: string; title: string; reason: string | null }[]
   labOrders: LabOrder[]
   doctor?: { fullName: string | null } | null
 }
@@ -239,6 +245,8 @@ export interface PendingRx {
   patient: { id: string; fullName: string; patientNo: string }
   doctor: { fullName: string | null } | null
   items: RxItem[]
+  allergy: AllergyInfo
+  prescriber: PrescriberReason[]
 }
 
 export interface MessageRow {

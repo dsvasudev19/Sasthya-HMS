@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
+import PatientAllergies from '../components/AllergyEditor'
 import AbhaModal from '../components/AbhaModal'
 import InvoiceModal from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
@@ -66,6 +67,8 @@ export default function PatientDetail() {
           <Button onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book appointment</Button>
         </div>
       </div>
+
+      {tab !== 'record' && <PatientAllergies patientId={p.id} canEdit={can('vitals:write')} />}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line">

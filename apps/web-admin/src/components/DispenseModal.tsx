@@ -3,9 +3,11 @@ import { Minus, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
+import { alertsIn } from '../lib/safety'
 import type { InvoiceDetail, Medicine, PatientRow, PendingRx } from '../lib/types'
 import MedicineSearch from './MedicineSearch'
 import PatientSearch from './PatientSearch'
+import { SaleSafetyPanel, useSaleSafety } from './SaleSafety'
 import Select from './Select'
 import { Button, Field, Modal } from './ui'
 
@@ -24,10 +26,11 @@ export default function DispenseModal({ rx, medicines = [], onClose, onDone }: {
   const dispense = useMutation({
     mutationFn: () => api<{ invoice: InvoiceDetail }>('/pharmacy/dispense', {
       method: 'POST',
-      body: JSON.stringify({ patientId: patient!.id, consultationId: rx?.id, items: lines.map((l) => ({ medicineId: l.medicine.id, qty: l.qty })), payment: method !== 'NONE' ? { method } : undefined }),
+      body: JSON.stringify({ patientId: patient!.id, consultationId: rx?.id, items: lines.map((l) => ({ medicineId: l.medicine.id, qty: l.qty })), payment: method !== 'NONE' ? { method } : undefined, acknowledgements: safety.acknowledgements }),
     }),
     onSuccess: (r) => { for (const k of ['medicines', 'pharmacy-rx', 'pharmacy-alerts', 'invoices', 'collections']) qc.invalidateQueries({ queryKey: [k] }); onDone(r.invoice) },
   })
+  const safety = useSaleSafety({ patientId: patient?.id, consultationId: rx?.id, medicineIds: lines.map((l) => l.medicine.id), sale: dispense })
   const add = (m: Medicine) => setLines((ls) => (ls.some((l) => l.medicine.id === m.id) ? ls : [...ls, { medicine: m, qty: 1 }]))
   const setQty = (id: string, qty: number) => setLines((ls) => ls.map((l) => (l.medicine.id === id ? { ...l, qty: Math.max(1, qty) } : l)))
 
@@ -49,9 +52,10 @@ export default function DispenseModal({ rx, medicines = [], onClose, onDone }: {
           ))}
           <MedicineSearch onPick={add} placeholder="Add medicine to the bill" />
         </div>
+        {patient && lines.length > 0 && <SaleSafetyPanel safety={safety} />}
         <Field label="Payment"><Select value={method} onChange={setMethod} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }, { value: 'NONE', label: 'Bill only, pay later' }]} /></Field>
-        {dispense.error && <p className="text-sm text-red-600">{(dispense.error as Error).message}</p>}
-        <Button className="w-full" disabled={!patient || lines.length === 0 || short.length > 0 || dispense.isPending} onClick={() => dispense.mutate()}>
+        {dispense.error && !alertsIn(dispense.error) && <p className="text-sm text-red-600">{(dispense.error as Error).message}</p>}
+        <Button className="w-full" disabled={!patient || lines.length === 0 || short.length > 0 || !safety.ready || dispense.isPending} onClick={() => dispense.mutate()}>
           {short.length > 0 ? `Not enough stock for ${short[0]!.medicine.name}` : method === 'NONE' ? `Create bill ${rupees(total)}` : `Collect ${rupees(total)} and dispense`}
         </Button>
       </div>

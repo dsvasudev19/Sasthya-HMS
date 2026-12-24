@@ -5,18 +5,20 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import PatientRecord from '../../components/PatientRecord'
+import { AllergyLine } from '../../components/Safety'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
 import { DOCTOR_ROUND_TEMPLATES, INPATIENT_ORDER_PRESETS } from '../../lib/ipdTemplates'
 import { fmtDate, rupees } from '../../lib/format'
+import type { AllergyStatus } from '../../lib/safety'
 
 interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; createdAt: string; author: string | null }
 interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
 interface Adm {
   id: string; admissionNo: string; status: 'ADMITTED' | 'DISCHARGED' | 'CANCELLED'; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null
   summary: { diagnosis: string } | null; invoiceId: string | null; doctorName: string | null; bed: { id: string; code: string; ward: string } | null; stays: Stay[]; bedChargesPaise: number; notes: Note[]
-  patient: { id: string; fullName: string; patientNo: string; gender: string | null; dateOfBirth: string | null; phone: string | null; allergies: string[] }
+  patient: { id: string; fullName: string; patientNo: string; gender: string | null; dateOfBirth: string | null; phone: string | null; allergies: string[]; allergyStatus: AllergyStatus }
 }
 interface Ward { id: string; name: string; dailyRatePaise: number; active: boolean; beds: { id: string; code: string; status: string; active: boolean }[] }
 const TYPES = [['RECOVERED', 'Recovered'], ['REFERRED', 'Referred elsewhere'], ['LAMA', 'Left against medical advice'], ['ABSCONDED', 'Absconded'], ['DEATH', 'Death']] as const
@@ -145,7 +147,7 @@ export default function AdmissionDetail() {
         <div className="mr-auto">
           <h1 className="text-2xl font-bold tracking-tight">{a.patient.fullName} <span className={clsx('ml-2 rounded-full px-3 py-1 align-middle text-xs font-semibold', open ? 'bg-sky-100 text-sky-700' : 'bg-stone-200 text-stone-600')}>{open ? `Day ${day}` : 'Discharged'}</span></h1>
           <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName ?? '-'} · admitted {when(a.admittedAt)}</p>
-          {a.patient.allergies.length > 0 && <p className="mt-1 text-sm font-semibold text-red-700">Allergic to {a.patient.allergies.join(', ')}</p>}
+          <AllergyLine className="mt-1 text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
         </div>
         {open && can('ipd:write') && <><Button variant="ghost" onClick={() => setMode('transfer')}><Repeat2 size={15} /> Move bed</Button><Button onClick={() => setMode('discharge')}><LogOut size={15} /> Discharge</Button></>}
         {!open && <><Button variant="ghost" onClick={() => openFile(`/ipd/admissions/${a.id}/summary.pdf`)}><FileText size={15} /> Discharge summary</Button>{a.invoiceId && <Link to="/billing" className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
@@ -181,6 +183,7 @@ export default function AdmissionDetail() {
                   </div>
                 )}
 
+                {!showVitals && kind === 'ORDER' && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">Orders here are free text. They are not checked against allergies or other medicines: compare them by hand.</p>}
                 {!showVitals && kind === 'ORDER' && (
                   <div className="space-y-1 rounded-xl bg-surface p-2.5 border border-line">
                     <p className="flex items-center gap-1 text-[11px] font-semibold text-brand-800 uppercase tracking-wide">
