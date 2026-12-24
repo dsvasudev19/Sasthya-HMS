@@ -4,7 +4,7 @@ import { doctorLeaveInput, doctorProfileInput, doctorScheduleInput } from "@hms/
 import { withTenant, type PrismaClient } from "@hms/db";
 import { doctorSlots } from "../booking";
 import { listDoctors } from "../doctorList";
-import { staff, staffGuard } from "../guards";
+import { staff, staffGuard, todayIst } from "../guards";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -30,7 +30,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
   app.get("/doctor-profiles", { preHandler: staffGuard("doctors:manage") }, async (req) => {
     const tenantId = staff(req).tid;
     const list = await doctors(tenantId);
-    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date() } }, orderBy: { fromDate: "asc" } } } }));
+    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date(`${todayIst()}T00:00:00Z`) } }, orderBy: { fromDate: "asc" } } } }));
     return list.map((d) => ({ ...d, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
   });
 
