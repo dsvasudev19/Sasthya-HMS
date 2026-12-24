@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { noChargeField, optionalCharges } from "@hms/contracts";
-import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
+import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope, need } from "../authz";
 import { onceFromPhone } from "../deviceEntries";
-import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, moveToAdmission, priceLines } from "../charges";
+import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, holdCare, moveToAdmission, priceLines } from "../charges";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
 import { inUse, noteView } from "../patients";
@@ -25,6 +25,9 @@ const median = (a: number[]) => { if (!a.length) return null; const s = [...a].s
 const STEP: Record<string, string> = { see: "er:treat", observe: "er:treat", lwbs: "er:treat", discharge: "clinical:write", refer: "clinical:write", death: "clinical:write", admit: "er:write" };
 
 /** Casualty: register fast, triage, see in order of danger, and watch the waits. Gated as the "emergency" feature. */
+/** So that two people registering the same patient come one after the other, and the second sees the first. */
+const holdPatient = (tx: TenantTx, id: string) => tx.$queryRaw`SELECT id FROM hms.patients WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+
 export default async function erRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const gate = featureGate(db, "emergency");
   const read = { preHandler: [gate, staffGuard("er:read")] };
@@ -62,7 +65,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     const tenantId = staff(req).tid;
     const v = await withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "ER_ARRIVAL", {}, async () => {
       let label = i.patientLabel ?? "";
-      if (i.patientId) { const p = await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }); if (!p) throw httpError(404, "Patient not found"); label = p.fullName; if (await tx.erVisit.count({ where: { patientId: p.id, status: { in: OPEN_ER } } })) throw httpError(409, "This patient is already in the emergency department"); }
+      if (i.patientId) { await holdPatient(tx, i.patientId); const p = await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }); if (!p) throw httpError(404, "Patient not found"); label = p.fullName; if (await tx.erVisit.count({ where: { patientId: p.id, status: { in: OPEN_ER } } })) throw httpError(409, "This patient is already in the emergency department"); }
       const year = istYear();
       const v = await tx.erVisit.create({ data: { tenantId, branchId: req.access!.branchId, arrivalNo: `ER-${year}-${String(await nextSeq(tx, tenantId, `er:${year}`)).padStart(5, "0")}`, patientId: i.patientId, patientLabel: label, complaint: i.complaint, triage: i.triage, arrivalMode: i.arrivalMode, vitals: i.vitals as never, notes: i.notes, createdBy: staff(req).sub } });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "er.register", entity: "er_visit", entityId: v.id, meta: { triage: i.triage } } });
@@ -80,12 +83,14 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     if (i.triage !== undefined || i.vitals || i.notes !== undefined || i.doctorId) await need(req, "er:treat");
     if (i.doctorId && (await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
     return withTenant(db, tenantId, async (tx) => {
+      await holdCare(tx, { kind: "ER", id });
       const v = await tx.erVisit.findFirst({ where: { id, ...inScope(req) } });
       if (!v) throw httpError(404, "Visit not found");
       if (["ADMITTED", "DISCHARGED", "REFERRED", "LWBS", "DEATH"].includes(v.status)) throw httpError(409, "This visit is closed");
       let label = v.patientLabel;
       if (i.patientId && i.patientId !== v.patientId) {
         if (v.patientId) throw httpError(409, "This visit already has a patient record");
+        await holdPatient(tx, i.patientId);
         const p = await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } });
         if (!p) throw httpError(404, "Patient not found");
         if (await tx.erVisit.count({ where: { patientId: p.id, status: { in: OPEN_ER } } })) throw httpError(409, "This patient is already in the emergency department");
@@ -103,6 +108,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     await need(req, STEP[i.action]!);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
     return withTenant(db, tenantId, async (tx) => {
+      await holdCare(tx, { kind: "ER", id });
       const v = await tx.erVisit.findFirst({ where: { id, ...inScope(req) } });
       if (!v) throw httpError(404, "Visit not found");
       const live = ["WAITING", "IN_TREATMENT", "OBSERVATION"].includes(v.status);

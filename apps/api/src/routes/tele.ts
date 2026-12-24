@@ -3,7 +3,7 @@ import { z } from "zod";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { enqueue } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { checkIn } from "../appointments";
+import { checkIn, holdVisit } from "../appointments";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { joinWindow, newRoom, teleJoinUrl } from "../tele";
@@ -37,6 +37,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const me = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub } });
     return withTenant(db, tenantId, async (tx) => {
+      await holdVisit(tx, id);
       const a = await loadTele(tx, id, req.access!.branchIds);
       const w = joinWindow(a.scheduledAt);
       const now = new Date();

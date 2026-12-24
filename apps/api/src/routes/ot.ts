@@ -3,7 +3,7 @@ import { z } from "zod";
 import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
-import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
+import { activeAdmission, addCharges, billPending, decideNoCharge, holdCare, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
@@ -103,6 +103,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     const i = input.pick({ theatreId: true, surgeonId: true, anaesthetistId: true, start: true, end: true, procedure: true, notes: true }).partial().parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
+      await holdCare(tx, { kind: "OT", id });
       const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) } });
       if (!s) throw httpError(404, "Surgery not found");
       if (!["SCHEDULED", "POSTPONED"].includes(s.status)) throw httpError(409, "Only a surgery that has not started can be changed");
@@ -122,6 +123,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
     return withTenant(db, tenantId, async (tx) => {
+      await holdCare(tx, { kind: "OT", id });
       const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } } } });
       if (!s) throw httpError(404, "Surgery not found");
       const now = new Date();

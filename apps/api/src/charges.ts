@@ -70,16 +70,16 @@ const at = (s: CareSource) => (s.kind === "ER" ? { erVisitId: s.id } : { surgery
 export async function addCharges(tx: TenantTx, req: FastifyRequest, source: CareSource, branchId: string, lines: PricedLine[]): Promise<void> {
   if (lines.length === 0) return;
   const { tid: tenantId, sub } = staff(req);
-  await hold(tx, source);
+  await holdCare(tx, source);
   await tx.careCharge.createMany({ data: lines.map((l) => ({ tenantId, branchId, ...at(source), ...l, createdBy: sub })) })
     .catch((e) => { throw (e as { code?: string }).code === "P2002" ? httpError(409, "One of these is already on the list. Change its quantity instead of adding it again.", { code: "ALREADY_ADDED" }) : e; });
 }
 
-/** Holds the visit or operation, so that two people cannot add to it and bill it at the same time. */
-const hold = (tx: TenantTx, source: CareSource) => (source.kind === "ER" ? tx.$queryRaw`SELECT id FROM hms.er_visits WHERE id = ${source.id}::uuid FOR UPDATE` : tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${source.id}::uuid FOR UPDATE`);
+/** Holds the visit or operation, so that two people cannot add to it, close it and bill it at the same time. Read it after this, not before. */
+export const holdCare = (tx: TenantTx, source: CareSource) => (source.kind === "ER" ? tx.$queryRaw`SELECT id FROM hms.er_visits WHERE id = ${source.id}::uuid FOR UPDATE` : tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${source.id}::uuid FOR UPDATE`);
 type PendingCharge = CareCharge & { feeItem: FeeItem | null };
 async function lockPending(tx: TenantTx, source: CareSource): Promise<PendingCharge[]> {
-  await hold(tx, source);
+  await holdCare(tx, source);
   return tx.careCharge.findMany({ where: { ...at(source), status: "PENDING" }, include: { feeItem: true }, orderBy: { createdAt: "asc" } });
 }
 
@@ -148,7 +148,7 @@ export const careTax = (c: { feeItem?: FeeItem | null }, stay = false) => (c.fee
 
 /** The charges every emergency visit carries, once the hospital has priced them: registration, and the doctor if one saw the patient. */
 export async function addErDefaults(tx: TenantTx, req: FastifyRequest, v: Pick<ErVisit, "id" | "branchId" | "seenAt">): Promise<void> {
-  await hold(tx, { kind: "ER", id: v.id });
+  await holdCare(tx, { kind: "ER", id: v.id });
   const fees = await tx.feeItem.findMany({ where: { code: { in: v.seenAt ? ["ER_REGISTRATION", "ER_CONSULT"] : ["ER_REGISTRATION"] }, active: true, pricePaise: { gt: 0 } } });
   const have = new Set((await tx.careCharge.findMany({ where: { erVisitId: v.id }, select: { feeItemId: true } })).map((c) => c.feeItemId));
   await addCharges(tx, req, { kind: "ER", id: v.id }, v.branchId, fees.filter((f) => !have.has(f.id)).map((f) => ({ feeItemId: f.id, description: f.name, quantity: 1, unitPaise: f.pricePaise })));

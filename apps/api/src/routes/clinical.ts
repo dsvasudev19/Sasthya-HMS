@@ -3,6 +3,7 @@ import { z } from "zod";
 import { consultationCompleteInput, consultationInput, labOrderInput, vitalsEntryInput } from "@hms/contracts";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { holdVisit } from "../appointments";
 import { visitOrderCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { createLabOrder } from "../lab";
@@ -27,9 +28,6 @@ function assertEditable(status: string, completedAt: Date | null | undefined) {
   if (!["CHECKED_IN", "IN_PROGRESS"].includes(status)) throw httpError(409, "The patient must be checked in");
   if (completedAt) throw httpError(409, "This consultation is already completed");
 }
-
-/** Holds the consultation still, so that the lines being checked are the lines being signed. */
-const lockConsultation = (tx: TenantTx, appointmentId: string) => tx.$queryRaw`SELECT id FROM hms.consultations WHERE appointment_id = ${appointmentId}::uuid FOR UPDATE`;
 
 async function ensureConsultation(tx: TenantTx, tenantId: string, a: { id: string; patientId: string; status: string }, doctorId?: string) {
   const existing = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: a.id } } });
@@ -57,8 +55,8 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const input = consultationInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
+      await holdVisit(tx, id);
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
-      await lockConsultation(tx, id);
       const current = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
       assertEditable(appt.status, current?.completedAt);
       const c = current ?? (await ensureConsultation(tx, tenantId, appt, staff(req).sub));
@@ -96,9 +94,9 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
       const find = (cid: string) => tx.consultation.findUniqueOrThrow({ where: { id: cid }, include: consultInclude });
       return onceFromPhone(tx, req, "VISIT_VITALS", { recordedAt: at }, async () => {
         const taken = recordedAt(at) ?? new Date();
+        await holdVisit(tx, id);
         const appt = await loadAppointment(tx, id, req.access!.branchIds);
         await ensureConsultation(tx, tenantId, appt);
-        await lockConsultation(tx, id);
         const c = await tx.consultation.findUniqueOrThrow({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
         assertEditable(appt.status, c.completedAt);
         const older = at && c.vitalsAt && c.vitalsAt > taken;
@@ -114,8 +112,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const { overrides } = consultationCompleteInput.parse(req.body ?? {});
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      await loadAppointment(tx, id, req.access!.branchIds);
-      await lockConsultation(tx, id);
+      await holdVisit(tx, id);
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
       const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } }, include: { items: { include: { medicine: true } } } });
       if (!c) throw httpError(400, "Record the consultation first");

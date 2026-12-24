@@ -8,7 +8,7 @@ import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
 import { httpError } from "../util";
-import { checkIn } from "../appointments";
+import { checkIn, holdVisit } from "../appointments";
 import { assertBookable, istDateOf, nextToken } from "../booking";
 import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permissionsFor } from "../authz";
 import { consultationInvoice, createInvoice, dueOn, voidIfUnpaid } from "../billing";
@@ -203,6 +203,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const prefix = await tenantPrefix(tenantId);
     return withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "VISIT_STATUS", { recordedAt: enteredAt }, async () => {
       const at = recordedAt(enteredAt);
+      await holdVisit(tx, id);
       const appt = await tx.appointment.findFirst({ where: { id, ...inScope(req) } });
       if (!appt) throw httpError(404, "Appointment not found");
       // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.

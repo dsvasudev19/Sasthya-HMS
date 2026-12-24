@@ -112,8 +112,9 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return withTenant(db, staff(req).tid, async (tx) => {
       const b = await tx.bed.findFirst({ where: { id, ward: { ...inScope(req) } } });
       if (!b) throw httpError(404, "Bed not found");
-      if (b.status === "OCCUPIED") throw httpError(409, "A patient is in this bed");
-      return tx.bed.update({ where: { id }, data: input });
+      // Asked again while writing: somebody may be admitted to this bed at this very moment.
+      if ((await tx.bed.updateMany({ where: { id, status: { not: "OCCUPIED" } }, data: input })).count === 0) throw httpError(409, "A patient is in this bed");
+      return tx.bed.findUniqueOrThrow({ where: { id } });
     });
   });
 
@@ -204,8 +205,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const input = z.object({ bedId: z.string().uuid(), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const a = await tx.admission.findFirst({ where: { id, ...inScope(req) } });
-      if (!a) throw httpError(404, "Admission not found");
+      const a = await lockAdmission(tx, id, req.access!.branchIds);
       if (a.status !== "ADMITTED") throw httpError(409, "This admission is closed");
       if (a.bedId === input.bedId) throw httpError(400, "The patient is already in that bed");
       const bed = await tx.bed.findFirst({ where: { id: input.bedId, active: true, ward: { ...inScope(req), active: true } }, include: { ward: true } });
