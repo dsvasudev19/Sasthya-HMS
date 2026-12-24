@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -16,6 +16,7 @@ const day = (n: number) => new Date(Date.now() + 19_800_000 + n * 86_400_000).to
 const line = (rs: number) => [{ kind: "SERVICE", description: "Dressing", quantity: 1, unitPaise: rs * 100 }];
 const invoice = async (id: string) => (await call(rec, "GET", `/invoices/${id}`)).body;
 let n = 0;
+const appPhones: string[] = [];
 /** A company with one employee who is a registered patient. */
 const company = async (terms: object = {}) => {
   const c = await call(adm, "POST", "/companies", { name: `Sample Works ${++n}`, creditDays: 30, gstin: "29ABCDE1234F1Z5", ...terms }); assert.equal(c.status, 201, JSON.stringify(c.body));
@@ -40,7 +41,7 @@ before(async () => {
   ({ id: co, member: emp, patient: pid } = await company({ creditLimitPaise: 100_000_000 }));
   consult = (await call(rec, "GET", "/fee-items")).body.find((f: { code: string }) => f.code === "CONSULT_IN_PERSON").id;
 });
-after(async () => { await cleanupTenant(T); await cleanupTenant(O); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
+after(async () => { await cleanupTenant(T); await cleanupTenant(O); await cleanupIdentities(appPhones); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
 describe("company accounts", () => {
   it("adding a corporate payer makes its account, and the terms are checked", async () => {
@@ -106,6 +107,18 @@ describe("company accounts", () => {
     assert.equal((await call(desk, "POST", `/companies/charges/${ch}/cancel`, { reason: "Wrong company" })).body.status, "CANCELLED");
     assert.equal((await invoice(inv.id)).payers.patientDuePaise, 400_000);
     assert.equal((await attach({ sharePaise: 400_000 })).status, 201);
+  });
+
+  it("the patient's own app shows only the part that is left for them", async () => {
+    const c = await company();
+    const { phone } = (await call(rec, "GET", `/patients/${c.patient}`)).body;
+    const app1 = await patientToken(app, phone);
+    assert.equal((await call(app1, "POST", `/patient/hospitals/${T.tenantId}/join`, { patientId: c.patient })).status, 201);
+    const inv = (await billTo(c, 1000, { sharePercent: 80 })).body;
+    const mine = (await call(app1, "GET", "/patient/invoices")).body.find((x: { id: string }) => x.id === inv.invoiceId);
+    assert.equal(mine.duePaise, 20_000, "the company's part is not asked of the patient");
+    assert.equal((await call(app1, "GET", `/patient/invoices/${T.tenantId}/${inv.invoiceId}`)).body.duePaise, 20_000);
+    appPhones.push(phone);
   });
 
   it("refuses an ended contract, someone who has left, and a missing letter", async () => {
