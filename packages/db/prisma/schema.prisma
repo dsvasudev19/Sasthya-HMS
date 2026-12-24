@@ -92,6 +92,8 @@ model Tenant {
   labReportVersions      LabReportVersion[]
   labResultAlerts        LabResultAlert[]
   messages               Message[]
+  pushMessages           PushMessage[]
+  searchKeys             SearchKey[]
   tenantSettings         TenantSetting[]
   platformInvoices       PlatformInvoice[]
   refunds                Refund[]
@@ -209,6 +211,7 @@ model Identity {
   mfa                 IdentityMfa?
   staffBranches       StaffBranch[]
   userAccessOverrides UserAccessOverride[]
+  pushTokens          PushToken[]
 
   @@map("identities")
   @@schema("platform")
@@ -321,6 +324,8 @@ model Patient {
   @@unique([tenantId, patientNo])
   @@index([tenantId, phone])
   @@index([tenantId, mergedIntoId])
+  @@index([mergedIntoId])
+  @@index([tenantId, createdAt])
   @@map("patients")
   @@schema("hms")
 }
@@ -394,6 +399,7 @@ model Appointment {
   @@unique([tenantId, id])
   @@index([tenantId, branchId, scheduledAt])
   @@index([tenantId, doctorId, scheduledAt])
+  @@index([tenantId, patientId, scheduledAt])
   @@map("appointments")
   @@schema("hms")
 }
@@ -715,6 +721,7 @@ model Invoice {
   @@unique([tenantId, appointmentId])
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, patientId])
+  @@index([appointmentId])
   @@map("invoices")
   @@schema("hms")
 }
@@ -747,6 +754,7 @@ model InvoiceLine {
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("invoice_lines")
   @@schema("hms")
 }
@@ -794,6 +802,7 @@ model Payment {
   @@index([tenantId, shiftId])
   @@index([tenantId, receivedAt])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("payments")
   @@schema("hms")
 }
@@ -865,6 +874,9 @@ model Consultation {
   @@unique([tenantId, appointmentId])
   @@unique([tenantId, rxNo])
   @@index([tenantId, patientId, createdAt])
+  @@index([tenantId, completedAt])
+  @@index([tenantId, followUpOn])
+  @@index([appointmentId])
   @@map("consultations")
   @@schema("hms")
 }
@@ -886,6 +898,7 @@ model PrescriptionItem {
   medicine     Medicine?    @relation(fields: [tenantId, medicineId], references: [tenantId, id])
 
   @@index([tenantId, consultationId])
+  @@index([consultationId])
   @@map("prescription_items")
   @@schema("hms")
 }
@@ -1067,6 +1080,7 @@ model StockBatch {
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, medicineId, batchNo])
   @@index([tenantId, branchId, medicineId, expiryDate])
+  @@index([tenantId, medicineId])
   @@map("stock_batches")
   @@schema("hms")
 }
@@ -1092,6 +1106,8 @@ model StockMovement {
   batch    StockBatch @relation(fields: [tenantId, batchId], references: [tenantId, id])
 
   @@index([tenantId, branchId, medicineId, createdAt])
+  @@index([tenantId, medicineId, createdAt])
+  @@index([tenantId, batchId])
   @@map("stock_movements")
   @@schema("hms")
 }
@@ -1131,6 +1147,9 @@ model Dispense {
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, patientId])
+  @@index([consultationId])
+  @@index([invoiceId])
   @@map("dispenses")
   @@schema("hms")
 }
@@ -1154,6 +1173,8 @@ model DispenseLine {
 
   @@index([tenantId, dispenseId])
   @@index([tenantId, scheduleClass])
+  @@index([tenantId, medicineId])
+  @@index([dispenseId])
   @@map("dispense_lines")
   @@schema("hms")
 }
@@ -1263,6 +1284,8 @@ model LabOrder {
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, status, createdAt])
   @@index([tenantId, patientId])
+  @@index([tenantId, branchId, createdAt, status])
+  @@index([consultationId])
   @@map("lab_orders")
   @@schema("hms")
 }
@@ -1301,6 +1324,7 @@ model LabOrderItem {
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_order_items")
   @@schema("hms")
 }
@@ -1363,6 +1387,7 @@ model LabResultRevision {
   @@unique([tenantId, id])
   @@unique([tenantId, itemId, revision])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_result_revisions")
   @@schema("hms")
 }
@@ -1425,6 +1450,7 @@ model LabResultAlert {
   @@index([tenantId, status, raisedAt])
   @@index([tenantId, patientId])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_result_alerts")
   @@schema("hms")
 }
@@ -1484,6 +1510,7 @@ enum MessageChannel {
 enum MessageStatus {
   QUEUED
   SENT
+  DELIVERED
   FAILED
   SKIPPED
 
@@ -1509,6 +1536,14 @@ model Message {
   // Makes scheduling idempotent: the same reminder is never queued twice.
   dedupeKey     String         @map("dedupe_key")
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  // What the template's blanks were filled with, for gateways that need the values as well as the finished text.
+  vars          Json?
+  provider      String?
+  // Set just before the gateway is called, cleared with its answer.
+  sendingAt     DateTime?      @map("sending_at") @db.Timestamptz(3)
+  // After this moment there is no point in sending it any more.
+  expiresAt     DateTime?      @map("expires_at") @db.Timestamptz(3)
+  deliveredAt   DateTime?      @map("delivered_at") @db.Timestamptz(3)
 
   tenant  Tenant   @relation(fields: [tenantId], references: [id])
   patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
@@ -1516,6 +1551,7 @@ model Message {
   @@unique([tenantId, dedupeKey])
   @@index([status, nextAttemptAt])
   @@index([tenantId, createdAt])
+  @@index([tenantId, patientId])
   @@map("messages")
   @@schema("hms")
 }
@@ -1611,6 +1647,7 @@ model Session {
   identity      Identity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
   tenant        Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
+  pushTokens    PushToken[]
 
   @@index([identityId, endedAt])
   @@index([tenantId])
@@ -1754,6 +1791,7 @@ model Refund {
   @@index([tenantId, shiftId])
   @@index([tenantId, createdAt])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("refunds")
   @@schema("hms")
 }
@@ -2250,6 +2288,8 @@ model PatientDocument {
   @@unique([tenantId, id])
   @@index([tenantId, patientId, createdAt])
   @@index([tenantId, kind, createdAt])
+  @@index([tenantId, appointmentId])
+  @@index([tenantId, createdAt])
   @@map("documents")
   @@schema("hms")
 }
@@ -2283,6 +2323,7 @@ model TeleSession {
   @@unique([tenantId, id])
   @@unique([tenantId, appointmentId])
   @@unique([room])
+  @@index([appointmentId])
   @@map("tele_sessions")
   @@schema("hms")
 }
@@ -2359,6 +2400,7 @@ model Task {
   @@unique([tenantId, id])
   @@index([tenantId, status, dueAt])
   @@index([tenantId, assignedTo, status])
+  @@index([tenantId, patientId])
   @@map("tasks")
   @@schema("hms")
 }
@@ -2677,6 +2719,7 @@ model BedStay {
 
   @@index([tenantId, admissionId])
   @@index([tenantId, fromAt])
+  @@index([admissionId])
   @@map("bed_stays")
   @@schema("hms")
 }
@@ -2824,6 +2867,7 @@ model Claim {
   @@unique([tenantId, claimNo])
   @@index([tenantId, status, createdAt(sort: Desc)])
   @@index([tenantId, payerId, status])
+  @@index([tenantId, patientId])
   @@index([tenantId, policyId])
   @@index([tenantId, invoiceId])
   @@map("claims")
@@ -2898,6 +2942,7 @@ model Surgery {
   @@unique([tenantId, id])
   @@index([tenantId, theatreId, scheduledStart])
   @@index([tenantId, surgeonId, scheduledStart])
+  @@index([tenantId, patientId])
   @@map("surgeries")
   @@schema("hms")
 }
@@ -2932,6 +2977,7 @@ model ErVisit {
   @@unique([tenantId, id])
   @@unique([tenantId, arrivalNo])
   @@index([tenantId, status, triage, arrivedAt])
+  @@index([tenantId, patientId])
   @@map("er_visits")
   @@schema("hms")
 }
@@ -3051,21 +3097,24 @@ model Feedback {
   patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
 
   @@index([tenantId, answeredAt])
+  @@index([tenantId, patientId])
   @@map("feedback")
   @@schema("hms")
 }
 
 // ── Reports that arrive on their own ──
 model ReportSchedule {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  tenantId  String    @map("tenant_id") @db.Uuid
-  name      String
-  report    String // COLLECTIONS, GST_REGISTER, DOCTOR_SHARE, RECEIVABLES, CLAIMS
-  frequency String // DAILY, WEEKLY, MONTHLY
-  active    Boolean   @default(true)
-  lastRunAt DateTime? @map("last_run_at") @db.Timestamptz(3)
-  createdBy String    @map("created_by") @db.Uuid
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  name        String
+  report      String // COLLECTIONS, GST_REGISTER, DOCTOR_SHARE, RECEIVABLES, CLAIMS
+  frequency   String // DAILY, WEEKLY, MONTHLY
+  active      Boolean   @default(true)
+  lastRunAt   DateTime? @map("last_run_at") @db.Timestamptz(3)
+  createdBy   String    @map("created_by") @db.Uuid
+  // Tell the person who made the schedule, by email, that the report is ready. The file stays behind their sign-in.
+  notifyEmail Boolean   @default(false) @map("notify_email")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant Tenant      @relation(fields: [tenantId], references: [id])
   runs   ReportRun[]
@@ -3293,6 +3342,7 @@ model AdmissionCharge {
   @@unique([tenantId, id])
   @@unique([tenantId, sourceType, sourceId])
   @@index([tenantId, admissionId, status])
+  @@index([admissionId])
   @@map("admission_charges")
   @@schema("hms")
 }
@@ -3367,6 +3417,7 @@ model CreditNote {
   @@unique([tenantId, noteNo])
   @@index([tenantId, invoiceId])
   @@index([tenantId, branchId, createdAt])
+  @@index([invoiceId])
   @@map("credit_notes")
   @@schema("hms")
 }
@@ -3420,6 +3471,150 @@ model DocumentCounter {
   @@schema("platform")
 }
 
+// ── Running the service ──
+// Background work: one row per job and hospital, or scope "*" for the whole platform. A worker holds a row for a limited time.
+model JobState {
+  job            String
+  scope          String
+  nextRunAt      DateTime  @default(now()) @map("next_run_at") @db.Timestamptz(3)
+  leaseOwner     String?   @map("lease_owner") @db.Uuid
+  leaseUntil     DateTime? @map("lease_until") @db.Timestamptz(3)
+  lastStartedAt  DateTime? @map("last_started_at") @db.Timestamptz(3)
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz(3)
+  lastDurationMs Int?      @map("last_duration_ms")
+  failures       Int       @default(0)
+  lastError      String?   @map("last_error")
+  lastErrorAt    DateTime? @map("last_error_at") @db.Timestamptz(3)
+
+  @@id([job, scope])
+  @@index([job, nextRunAt])
+  @@map("job_states")
+  @@schema("platform")
+}
+
+model WorkerInstance {
+  id         String    @id @db.Uuid
+  host       String
+  version    String?
+  provider   String?
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  stoppedAt  DateTime? @map("stopped_at") @db.Timestamptz(3)
+  running    Int       @default(0)
+
+  @@index([lastSeenAt])
+  @@map("worker_instances")
+  @@schema("platform")
+}
+
+// Request counters shared by every API server. Unlogged in the database.
+model RateLimit {
+  key          String   @id
+  hits         Int      @default(0)
+  windowEndsAt DateTime @map("window_ends_at") @db.Timestamptz(3)
+
+  @@index([windowEndsAt])
+  @@map("rate_limits")
+  @@schema("platform")
+}
+
+// Written by the backup scripts with the owner role; the application only reads it.
+model BackupRun {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind       String // DATABASE, DOCUMENTS, RESTORE_TEST
+  ok         Boolean
+  startedAt  DateTime @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime @map("finished_at") @db.Timestamptz(3)
+  sizeBytes  BigInt?  @map("size_bytes")
+  artifact   String?
+  details    Json?
+
+  @@index([kind, finishedAt(sort: Desc)])
+  @@map("backup_runs")
+  @@schema("platform")
+}
+
+// Finds a message from the gateway's own number for it, when a delivery report arrives.
+model MessageRef {
+  provider    String
+  providerRef String   @map("provider_ref")
+  tenantId    String   @map("tenant_id") @db.Uuid
+  messageId   String   @map("message_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([provider, providerRef])
+  @@index([createdAt])
+  @@map("message_refs")
+  @@schema("platform")
+}
+
+// One installed app. It belongs to whoever is signed in on that phone, and stops working with that sign-in.
+model PushToken {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identityId String   @map("identity_id") @db.Uuid
+  sessionId  String   @map("session_id") @db.Uuid
+  app        String // staff, patient
+  token      String   @unique
+  deviceId   String   @map("device_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  identity Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  session  Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([identityId, app])
+  @@index([sessionId])
+  @@map("push_tokens")
+  @@schema("platform")
+}
+
+// One row per phone. The text never names a patient, a test or a value.
+model PushMessage {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  identityId    String    @map("identity_id") @db.Uuid
+  token         String
+  app           String
+  kind          String
+  title         String
+  body          String
+  data          Json?
+  urgent        Boolean   @default(false)
+  status        String    @default("QUEUED") // QUEUED, SENT, DELIVERED, FAILED
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(3)
+  ticketId      String?   @map("ticket_id")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+  error         String?
+  dedupeKey     String    @map("dedupe_key")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, status, nextAttemptAt])
+  @@map("push_messages")
+  @@schema("hms")
+}
+
+// The words and numbers people search by, kept by triggers on patients, invoices, credit_notes and lab_orders. Never written by hand.
+model SearchKey {
+  tenantId String @map("tenant_id") @db.Uuid
+  kind     String // patient, invoice, customer (the name on a bill), lab_order
+  key      String
+  refId    String @map("ref_id") @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@id([tenantId, kind, key, refId])
+  @@index([tenantId, refId])
+  @@map("search_keys")
+  @@schema("hms")
+}
+
 /// Money given back from a deposit. Append-only.
 model AdvanceRefund {
   id                String        @id @default(uuid(7)) @db.Uuid
@@ -3470,6 +3665,7 @@ model AdvanceAllocation {
   @@unique([tenantId, id])
   @@index([tenantId, advanceId])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("advance_allocations")
   @@schema("hms")
 }

@@ -7,6 +7,7 @@ import { useAuth } from '../auth'
 import LabAlerts from '../components/LabAlerts'
 import { Button } from '../components/ui'
 import { api } from '../lib/api'
+import { useOlder } from '../lib/older'
 import { fmtDate, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
 import { isCritical } from '../lib/lab'
@@ -51,11 +52,7 @@ export default function Lab() {
   // Matches the server: orders placed at the desk need lab:write. A doctor orders inside the visit.
   const canOrder = can('lab:write')
 
-  const { data = [], isLoading, error, refetch } = useQuery({
-    queryKey: ['lab-orders', status],
-    queryFn: () => api<LabOrder[]>(`/lab/orders${status ? `?status=${status}` : ''}`),
-    refetchInterval: 20_000,
-  })
+  const { data = [], isLoading, error, refetch, older } = useOlder<LabOrder>(['lab-orders', status], `/lab/orders${status ? `?status=${status}` : ''}`, 100, { refetchInterval: 20_000 })
 
   const { data: stats } = useQuery({
     queryKey: ['lab-stats'],
@@ -186,6 +183,7 @@ export default function Lab() {
             {isLoading && <p className="py-10 text-center text-sm text-muted">Loading orders…</p>}
             {!isLoading && !error && data.length === 0 && <p className="py-10 text-center text-sm text-muted">No lab orders here.</p>}
           </div>
+          {older}
         </>
       )}
 

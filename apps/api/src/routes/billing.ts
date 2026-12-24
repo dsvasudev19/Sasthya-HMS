@@ -17,6 +17,8 @@ import { assertPatientPart, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { moneyBetween, postingDay } from "../money";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { findBills } from "../search";
 import { httpError } from "../util";
 import { voidInvoice } from "../voids";
 
@@ -49,19 +51,20 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       patientId: z.string().uuid().optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       q: z.string().trim().max(60).optional(),
+      before: beforeParam,
     }).parse(req.query);
     const range = q.date ? istDay(q.date) : null;
-    return withTenant(db, staff(req).tid, (tx) =>
+    const where = {
+      ...(q.status ? { status: q.status } : {}),
+      ...(q.patientId ? { patientId: q.patientId } : {}),
+      ...inScope(req),
+      ...(range ? { AND: [{ createdAt: { gte: range.from, lt: range.to } }, olderThan(q.before)] } : olderThan(q.before)),
+    };
+    return withTenant(db, staff(req).tid, async (tx) =>
       tx.invoice.findMany({
-        where: {
-          ...(q.status ? { status: q.status } : {}),
-          ...(q.patientId ? { patientId: q.patientId } : {}),
-          ...inScope(req),
-          ...(range ? { createdAt: { gte: range.from, lt: range.to } } : {}),
-          ...(q.q ? { OR: [{ invoiceNo: { contains: q.q, mode: "insensitive" } }, { creditNotes: { some: { noteNo: { contains: q.q, mode: "insensitive" } } } }, { customerName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }] } : {}),
-        },
+        where: q.q ? { id: { in: await findBills(tx, staff(req).tid, q.q, where, 100) } } : where,
         include: { patient: { select: { id: true, fullName: true, patientNo: true } }, branch: { select: { code: true, name: true } } },
-        orderBy: { createdAt: "desc" },
+        orderBy: NEWEST_FIRST,
         take: 100,
       }),
     );

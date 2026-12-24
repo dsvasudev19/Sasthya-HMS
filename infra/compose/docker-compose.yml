@@ -1,0 +1,169 @@
+# A whole installation on one server. docs/DEPLOYMENT.md has the steps.
+#   cp .env.example .env && edit it, then: docker compose up -d
+name: swasthya
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ["/tmp"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: "20m", max-file: "10" } }
+x-app: &app
+  NODE_ENV: production
+  DATABASE_URL: postgresql://hms_app:${APP_DB_PASSWORD:?}@postgres:5432/swasthya_hms
+  PUBLIC_WEB_URL: https://${ADMIN_HOST:?}
+  METRICS_TOKEN: ${METRICS_TOKEN:?}
+  MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:?}
+  MESSAGING_WEBHOOK_URL: ${MESSAGING_WEBHOOK_URL:-}
+  MESSAGING_WEBHOOK_TOKEN: ${MESSAGING_WEBHOOK_TOKEN:-}
+  MESSAGING_EMAIL: ${MESSAGING_EMAIL:-}
+  MESSAGE_REPORTS_TOKEN: ${MESSAGE_REPORTS_TOKEN:-}
+  GUPSHUP_USER_ID: ${GUPSHUP_USER_ID:-}
+  GUPSHUP_PASSWORD: ${GUPSHUP_PASSWORD:-}
+  SMS_SENDER_ID: ${SMS_SENDER_ID:-}
+  SMS_DLT_ENTITY_ID: ${SMS_DLT_ENTITY_ID:-}
+  SMS_DLT_TEMPLATES: ${SMS_DLT_TEMPLATES:+/config/dlt-templates.json}
+  SMTP_URL: ${SMTP_URL:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16-bookworm}
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      MIGRATOR_PW: ${MIGRATOR_DB_PASSWORD:?}
+      APP_PW: ${APP_DB_PASSWORD:?}
+      BACKUP_PW: ${BACKUP_DB_PASSWORD:?}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/hms.conf"]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./postgres/hms.conf:/etc/postgresql/hms.conf:ro
+      - ./postgres/first-start.sh:/docker-entrypoint-initdb.d/10-hms.sh:ro
+      - ../postgres/bootstrap.sql:/bootstrap/bootstrap.sql:ro
+    shm_size: 512m
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U postgres -d swasthya_hms -h 127.0.0.1"], interval: 5s, timeout: 3s, retries: 30, start_period: 20s }
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "10" } }
+    stop_grace_period: 60s
+    networks: [inside]
+
+  migrate:
+    image: ${REGISTRY:-swasthya}/ops:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: ops }
+    command: ["migrate"]
+    restart: "no"
+    environment: { MIGRATOR_DATABASE_URL: "postgresql://hms_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/swasthya_hms?schema=platform" }
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [inside]
+
+  # Makes the first operator, once: docker compose run --rm operator
+  operator:
+    image: ${REGISTRY:-swasthya}/ops:${HMS_VERSION:-latest}
+    profiles: [setup]
+    command: ["operator"]
+    environment:
+      MIGRATOR_DATABASE_URL: "postgresql://hms_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/swasthya_hms?schema=platform"
+      PLATFORM_ADMIN_EMAIL: ${OPERATOR_EMAIL:-}
+      PLATFORM_ADMIN_PHONE: ${OPERATOR_PHONE:-}
+    networks: [inside]
+
+  api:
+    <<: *safe
+    image: ${REGISTRY:-swasthya}/api:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: api, args: { HMS_VERSION: "${HMS_VERSION:-latest}" } }
+    # Two, so that one can be replaced or fail without anyone noticing.
+    deploy: { replicas: 2 }
+    environment:
+      <<: *app
+      JWT_SECRET: ${JWT_SECRET:?}
+      DOCUMENTS_KEY: ${DOCUMENTS_KEY:-}
+      DOCUMENTS_KEYS: ${DOCUMENTS_KEYS:-}
+      CORS_ORIGINS: https://${ADMIN_HOST},https://${OPERATOR_HOST:?}
+      TRUST_PROXY: "1"
+      DB_POOL_MAX: ${API_DB_POOL_MAX:-15}
+      SHUTDOWN_DELAY_MS: "6000"
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
+      TELE_BASE_URL: ${TELE_ORIGIN:-https://meet.jit.si}
+      TELE_JWT_APP_ID: ${TELE_JWT_APP_ID:-}
+      TELE_JWT_SECRET: ${TELE_JWT_SECRET:-}
+    volumes: ["documents:/data/documents", "./config:/config:ro"]
+    depends_on: { postgres: { condition: service_healthy }, migrate: { condition: service_completed_successfully } }
+    stop_grace_period: 45s
+    networks: [inside, outside]
+
+  worker:
+    <<: *safe
+    image: ${REGISTRY:-swasthya}/worker:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: worker, args: { HMS_VERSION: "${HMS_VERSION:-latest}" } }
+    environment: { <<: *app, PUSH_PROVIDER: "${PUSH_PROVIDER:-off}", EXPO_ACCESS_TOKEN: "${EXPO_ACCESS_TOKEN:-}" }
+    volumes: ["./config:/config:ro"]
+    depends_on: { postgres: { condition: service_healthy }, migrate: { condition: service_completed_successfully } }
+    stop_grace_period: 45s
+    networks: [inside, outside]
+
+  web-admin:
+    <<: *safe
+    image: ${REGISTRY:-swasthya}/web-admin:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: web-admin }
+    environment: { FRAME_ORIGIN: "${TELE_ORIGIN:-https://meet.jit.si}", CAMERA: '(self "${TELE_ORIGIN:-https://meet.jit.si}")' }
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101"]
+    networks: [outside]
+  web-platform:
+    <<: *safe
+    image: ${REGISTRY:-swasthya}/web-platform:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: web-platform }
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101"]
+    networks: [outside]
+
+  caddy:
+    <<: *safe
+    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    cap_add: [NET_BIND_SERVICE]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { ADMIN_HOST: "${ADMIN_HOST}", OPERATOR_HOST: "${OPERATOR_HOST}", TLS_MODE: "${TLS_MODE:-}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data", "caddy-config:/config"]
+    depends_on: [api, web-admin, web-platform]
+    networks: [outside]
+
+  # Every night at BACKUP_AT, and a tested restore on Sundays. BACKUP_FOLDER must be on another disk than the database, and copied to another place.
+  backup:
+    <<: *safe
+    image: ${REGISTRY:-swasthya}/ops:${HMS_VERSION:-latest}
+    command: ["backups"]
+    environment:
+      BACKUP_DATABASE_URL: postgresql://hms_backup:${BACKUP_DB_PASSWORD}@postgres:5432/swasthya_hms
+      RESTORE_DATABASE_URL: postgresql://hms_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/swasthya_hms
+      BACKUP_KEY: ${BACKUP_KEY:?}
+      BACKUP_DIR: /backups
+      DOCUMENTS_DIR: /documents
+      BACKUP_AT: ${BACKUP_AT:-01:30}
+      BACKUP_COPY_COMMAND: ${BACKUP_COPY_COMMAND:-}
+    user: "1000:1000" # the API's user, so that it can read the files; BACKUP_FOLDER must belong to it (docs/DEPLOYMENT.md)
+    volumes: ["${BACKUP_FOLDER:?}:/backups", "documents:/documents:ro"]
+    depends_on: { migrate: { condition: service_completed_successfully } }
+    networks: [inside, outside]
+
+  prometheus:
+    image: ${PROMETHEUS_IMAGE:-prom/prometheus:v3.8.1}
+    profiles: [monitoring]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes: ["../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro", "../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro", "./secrets/metrics-token:/etc/prometheus/metrics-token:ro", "prometheus:/prometheus"]
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [inside, outside]
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:12.3.1}
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment: { GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-}", GF_ANALYTICS_REPORTING_ENABLED: "false", GF_USERS_ALLOW_SIGN_UP: "false" }
+    volumes: ["../monitoring/grafana-datasource.yml:/etc/grafana/provisioning/datasources/hms.yml:ro", "../monitoring/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/hms.yml:ro", "../monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/hms.json:ro", "grafana:/var/lib/grafana"]
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [inside, outside]
+
+volumes: { postgres: {}, documents: {}, caddy: {}, caddy-config: {}, prometheus: {}, grafana: {} }
+networks:
+  # The database can be reached only from here, and from nowhere outside this server.
+  inside: { internal: true }
+  outside: {}

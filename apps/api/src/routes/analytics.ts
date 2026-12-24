@@ -66,13 +66,13 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
 
       const attention: Record<string, number> = {};
       if (lab) {
-        attention["labAwaitingResult"] = await tx.labOrder.count({ where: { ...inScope(req), status: { in: ["ORDERED", "COLLECTED"] } } });
-        attention["labToRelease"] = await tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } });
+        const [l] = await tx.$queryRaw<{ waiting: number; release: number }[]>`SELECT (count(*) FILTER (WHERE status <> 'RESULTED'))::int AS waiting, (count(*) FILTER (WHERE status = 'RESULTED'))::int AS release FROM hms.lab_orders WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('ORDERED', 'COLLECTED', 'RESULTED')`;
+        attention["labAwaitingResult"] = l?.waiting ?? 0; attention["labToRelease"] = l?.release ?? 0;
         if (seesResults(req)) attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
       }
       if (pharmacy) {
         const [s] = await tx.$queryRaw<{ low: bigint; soon: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${today}::date), 0) <= m.reorder_level) AS low,
+          SELECT (SELECT count(*) FROM hms.medicines m LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${ids}::uuid[]) AND expiry_date > ${today}::date GROUP BY 1) b ON b.medicine_id = m.id WHERE m.active AND COALESCE(b.qty, 0) <= m.reorder_level) AS low,
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > ${today}::date AND expiry_date <= ${addDays(today, 60)}::date) AS soon,
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${today}::date) AS expired`;
         attention["lowStock"] = num(s?.low); attention["expiringSoon"] = num(s?.soon); attention["expiredStock"] = num(s?.expired);

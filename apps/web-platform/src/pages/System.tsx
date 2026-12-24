@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { Button, inputCls, useAsk } from '@hms/ui-web'
+import RunningPanel, { useBackgroundOk } from '../components/Running'
 import { api } from '../lib/api'
 
 interface Health { ok: boolean; checkedAt: string; database: { latencyMs: number }; messages: { queued: number; failedLast24h: number; oldestQueuedSeconds: number }; errors: { lastHour: number; last24h: number }; securityEvents24h: number; hospitals: Record<string, number>; maintenance: boolean; uptimeSeconds: number }
@@ -12,6 +13,8 @@ export default function System() {
   const qc = useQueryClient()
   const { data: h } = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/platform/health'), refetchInterval: 15000 })
   const { data: flags = [] } = useQuery({ queryKey: ['flags'], queryFn: () => api<Flag[]>('/platform/flags') })
+  const background = useBackgroundOk()
+  const ok = h && background !== null ? h.ok && background : null
   const get = (k: string) => flags.find((f) => f.key === k)
   const put = useMutation({ mutationFn: ({ key, enabled, value }: { key: string; enabled: boolean; value?: unknown }) => api(`/platform/flags/${key}`, { method: 'PUT', body: JSON.stringify({ enabled, value }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['flags'] }); qc.invalidateQueries({ queryKey: ['health'] }) } })
   const [msg, setMsg] = useState<string | null>(null)
@@ -20,7 +23,7 @@ export default function System() {
   const stat = (l: string, v: string | number, bad = false) => <div className={clsx('rounded-xl p-4 ring-1', bad ? 'bg-red-50 ring-red-200' : 'ring-line')}><p className="text-2xl font-bold">{v}</p><p className="text-xs text-muted">{l}</p></div>
   return (
     <div className="space-y-8">
-      <div className="flex items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">System</h1>{h && <span className={clsx('rounded-full px-3 py-1 text-xs font-bold', h.ok ? 'bg-brand-100 text-brand-700' : 'bg-red-100 text-red-600')}>{h.ok ? 'Healthy' : 'Needs attention'}</span>}</div>
+      <div className="flex items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">System</h1>{ok !== null && <span className={clsx('rounded-full px-3 py-1 text-xs font-bold', ok ? 'bg-brand-100 text-brand-700' : 'bg-red-100 text-red-600')}>{ok ? 'Healthy' : 'Needs attention'}</span>}</div>
       {h && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {stat('Database response', `${h.database.latencyMs} ms`, h.database.latencyMs > 1000)}
         {stat('Errors, last hour', h.errors.lastHour, h.errors.lastHour >= 20)}
@@ -31,6 +34,7 @@ export default function System() {
         {stat('Hospitals live', (h.hospitals['ACTIVE'] ?? 0) + (h.hospitals['TRIAL'] ?? 0))}
         {stat('Server uptime', `${Math.floor(h.uptimeSeconds / 3600)}h ${Math.floor((h.uptimeSeconds % 3600) / 60)}m`)}
       </div>}
+      <RunningPanel />
       <section className={clsx('max-w-2xl space-y-3 rounded-2xl p-5 text-sm ring-1', m?.enabled ? 'bg-amber-50 ring-amber-300' : 'ring-line')}>
         <div className="flex items-center justify-between"><div><h2 className="text-lg font-semibold">Maintenance mode</h2><p className="text-muted">Hospitals can still sign in and read; anything that saves is paused with your message.</p></div>
           <Button variant={m?.enabled ? 'primary' : 'ghost'} onClick={() => void ask({ title: m?.enabled ? 'Resume normal service?' : 'Pause all saving for every hospital?', body: m?.enabled ? 'Every hospital can save again.' : 'Staff can still sign in and read. Anything that saves is stopped until you turn this off.', yes: m?.enabled ? 'Resume' : 'Pause saving', danger: !m?.enabled, run: () => put.mutateAsync({ key: 'maintenance_mode', enabled: !m?.enabled, value: { message: msg ?? m?.value?.message ?? 'We are doing scheduled maintenance. Please try again shortly.' } }) })}>{m?.enabled ? 'Turn off' : 'Turn on'}</Button></div>

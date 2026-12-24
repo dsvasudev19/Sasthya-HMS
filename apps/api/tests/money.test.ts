@@ -13,7 +13,7 @@ const fakeGateway: PaymentGateway = {
   async createPaymentLink(r) { linkSeq++; return { gatewayRef: `plink_${Date.now()}_${linkSeq}`, url: `https://pay.example/${r.reference}` }; },
   verifyWebhook: (raw, sig) => !!sig && sig === signHmac(raw, SECRET),
 };
-const opts = { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, logger: false };
+const opts = { rateLimit: false, jwtSecret: "test-secret-test-secret-test-secret-1234", provider, logger: false };
 
 const call = async (a: App, token: string, method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => {
   const res = await a.inject({ method, url, headers: auth(token), payload: payload as object | undefined });

@@ -116,7 +116,7 @@ const ROUTES: Record<string, string> = {
   "exports:read & branches:all": "GET /exports/schedules/list, POST /exports/schedules, DELETE /exports/schedules/:id, POST /exports/schedules/:id/run, GET /exports/runs, GET /exports/runs/:id/download",
 };
 /** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
-const NOT_STAFF = /^(GET \/health|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
+const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
 
 const table = Object.entries(ROUTES).flatMap(([needs, list]) => list.split(", ").map((route) => ({ route, needs })));
 /** The roles that meet "a|b & c". */

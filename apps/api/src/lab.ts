@@ -1,5 +1,8 @@
 import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
-import { nextSeq, type TenantTx } from "@hms/db";
+import { nextSeq, Prisma, type TenantTx } from "@hms/db";
+import { olderSql, type Before } from "./older";
+import { labSupervisors } from "@hms/db/lab";
+import { enqueuePush } from "@hms/db/push";
 import { createInvoice, type BranchRef } from "./billing";
 import { activeAdmission } from "./charges";
 import { istYear } from "./guards";
@@ -206,9 +209,13 @@ async function writeRevision(tx: TenantTx, o: { tenantId: string; order: LockedO
   const flagMoved = item.flag !== flag || item.flag === null || flag === null; // free text cannot be compared by a rule, so a change to it always counts
   const kind = isCritical(flag) ? "CRITICAL" : isCritical(item.flag) || unseenChange || (o.kind === "AMENDMENT" && flagMoved) ? "CHANGED" : null;
   if (!kind) return;
-  await tx.labResultAlert.create({
-    data: { tenantId, branchId: order.branchId, patientId: order.patientId, orderId: order.id, itemId: item.id, revision, previousRevision, kind, raisedBy: o.by, raisedAt: now, ...(await responsibleDoctors(tx, tenantId, order)) },
+  const doctors = await responsibleDoctors(tx, tenantId, order);
+  const alert = await tx.labResultAlert.create({
+    data: { tenantId, branchId: order.branchId, patientId: order.patientId, orderId: order.id, itemId: item.id, revision, previousRevision, kind, raisedBy: o.by, raisedAt: now, ...doctors },
   });
+  // Rings the phone of the doctor it belongs to, or of the laboratory's supervisors when the order names none. The screens show it whether or not this arrives.
+  const told = [doctors.doctorId, doctors.admissionDoctorId].filter(Boolean);
+  if (kind === "CRITICAL") await enqueuePush(tx, { tenantId, identityIds: told.length ? told : await labSupervisors(tx, tenantId, order.branchId), app: "staff", kind: "LAB_CRITICAL", title: "Critical lab result", body: "A result needs you now. Open the app to see it.", data: { screen: "lab-alerts", alertId: alert.id }, urgent: true, dedupeKey: `lab-critical:${alert.id}`, expiresAt: new Date(now.getTime() + 12 * 3_600_000) });
 }
 
 const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;
@@ -258,4 +265,10 @@ export async function saveResults(tx: TenantTx, o: { tenantId: string; order: Lo
 /** Takes back every value read from a sample that turned out to be unusable. The values stay in the history. */
 export async function withdrawResults(tx: TenantTx, o: { tenantId: string; order: LockedOrder; by: string; reason: string }) {
   for (const item of o.order.items.filter(hasResult)) await writeRevision(tx, { ...o, item, value: { resultValue: null, resultText: null, notes: null }, kind: "WITHDRAWN", reason: `Sample rejected: ${o.reason}` });
+}
+
+/** Orders that still need something done, newest first. The statuses are written into the query itself, because the small index on open orders is used only then. */
+export async function openLabOrders(tx: TenantTx, branchIds: string[], statuses: ("ORDERED" | "COLLECTED" | "RESULTED")[], o: { limit: number; before?: Before; oldestFirst?: boolean }): Promise<{ id: string }[]> {
+  return tx.$queryRaw`SELECT id FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND status::text = ANY (${statuses}::text[]) AND branch_id = ANY (${branchIds}::uuid[]) AND ${olderSql(o.before, Prisma.sql`lab_orders`)}
+    ORDER BY ${o.oldestFirst ? Prisma.sql`created_at` : Prisma.sql`created_at DESC, id DESC`} LIMIT ${o.limit}`;
 }

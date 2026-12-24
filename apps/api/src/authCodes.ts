@@ -23,7 +23,7 @@ export const reachable = (d: AuthDeps, c: Contact): { channel: Channel; value: s
   !d.live ? [] : [...(c.phone ? [{ channel: "PHONE" as const, value: c.phone }] : []), ...(c.email && d.provider.email ? [{ channel: "EMAIL" as const, value: c.email }] : [])];
 
 export const sendAccount = (d: AuthDeps, channel: Channel, value: string, template: AccountTemplate, vars: Record<string, string>) =>
-  d.provider.send({ to: channel === "PHONE" ? toE164India(value) : value, channel: channel === "PHONE" ? "SMS" : "EMAIL", ...(channel === "EMAIL" ? { subject: SUBJECT[template] } : {}), body: render(template, "en", vars), template, reference: randomUUID() });
+  d.provider.send({ to: channel === "PHONE" ? toE164India(value) : value, channel: channel === "PHONE" ? "SMS" : "EMAIL", ...(channel === "EMAIL" ? { subject: SUBJECT[template] } : {}), body: render(template, "en", vars), template, vars, language: "en", reference: randomUUID() });
 
 /** Tells someone that their sign-in changed, on everything we can reach them on. A failed notice never undoes the change. */
 export async function notice(d: AuthDeps, to: Contact, template: "PASSWORD_CHANGED" | "CONTACT_CHANGED", vars: Record<string, string> = {}) {

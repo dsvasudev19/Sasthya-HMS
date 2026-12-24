@@ -8,6 +8,7 @@ import { hasPermission } from "../authz";
 import { uploadCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { inUse, noteView } from "../patients";
 import { sniffMime, type FileStore } from "../storage";
 import { httpError } from "../util";
@@ -66,7 +67,8 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const sha = createHash("sha256").update(file.bytes).digest("hex");
     const safeName = file.name.replace(/[^\w.\- ()]/g, "_").slice(-100) || "document";
 
-    const out = await withTenant(db, tenantId, async (tx) => {
+    // Checked and stored first, recorded after: a slow document storage must not hold a database transaction open.
+    const check = async (tx: TenantTx) => {
       if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       let consultationId: string | undefined;
       if (input.appointmentId) {
@@ -76,8 +78,13 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
       }
       // The same scan sent twice (a double tap, a retry) is stored once.
       const same = await tx.patientDocument.findFirst({ where: { patientId, sha256: sha, removedAt: null }, select: listSelect });
-      if (same) return { doc: same, duplicate: true };
-      const storageKey = await store.put(tenantId, file!.bytes);
+      return { same, consultationId };
+    };
+    const first = await withTenant(db, tenantId, check);
+    const storageKey = first.same ? null : await store.put(tenantId, file.bytes).catch((err) => { req.log.error({ err }, "document storage"); throw httpError(503, "The file could not be stored just now. Try again in a minute."); });
+    const out = await withTenant(db, tenantId, async (tx) => {
+      const { same, consultationId } = await check(tx);
+      if (same || !storageKey) return { doc: same!, duplicate: true };
       const doc = await tx.patientDocument.create({
         data: { tenantId, patientId, appointmentId: input.appointmentId, consultationId, kind: input.kind, title: input.title || KIND_TITLE[input.kind] || "Document", note: input.note, fileName: safeName, mimeType: mime, sizeBytes: file!.bytes.length, sha256: sha, storageKey, visibleToPatient: input.visibleToPatient === "true", uploadedBy: staff(req).sub },
         select: listSelect,
@@ -102,12 +109,12 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
 
   // Recent documents across all patients, for the Documents page.
   app.get("/documents", { preHandler: staffGuard("documents:read") }, async (req) => {
-    const q = z.object({ kind: documentKindSchema.optional(), q: z.string().trim().max(60).optional() }).parse(req.query);
+    const q = z.object({ kind: documentKindSchema.optional(), q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.patientDocument.findMany({
-        where: { removedAt: null, AND: [readableDocuments(req)], ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+        where: { removedAt: null, AND: [readableDocuments(req), olderThan(q.before)], ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
         select: { ...listSelect, patient: { select: { id: true, fullName: true, patientNo: true } } },
-        orderBy: { createdAt: "desc" }, take: 100,
+        orderBy: NEWEST_FIRST, take: 100,
       }),
     );
     const by = await names(rows.map((r) => r.uploadedBy));

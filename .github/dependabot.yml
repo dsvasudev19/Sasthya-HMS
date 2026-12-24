@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday, timezone: Asia/Kolkata }
+    open-pull-requests-limit: 5
+    # Small updates together in one pull request; each large one by itself, because it needs reading.
+    groups: { small: { update-types: [minor, patch] } }
+    ignore:
+      # Expo decides which versions of these go together: npx expo install --fix
+      - dependency-name: "react-native*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "expo*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: docker
+    directory: /infra/docker
+    schedule: { interval: monthly }
+  - package-ecosystem: docker-compose
+    directory: /infra/compose
+    schedule: { interval: monthly }

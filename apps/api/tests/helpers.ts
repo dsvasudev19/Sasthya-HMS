@@ -84,6 +84,8 @@ export async function noKnownAllergies<P extends { id: string }>(f: Fixture, pat
 }
 
 export async function cleanupTenant(f: Fixture) {
+  await admin.messageRef.deleteMany({ where: { tenantId: f.tenantId } });
+  await admin.jobState.deleteMany({ where: { scope: f.tenantId } });
   await admin.staffInvite.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.passwordReset.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.staffBranch.deleteMany({ where: { tenantId: f.tenantId } });
@@ -166,6 +168,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.purchaseOrder.deleteMany();
     await tx.supplier.deleteMany();
     await tx.message.deleteMany();
+    await tx.pushMessage.deleteMany();
     await tx.tenantSetting.deleteMany();
     await tx.labResultAlert.deleteMany();
     await tx.labResultRevision.deleteMany();
@@ -202,6 +205,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.appointment.deleteMany();
     await tx.patient.updateMany({ where: { mergedIntoId: { not: null } }, data: { mergedIntoId: null, mergedAt: null } });
     await tx.patient.deleteMany();
+    await tx.searchKey.deleteMany();
     await tx.auditLog.deleteMany();
     await tx.doctorLeave.deleteMany();
     await tx.doctorSchedule.deleteMany();

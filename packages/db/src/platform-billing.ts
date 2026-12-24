@@ -8,7 +8,7 @@ export async function tenantUsage(db: PrismaClient, tenantId: string, label: str
   const to = new Date(Date.UTC(y, m, 1) - 5.5 * 3600_000);
   return withTenant(db, tenantId, async (tx) => ({
     patientsAdded: await tx.patient.count({ where: { createdAt: { gte: from, lt: to } } }),
-    messagesSent: await tx.message.count({ where: { status: "SENT", sentAt: { gte: from, lt: to } } }),
+    messagesSent: await tx.message.count({ where: { status: { in: ["SENT", "DELIVERED"] }, sentAt: { gte: from, lt: to } } }),
   }));
 }
 

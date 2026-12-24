@@ -10,6 +10,7 @@ import { featureGate, tenantInfo } from "../gates";
 import { istDateOf } from "../booking";
 import { staff, staffGuard, todayIst } from "../guards";
 import { inUse } from "../patients";
+import { openLabOrders } from "../lab";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { httpError } from "../util";
 
@@ -25,7 +26,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
   const now = new Date();
   if (can("clinical:read")) {
     const from = new Date(now.getTime() - 7 * DAY), to = new Date(now.getTime() + 3 * DAY);
-    const due = await tx.consultation.findMany({ where: { completedAt: { not: null }, followUpOn: { gte: from, lte: to }, appointment: { branchId: { in: branchIds } } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, take: 30 });
+    const due = await tx.consultation.findMany({ where: { completedAt: { not: null }, followUpOn: { gte: from, lte: to }, appointment: { branchId: { in: branchIds } } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { followUpOn: "asc" }, take: 30 });
     for (const c of due) {
       if (await tx.appointment.count({ where: { patientId: c.patientId, scheduledAt: { gt: c.completedAt! }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } } })) continue;
       out.push({ key: `followup:${c.id}`, kind: "FOLLOW_UP", title: `Follow-up due: ${c.patient.fullName}`, detail: `Doctor asked for a visit on ${c.followUpOn!.toISOString().slice(0, 10)}${c.patient.phone ? `. Call ${c.patient.phone}.` : ""}`, href: `/patients/${c.patientId}`, patientId: c.patientId, priority: "NORMAL" });
@@ -34,7 +35,9 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     for (const a of missed) out.push({ key: `noshow:${a.id}`, kind: "NO_SHOW", title: `Missed visit: ${a.patient.fullName}`, detail: `Did not come on ${istDateOf(a.scheduledAt)}. Offer a new slot.`, href: `/patients/${a.patientId}`, patientId: a.patientId, priority: "NORMAL" });
   }
   if (can("billing:read")) {
-    const unpaid = await tx.invoice.findMany({ where: { branchId: { in: branchIds }, status: { in: ["UNPAID", "PARTIAL"] }, patientId: { not: null }, createdAt: { lt: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { totalPaise: "desc" }, take: 15 });
+    // The two statuses stand in the query itself, because the small index on unpaid bills is used only then.
+    const biggest = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM hms.invoices WHERE branch_id = ANY (${branchIds}::uuid[]) AND status IN ('UNPAID', 'PARTIAL') AND patient_id IS NOT NULL AND created_at < ${new Date(now.getTime() - 3 * DAY)} ORDER BY total_paise DESC LIMIT 15`;
+    const unpaid = await tx.invoice.findMany({ where: { id: { in: biggest.map((b) => b.id) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { totalPaise: "desc" } });
     const company = await companyDue(tx, unpaid.map((i) => i.id));
     for (const i of unpaid) {
       const due = dueOn(i) - (company.get(i.id) ?? 0); // a company's part is asked of the company
@@ -45,7 +48,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const critical = await findAlerts(tx, { AND: [labAlerts, { status: "OPEN", kind: "CRITICAL" }] }, 30);
     // Making a task of it never closes the alert: that takes an acknowledgement.
     for (const a of critical) out.unshift({ key: `lab-critical:${a.id}`, kind: "LAB_CRITICAL", title: `Critical ${a.item.testName} ${valueText(a.result)}: ${a.patient.fullName}`, detail: `On ${a.order.orderNo}. No doctor has acknowledged it yet.`, href: "/lab?tab=alerts", patientId: a.patientId, priority: "URGENT" });
-    const slow = await tx.labOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["ORDERED", "COLLECTED"] }, createdAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, take: 15 });
+    const slow = await tx.labOrder.findMany({ where: { id: { in: (await openLabOrders(tx, branchIds, ["ORDERED", "COLLECTED"], { limit: 15, before: { at: new Date(now.getTime() - DAY) }, oldestFirst: true })).map((o) => o.id) } }, include: { patient: { select: { fullName: true } } } });
     for (const o of slow) out.push({ key: `lab:${o.id}`, kind: "LAB", title: `Lab result pending: ${o.orderNo}`, detail: `${o.patient.fullName}'s order is over a day old and not resulted.`, href: `/lab`, patientId: o.patientId, priority: "HIGH" });
   }
   if (can("insurance:read")) {
@@ -160,7 +163,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
       if (seesResults(req)) alerts.push(...(await labInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${todayIst()}::date), 0) <= m.reorder_level) AS low,
+          SELECT (SELECT count(*) FROM hms.medicines m LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${ids}::uuid[]) AND expiry_date > ${todayIst()}::date GROUP BY 1) b ON b.medicine_id = m.id WHERE m.active AND COALESCE(b.qty, 0) <= m.reorder_level) AS low,
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${todayIst()}::date) AS expired`;
         if (Number(s?.expired)) alerts.push({ key: "stock-expired", severity: "critical", title: `${s!.expired} expired batch${Number(s!.expired) > 1 ? "es" : ""} still on the shelf`, detail: "Remove and write them off.", href: "/pharmacy/inventory?view=alerts", count: Number(s!.expired) });
         if (Number(s?.low)) alerts.push({ key: "stock-low", severity: "warning", title: `${s!.low} medicine${Number(s!.low) > 1 ? "s" : ""} low on stock`, detail: "At or below the reorder level.", href: "/pharmacy/purchases", count: Number(s!.low) });

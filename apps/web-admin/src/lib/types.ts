@@ -348,7 +348,7 @@ export interface PendingRx {
 export interface MessageRow {
   id: string
   template: string
-  status: 'QUEUED' | 'SENT' | 'FAILED' | 'SKIPPED'
+  status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'SKIPPED'
   body: string
   toPhone: string
   attempts: number
@@ -363,4 +363,9 @@ export interface MessagingSettings {
   followUpReminder: boolean
   cardExpiry: boolean
   reportReady: boolean
+  /** Reminders due between these times wait for the morning. The same time twice means at any hour. */
+  quietFrom: string
+  quietTo: string
+  /** False when the SMS service sends only approved texts, so nothing can be written by hand. */
+  freeText: boolean
 }

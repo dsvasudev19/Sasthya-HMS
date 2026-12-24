@@ -60,7 +60,7 @@ describe("rate limiting", () => {
   it("slows down password guessing on sign-in", async () => {
     const strict = await buildApp(appDb, { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, store: testStore, logger: false });
     let blocked = 0;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 45; i++) {
       const r = await strict.inject({ method: "POST", url: "/auth/login", payload: { phone: "9000000099", password: "wrong-password-1" } });
       if (r.statusCode === 429) blocked++;
     }

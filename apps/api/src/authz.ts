@@ -1,12 +1,12 @@
 import type { FastifyRequest } from "fastify";
 import { can, deniedBy, effectivePermissions, permissionLabel, type AccessOverride, type Condition, type Policy, type StaffClaims } from "@hms/auth";
 import { withTenant, type PrismaClient } from "@hms/db";
+import { SharedCache } from "@hms/ops";
 import { httpError } from "./util";
 
 export interface BranchInfo { id: string; code: string; name: string; isMain: boolean }
 
 interface TenantAccess {
-  at: number;
   roles: Map<string, string[]>;
   policies: Policy[];
   overrides: Map<string, AccessOverride[]>;
@@ -37,14 +37,14 @@ declare module "fastify" {
 let db: PrismaClient;
 export const configureAuthz = (client: PrismaClient) => { db = client; };
 
-const TTL = 5_000; // role and policy edits made through another server are seen within this time
-const tenantCache = new Map<string, TenantAccess>();
-const staffBranchCache = new Map<string, { at: number; ids: string[] }>();
+const TTL = 5_000; // the backstop: edits made through another server are announced and seen at once
+const tenantCache = new SharedCache<TenantAccess>("authz.tenant", TTL);
+const staffBranchCache = new SharedCache<string[]>("authz.branches", TTL, 20_000);
 
 export function clearAuthzCache(tenantId?: string) {
-  if (!tenantId) { tenantCache.clear(); staffBranchCache.clear(); return; }
-  tenantCache.delete(tenantId);
-  for (const k of [...staffBranchCache.keys()]) if (k.startsWith(`${tenantId}:`)) staffBranchCache.delete(k);
+  if (!tenantId) { tenantCache.drop(); staffBranchCache.drop(); return; }
+  tenantCache.drop(tenantId);
+  staffBranchCache.dropPrefix(`${tenantId}:`);
 }
 
 type PolicyRow = { id: string; name: string; enabled: boolean; permission: string; appliesToRoles: string[]; conditions: unknown; message: string; match: string; exceptRoles: string[]; validFrom: Date | null; validUntil: Date | null };
@@ -54,34 +54,23 @@ export const toPolicy = (p: PolicyRow): Policy => ({ id: p.id, name: p.name, ena
 const resolve = (t: TenantAccess, roles: string[], identityId: string): Set<string> =>
   effectivePermissions(roles.flatMap((r) => t.roles.get(r) ?? []), t.overrides.get(identityId) ?? []);
 
-async function loadTenant(tenantId: string): Promise<TenantAccess> {
-  const hit = tenantCache.get(tenantId);
-  if (hit && Date.now() - hit.at < TTL) return hit;
+const loadTenant = (tenantId: string) => tenantCache.get(tenantId, async (): Promise<TenantAccess> => {
   const [roles, policies, overrides, branches] = await Promise.all([
     db.tenantRole.findMany({ where: { tenantId } }),
     db.tenantPolicy.findMany({ where: { tenantId, enabled: true } }),
     db.userAccessOverride.findMany({ where: { tenantId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } }),
     withTenant(db, tenantId, (tx) => tx.branch.findMany({ where: { active: true }, orderBy: [{ isMain: "desc" }, { name: "asc" }] })),
   ]);
-  const v: TenantAccess = {
-    at: Date.now(),
+  return {
     roles: new Map(roles.map((r) => [r.key, r.permissions])),
     policies: policies.map(toPolicy),
     overrides: overrides.reduce((m, o) => m.set(o.identityId, [...(m.get(o.identityId) ?? []), { permission: o.permission, effect: o.effect, expiresAt: o.expiresAt }]), new Map<string, AccessOverride[]>()),
     branches: branches.map((b) => ({ id: b.id, code: b.code, name: b.name, isMain: b.isMain })),
   };
-  tenantCache.set(tenantId, v);
-  return v;
-}
+});
 
-async function staffBranches(tenantId: string, identityId: string): Promise<string[]> {
-  const key = `${tenantId}:${identityId}`;
-  const hit = staffBranchCache.get(key);
-  if (hit && Date.now() - hit.at < TTL) return hit.ids;
-  const ids = (await db.staffBranch.findMany({ where: { tenantId, identityId } })).map((r) => r.branchId);
-  staffBranchCache.set(key, { at: Date.now(), ids });
-  return ids;
-}
+const staffBranches = (tenantId: string, identityId: string) =>
+  staffBranchCache.get(`${tenantId}:${identityId}`, async () => (await db.staffBranch.findMany({ where: { tenantId, identityId } })).map((r) => r.branchId));
 
 export const istParts = (d = new Date()) => {
   const ist = new Date(d.getTime() + 5.5 * 3600_000);
