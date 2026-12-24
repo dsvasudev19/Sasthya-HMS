@@ -1,10 +1,12 @@
 import { ScanLine, ShoppingCart } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import ButtonLink from '../components/ButtonLink'
 import SetupCard from '../components/SetupCard'
 import { Tabs } from '../components/States'
 import { PageHeader } from '../components/ui'
+import { useMenu } from '../lib/nav'
 import { VIEW_LABEL, viewsFor, type View } from '../lib/workspace'
 import CheckIn from './CheckIn'
 import DoctorToday, { CallNext } from './today/Doctor'
@@ -15,7 +17,20 @@ import NurseToday from './today/Nurse'
 import { Attention, MyTasks } from './today/parts'
 import PharmacyToday from './today/Pharmacy'
 
-const SCREEN: Record<View, () => React.JSX.Element> = { doctor: DoctorToday, manage: ManageToday, desk: () => <CheckIn part />, nurse: NurseToday, lab: LabToday, pharmacy: PharmacyToday, insurance: InsuranceToday, general: () => <div className="grid gap-5 lg:grid-cols-2"><Attention /><MyTasks /></div> }
+/** For work that has no screen of its own, such as the kitchen or the scan room: the person's pages, then what waits for them. */
+function GeneralToday() {
+  const pages = useMenu().flatMap((g) => g.items).filter((i) => i.as === 'open' && i.to !== '/' && i.to !== '/tasks')
+  return (
+    <div className="space-y-5">
+      {pages.length > 0 && <nav aria-label="Your pages" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {pages.map((i) => <Link key={i.to} to={i.to} className="flex items-center gap-3 rounded-2xl border border-line bg-white p-4 text-sm font-semibold shadow-sm outline-none transition hover:border-brand-300 focus-visible:ring-4 focus-visible:ring-brand-200"><span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700">{i.icon}</span>{i.label}</Link>)}
+      </nav>}
+      <div className="grid gap-5 lg:grid-cols-2"><Attention /><MyTasks /></div>
+    </div>
+  )
+}
+
+const SCREEN: Record<View, () => React.JSX.Element> = { doctor: DoctorToday, manage: ManageToday, desk: () => <CheckIn part />, nurse: NurseToday, lab: LabToday, pharmacy: PharmacyToday, insurance: InsuranceToday, general: GeneralToday }
 
 /** The first page after signing in. It is the page of the person's own work, so nobody starts the day by looking for it. */
 export default function Workspace() {

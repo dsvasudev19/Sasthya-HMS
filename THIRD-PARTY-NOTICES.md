@@ -12,7 +12,7 @@ Our own code uses the work of others, listed here with their licences. Nothing i
 
 | Licence | Packages |
 |---|---|
-| MIT | 122 |
+| MIT | 123 |
 | ISC | 15 |
 | OFL-1.1 | 9 |
 | Apache-2.0 | 9 |
@@ -119,6 +119,7 @@ SOFTWARE.
 - color-name 1.1.4: Copyright (c) 2015 Dmitry Ivanov
 - decamelize 1.2.0: Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
 - dequal 2.0.3: Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
+- dicom-parser 1.8.21: Copyright (c) 2014 Chris Hafey (chafey@gmail.com)
 - fastfall 1.5.1: Copyright (c) 2015 Matteo Collina
 - ioredis 6.2.0: Copyright (c) 2015-2022 Zihua Li
 - mnemonist 0.40.5: Copyright (c) 2016 Guillaume Plique (Yomguithereal)
@@ -1497,7 +1498,7 @@ PERFORMANCE OF THIS SOFTWARE.
 
 | Licence | Packages |
 |---|---|
-| MIT | 10 |
+| MIT | 11 |
 | OFL-1.1 | 2 |
 | ISC | 2 |
 | Apache-2.0 | 1 |
@@ -1515,6 +1516,34 @@ PERFORMANCE OF THIS SOFTWARE.
 
 ```text
 MIT License
+
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### MIT
+
+- dicom-parser 1.8.21: Copyright (c) 2014 Chris Hafey (chafey@gmail.com)
+- set-cookie-parser 2.7.2: Copyright (c) 2015 Nathan Friedly <nathan@nfriedly.com> (http://nfriedly.com/)
+
+```text
+The MIT License (MIT)
 
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -2037,33 +2066,6 @@ PERFORMANCE OF THIS SOFTWARE.
 
 This product bundles QR Code Generator, which is available under a
 "MIT" license. For details, see src/third-party/qrcodegen.
-```
-
-### MIT
-
-- set-cookie-parser 2.7.2: Copyright (c) 2015 Nathan Friedly <nathan@nfriedly.com> (http://nfriedly.com/)
-
-```text
-The MIT License (MIT)
-
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ## In the phone apps

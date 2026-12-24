@@ -10,7 +10,9 @@ const of = (...keys: string[]) => { const p = DEFAULT_ROLES.filter((r) => keys.i
 describe('what each person sees first', () => {
   it('every built-in role gets the screen of its own work', () => {
     const seen = Object.fromEntries(DEFAULT_ROLES.map((r) => [r.key, viewsFor(of(r.key))[0]]))
-    assert.deepEqual(seen, { OWNER: 'manage', ADMIN: 'manage', DOCTOR: 'doctor', NURSE: 'nurse', RECEPTIONIST: 'desk', INSURANCE_DESK: 'insurance', PHARMACIST: 'pharmacy', CASHIER: 'pharmacy', PATHOLOGIST: 'lab', LAB_TECH: 'lab' })
+    assert.deepEqual(seen, { OWNER: 'manage', ADMIN: 'manage', DOCTOR: 'doctor', NURSE: 'nurse', RECEPTIONIST: 'desk', INSURANCE_DESK: 'insurance', PHARMACIST: 'pharmacy', CASHIER: 'pharmacy', PATHOLOGIST: 'lab', LAB_TECH: 'lab',
+      // The optional modules have no screen of their own here: these people start from a list of their pages.
+      RADIOLOGIST: 'general', RADIOGRAPHER: 'general', MRD: 'general', ACCOUNTANT: 'general', DIETITIAN: 'general', KITCHEN: 'general', BIOMEDICAL: 'general', CSSD: 'general' })
   })
   it('two kinds of work give two screens, and a role the hospital made itself goes by what it may do', () => {
     assert.deepEqual(viewsFor(of('OWNER', 'DOCTOR')), ['doctor', 'manage'])
