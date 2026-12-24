@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { createClient, resolveApiUrl, type Secrets } from './client'
 import { ApiError, sayIssues } from './errors'
+import { place } from './notice'
 import { createOutbox, type Draft } from './outbox'
 import { createCache, createVault, type Files } from './vault'
 import { readVitals, TRIAGE_VITALS, VISIT_VITALS } from './vitals'
@@ -232,5 +233,12 @@ describe('reading what was typed', () => {
     assert.deepEqual(readVitals(TRIAGE_VITALS, { systolic: '90' }).errors, {}, 'taken by touch')
     assert.deepEqual(readVitals(VISIT_VITALS, { bpSystolic: '90', bpDiastolic: ' ' }).errors, { bpDiastolic: 'Enter both numbers' }, 'a visit keeps one pressure, so half a new one would pair up with half an old one')
     assert.deepEqual(readVitals(TRIAGE_VITALS, { systolic: '0', diastolic: '0', pulse: '0' }).errors, {})
+  })
+})
+
+describe('what a notification may open', () => {
+  it('is the screen the server names, and otherwise the list of notifications', () => {
+    assert.equal(place({ screen: 'lab-alerts', alertId: 'x' }), 'lab-alerts'); assert.equal(place({ screen: 'appointments' }), 'appointments')
+    for (const bad of [null, {}, { screen: 'https://example.org' }, { screen: '/patients/1' }, { screen: 7 }, { url: 'lab-alerts' }]) assert.equal(place(bad), 'notifications')
   })
 })

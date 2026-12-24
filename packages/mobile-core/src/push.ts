@@ -1,19 +1,18 @@
 import * as Notifications from 'expo-notifications'
 import { Platform } from 'react-native'
 import type { Client } from './client'
+import { CHANNELS, place } from './notice'
 
-/** What a notification may point at: a place in the app, never an address or a command. */
 export type Tap = (where: string) => void
-const place = (data: unknown): string => { const w = (data as { open?: unknown } | null)?.open; return typeof w === 'string' && /^[a-z-]{2,30}$/.test(w) ? w : 'notifications' }
 
 /**
  * Notifications are an extra. Every step here may fail (no permission, no Google services, a server without the route) and the app works all the same;
  * nothing that matters is told only this way.
  */
-export function createPush(o: { client: Client; app: 'staff' | 'patient'; deviceId: () => Promise<string>; projectId: string | undefined; channel: { id: string; name: string; urgent: boolean } }) {
+export function createPush(o: { client: Client; app: 'staff' | 'patient'; deviceId: () => Promise<string>; projectId: string | undefined; channels: { urgent: string; other: string } }) {
   let token: string | null = null
   const on = Platform.OS !== 'web'
-  if (on) Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: o.channel.urgent, shouldSetBadge: false }) })
+  if (on) Notifications.setNotificationHandler({ handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: o.app === 'staff', shouldSetBadge: false }) })
   return {
     /** Whether the phone has been asked, and what the person said. */
     status: async (): Promise<'on' | 'off' | 'not-asked' | 'unavailable'> => {
@@ -24,7 +23,11 @@ export function createPush(o: { client: Client; app: 'staff' | 'patient'; device
     register: async (ask: boolean): Promise<boolean> => {
       if (!on || !o.projectId) return false
       try {
-        if (Platform.OS === 'android') await Notifications.setNotificationChannelAsync(o.channel.id, { name: o.channel.name, importance: o.channel.urgent ? Notifications.AndroidImportance.HIGH : Notifications.AndroidImportance.DEFAULT, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE })
+        if (Platform.OS === 'android') {
+          const kind = (id: string, name: string, importance: Notifications.AndroidImportance) => Notifications.setNotificationChannelAsync(id, { name, importance, lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE })
+          await kind(CHANNELS.urgent, o.channels.urgent, Notifications.AndroidImportance.HIGH)
+          await kind(CHANNELS.other, o.channels.other, Notifications.AndroidImportance.DEFAULT)
+        }
         let p = await Notifications.getPermissionsAsync()
         if (!p.granted && ask) p = await Notifications.requestPermissionsAsync()
         if (!p.granted) return false

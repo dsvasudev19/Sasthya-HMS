@@ -76,6 +76,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const saved = await core.cache.get<Me>(SELF, '/me').catch(() => null)
       if (saved) await show(saved.data)
       await refresh()
+      if (inside.current) void core.push.register(false) // the phone's address may have changed since the last time
     })()
     return off
   }, [show, leave, refresh])

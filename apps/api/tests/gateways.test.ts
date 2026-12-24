@@ -7,6 +7,7 @@ import { createProvider, deliverDue, deliverPush, checkReceipts, ExpoPush, Gupsh
 import { buildApp } from "../src/app";
 import { addStaff, admin, appDb, APP_SECRET, auth, cleanupIdentities, cleanupTenant, makeTenant, newPhone, noKnownAllergies, patientToken, provider as consoleProvider, staffToken, testStore, type Fixture } from "./helpers";
 import { freePort } from "./servers";
+import { CHANNELS, place } from "../../../packages/mobile-core/src/notice";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 let app: App, T: Fixture, desk: string, owner: string; const phones: string[] = [];
@@ -141,7 +142,7 @@ describe("notifications on phones", () => {
     await critical();
     let list = await rows(); assert.equal(list.length, 1); assert.equal(list[0]!.kind, "LAB_CRITICAL"); assert.equal(list[0]!.token, t); assert.ok(list[0]!.urgent);
     assert.deepEqual(await deliverPush(appDb, push, T.tenantId), { sent: 1, failed: 0, retried: 0, more: false });
-    const m = sent.at(-1)![0]!; assert.equal(m.priority, "high"); assert.equal(m.to, t); assert.doesNotMatch(JSON.stringify(m), /Kali|Umesh|otassium|\d\.\d/);
+    const m = sent.at(-1)![0]!; assert.equal(m.priority, "high"); assert.equal(m.to, t); assert.equal((m as { channelId?: string }).channelId, CHANNELS.urgent, "a kind the app sets up on Android"); assert.equal(place(m.data), "lab-alerts", "what a tap opens"); assert.doesNotMatch(JSON.stringify(m), /Kali|Umesh|otassium|\d\.\d/);
     assert.equal((await checkReceipts(appDb, push, T.tenantId)).checked, 0, "not asked before a quarter of an hour"); await checkReceipts(appDb, push, T.tenantId, new Date(Date.now() + 16 * 60_000));
     list = await rows(); assert.equal(list[0]!.status, "DELIVERED");
   });
