@@ -1,52 +1,44 @@
-import { Ionicons } from '@expo/vector-icons'
-import { useState } from 'react'
-import { Text, View } from 'react-native'
-import { Button, Card, colors, ErrorText, Muted, Screen, TextField } from '@hms/ui-native'
-import { api } from '../api'
+import { useEffect, useState } from 'react'
+import { View } from 'react-native'
+import { useAction } from '@hms/mobile-core'
+import { Button, Chips, Field, Muted, Note, Screen, T, Title } from '@hms/ui-native'
+import { core, post } from '../core'
 import { useSession } from '../session'
 
+const RESEND_S = 30
+/** Signing in with a code sent to the mobile number. */
 export default function Login() {
-  const { signIn } = useSession()
-  const [phone, setPhone] = useState('')
-  const [code, setCode] = useState('')
-  const [sent, setSent] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const request = async () => {
-    setBusy(true); setError(null)
-    try {
-      const r = await api<{ devCode?: string }>('/patient/otp/request', { method: 'POST', body: JSON.stringify({ phone }) })
-      setSent(true)
-      if (r.devCode) setCode(r.devCode) // development only: the server returns the code instead of sending an SMS
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-  const verify = async () => {
-    setBusy(true); setError(null)
-    try {
-      const r = await api<{ token: string }>('/patient/otp/verify', { method: 'POST', body: JSON.stringify({ phone, code }) })
-      await signIn(r.token)
-    } catch (e) { setError((e as Error).message); setBusy(false) }
-  }
-
+  const { t, err, lang, setLang, signIn, notice } = useSession(), act = useAction()
+  const [phone, setPhone] = useState(''), [sentTo, setSentTo] = useState<string | null>(null), [code, setCode] = useState(''), [again, setAgain] = useState(0), [dev, setDev] = useState<string | null>(null)
+  const number = phone.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, ''), ok = /^[6-9]\d{9}$/.test(number)
+  useEffect(() => { if (again <= 0) return; const x = setTimeout(() => setAgain(again - 1), 1000); return () => clearTimeout(x) }, [again])
+  const send = () => act.run(async () => { const r = await post<{ devCode?: string }>('/patient/otp/request', { phone: number }); setSentTo(number); setCode(''); setAgain(RESEND_S); setDev(r.devCode ?? null) }, 'send')
+  const check = (c = code) => act.run(async () => { const r = await post<{ token: string }>('/patient/otp/verify', { phone: sentTo, code: c, device: core.deviceName() }); await signIn(r.token) }, 'check')
+  const problem = act.error ? (sentTo && act.error.status === 401 ? t('codeWrong') : err(act.error)) : null
   return (
-    <View style={{ flex: 1, backgroundColor: colors.lime }}>
-      <Screen bg={colors.lime}>
-        <View style={{ alignItems: 'center', marginTop: 56, marginBottom: 12, gap: 8 }}>
-          <Ionicons name="heart-circle" size={64} color={colors.brand800} />
-          <Text style={{ fontSize: 32, fontWeight: '800', fontStyle: 'italic', color: colors.brand900 }}>Swasthya</Text>
-          <Muted>Your hospital, in your pocket</Muted>
-        </View>
-        <Card highlight style={{ gap: 14 }}>
-          <Text style={{ fontSize: 18, fontWeight: '700', color: colors.ink }}>{sent ? 'Enter the code' : 'Sign in with your mobile number'}</Text>
-          <TextField label="Mobile number" keyboardType="number-pad" maxLength={10} value={phone} editable={!sent} onChangeText={(t) => setPhone(t.replace(/\D/g, ''))} placeholder="10-digit number" />
-          {sent && <TextField label="6-digit code" keyboardType="number-pad" maxLength={6} value={code} onChangeText={(t) => setCode(t.replace(/\D/g, ''))} />}
-          <ErrorText>{error}</ErrorText>
-          {sent
-            ? <><Button title="Verify and continue" onPress={verify} loading={busy} disabled={code.length !== 6} /><Button title="Use a different number" variant="ghost" onPress={() => { setSent(false); setCode('') }} /></>
-            : <Button title="Send code" onPress={request} loading={busy} disabled={phone.length !== 10} />}
-        </Card>
-      </Screen>
-    </View>
+    <Screen>
+      <View style={{ marginTop: 16, alignItems: 'flex-end' }}><Chips value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी' }]} /></View>
+      <T bold color="brandText">Swasthya</T>
+      <Title>{t(sentTo ? 'codeTitle' : 'signInTitle')}</Title>
+      <Muted>{sentTo ? t('codeSent', { phone: sentTo }) : t('signInSub')}</Muted>
+      {notice && !sentTo ? <Note tone="info">{t(notice)}</Note> : null}
+      {!sentTo ? (
+        <>
+          <Field label={t('mobile')} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" maxLength={14} value={phone} onChangeText={setPhone} error={phone.length >= 10 && !ok ? t('mobileBad') : null} onSubmitEditing={() => { if (ok) void send() }} />
+          {problem ? <Note tone="bad">{problem}</Note> : null}
+          <Button title={t('sendCode')} disabled={!ok} loading={!!act.busy} onPress={() => void send()} />
+        </>
+      ) : (
+        <>
+          <Field label={t('code')} autoFocus keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={6} value={code} onChangeText={(x) => { const c = x.replace(/\D/g, ''); setCode(c); if (c.length === 6) void check(c) }} />
+          {__DEV__ && dev ? <Muted>{dev}</Muted> : null}
+          {problem ? <Note tone="bad">{problem}</Note> : null}
+          <Button title={t('signIn')} disabled={code.length !== 6} loading={act.busy === 'check'} onPress={() => void check()} />
+          <Button kind="ghost" title={again > 0 ? t('codeAgainIn', { s: again }) : t('codeAgain')} disabled={again > 0} loading={act.busy === 'send'} onPress={() => void send()} />
+          <Button kind="quiet" title={t('otherNumber')} onPress={() => { act.clear(); setSentTo(null); setCode('') }} />
+          <Muted>{t('neverAsk')}</Muted>
+        </>
+      )}
+    </Screen>
   )
 }

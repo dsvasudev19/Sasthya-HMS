@@ -1,177 +1,69 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
-import { Button, Card, Chip, colors, ErrorText, Muted, Row, Screen, TextField, Title } from '@hms/ui-native'
-import { api } from '../api'
-import { useSession } from '../session'
-import type { Branch, Doctor, Hospital, Slot } from '../types'
+import { Linking } from 'react-native'
+import { addDays, clock, day, istToday, useAction, useData } from '@hms/mobile-core'
+import { Button, Calendar, Card, Chip, Chips, Empty, Field, Heading, Muted, Note, Row, Screen, T } from '@hms/ui-native'
+import { calendarWords, drName, rupees, Show, useGo, useKey } from '../bits'
+import { api, core, post } from '../core'
+import { useMe } from '../session'
+import type { Branch, Doctor, Visit } from '../types'
 
-const SLOTS = [[9, 0], [10, 0], [11, 0], [12, 0], [16, 0], [17, 0], [18, 0]] as const
+export interface Free { time: string; doctorId: string; doctorName?: string | null }
+const MAX_AHEAD = 60, LOOK = 14
+/** Where the hospital publishes the free times of one doctor, or of anyone at the branch. */
+const freePath = (tenantId: string, branchId: string, doctorId: string | null, date: string) => `/public/hospitals/${tenantId}/${doctorId ? `doctors/${doctorId}/` : ''}slots?date=${date}&branchId=${branchId}`
+type Answer = ({ time: string } & ({ available: boolean } | { doctorId: string; doctorName: string | null }))[]
+const readFree = (a: Answer, doctorId: string | null): Free[] => a.flatMap((s) => ('available' in s ? (s.available && doctorId ? [{ time: s.time, doctorId }] : []) : [{ time: s.time, doctorId: s.doctorId }]))
 
-const atSlot = (dayOffset: number, [h, m]: readonly [number, number]) => {
-  const d = new Date()
-  d.setDate(d.getDate() + dayOffset)
-  d.setHours(h, m, 0, 0)
-  return d
-}
-
-export default function Book({ done }: { done: () => void }) {
-  const { me, refresh } = useSession()
-  const [q, setQ] = useState('')
-  const [hospitals, setHospitals] = useState<Hospital[]>([])
-  const [hospital, setHospital] = useState<Hospital | null>(null)
-  const [fullName, setFullName] = useState(me?.identity.name ?? '')
-  const [doctors, setDoctors] = useState<Doctor[]>([])
-  const [branches, setBranches] = useState<Branch[]>([])
-  const [branchId, setBranchId] = useState<string | undefined>()
-  const [openSlots, setOpenSlots] = useState<Slot[] | null>(null)
-  const [slotTime, setSlotTime] = useState<string | null>(null)
-  const [doctorId, setDoctorId] = useState<string | undefined>()
-  const [day, setDay] = useState(0)
-  const [slot, setSlot] = useState<number | null>(null)
-  const [channel, setChannel] = useState<'IN_PERSON' | 'TELE'>('IN_PERSON')
-  const [reason, setReason] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [booked, setBooked] = useState<{ tokenNo: number } | null>(null)
-
-  useEffect(() => {
-    const t = setTimeout(() => api<Hospital[]>(`/public/hospitals?q=${encodeURIComponent(q)}`).then(setHospitals).catch(() => setHospitals([])), 250)
-    return () => clearTimeout(t)
-  }, [q])
-
-  const linked = !!hospital && !!me?.hospitals.some((h) => h.tenantId === hospital.id)
-
-  useEffect(() => {
-    if (!hospital) return
-    api<Branch[]>(`/public/hospitals/${hospital.id}/branches`).then((b) => { setBranches(b); setBranchId((cur) => cur ?? b.find((x) => x.isMain)?.id ?? b[0]?.id) }).catch(() => setBranches([]))
-  }, [hospital])
-  useEffect(() => {
-    if (!hospital) return
-    setDoctorId(undefined)
-    api<Doctor[]>(`/public/hospitals/${hospital.id}/doctors${branchId ? `?branchId=${branchId}` : ''}`).then(setDoctors).catch(() => setDoctors([]))
-  }, [hospital, branchId])
-
-  // A doctor who keeps a schedule is booked into their real free slots; otherwise the usual times are offered.
-  const chosen = doctors.find((d) => d.id === doctorId)
-  const scheduled = !!chosen?.hasSchedule && !!branchId
-  const dayKey = useMemo(() => { const d = new Date(); d.setDate(d.getDate() + day); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10) }, [day])
-  useEffect(() => {
-    setSlotTime(null); setOpenSlots(null)
-    if (!hospital || !scheduled || !doctorId || !branchId) return
-    api<Slot[]>(`/public/hospitals/${hospital.id}/doctors/${doctorId}/slots?date=${dayKey}&branchId=${branchId}`).then(setOpenSlots).catch(() => setOpenSlots([]))
-  }, [hospital, scheduled, doctorId, branchId, dayKey])
-
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => atSlot(i, [0, 0])), [])
-  const slotTimes = useMemo(() => SLOTS.map((s, i) => ({ i, date: atSlot(day, s) })).filter((s) => s.date.getTime() > Date.now()), [day])
-
-  const join = async () => {
-    if (!hospital) return
-    setBusy(true); setError(null)
-    try {
-      await api(`/patient/hospitals/${hospital.id}/join`, { method: 'POST', body: JSON.stringify({ fullName: fullName || undefined }) })
-      await refresh()
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-
-  const confirm = async () => {
-    if (!hospital || (scheduled ? slotTime === null : slot === null)) return
-    setBusy(true); setError(null)
-    try {
-      const r = await api<{ tokenNo: number }>('/patient/appointments', {
-        method: 'POST',
-        body: JSON.stringify({ tenantId: hospital.id, branchId, doctorId, scheduledAt: scheduled ? slotTime : atSlot(day, SLOTS[slot!]!).toISOString(), channel, reason: reason || undefined }),
-      })
-      setBooked(r)
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
-
-  if (booked) {
-    return (
-      <Screen>
-        <Card highlight style={{ alignItems: 'center', gap: 8, paddingVertical: 28 }}>
-          <Text style={{ fontSize: 40 }}>✓</Text>
-          <Title>Appointment booked</Title>
-          <Muted>Your token number</Muted>
-          <Text style={{ fontSize: 48, fontWeight: '800', color: colors.brand700 }}>#{booked.tokenNo}</Text>
-          <Muted>{hospital?.name}</Muted>
-        </Card>
-        <Button title="Done" onPress={done} />
-      </Screen>
-    )
-  }
-
+export function SlotPicker({ tenantId, branchId, doctorId, value, onChange }: { tenantId: string; branchId: string; doctorId: string | null; value: Free | null; onChange: (s: Free | null) => void }) {
+  const { t, err, lang } = useMe(), today = istToday(core.client.now())
+  const [date, setDate] = useState(today), [none, setNone] = useState(false), act = useAction()
+  const path = freePath(tenantId, branchId, doctorId, date), d = useData<Answer>(core, path, { save: false }), free = useMemo(() => (d.data ? readFree(d.data, doctorId) : null), [d.data, doctorId])
+  useEffect(() => { onChange(null); setNone(false) }, [path])
+  const first = () => act.run(async () => { for (let i = 0; i < LOOK; i++) { const x = addDays(today, i); if (readFree(await api<Answer>(freePath(tenantId, branchId, doctorId, x)), doctorId).length) return setDate(x) } setNone(true) })
+  // With "any doctor" one time may be free with several: one button per time, and whoever is first in the list takes it.
+  const times = useMemo(() => { const seen = new Set<string>(); return (free ?? []).filter((s) => !seen.has(s.time) && !!seen.add(s.time)) }, [free])
+  const hour = (s: Free) => new Date(Date.parse(s.time) + 5.5 * 3_600_000).getUTCHours()
+  const parts = [[t('morning'), times.filter((s) => hour(s) < 12)], [t('afternoon'), times.filter((s) => hour(s) >= 12 && hour(s) < 17)], [t('evening'), times.filter((s) => hour(s) >= 17)]] as const
   return (
-    <Screen>
-      <Title>Book an appointment</Title>
+    <>
+      <Heading>{t('whichDay')}</Heading>
+      <Card><Calendar key={date.slice(0, 7)} value={date} min={today} max={addDays(today, MAX_AHEAD)} onChange={setDate} words={calendarWords(lang, t('back'), t('next'))} /></Card>
+      <Heading>{t('whichTime')}</Heading>
+      <T bold>{day(`${date}T12:00:00+05:30`, lang)}</T>
+      {act.error ? <Note tone="bad">{err(act.error)}</Note> : null}
+      {d.error ? <Note tone="bad" action={{ label: t('tryAgain'), onPress: () => void d.reload() }}>{err(d.error)}</Note> : free === null ? <Muted>{t('loading')}</Muted> : !times.length ? <><Muted>{none ? t('noneSoon') : t('noTimes')}</Muted>{!none ? <Button small kind="ghost" title={t('firstFree')} loading={!!act.busy} onPress={() => void first()} /> : null}</>
+        : parts.filter(([, l]) => l.length).map(([label, l]) => <Card key={label}><T size="small" bold>{label}</T><Row>{l.map((s) => <Chip key={s.time} label={clock(s.time, lang)} selected={value?.time === s.time} onPress={() => onChange(s)} />)}</Row></Card>)}
+    </>
+  )
+}
+export const CallButton = ({ phone }: { phone: string | null | undefined }) => { const { t } = useMe(); return phone ? <Button kind="ghost" icon="call" title={t('call', { phone })} onPress={() => void Linking.openURL(`tel:${phone}`)} /> : null }
 
-      {!hospital && (
-        <View style={{ gap: 10 }}>
-          <TextField label="Find your hospital" value={q} onChangeText={setQ} placeholder="Search by name" />
-          {hospitals.map((h) => (
-            <Pressable key={h.id} onPress={() => setHospital(h)}>
-              <Card><Text style={{ fontWeight: '700', color: colors.ink, fontSize: 16 }}>{h.name}</Text><Muted>{h.kind === 'CLINIC' ? 'Clinic' : 'Hospital'}</Muted></Card>
-            </Pressable>
-          ))}
-          {hospitals.length === 0 && <Muted>No hospitals found.</Muted>}
-        </View>
-      )}
-
-      {hospital && (
+export default function Book({ tenantId: start }: { tenantId?: string }) {
+  const { me, t, err, lang } = useMe(), nav = useGo(), act = useAction(), key = useKey()
+  const [tid, setTid] = useState(start ?? me.hospitals[0]?.tenantId ?? ''), h = me.hospitals.find((x) => x.tenantId === tid)
+  const [who, setWho] = useState<string | null>(null), [branch, setBranch] = useState<string | null>(null), [how, setHow] = useState<'IN_PERSON' | 'TELE'>('IN_PERSON'), [doc, setDoc] = useState<string | 'any' | null>(null), [slot, setSlot] = useState<Free | null>(null), [reason, setReason] = useState(''), [made, setMade] = useState<Visit | null>(null)
+  const branches = useData<Branch[]>(core, tid ? `/public/hospitals/${tid}/branches` : null), at = branches.data?.find((b) => b.id === branch) ?? branches.data?.find((b) => b.isMain) ?? branches.data?.[0]
+  const doctors = useData<Doctor[]>(core, tid && at ? `/public/hospitals/${tid}/doctors?branchId=${at.id}` : null)
+  // Another choice is another booking: a new id, so that only a repeat of the very same one counts as a repeat.
+  useEffect(() => { key.renew(); act.clear() }, [tid, who, at?.id, how, doc, slot?.time])
+  useEffect(() => { setDoc(null); setSlot(null) }, [tid, at?.id])
+  if (!h) return <Screen><Empty icon="business-outline" title={t('noHospital')} action={{ label: t('chooseHospital'), onPress: () => nav.open({ at: 'hospitals' }) }}>{t('noHospitalSub')}</Empty></Screen>
+  if (made) return <Screen><Empty icon="checkmark-circle-outline" title={t('booked')}>{`${day(made.scheduledAt, lang)}, ${clock(made.scheduledAt, lang)}`}</Empty>{made.tokenNo !== null && how === 'IN_PERSON' ? <T center bold>{t('tokenNo', { n: made.tokenNo })}</T> : null}<Button title={t('done')} onPress={() => { nav.back(true); nav.go('visits') }} /></Screen>
+  const chosen = doctors.data?.find((d) => d.id === doc), anyone = doctors.data?.some((d) => d.hasSchedule), fee = how === 'TELE' ? chosen?.feeTelePaise : chosen?.feeInPersonPaise
+  const book = () => act.run(async () => { const v = await post<Visit>('/patient/appointments', { tenantId: tid, branchId: at!.id, doctorId: slot!.doctorId, scheduledAt: slot!.time, channel: how, reason: reason.trim() || undefined, patientId: who ?? h.patientId }, key.get()); key.renew(); setMade(v) })
+  return (
+    <Screen foot={h.takes.bookings ? <>{act.error ? <Note tone="bad">{act.error.unreachable ? t('bookMaybe') : err(act.error)}</Note> : null}<Button title={slot ? t('confirmBook', { when: `${day(slot.time, lang)}, ${clock(slot.time, lang)}` }) : t('pickTime')} disabled={!slot} loading={!!act.busy} onPress={() => void book()} /></> : undefined}>
+      {me.hospitals.length > 1 ? <Chips label={t('where')} value={tid} onChange={(v) => { setTid(v); setWho(null); setBranch(null); setHow('IN_PERSON') }} options={me.hospitals.map((x) => ({ value: x.tenantId, label: x.name }))} /> : <T bold>{h.name}</T>}
+      {!h.takes.bookings ? <><Note tone="warn">{t('notTaking', { hospital: h.name })}</Note><CallButton phone={h.phone} /></> : (
         <>
-          <Card><Row style={{ justifyContent: 'space-between' }}><Text style={{ fontWeight: '700', color: colors.ink, flex: 1 }}>{hospital.name}</Text><Chip label="Change" onPress={() => { setHospital(null); setSlot(null); setDoctorId(undefined) }} /></Row></Card>
-
-          {!linked ? (
-            <Card style={{ gap: 12 }}>
-              <Text style={{ fontWeight: '700', color: colors.ink }}>First visit here? Register in a few seconds.</Text>
-              <Muted>If the hospital already has you on record, we will connect you to it.</Muted>
-              <TextField label="Your full name" value={fullName} onChangeText={setFullName} />
-              <ErrorText>{error}</ErrorText>
-              <Button title="Continue" onPress={join} loading={busy} />
-            </Card>
-          ) : (
-            <>
-              {branches.length > 1 && (
-                <View style={{ gap: 8 }}>
-                  <Text style={{ fontWeight: '700', color: colors.ink }}>Branch</Text>
-                  <Row>{branches.map((b) => <Chip key={b.id} label={b.name} selected={branchId === b.id} onPress={() => { setBranchId(b.id); setSlot(null) }} />)}</Row>
-                </View>
-              )}
-              <View style={{ gap: 8 }}>
-                <Text style={{ fontWeight: '700', color: colors.ink }}>Doctor</Text>
-                <Row>
-                  <Chip label="Any doctor" selected={!doctorId} onPress={() => setDoctorId(undefined)} />
-                  {doctors.map((d) => <Chip key={d.id} label={d.name ?? 'Doctor'} selected={doctorId === d.id} onPress={() => setDoctorId(d.id)} />)}
-                </Row>
-                {chosen && (chosen.specialty || chosen.feeInPersonPaise != null) ? <Muted>{[chosen.specialty, chosen.qualification, chosen.feeInPersonPaise != null ? `Fee ₹${chosen.feeInPersonPaise / 100}` : null].filter(Boolean).join(' · ')}</Muted> : null}
-              </View>
-              <View style={{ gap: 8 }}>
-                <Text style={{ fontWeight: '700', color: colors.ink }}>Day</Text>
-                <Row>{days.map((d, i) => <Chip key={i} label={i === 0 ? 'Today' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric' })} selected={day === i} onPress={() => { setDay(i); setSlot(null); setSlotTime(null) }} />)}</Row>
-              </View>
-              <View style={{ gap: 8 }}>
-                <Text style={{ fontWeight: '700', color: colors.ink }}>Time</Text>
-                {scheduled ? (
-                  <>
-                    <Row>{(openSlots ?? []).filter((s) => s.available).map((s) => <Chip key={s.time} label={new Date(s.time).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })} selected={slotTime === s.time} onPress={() => setSlotTime(s.time)} />)}</Row>
-                    {openSlots === null && <Muted>Looking for free times…</Muted>}
-                    {openSlots !== null && openSlots.filter((s) => s.available).length === 0 && <Muted>No free times with this doctor on this day. Try another day.</Muted>}
-                  </>
-                ) : (
-                  <>
-                    <Row>{slotTimes.map(({ i, date }) => <Chip key={i} label={date.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })} selected={slot === i} onPress={() => setSlot(i)} />)}</Row>
-                    {slotTimes.length === 0 && <Muted>No more slots today. Pick another day.</Muted>}
-                  </>
-                )}
-              </View>
-              <View style={{ gap: 8 }}>
-                <Text style={{ fontWeight: '700', color: colors.ink }}>Visit type</Text>
-                <Row><Chip label="In person" selected={channel === 'IN_PERSON'} onPress={() => setChannel('IN_PERSON')} /><Chip label="Tele-consultation" selected={channel === 'TELE'} onPress={() => setChannel('TELE')} /></Row>
-              </View>
-              <TextField label="Reason for visit (optional)" value={reason} onChangeText={setReason} maxLength={300} />
-              <ErrorText>{error}</ErrorText>
-              <Button title="Confirm appointment" onPress={confirm} loading={busy} disabled={scheduled ? slotTime === null : slot === null} />
-            </>
-          )}
+          {h.people.length > 1 ? <Chips label={t('forWhom')} value={who ?? h.patientId} onChange={setWho} options={h.people.map((p) => ({ value: p.id, label: p.relation === 'SELF' ? t('you') : p.name }))} /> : null}
+          <Show d={branches}>{(l) => (l.length > 1 ? <Chips label={t('branch')} value={at?.id ?? null} onChange={setBranch} options={l.map((b) => ({ value: b.id, label: b.name }))} /> : null)}</Show>
+          {h.takes.video ? <Chips label={t('how')} value={how} onChange={setHow} options={[{ value: 'IN_PERSON', label: t('inPerson') }, { value: 'TELE', label: t('video') }]} /> : null}
+          <Show d={doctors}>{(l) => <Chips label={t('doctor')} value={doc} onChange={setDoc} options={[...(anyone && l.length > 1 ? [{ value: 'any', label: t('anyDoctor') }] : []), ...l.map((d) => ({ value: d.id, label: [drName(d.name, lang), d.specialty].filter(Boolean).join(', ') }))]} />}</Show>
+          {fee ? <Muted>{t('fee', { fee: rupees(fee) })}</Muted> : null}
+          {chosen && !chosen.hasSchedule ? <><Note tone="info">{t('callToBook')}</Note><CallButton phone={at?.phone ?? h.phone} /></> : at && doc ? <SlotPicker tenantId={tid} branchId={at.id} doctorId={doc === 'any' ? null : doc} value={slot} onChange={setSlot} /> : null}
+          {slot ? <Field label={t('reason')} maxLength={300} value={reason} onChangeText={(x) => { setReason(x); key.renew() }} /> : null}
+          <Muted>{t('reasonHint')}</Muted>
         </>
       )}
     </Screen>

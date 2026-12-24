@@ -71,7 +71,7 @@ export function Chip({ label, selected, onPress, disabled }: { label: string; se
   const p = usePalette()
   return (
     <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ checked: !!selected, disabled: !!disabled }} disabled={disabled} onPress={onPress}
-      style={{ minHeight: 44, justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, backgroundColor: selected ? p.brand : p.card, borderColor: selected ? p.brand : p.edge, opacity: disabled ? 0.45 : 1 }}>
+      style={{ minHeight: 44, maxWidth: '100%', justifyContent: 'center', borderRadius: radius.pill, paddingHorizontal: 16, paddingVertical: 8, borderWidth: 1, backgroundColor: selected ? p.brand : p.card, borderColor: selected ? p.brand : p.edge, opacity: disabled ? 0.45 : 1 }}>
       <Text maxFontSizeMultiplier={1.6} style={{ color: selected ? p.onBrand : p.ink, fontWeight: '600', fontSize: 15 }}>{label}</Text>
     </Pressable>
   )
