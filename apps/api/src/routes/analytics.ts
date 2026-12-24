@@ -73,7 +73,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       }
       if (pharmacy) {
         const [s] = await tx.$queryRaw<{ low: bigint; soon: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${today}::date), 0) <= m.reorder_level) AS low,
+          SELECT (SELECT count(*) FROM hms.medicines m LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${ids}::uuid[]) AND expiry_date > ${today}::date GROUP BY 1) b ON b.medicine_id = m.id WHERE m.active AND COALESCE(b.qty, 0) <= m.reorder_level) AS low,
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > ${today}::date AND expiry_date <= ${addDays(today, 60)}::date) AS soon,
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${today}::date) AS expired`;
         attention["lowStock"] = num(s?.low); attention["expiringSoon"] = num(s?.soon); attention["expiredStock"] = num(s?.expired);

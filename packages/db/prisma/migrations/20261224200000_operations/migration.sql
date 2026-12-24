@@ -254,7 +254,6 @@ CREATE POLICY tenant_isolation ON "hms"."search_keys" USING ("tenant_id" = "hms"
 CREATE INDEX "appointments_tenant_id_patient_id_scheduled_at_idx" ON "hms"."appointments"("tenant_id", "patient_id", "scheduled_at");
 CREATE INDEX "messages_tenant_id_patient_id_idx" ON "hms"."messages"("tenant_id", "patient_id");
 CREATE INDEX "dispenses_tenant_id_patient_id_idx" ON "hms"."dispenses"("tenant_id", "patient_id");
-CREATE INDEX "dispenses_tenant_id_consultation_id_idx" ON "hms"."dispenses"("tenant_id", "consultation_id");
 CREATE INDEX "er_visits_tenant_id_patient_id_idx" ON "hms"."er_visits"("tenant_id", "patient_id");
 CREATE INDEX "surgeries_tenant_id_patient_id_idx" ON "hms"."surgeries"("tenant_id", "patient_id");
 CREATE INDEX "claims_tenant_id_patient_id_idx" ON "hms"."claims"("tenant_id", "patient_id");
@@ -262,13 +261,34 @@ CREATE INDEX "tasks_tenant_id_patient_id_idx" ON "hms"."tasks"("tenant_id", "pat
 CREATE INDEX "feedback_tenant_id_patient_id_idx" ON "hms"."feedback"("tenant_id", "patient_id");
 CREATE INDEX "documents_tenant_id_appointment_id_idx" ON "hms"."documents"("tenant_id", "appointment_id");
 CREATE INDEX "documents_tenant_id_created_at_idx" ON "hms"."documents"("tenant_id", "created_at");
-CREATE INDEX "lab_orders_tenant_id_consultation_id_idx" ON "hms"."lab_orders"("tenant_id", "consultation_id");
 CREATE INDEX "stock_batches_tenant_id_medicine_id_idx" ON "hms"."stock_batches"("tenant_id", "medicine_id");
 CREATE INDEX "stock_movements_tenant_id_medicine_id_created_at_idx" ON "hms"."stock_movements"("tenant_id", "medicine_id", "created_at");
 CREATE INDEX "stock_movements_tenant_id_batch_id_idx" ON "hms"."stock_movements"("tenant_id", "batch_id");
 CREATE INDEX "dispense_lines_tenant_id_medicine_id_idx" ON "hms"."dispense_lines"("tenant_id", "medicine_id");
 CREATE INDEX "consultations_tenant_id_completed_at_idx" ON "hms"."consultations"("tenant_id", "completed_at");
 CREATE INDEX "consultations_tenant_id_follow_up_on_idx" ON "hms"."consultations"("tenant_id", "follow_up_on");
+-- The newest patients first is the screen every desk opens.
+CREATE INDEX "patients_tenant_id_created_at_idx" ON "hms"."patients"("tenant_id", "created_at");
+-- A list of fifty rows fetches what belongs to them in one query that names the hospital fifty times over. PostgreSQL then takes an index that begins with
+-- the hospital for fifty times fifty lookups, and reads everything the hospital has instead. An index on the parent alone is what it does use.
+CREATE INDEX "invoices_appointment_id_idx" ON "hms"."invoices"("appointment_id");
+CREATE INDEX "consultations_appointment_id_idx" ON "hms"."consultations"("appointment_id");
+CREATE INDEX "lab_order_items_order_id_idx" ON "hms"."lab_order_items"("order_id");
+CREATE INDEX "invoice_lines_invoice_id_idx" ON "hms"."invoice_lines"("invoice_id");
+CREATE INDEX "payments_invoice_id_idx" ON "hms"."payments"("invoice_id");
+CREATE INDEX "refunds_invoice_id_idx" ON "hms"."refunds"("invoice_id");
+CREATE INDEX "credit_notes_invoice_id_idx" ON "hms"."credit_notes"("invoice_id");
+CREATE INDEX "dispense_lines_dispense_id_idx" ON "hms"."dispense_lines"("dispense_id");
+CREATE INDEX "dispenses_consultation_id_idx" ON "hms"."dispenses"("consultation_id");
+CREATE INDEX "dispenses_invoice_id_idx" ON "hms"."dispenses"("invoice_id");
+CREATE INDEX "prescription_items_consultation_id_idx" ON "hms"."prescription_items"("consultation_id");
+CREATE INDEX "lab_orders_consultation_id_idx" ON "hms"."lab_orders"("consultation_id");
+CREATE INDEX "lab_result_alerts_order_id_idx" ON "hms"."lab_result_alerts"("order_id");
+CREATE INDEX "lab_result_revisions_order_id_idx" ON "hms"."lab_result_revisions"("order_id");
+CREATE INDEX "admission_charges_admission_id_idx" ON "hms"."admission_charges"("admission_id");
+CREATE INDEX "bed_stays_admission_id_idx" ON "hms"."bed_stays"("admission_id");
+CREATE INDEX "patients_merged_into_id_idx" ON "hms"."patients"("merged_into_id");
+CREATE INDEX "tele_sessions_appointment_id_idx" ON "hms"."tele_sessions"("appointment_id");
 -- The status sits in the index so that counting reads the index alone. It cannot narrow the search by itself: comparing a status is one more thing
 -- PostgreSQL will not do before the hospital has been checked.
 CREATE INDEX "lab_orders_tenant_id_branch_id_created_at_status_idx" ON "hms"."lab_orders"("tenant_id", "branch_id", "created_at", "status");

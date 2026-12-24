@@ -292,6 +292,8 @@ model Patient {
   @@unique([tenantId, patientNo])
   @@index([tenantId, phone])
   @@index([tenantId, mergedIntoId])
+  @@index([mergedIntoId])
+  @@index([tenantId, createdAt])
   @@map("patients")
   @@schema("hms")
 }
@@ -666,6 +668,7 @@ model Invoice {
   @@unique([tenantId, appointmentId])
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, patientId])
+  @@index([appointmentId])
   @@map("invoices")
   @@schema("hms")
 }
@@ -698,6 +701,7 @@ model InvoiceLine {
 
   @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("invoice_lines")
   @@schema("hms")
 }
@@ -720,6 +724,7 @@ model Payment {
   @@unique([tenantId, externalId])
   @@index([tenantId, receivedAt])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("payments")
   @@schema("hms")
 }
@@ -784,6 +789,7 @@ model Consultation {
   @@index([tenantId, patientId, createdAt])
   @@index([tenantId, completedAt])
   @@index([tenantId, followUpOn])
+  @@index([appointmentId])
   @@map("consultations")
   @@schema("hms")
 }
@@ -805,6 +811,7 @@ model PrescriptionItem {
   medicine     Medicine?    @relation(fields: [tenantId, medicineId], references: [tenantId, id])
 
   @@index([tenantId, consultationId])
+  @@index([consultationId])
   @@map("prescription_items")
   @@schema("hms")
 }
@@ -1051,7 +1058,8 @@ model Dispense {
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, patientId])
-  @@index([tenantId, consultationId])
+  @@index([consultationId])
+  @@index([invoiceId])
   @@map("dispenses")
   @@schema("hms")
 }
@@ -1076,6 +1084,7 @@ model DispenseLine {
   @@index([tenantId, dispenseId])
   @@index([tenantId, scheduleClass])
   @@index([tenantId, medicineId])
+  @@index([dispenseId])
   @@map("dispense_lines")
   @@schema("hms")
 }
@@ -1182,8 +1191,8 @@ model LabOrder {
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, status, createdAt])
   @@index([tenantId, patientId])
-  @@index([tenantId, consultationId])
   @@index([tenantId, branchId, createdAt, status])
+  @@index([consultationId])
   @@map("lab_orders")
   @@schema("hms")
 }
@@ -1222,6 +1231,7 @@ model LabOrderItem {
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_order_items")
   @@schema("hms")
 }
@@ -1284,6 +1294,7 @@ model LabResultRevision {
   @@unique([tenantId, id])
   @@unique([tenantId, itemId, revision])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_result_revisions")
   @@schema("hms")
 }
@@ -1346,6 +1357,7 @@ model LabResultAlert {
   @@index([tenantId, status, raisedAt])
   @@index([tenantId, patientId])
   @@index([tenantId, orderId])
+  @@index([orderId])
   @@map("lab_result_alerts")
   @@schema("hms")
 }
@@ -1654,6 +1666,7 @@ model Refund {
 
   @@index([tenantId, createdAt])
   @@index([tenantId, invoiceId])
+  @@index([invoiceId])
   @@map("refunds")
   @@schema("hms")
 }
@@ -2167,6 +2180,7 @@ model TeleSession {
   @@unique([tenantId, id])
   @@unique([tenantId, appointmentId])
   @@unique([room])
+  @@index([appointmentId])
   @@map("tele_sessions")
   @@schema("hms")
 }
@@ -2555,6 +2569,7 @@ model BedStay {
 
   @@index([tenantId, admissionId])
   @@index([tenantId, fromAt])
+  @@index([admissionId])
   @@map("bed_stays")
   @@schema("hms")
 }
@@ -3135,6 +3150,7 @@ model AdmissionCharge {
   @@unique([tenantId, id])
   @@unique([tenantId, sourceType, sourceId])
   @@index([tenantId, admissionId, status])
+  @@index([admissionId])
   @@map("admission_charges")
   @@schema("hms")
 }
@@ -3209,6 +3225,7 @@ model CreditNote {
   @@unique([tenantId, noteNo])
   @@index([tenantId, invoiceId])
   @@index([tenantId, branchId, createdAt])
+  @@index([invoiceId])
   @@map("credit_notes")
   @@schema("hms")
 }
