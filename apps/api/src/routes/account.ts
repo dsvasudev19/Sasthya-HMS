@@ -7,7 +7,7 @@ import { tenantUsage } from "@hms/db/platform-billing";
 import { clearTenantCache, featuresOf, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { lostOnPlan, moduleUse } from "../moduleUse";
-import { platformInvoicePdf } from "../pdf";
+import { platformInvoicePdf } from "../platformInvoice";
 import { httpError } from "../util";
 import { z } from "zod";
 
@@ -22,6 +22,8 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
     const usage = await tenantUsage(db, tenantId, month);
     const seatsUsed = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
     const invoices = await db.platformInvoice.findMany({ where: { tenantId }, orderBy: { periodStart: "desc" }, take: 12 });
+    const op = await db.operatorProfile.findUnique({ where: { id: 1 }, select: { gstin: true, gstPercent: true } });
+    const gstPercent = op?.gstin ? op.gstPercent! : 0;
     const plan = PLANS[t.planCode];
     const use = await moduleUse(db, tenantId);
     return {
@@ -33,7 +35,8 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
       features: featuresOf(await tenantInfo(db, tenantId)),
       readOnlyReason: readOnlyReason(t, t.suspendedReason),
       seats: { used: seatsUsed, limit: seatLimit(eff, (await tenantInfo(db, tenantId)).maxSeats) },
-      usage: { month, ...usage, estimate: computePlatformInvoice({ plan: t.planCode, ...usage }) },
+      usage: { month, ...usage, estimate: computePlatformInvoice({ plan: t.planCode, ...usage, gstPercent }) },
+      gstPercent,
       invoices,
       onlinePayments: !!gateway,
       // For each plan: the modules this hospital uses today that it would lock, so nobody finds out afterwards.

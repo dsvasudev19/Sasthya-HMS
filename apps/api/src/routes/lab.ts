@@ -13,6 +13,7 @@ import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrde
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { reportReady } from "../notify";
+import { issueCreditNote } from "../tax";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -251,6 +252,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         // Checked and voided in one step: a payment taken at the desk at the same moment is not lost.
         const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date() } });
         if (voided.count === 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
+        await issueCreditNote(tx, { tenantId: staff(req).tid, invoiceId: o.invoice.id, kind: "VOID", reason: "Lab order cancelled", by: staff(req).sub });
       }
       await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });

@@ -1,7 +1,10 @@
-import { taxInside } from "@hms/billing-core";
+import { financialYear, type TaxCategory } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
+import { issueCreditNote, taxDocument } from "./tax";
 
-export type LineInput = { kind: "CONSULTATION" | "CARD_ISSUE" | "CARD_PLAN" | "SERVICE" | "MEDICINE" | "LAB" | "OTHER"; description: string; quantity: number; unitPaise: number; gstPercent?: number };
+export type LineInput = { kind: "CONSULTATION" | "CARD_ISSUE" | "CARD_PLAN" | "SERVICE" | "MEDICINE" | "LAB" | "OTHER"; description: string; quantity: number; unitPaise: number;
+  /** The tax treatment, when the caller knows it. See usualTax in tax.ts for what happens otherwise. */
+  taxCategory?: TaxCategory; gstPercent?: number; hsnSac?: string | null; unitLabel?: string; medicineId?: string };
 type Method = "CASH" | "UPI" | "CARD" | "INSURANCE" | "CHEQUE" | "BANK_TRANSFER";
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -23,6 +26,11 @@ export interface NewInvoice {
   patientId?: string;
   customerName?: string;
   customerPhone?: string;
+  /** For a business buyer, a bill of Rs 50,000 or more, or anyone who asks to have it printed. */
+  customerGstin?: string;
+  customerAddress?: string;
+  /** State code of the customer, when goods go to another State. */
+  customerState?: string;
   appointmentId?: string;
   source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD";
   lines: LineInput[];
@@ -40,18 +48,13 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
   const discount = inv.discountPaise ?? 0;
   if (discount > subtotal) throw httpError(400, "Discount cannot be more than the bill");
   const total = subtotal - discount;
-  // Prices are tax-inclusive. A discount shrinks the taxable value in the same proportion.
-  const grossTax = inv.lines.reduce((sum, l) => sum + taxInside(l.quantity * l.unitPaise, l.gstPercent ?? 0), 0);
-  const tax = subtotal === 0 ? 0 : Math.round((grossTax * total) / subtotal);
-  const year = new Date().getFullYear();
-  // The main branch keeps the original numbering; other branches carry their code, with their own sequence.
-  const main = inv.branch.code === "MAIN";
-  const seq = await nextSeq(tx, inv.tenantId, main ? `invoice:${year}` : `invoice:${inv.branch.code}:${year}`);
+  // Prices are tax-inclusive. The kind of document, its number and the tax inside each line are decided in tax.ts.
+  const doc = await taxDocument(tx, inv, discount);
   const created = await tx.invoice.create({
     data: {
       tenantId: inv.tenantId,
       branchId: inv.branch.id,
-      invoiceNo: `${inv.tenantPrefix}${main ? "" : `-${inv.branch.code}`}-${year}-${String(seq).padStart(5, "0")}`,
+      ...doc.head,
       patientId: inv.patientId,
       customerName: inv.customerName,
       customerPhone: inv.customerPhone,
@@ -61,13 +64,13 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
       subtotalPaise: subtotal,
       discountPaise: discount,
       totalPaise: total,
-      taxPaise: tax,
+      taxPaise: doc.taxPaise,
       note: inv.note,
       createdBy: inv.createdBy,
     },
   });
   await tx.invoiceLine.createMany({
-    data: inv.lines.map((l) => ({ tenantId: inv.tenantId, invoiceId: created.id, kind: l.kind, description: l.description, quantity: l.quantity, unitPaise: l.unitPaise, amountPaise: l.quantity * l.unitPaise, gstPercent: l.gstPercent ?? 0 })),
+    data: inv.lines.map((l, i) => ({ tenantId: inv.tenantId, invoiceId: created.id, kind: l.kind, description: l.description, quantity: l.quantity, unitPaise: l.unitPaise, amountPaise: l.quantity * l.unitPaise, ...doc.lines[i]! })),
   });
   if (total > 0) {
     const pays = inv.payments ?? (inv.payment ? [{ ...inv.payment, amountPaise: inv.payment.amountPaise ?? total }] : []);
@@ -75,7 +78,7 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
     if (sum > total) throw httpError(400, "Payments add up to more than the total");
     for (const p of pays) await recordPayment(tx, inv.tenantId, created.id, { method: p.method, amountPaise: p.amountPaise, reference: p.reference, receivedBy: inv.createdBy });
   }
-  return tx.invoice.findUniqueOrThrow({ where: { id: created.id }, include: invoiceInclude });
+  return { ...(await tx.invoice.findUniqueOrThrow({ where: { id: created.id }, include: invoiceInclude })), taxWarnings: doc.warnings };
 }
 
 /**
@@ -103,8 +106,12 @@ export async function voidIfUnpaid(tx: TenantTx, where: { appointmentId: string 
   if (!inv || inv.status === "VOID") return true;
   if (inv.paidPaise > 0) return false;
   await tx.invoice.update({ where: { id: inv.id }, data: { status: "VOID", voidedAt: new Date() } });
+  await issueCreditNote(tx, { tenantId: inv.tenantId, invoiceId: inv.id, kind: "VOID", reason: "Visit cancelled" });
   return true;
 }
+
+/** The tax treatment set on a price list item. */
+export const feeTax = (f: { taxCategory: string; gstPercent: number; sacCode: string | null } | null | undefined) => (f && f.taxCategory !== "UNSPECIFIED" ? { taxCategory: f.taxCategory as TaxCategory, gstPercent: f.gstPercent, hsnSac: f.sacCode } : {});
 
 /** Consultation invoice created at check-in. A card-covered visit shows the fee with a full discount. */
 export async function consultationInvoice(
@@ -127,7 +134,7 @@ export async function consultationInvoice(
     patientId: a.patientId,
     appointmentId: a.id,
     source: "CONSULTATION",
-    lines: [{ kind: "CONSULTATION", description: doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation", quantity: 1, unitPaise: price }],
+    lines: [{ kind: "CONSULTATION", description: doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation", quantity: 1, unitPaise: price, ...feeTax(fee) }],
     discountPaise: opts.feeWaived ? price : 0,
     note: opts.feeWaived ? "Covered by health card" : undefined,
     createdBy: opts.createdBy,
@@ -170,7 +177,8 @@ export async function createPatientAdvance(
     receivedBy?: string;
   }
 ) {
-  const year = new Date().getFullYear();
+  // A receipt voucher (CGST Rules, rule 50) is numbered by financial year, like a bill.
+  const year = financialYear(new Date());
   const seq = await nextSeq(tx, adv.tenantId, `advance:${year}`);
   const receiptNo = `ADV-${year}-${String(seq).padStart(5, "0")}`;
 

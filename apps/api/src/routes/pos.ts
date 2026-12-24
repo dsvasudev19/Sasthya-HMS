@@ -1,5 +1,6 @@
 import { dispensingCare } from "../care";
-import { gstInvoicePdf, thermalReceiptPdf } from "../pdf";
+import { barcodePng } from "../codes";
+import { a4BillPdf, rollReceiptPdf } from "../taxPdf";
 import { loadPharmBill } from "../pharmBill";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -12,6 +13,9 @@ import { istDay } from "../billing";
 import { staff, staffGuard, todayIst } from "../guards";
 import { addDays, allocateFefo, restock, startOfToday, stockTotals } from "../stock";
 import { checkSale } from "../safety";
+import { getProfile, inpatientExempt, issueCreditNote, issuerOf, medicineLine } from "../tax";
+import { prescribedBy } from "../rule65";
+import { financialYear } from "@hms/billing-core";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -91,7 +95,9 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       for (const i of input.items) want.set(i.medicineId, (want.get(i.medicineId) ?? 0) + i.qty);
       const meds = await tx.medicine.findMany({ where: { id: { in: [...want.keys()] }, active: true } });
       if (meds.length !== want.size) throw httpError(404, "Medicine not found");
-      if (meds.some((m) => m.scheduleDrug) && !input.prescriber && !input.consultationId) throw httpError(400, "Schedule H drugs need the prescriber's name");
+      const { seller } = await issuerOf(tx, tenantId, branchId);
+      const rx = await prescribedBy(tx, { ...input, tenantId, seller, medicines: meds });
+      const exempt = await inpatientExempt(tx, tenantId, input.patientId);
 
       const subtotal = meds.reduce((s, m) => s + m.pricePaise * want.get(m.id)!, 0);
       const discount = Math.min(subtotal, input.discountPaise ?? Math.round((subtotal * (input.discountPercent ?? 0)) / 100));
@@ -107,16 +113,17 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       for (const m of meds) picks.push(...(await allocateFefo(tx, { branchId, medicine: m, qty: want.get(m.id)! })));
       const invoice = await createInvoice(tx, {
         tenantId, tenantPrefix: prefix, branch: { id: branchId, code: branchCode }, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone,
+        customerGstin: input.customerGstin, customerAddress: input.customerAddress, customerState: input.customerState,
         source: "PHARMACY", createdBy: staff(req).sub, payments: input.payments, discountPaise: discount, note: input.prescriber ? `Prescriber: ${input.prescriber}` : undefined,
-        lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, gstPercent: m.gstPercent })),
+        lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, ...medicineLine(m, exempt) })),
       });
       const sale = await tx.dispense.create({
-        data: { tenantId, branchId, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone, consultationId: input.consultationId, invoiceId: invoice.id, shiftId: shift.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub },
+        data: { tenantId, branchId, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone, customerAddress: input.customerAddress, ...rx.record, consultationId: input.consultationId, invoiceId: invoice.id, shiftId: shift.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub },
       });
-      await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: sale.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise })) });
+      await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: sale.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise, scheduleClass: meds.find((m) => m.id === p.medicineId)!.scheduleClass })) });
       await tx.stockMovement.createMany({ data: picks.map((p) => ({ tenantId, branchId, medicineId: p.medicineId, batchId: p.batchId, type: "DISPENSE" as const, qty: -p.qty, refType: "dispense", refId: sale.id, createdBy: staff(req).sub })) });
       await safety.keep({ tenantId, dispenseId: sale.id, by: staff(req).sub });
-      return { saleId: sale.id, invoice, changePaise: 0 };
+      return { saleId: sale.id, invoice, warnings: [...invoice.taxWarnings, ...rx.warnings], changePaise: 0 };
     });
     return reply.code(201).send(out);
   });
@@ -146,13 +153,12 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
     const out = await withTenant(db, tenant.id, async (tx) => {
       const sale = await tx.dispense.findFirst({ where: { id, ...inScope(req) }, select: { invoiceId: true } });
       if (!sale?.invoiceId) throw httpError(404, "Sale not found");
-      const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId: tenant.id, key: "profile" } } });
-      const profile = { legalName: tenant.name, address: "", phone: "", gstin: "", upiVpa: "", drugLicence: "", ...((row?.value as object | undefined) ?? {}) };
-      return loadPharmBill(db, tx, tenant, sale.invoiceId, req.access!.branchIds, profile);
+      return loadPharmBill(db, tx, tenant, sale.invoiceId, req.access!.branchIds);
     });
     if (!out) throw httpError(404, "Sale not found");
-    const pdf = await (format === "thermal" ? thermalReceiptPdf(out.bill, out.seller) : gstInvoicePdf(out.bill, out.seller));
-    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${out.bill.invoiceNo}.pdf"`).header("cache-control", "private, no-store").send(pdf);
+    const code = await barcodePng(out.number, { height: 8, scale: 2 });
+    const pdf = await (format === "thermal" ? rollReceiptPdf(out, code) : a4BillPdf(out, code));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${out.number}.pdf"`).header("cache-control", "private, no-store").send(pdf);
   });
 
   app.get("/pos/sales/:id", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {
@@ -194,7 +200,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       }
       const refund = Math.min(amount, inv.paidPaise - inv.refundedPaise);
       authorize(req, "pharmacy:returns", { amountPaise: refund });
-      const year = new Date().getFullYear();
+      const year = financialYear(new Date());
       const seq = await nextSeq(tx, tenantId, `return:${year}`);
       const ret = await tx.saleReturn.create({
         data: { tenantId, branchId, dispenseId: sale.id, returnNo: `RET-${branchCode}-${year}-${String(seq).padStart(5, "0")}`, reason: input.reason, refundMethod: input.refundMethod, amountPaise: refund, createdBy: staff(req).sub },
@@ -205,13 +211,22 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
         await restock(tx, { tenantId, branchId: sale.branchId, batchId: line.batchId, medicineId: line.medicineId, qty: l.qty, by: staff(req).sub, refId: ret.id });
       }
       if (refund > 0) await refundInvoice(tx, { tenantId, invoiceId: inv.id, amountPaise: refund, method: input.refundMethod, reason: `Sale return ${ret.returnNo}: ${input.reason}`, by: staff(req).sub });
-      return { ...ret, lines, refundedPaise: refund };
+      // The goods came back, so the value and the tax on them come off the bill, whether or not money was handed back.
+      const billed = await tx.invoiceLine.findMany({ where: { invoiceId: inv.id }, select: { id: true, medicineId: true, description: true } });
+      const names = await tx.medicine.findMany({ where: { id: { in: sale.lines.map((l) => l.medicineId) } }, select: { id: true, name: true, strength: true } });
+      const lineOf = (medicineId: string) => { const m = names.find((x) => x.id === medicineId); return billed.find((b) => b.medicineId === medicineId) ?? billed.find((b) => m && b.description === `${m.name}${m.strength ? ` ${m.strength}` : ""}`); };
+      const credited = lines.map((l) => ({ invoiceLineId: lineOf(sale.lines.find((x) => x.id === l.dispenseLineId)!.medicineId)?.id, amountPaise: l.amountPaise, quantity: l.qty }));
+      const creditNote = await issueCreditNote(tx, {
+        tenantId, invoiceId: inv.id, kind: "RETURN", reason: input.reason, by: staff(req).sub, saleReturnId: ret.id,
+        ...(credited.every((c) => c.invoiceLineId) ? { lines: credited as { invoiceLineId: string; amountPaise: number; quantity: number }[] } : { amountPaise: amount }),
+      });
+      return { ...ret, lines, refundedPaise: refund, creditNote };
     });
     return reply.code(201).send(out);
   });
 
   app.get("/pos/returns", { preHandler: staffGuard("pharmacy:returns") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.saleReturn.findMany({ where: inScope(req), include: { lines: true, dispense: { select: { invoice: { select: { invoiceNo: true } } } } }, orderBy: { createdAt: "desc" }, take: 60 })),
+    withTenant(db, staff(req).tid, (tx) => tx.saleReturn.findMany({ where: inScope(req), include: { lines: true, creditNotes: { select: { id: true, noteNo: true } }, dispense: { select: { invoice: { select: { invoiceNo: true } } } } }, orderBy: { createdAt: "desc" }, take: 60 })),
   );
 
   // ── dashboard cards for the pharmacy home screen ──

@@ -230,6 +230,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     const created = await withTenant(db, tenantId, async (tx) => {
       if ((await tx.branch.count({ where: { active: true } })) >= (t.maxBranches ?? (featuresOf(t).includes("multi_branch") ? Infinity : 1))) throw Object.assign(httpError(402, "Your plan covers one branch. Upgrade to Unlimited to add more.", { code: "UPGRADE", feature: "multi_branch" }));
       if (await tx.branch.findUnique({ where: { tenantId_code: { tenantId, code: input.code } } })) throw httpError(409, "A branch with that code already exists");
+      if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.create({ data: { tenantId, ...input } });
     });
     clearAuthzCache(tenantId);
@@ -244,6 +245,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
       const branch = await tx.branch.findUnique({ where: { tenantId_id: { tenantId, id } } });
       if (!branch) throw httpError(404, "Branch not found");
       if (branch.isMain && (input.active === false || (input.code && input.code !== "MAIN"))) throw httpError(409, "The main branch cannot be deactivated or renamed to another code");
+      if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries, id: { not: id } } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.update({ where: { id }, data: input });
     });
     clearAuthzCache(tenantId);

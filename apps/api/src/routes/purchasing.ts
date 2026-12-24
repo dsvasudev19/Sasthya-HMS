@@ -6,10 +6,12 @@ import { authorize, inScope } from "../authz";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday, stockTotals } from "../stock";
+import { gstRules } from "../tax";
+import { financialYear, inForce } from "@hms/billing-core";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const year = () => new Date().getFullYear();
+const year = () => financialYear(new Date());
 const pad = (n: number) => String(n).padStart(5, "0");
 
 /** Pays down a supplier's open bills, oldest first (or one named bill). Each update is capped, so over-payment is impossible. */
@@ -159,6 +161,11 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       if ((await tx.medicine.count({ where: { id: { in: ids } } })) !== ids.length) throw httpError(404, "Medicine not found");
       for (const l of input.lines) if (new Date(`${l.expiryDate}T00:00:00Z`) <= startOfToday()) throw httpError(400, `Batch ${l.batchNo} is already expired`);
 
+      // The rate must have been in force on the date of the supplier's bill, so an old bill can still show an old rate.
+      const billed = input.billDate ? new Date(`${input.billDate}T00:00:00+05:30`) : new Date();
+      const rates = new Set(inForce(await gstRules(tx), billed).filter((r) => r.kind === "GOODS_RATE").map((r) => r.ratePercent));
+      const odd = input.lines.find((l) => l.gstPercent && !rates.has(l.gstPercent));
+      if (odd) throw httpError(400, `${odd.gstPercent}% GST was not a rate in force on the bill's date. Check batch ${odd.batchNo}.`);
       const total = input.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
       if (input.payment && input.payment.amountPaise > total) throw httpError(400, "The payment is more than the bill");
       const seq = await nextSeq(tx, tenantId, `grn:${year()}`);
@@ -167,7 +174,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       });
       for (const l of input.lines) {
         const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, by: staff(req).sub, refType: "grn", refId: g.id });
-        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise } });
+        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
       }
       if (po) await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "RECEIVED" } });
       if (input.payment) {
