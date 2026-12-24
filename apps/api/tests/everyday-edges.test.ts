@@ -139,6 +139,17 @@ describe("a phone number that was wrong", () => {
   });
 });
 
+describe("texts to patients", () => {
+  it("always use a registered wording, so that a gateway that takes nothing else can send them", async () => {
+    const p = await h.patient("Asked How"), sent = await h.ok(h.call(h.adm, "POST", "/feedback/requests", { patientId: p.id }));
+    assert.equal(sent.sent, true);
+    const m = await h.raw((tx) => tx.message.findFirstOrThrow({ where: { patientId: p.id } }));
+    assert.equal(m.template, "FEEDBACK"); assert.ok(m.body.includes(sent.url)); assert.equal((m.vars as { link: string }).link, sent.url);
+    await h.raw((tx) => tx.patient.update({ where: { id: p.id }, data: { reminderOptOut: true } }));
+    assert.equal((await h.ok(h.call(h.adm, "POST", "/feedback/requests", { patientId: p.id }))).sent, false, "asked not to be written to");
+  });
+});
+
 describe("branches", () => {
   it("someone who manages staff in one branch cannot open another to themselves or to others", async () => {
     await admin.tenantRole.create({ data: { tenantId: h.T.tenantId, key: "TEAM_LEAD", name: "Team lead", permissions: ["team:manage", "patients:read"] } });
