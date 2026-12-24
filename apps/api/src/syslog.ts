@@ -63,8 +63,10 @@ export async function flushLogs() {
   }
 }
 
+/** CERT-In's directions of 28 April 2022, paragraph (iv), ask for logs of the last 180 days: https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf */
+export const LOG_DAYS = 180;
 export async function purgeLogs(client: PrismaClient): Promise<number> {
-  const days = Number((await platformFlags(client)).get("log_retention_days")?.value?.["days"] ?? 30);
+  const days = Number((await platformFlags(client)).get("log_retention_days")?.value?.["days"] ?? LOG_DAYS);
   const r = await client.systemLog.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - Math.max(1, days) * 86_400_000) } } });
   return r.count;
 }

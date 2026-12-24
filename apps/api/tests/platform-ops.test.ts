@@ -223,9 +223,13 @@ describe("system log", () => {
     assert.equal(filtered.rows.length, 1);
 
     await admin.systemLog.create({ data: { level: "INFO", source: "test", message: "ancient", createdAt: new Date(Date.now() - 400 * 86_400_000) } });
+    for (const days of [170, 190]) await admin.systemLog.create({ data: { level: "INFO", source: "test", message: `line of ${days} days ago`, createdAt: new Date(Date.now() - days * 86_400_000) } });
     const purged = (await call(op, "DELETE", "/platform/logs")).body.removed;
     assert.ok(purged >= 1);
     assert.equal((await call(op, "GET", "/platform/logs?q=ancient")).body.rows.length, 0);
+    // 180 days unless an operator chose otherwise: what CERT-In asks for.
+    assert.deepEqual((await admin.systemLog.findMany({ where: { message: { startsWith: "line of" } }, select: { message: true } })).map((r) => r.message), ["line of 170 days ago"]);
+    await admin.systemLog.deleteMany({ where: { message: { startsWith: "line of" } } });
   });
 });
 
