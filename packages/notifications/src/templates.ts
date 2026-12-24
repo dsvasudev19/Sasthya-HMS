@@ -34,8 +34,8 @@ export const TEMPLATES: Record<Exclude<TemplateName, "MANUAL">, Record<Language,
     hi: "{hospital}: नमस्ते {name}, आपकी लैब रिपोर्ट {orderNo} तैयार है। स्वास्थ्य ऐप में देखें या काउंटर से लें।",
   },
   TELE_READY: {
-    en: "{hospital}: Hi {name}, Dr {doctor} is ready for your video consultation. Open the Swasthya app, go to Appointments and tap Join.",
-    hi: "{hospital}: नमस्ते {name}, डॉ. {doctor} आपके वीडियो परामर्श के लिए तैयार हैं। स्वास्थ्य ऐप खोलें, अपॉइंटमेंट में जाकर Join दबाएँ।",
+    en: "{hospital}: Hi {name}, Dr {doctor} is ready for your video consultation. Open the Swasthya app, go to Visits and tap Join the video visit.",
+    hi: "{hospital}: नमस्ते {name}, डॉ. {doctor} आपके वीडियो परामर्श के लिए तैयार हैं। स्वास्थ्य ऐप खोलें, मुलाक़ातें में जाकर वीडियो मुलाक़ात में शामिल हों दबाएँ।",
   },
   OTP: {
     en: "Your Swasthya code is {code}. It is valid for 5 minutes. Do not share it with anyone.",

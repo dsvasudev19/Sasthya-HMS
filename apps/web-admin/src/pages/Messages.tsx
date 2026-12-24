@@ -4,7 +4,7 @@ import { Plus, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth'
 import PatientSearch from '../components/PatientSearch'
-import { Empty, Load, LoadError, Loading, Problem } from '../components/States'
+import { Empty, Load, LoadError, Loading, Notice, Problem } from '../components/States'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { useOlder } from '../lib/older'
@@ -80,7 +80,7 @@ function SendModal({ onClose }: { onClose: () => void }) {
 }
 
 export default function Messages() {
-  const { can } = useAuth()
+  const { can, me } = useAuth()
   const qc = useQueryClient()
   const [tab, setTab] = useState<'log' | 'auto'>('log')
   const [status, setStatus] = useState('')
@@ -98,6 +98,7 @@ export default function Messages() {
         </div>
         {tab === 'log' && can('messages:write') && settings.data?.freeText && <Button className="ml-auto" onClick={() => setSending(true)}><Plus size={18} /> New message</Button>}
       </div>
+      {me?.services?.messages === false && <div className="mb-4"><Notice title="No SMS service is connected">Messages are kept in this list, but no patient receives them. Whoever runs this installation connects a service.</Notice></div>}
       {tab === 'auto' ? <Settings /> : (
         <>
           {usage.data && <p className="mb-4 text-sm text-muted">This month: <b className="text-ink">{usage.data.sent}</b> sent{usage.data.delivered > 0 && <>, {usage.data.delivered} confirmed as delivered</>}{usage.data.queued > 0 && <>, {usage.data.queued} waiting</>}{usage.data.failed > 0 && <>, <span className="font-semibold text-red-600">{usage.data.failed} failed</span></>}</p>}

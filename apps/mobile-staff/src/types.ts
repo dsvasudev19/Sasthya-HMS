@@ -6,6 +6,8 @@ export interface Me {
   user: { id: string; name: string | null; role: string; roles: string[]; signInAs?: string | null }
   tenant: Tenant
   branches: Branch[]
+  /** What this installation is connected to. */
+  services?: { push: boolean; video: boolean }
   mustChangePassword?: boolean
   security?: { mfaEnabled: boolean; mfaRequired: boolean }
   idleMinutes?: number

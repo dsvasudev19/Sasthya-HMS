@@ -106,7 +106,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   const pay = useMoney<InvoiceDetail, { amountPaise: number; method: Tender | 'ADVANCE'; reference?: string }>({
     scope: `pay:${invoiceId}`, label: (v) => `Payment of ${rupees(v.amountPaise)} on ${inv?.invoiceNo ?? 'a bill'}`, path: `/invoices/${invoiceId}/payments`, body: (v) => v, onSuccess: (d) => { refresh(d); setDone('Payment recorded.') },
   })
-  const payLink = useMoney<{ url: string; smsQueued: boolean }, boolean>({ scope: `link:${invoiceId}`, label: 'Payment link', path: `/invoices/${invoiceId}/payment-link`, body: (sendSms) => ({ sendSms }) })
+  const payLink = useMoney<{ url: string; smsAsked: boolean; smsQueued: boolean }, boolean>({ scope: `link:${invoiceId}`, label: 'Payment link', path: `/invoices/${invoiceId}/payment-link`, body: (sendSms) => ({ sendSms }) })
   const link = payLink.data
 
   if (!inv) return <Modal title="Bill" onClose={onClose}><Load q={q} what="This bill">{() => null}</Load></Modal>
@@ -210,7 +210,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
             <div className="flex gap-2"><Button variant="ghost" className="flex-1" disabled={payLink.isPending} onClick={() => payLink.send(false)}><Link2 size={16} /> Online payment link</Button><Button variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(true)}>Link by SMS</Button></div>
           )}
           <MoneyNotice m={payLink} />
-          {link && <p className="break-all rounded-xl bg-brand-50 p-3 text-xs"><b>Payment link:</b> {link.url}{link.smsQueued && ' (SMS queued to the patient)'}<br /><span className="text-muted">The bill updates by itself when the patient pays.</span></p>}
+          {link && <p className="break-all rounded-xl bg-brand-50 p-3 text-xs"><b>Payment link:</b> {link.url}{link.smsQueued ? ' (SMS queued to the patient)' : link.smsAsked && <b className="block text-amber-800">No SMS was sent. Copy the link and pass it on yourself.</b>}<br /><span className="text-muted">The bill updates by itself when the patient pays.</span></p>}
         </div>
       )}
       {done && !pay.unsure && !pay.isPending && !pay.error && <p role="status" className="mt-4 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800 print:hidden">{done}</p>}

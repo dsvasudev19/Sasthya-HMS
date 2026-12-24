@@ -11,7 +11,7 @@ import { inUse } from "../patients";
 import { limit, throttleKey } from "../throttle";
 import { audit, KIND_TITLE, readUpload, uploadLimits } from "./documents";
 import { buildPrescription } from "./rx";
-import { ensureTeleSession } from "./tele";
+import { assertVideoServer, ensureTeleSession } from "./tele";
 import { joinWindow, teleJoinUrl } from "../tele";
 import type { FileStore } from "../storage";
 import { httpError } from "../util";
@@ -111,6 +111,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
 
   // The patient taps Join: they wait in the room (shown to the doctor as "waiting") until the doctor opens it.
   app.post("/patient/appointments/:tenantId/:id/tele/join", { config: { care: "open" }, preHandler: writes }, async (req) => {
+    assertVideoServer(app);
     const { tenantId, id } = both.parse(req.params);
     const me = patient(req).sub, self = await mySelf(db, me, tenantId);
     return withTenant(db, tenantId, async (tx) => {

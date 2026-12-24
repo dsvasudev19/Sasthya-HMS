@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { PLANS, effectivePlan, readOnlyReason, resolveFeatures, type Feature } from "@hms/billing-core";
 import type { Care } from "./care";
 import { platformFlags } from "./flags";
+import { everUsed } from "./moduleUse";
 import { authenticate } from "./session";
 import type { PrismaClient } from "@hms/db";
 import { SharedCache } from "@hms/ops";
@@ -17,6 +18,9 @@ export const tenantInfo = (db: PrismaClient, tenantId: string): Promise<Info> =>
 });
 /** Everything this hospital can use right now: its plan, the trial, its kind, and the operator's switches. */
 export const featuresOf = (t: Info): Feature[] => resolveFeatures(effectivePlan(t), t.overrides, t.kind === "PHARMACY" ? ["pharmacy"] : []);
+
+/** For what is not a page of its own but still belongs to a module: a video booking, a message to a patient. */
+export const moduleOn = async (db: PrismaClient, tenantId: string, feature: Feature) => featuresOf(await tenantInfo(db, tenantId)).includes(feature);
 
 export const clearTenantCache = (tenantId?: string) => cache.drop(tenantId);
 
@@ -58,18 +62,19 @@ export const readOnlyGate = (db: PrismaClient) => async (req: FastifyRequest, re
   return reply.code(402).send({ error: why, code: "READ_ONLY" });
 };
 
-const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "SMS and WhatsApp messaging", multi_branch: "multiple branches", api: "API access", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback" };
+const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "text messages to patients", multi_branch: "multiple branches", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback" };
 
 /**
  * Blocks new work in a module the hospital's plan does not include, or that Swasthya switched off. A running trial unlocks everything.
  * What the module already holds stays open: records can be read, and care under way can be finished. Only business reports are gated for reading.
+ * In a module this hospital has never used there is nothing under way, so there everything that would start its first record is refused.
  */
 export const featureGate = (db: PrismaClient, feature: Feature) => async (req: FastifyRequest, reply: FastifyReply) => {
   const tid = await staffTenant(req);
   if (!tid) return; // the route's own guard answers 401
   const t = await tenantInfo(db, tid);
   if (!featuresOf(t).includes(feature)) {
-    if (isRead(req) ? req.routeOptions.config?.care !== "commercial" : ["always", "continue"].includes(await careOf(req, db, tid))) return;
+    if (isRead(req) ? req.routeOptions.config?.care !== "commercial" : ["always", "continue"].includes(await careOf(req, db, tid)) && (await everUsed(db, tid, feature))) return;
     const needs = (["STARTER", "UNLIMITED"] as const).find((p) => PLANS[p].features.includes(feature));
     // Included in the plan but switched off by Swasthya for this hospital: say so, rather than asking for an upgrade.
     if (t.overrides[feature] === false) return reply.code(403).send({ error: `${LABEL[feature][0]!.toUpperCase()}${LABEL[feature].slice(1)} is not enabled for your hospital. Contact Swasthya support.`, code: "DISABLED", feature });

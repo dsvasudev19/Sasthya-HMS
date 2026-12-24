@@ -2,8 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { closingInput, createInvoiceInput, profileInput, refundInput, voidInput } from "@hms/contracts";
 import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
-import { enqueueManual } from "@hms/notifications";
-import { effectivePlan, hasFeature } from "@hms/billing-core";
+import { enqueueManual, messagingOn } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, dueOn, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
@@ -316,8 +315,8 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       });
       await tx.paymentLink.create({ data: { tenantId: tenant.id, invoiceId: inv.id, gatewayRef: link.gatewayRef, url: link.url, amountPaise: due } });
       let sms = false;
-      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId!, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(due / 100).toFixed(2)} online: ${link.url}` });
-      return { url: link.url, amountPaise: due, smsQueued: sms };
+      if (sendSms && inv.patientId && app.services.freeText && (await messagingOn(tx, tenant))) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId!, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(due / 100).toFixed(2)} online: ${link.url}` });
+      return { url: link.url, amountPaise: due, smsAsked: sendSms, smsQueued: sms };
     });
   });
 

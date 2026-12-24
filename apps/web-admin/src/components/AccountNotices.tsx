@@ -64,6 +64,7 @@ const HOW: Record<string, string> = {
   documents: 'Files on record can be opened and corrected, and files can be added for a patient who is here now.',
   insurance: 'Claims already open can be followed through to settlement. New claims need the module.',
   tele: 'Video visits already booked can go ahead.',
+  cards: 'Cards already sold keep covering visits until they end. New cards and renewals need the module.',
   tasks: 'Open tasks can be finished. New ones need the module.',
 }
 

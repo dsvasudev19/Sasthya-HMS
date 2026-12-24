@@ -1,4 +1,4 @@
-import { effectivePlan, hasFeature } from "@hms/billing-core";
+import { effectivePlan, resolveFeatures, type TenantPlanState } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { enqueuePush } from "@hms/db/push";
 import { ProviderError, toE164India, type MessageProvider } from "./provider";
@@ -35,6 +35,12 @@ const istDate = (d: Date) => ist(d).slice(0, 10);
 export function isQuiet(s: Pick<MessagingSettings, "quietFrom" | "quietTo">, now: Date): boolean {
   const t = ist(now).slice(11, 16);
   return s.quietFrom <= s.quietTo ? t >= s.quietFrom && t < s.quietTo : t >= s.quietFrom || t < s.quietTo;
+}
+
+/** Whether this hospital sends messages to its patients: its plan has them and the operator has not switched them off, or has switched them on. */
+export async function messagingOn(db: Pick<PrismaClient, "tenantFeatureOverride">, t: { id: string } & TenantPlanState): Promise<boolean> {
+  const own = await db.tenantFeatureOverride.findUnique({ where: { tenantId_feature: { tenantId: t.id, feature: "messaging" } }, select: { enabled: true } });
+  return resolveFeatures(effectivePlan(t), own ? { messaging: own.enabled } : {}).includes("messaging");
 }
 
 type Auto = Exclude<TemplateName, "MANUAL" | AccountTemplate>;
@@ -75,7 +81,7 @@ export async function scheduleReminders(db: PrismaClient, now = new Date(), only
   const tenants = await db.tenant.findMany({ where: { status: { in: ["ACTIVE", "TRIAL"] }, ...(onlyTenants ? { id: { in: onlyTenants } } : {}) } });
   let queued = 0, more = false;
   for (const t of tenants) {
-    if (!hasFeature(effectivePlan(t), "messaging")) continue;
+    if (!(await messagingOn(db, t))) continue;
     const s = await withTenant(db, t.id, (tx) => getSettings(tx, t.id));
     const step = async <R>(find: (tx: TenantTx) => Promise<R[]>, each: (tx: TenantTx, r: R) => Promise<boolean>) => {
       const rows = await withTenant(db, t.id, find);

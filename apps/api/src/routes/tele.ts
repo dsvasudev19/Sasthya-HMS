@@ -1,10 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { effectivePlan, hasFeature } from "@hms/billing-core";
-import { enqueue } from "@hms/notifications";
+import { enqueue, messagingOn } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
-import { featureGate } from "../gates";
+import { featureGate, moduleOn } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { joinWindow, newRoom, teleJoinUrl } from "../tele";
 import { httpError } from "../util";
@@ -20,6 +19,14 @@ export async function ensureTeleSession(tx: TenantTx, tenantId: string, appointm
   return tx.teleSession.findUniqueOrThrow({ where: { tenantId_appointmentId: { tenantId, appointmentId } } });
 }
 
+const NO_VIDEO = "Video visits are not set up on this installation. See the patient in person, or speak on the phone.";
+/** A video visit can only be booked where the module is on and a video server is connected. */
+export async function assertVideo(app: FastifyInstance, db: PrismaClient, tenantId: string) {
+  if (!(await moduleOn(db, tenantId, "tele"))) throw httpError(403, "Video visits are not switched on for this hospital", { code: "DISABLED", feature: "tele" });
+  if (!app.services.video) throw httpError(409, NO_VIDEO, { code: "VIDEO_NOT_SET_UP" });
+}
+export const assertVideoServer = (app: FastifyInstance) => { if (!app.services.video) throw httpError(409, NO_VIDEO, { code: "VIDEO_NOT_SET_UP" }); };
+
 export default async function teleRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.addHook("preHandler", featureGate(db, "tele"));
   const loadTele = async (tx: TenantTx, id: string, branchIds: string[]) => {
@@ -32,6 +39,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
 
   // The doctor opens the room: marks them present, lets the patient in, and nudges the patient by SMS once.
   app.post("/appointments/:id/tele/start", { config: { care: "always" }, preHandler: staffGuard("tele:conduct") }, async (req) => {
+    assertVideoServer(app);
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -45,7 +53,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
       s = await tx.teleSession.update({ where: { id: s.id }, data: { doctorJoinedAt: s.doctorJoinedAt ?? now, startedAt: s.startedAt ?? now, status: "LIVE", endedAt: null } });
       // Starting the call is the check-in of a video visit: the health card is used or the bill is raised, unless that happened at booking.
       if (a.status === "SCHEDULED") await checkIn(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: req.access!.allowed.find((b) => b.id === a.branchId)!, createdBy: staff(req).sub });
-      if (hasFeature(effectivePlan(tenant), "messaging")) {
+      if (await messagingOn(tx, tenant)) {
         await enqueue(tx, { tenantId, patientId: a.patientId, template: "TELE_READY", dedupeKey: `tele-ready:${s.id}`, vars: () => ({ hospital: tenant.name, doctor: (a.doctor?.fullName ?? me.fullName ?? "the doctor").replace(/^Dr\.?\s+/i, "") }) });
       }
       return { sessionId: s.id, status: s.status, url: teleJoinUrl({ room: s.room, name: `Dr ${(me.fullName ?? "Doctor").replace(/^Dr\.?\s+/i, "")}`, moderator: true }), patientWaiting: !!s.patientJoinedAt };

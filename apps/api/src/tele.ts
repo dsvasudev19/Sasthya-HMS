@@ -8,13 +8,22 @@ export const newRoom = () => `swasthya-${randomBytes(12).toString("hex")}`;
 export const joinWindow = (scheduledAt: Date) => ({ from: new Date(scheduledAt.getTime() - 15 * 60_000), to: new Date(scheduledAt.getTime() + 3 * 3600_000) });
 
 /**
+ * Whether video visits can be held on this installation. A real hospital needs a video server of its own: the public service takes the patient's name
+ * and anyone with the link can enter, so there it counts as not set up. On a developer's computer and in a demonstration it is good enough to try.
+ */
+export function videoReady(env: Record<string, string | undefined> = process.env): boolean {
+  if (env["NODE_ENV"] !== "production" || env["ALLOW_DEMO"] === "yes") return true;
+  try { return new URL(env["TELE_BASE_URL"] ?? "").hostname !== "meet.jit.si"; } catch { return false; }
+}
+
+/**
  * A join link for the video room. With a self-hosted Jitsi and TELE_JWT_* set, the link carries a signed token that names the
  * person and makes only the doctor a moderator, so strangers cannot open or hijack the room. Without them it falls back to the
  * public service, which is fine for trying things out; the room name is random but anyone holding the link can enter.
  */
 export function teleJoinUrl(o: { room: string; name: string; moderator: boolean; env?: Record<string, string | undefined>; now?: Date }): string {
   const env = o.env ?? process.env;
-  const base = (env["TELE_BASE_URL"] ?? "https://meet.jit.si").replace(/\/$/, "");
+  const base = (env["TELE_BASE_URL"] || "https://meet.jit.si").replace(/\/$/, "");
   const cfg = `#config.prejoinPageEnabled=false&config.disableDeepLinking=true&userInfo.displayName=${encodeURIComponent(o.name)}`;
   const appId = env["TELE_JWT_APP_ID"], secret = env["TELE_JWT_SECRET"];
   if (!appId || !secret) return `${base}/${o.room}${cfg}`;

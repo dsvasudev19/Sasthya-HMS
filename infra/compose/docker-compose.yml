@@ -85,7 +85,8 @@ services:
       RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:-}
       RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:-}
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:-}
-      TELE_BASE_URL: ${TELE_ORIGIN:-https://meet.jit.si}
+      TELE_BASE_URL: ${TELE_ORIGIN:-}
+      PUSH_PROVIDER: ${PUSH_PROVIDER:-off}
       TELE_JWT_APP_ID: ${TELE_JWT_APP_ID:-}
       TELE_JWT_SECRET: ${TELE_JWT_SECRET:-}
     volumes: ["documents:/data/documents", "./config:/config:ro"]

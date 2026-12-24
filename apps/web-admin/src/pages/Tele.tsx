@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import NewAppointmentModal from '../components/NewAppointmentModal'
-import { LoadError, Loading } from '../components/States'
+import { LoadError, Loading, Notice } from '../components/States'
 import { Avatar, Button } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
@@ -26,7 +26,7 @@ const dayLabel = (iso: string) => {
 /** The video-visit desk: who is booked, who is already waiting in the room, and a one-click way into the consultation. */
 export default function Tele() {
   const nav = useNavigate()
-  const { can } = useAuth()
+  const { can, me } = useAuth(), video = me?.services?.video !== false
   const [booking, setBooking] = useState(false)
   const { data = [], error, isLoading, refetch } = useQuery({ queryKey: ['tele-schedule'], queryFn: () => api<Row[]>('/tele/schedule'), refetchInterval: 8000 })
   const groups = [...new Set(data.map((r) => dayLabel(r.scheduledAt)))].map((label) => ({ label, rows: data.filter((r) => dayLabel(r.scheduledAt) === label) }))
@@ -34,10 +34,11 @@ export default function Tele() {
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-3">
-        <div className="mr-auto"><h1 className="text-3xl font-semibold tracking-tight">Tele-consultations</h1><p className="text-sm text-muted">Video visits for the next seven days. Patients join from the Swasthya app and wait here until you open the room.</p></div>
+        <div className="mr-auto"><h1 className="text-3xl font-semibold tracking-tight">Video visits</h1><p className="text-sm text-muted">Video visits for the next seven days. Patients join from the Swasthya app and wait here until you open the room.</p></div>
         {waiting > 0 && <span className="animate-pulse rounded-full bg-amber-100 px-4 py-2 text-sm font-bold text-amber-800">{waiting} waiting now</span>}
-        {can('appointments:write') && <Button onClick={() => setBooking(true)}><CalendarPlus size={18} /> Book video visit</Button>}
+        {video && can('appointments:write') && <Button onClick={() => setBooking(true)}><CalendarPlus size={18} /> Book video visit</Button>}
       </div>
+      {!video && <div className="mb-6"><Notice title="Video visits are not set up">They need a video server of your own. Until whoever runs this installation connects one, visits cannot be booked or started here.</Notice></div>}
       {groups.map((g) => (
         <section key={g.label} className="mb-6">
           <h2 className="mb-2 text-sm font-semibold text-muted">{g.label}</h2>
@@ -61,7 +62,7 @@ export default function Tele() {
         </section>
       ))}
       {error ? <LoadError error={error} retry={() => void refetch()} what="The video visits" /> : isLoading && <Loading />}
-      {!error && !isLoading && data.length === 0 && <div className="rounded-2xl bg-surface py-16 text-center text-sm text-muted"><Video className="mx-auto mb-3" size={26} />No video visits booked. Choose "Tele-consultation" when you add an appointment.</div>}
+      {!error && !isLoading && data.length === 0 && <div className="rounded-2xl bg-surface py-16 text-center text-sm text-muted"><Video className="mx-auto mb-3" size={26} />No video visits booked. {video && 'Choose "Video visit" when you add an appointment.'}</div>}
       {booking && <NewAppointmentModal initialChannel="TELE" onClose={() => setBooking(false)} />}
     </div>
   )

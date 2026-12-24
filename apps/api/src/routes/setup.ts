@@ -2,11 +2,10 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { birthDateProblem, OLDEST_AGE, readBirth, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { hasFeature, effectivePlan } from "@hms/billing-core";
 import { hasPermission } from "../authz";
 import { getProfile } from "../tax";
 import { staff, staffGuard } from "../guards";
-import { featureGate } from "../gates";
+import { featureGate, moduleOn } from "../gates";
 import { nextSeq } from "@hms/db";
 
 interface Step { key: string; title: string; detail: string; done: boolean; href: string; optional?: boolean }
@@ -16,7 +15,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
   app.get("/setup/status", { preHandler: staffGuard() }, async (req) => {
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const pharmacy = tenant.kind === "PHARMACY" || hasFeature(effectivePlan(tenant), "pharmacy");
+    const pharmacy = await moduleOn(db, tenantId, "pharmacy"), messaging = await moduleOn(db, tenantId, "messaging");
     const members = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
     const data = await withTenant(db, tenantId, async (tx) => ({
       profile: await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }),
@@ -41,7 +40,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
       ] : []),
       { key: "gst", title: "GST registration", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
       { key: "payments", title: "Take payments online", detail: paymentsLive ? "Online payment links are switched on." : "Add a UPI id for bill QR codes. Card and UPI links need the payment gateway keys.", done: !!p.upiVpa || paymentsLive, href: "/settings?tab=profile", optional: true },
-      { key: "messages", title: "SMS and WhatsApp", detail: messagingLive ? "Messages are being sent through your provider." : "Messages are only logged until a provider is connected. Patients will not receive reminders yet.", done: messagingLive, href: "/settings", optional: true },
+      ...(messaging ? [{ key: "messages", title: "Text messages to patients", detail: messagingLive ? "Messages go out through your SMS service." : "No SMS service is connected to this installation, so patients receive nothing yet. Whoever runs the server connects one.", done: messagingLive, href: "/messages", optional: true }] : []),
       { key: "first", title: "First appointment", detail: "Book one to see the whole flow, from check-in to prescription.", done: data.appointments > 0, href: "/appointments" },
     ];
     const required = steps.filter((s) => !s.optional);

@@ -21,6 +21,8 @@ export interface Branch { id: string; code: string; name: string }
 export interface Me {
   user: { id: string; name: string | null; role: string; roles: string[]; /** The number or email this person signs in with. */ signInAs?: string | null }
   tenant: Tenant
+  /** What this installation is connected to. Something that needs a missing one says so instead of being offered. */
+  services?: { messages: boolean; email: boolean; push: boolean; payments: boolean; video: boolean; freeText: boolean }
   permissions: string[]
   branches: Branch[]
   mustChangePassword: boolean

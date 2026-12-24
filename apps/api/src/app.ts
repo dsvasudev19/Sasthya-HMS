@@ -73,11 +73,12 @@ import safetyRoutes from "./routes/safety";
 import taskRoutes from "./routes/tasks";
 import teleRoutes from "./routes/tele";
 import { createFileStore, type FileStore } from "./storage";
+import { videoReady } from "./tele";
 import { configureSyslog, noteError, registerRequestLogging } from "./syslog";
 import patientAppRoutes from "./routes/patientApp";
 import staffRoutes from "./routes/staff";
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
   if (opts.devCodes && process.env["NODE_ENV"] === "production") throw new Error("AUTH_DEV_CODES must not be set in production: it returns one-time codes to whoever asks");
   configureAuthz(db);
@@ -98,6 +99,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   registerObservability(app, { metrics, db });
 
   app.decorate("operatorSecondStep", opts.operatorSecondStep ?? true);
+  app.decorate("services", { messages: opts.messagingLive ?? false, payments: !!opts.gateway, video: opts.video ?? videoReady(), email: (opts.messagingLive ?? false) && !!opts.provider.email, push: opts.push ?? false, freeText: opts.provider.freeText !== false });
 
   // A POST or DELETE with nothing to say (complete a visit, void a bill) is still a valid request, even when the client labels it as JSON.
   const parseJson = app.getDefaultJsonParser("error", "error");

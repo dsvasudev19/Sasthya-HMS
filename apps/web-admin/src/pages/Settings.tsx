@@ -39,6 +39,9 @@ interface Subscription {
   plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[]; wouldLock: ModuleUse[] }[]
 }
 
+/** What a plan adds, in the words of the menu. What every plan has is said in one line below the list. */
+const MODULE: Record<string, string> = { pharmacy: 'Pharmacy', lab: 'Laboratory', messaging: 'Text messages to patients', multi_branch: 'More than one branch', ipd: 'Inpatients', emergency: 'Emergency', ot: 'Operation theatre', insurance: 'Insurance and company billing', workforce: 'Staff rosters, attendance and doctor payouts' }
+
 function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
   const qc = useQueryClient()
   const change = useMutation({ mutationFn: (planCode: string) => api('/subscription/plan', { method: 'POST', body: JSON.stringify({ planCode }) }), onSuccess: () => { for (const k of ['subscription', 'account-notices']) qc.invalidateQueries({ queryKey: [k] }); window.dispatchEvent(new Event('hms:refresh-me')) } })
@@ -55,9 +58,9 @@ function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
               <p className="font-semibold">{p.label}</p>
               <p className="mt-2 text-2xl font-bold tracking-tight">{p.monthlyPaise ? `${rupees(p.monthlyPaise)}` : rupees(p.perPatientPaise)}<span className="text-sm font-medium text-muted">{p.monthlyPaise ? ' / month' : ' / new patient'}</span></p>
               <ul className="mt-3 space-y-1 text-xs text-muted">
-                <li>{p.seats >= 1000 ? 'Unlimited staff' : `Up to ${p.seats} staff`}</li>
-                {p.features.filter((f) => f !== 'cards').map((f) => <li key={f}>{({ pharmacy: 'Pharmacy', lab: 'Laboratory', messaging: `SMS and WhatsApp (${p.messageQuota} a month free)`, multi_branch: 'Multiple branches', api: 'API access' } as Record<string, string>)[f]}</li>)}
-                <li>Health cards, appointments, billing, patient app</li>
+                <li>{p.seats >= 1000 ? 'Up to 1,000 staff' : `Up to ${p.seats} staff`}</li>
+                {p.features.flatMap((f) => MODULE[f] ?? []).map((m) => <li key={m}>{m === MODULE['messaging'] ? `${m}, ${p.messageQuota} a month included` : m}</li>)}
+                <li>Appointments, consultations, billing, health cards</li>
               </ul>
               {p.wouldLock.length > 0 && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">{current && s.status !== 'TRIAL' ? 'Read only for you now' : 'Would become read only for you'}: {listModules(p.wouldLock)}</p>}
               {current ? <p className="mt-4 text-sm font-semibold text-brand-700">Your plan</p> : <Button className="mt-4 w-full" variant="ghost" disabled={!canChange || change.isPending} onClick={() => choose(p)}>Switch to {p.label}</Button>}
@@ -65,7 +68,7 @@ function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
           )
         })}
       </div>
-      <p className="mt-2 text-xs text-muted">{s.gstPercent ? `Prices are before ${s.gstPercent}% GST.` : 'No GST is charged on these prices.'}{!canChange && ' Only the owner can change the plan.'}</p>
+      <p className="mt-2 text-xs text-muted">{s.gstPercent ? `Prices are before ${s.gstPercent}% GST.` : 'No GST is charged on these prices.'}{!canChange && ' Only the owner can change the plan.'} Text messages need an SMS service, video visits a video server, and card or UPI payment links a payment gateway account, each connected to this installation.</p>
       {change.error && <p className="mt-2 text-sm text-red-600">{(change.error as Error).message}</p>}
     </div>
   )

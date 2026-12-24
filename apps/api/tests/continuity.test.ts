@@ -181,7 +181,7 @@ for (const S of STATES) describe(`a hospital ${S.name}`, () => {
     assert.equal((await call(h.lab, "POST", `/ipd/admissions/${current}/notes`, { kind: "NOTE", text: "x" })).status, 403);
     assert.equal((await call(h.lab, "GET", `/ipd/admissions/${current}`)).status, 403);
     assert.equal((await call(h.rec, "PUT", `/patients/${h.inpatient.id}/clinical-profile`, { allergies: [] })).status, 403);
-    const stranger = made.find((f) => f.tenantId !== h.T.tenantId) ?? (await makeTenant("else").then((t) => { made.push(t); return t; }));
+    const stranger = made.find((f) => f.tenantId !== h.T.tenantId) ?? (await makeTenant("else").then(async (t) => { made.push(t); await setTenant(t.tenantId, { planCode: "UNLIMITED" }); return t; }));
     const outsider = await staffToken(app, (await addStaff(stranger, "ADMIN", "Outsider")).phone);
     assert.equal((await call(outsider, "GET", `/ipd/admissions/${current}`)).status, 404);
     assert.equal((await call(outsider, "POST", `/ipd/admissions/${current}/notes`, { kind: "NOTE", text: "x" })).status, 404);
