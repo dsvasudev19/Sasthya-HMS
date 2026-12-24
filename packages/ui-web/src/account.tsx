@@ -23,15 +23,18 @@ export function useLoad<T>(fn: () => Promise<T>) {
   return { ...s, reload }
 }
 
-/** The page behind every sign-in form. */
-export function AuthCard({ title, sub, children, wide }: { title: string; sub?: ReactNode; children: ReactNode; wide?: boolean }) {
+/** The page behind every sign-in form. `aside` is what stands beside the form on a wide screen: what the product is, or what happens next. */
+export function AuthCard({ title, sub, children, wide, aside }: { title: string; sub?: ReactNode; children: ReactNode; wide?: boolean; aside?: ReactNode }) {
   return (
-    <div className="grid h-full min-h-screen place-items-center overflow-auto bg-gradient-to-br from-[#0b1a33] via-[#10294f] to-[#0d4a4b] p-4">
-      <main className={clsx('w-full space-y-5 rounded-2xl bg-white p-6 shadow-2xl ring-1 ring-white/10 sm:p-8', wide ? 'max-w-md' : 'max-w-sm')}>
-        <div className="flex items-center gap-2 text-2xl"><HeartPulse className="text-brand-800" size={28} strokeWidth={2.5} /><span className="font-bold tracking-tight text-ink">Swasthya</span></div>
-        <div><h1 className="text-xl font-semibold">{title}</h1>{sub && <div className="mt-1 text-sm text-muted">{sub}</div>}</div>
-        {children}
-      </main>
+    <div className={clsx('h-full min-h-screen overflow-auto bg-surface', aside && 'lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]')}>
+      {aside && <aside className="hidden bg-sidebar p-10 text-slate-200 lg:flex lg:flex-col xl:p-14"><p className="flex items-center gap-2.5 text-xl font-bold tracking-tight text-white"><span className="grid size-9 place-items-center rounded-xl bg-brand-500 text-white"><HeartPulse size={19} strokeWidth={2.5} /></span>Swasthya</p><div className="my-auto max-w-md py-10">{aside}</div></aside>}
+      <div className="grid min-h-full place-items-center p-4 sm:p-6">
+        <main className={clsx('w-full space-y-5 rounded-2xl bg-white p-6 shadow-sm ring-1 ring-line sm:p-8', wide ? 'max-w-lg' : 'max-w-md')}>
+          <div className={clsx('flex items-center gap-2 text-2xl', aside && 'lg:hidden')}><HeartPulse className="text-brand-700" size={28} strokeWidth={2.5} aria-hidden /><span className="font-bold tracking-tight text-ink">Swasthya</span></div>
+          <div><h1 className="text-2xl font-semibold tracking-tight">{title}</h1>{sub && <div className="mt-1.5 text-sm text-muted">{sub}</div>}</div>
+          {children}
+        </main>
+      </div>
     </div>
   )
 }
@@ -230,7 +233,7 @@ export function ForgotForm({ api, onDone }: { api: Api; onDone: ReactNode }) {
   const contact = who.includes('@') ? { email: who.trim().toLowerCase() } : { phone: who.trim() }
   const valid = who.includes('@') ? /^\S+@\S+\.\S+$/.test(who.trim()) : /^[6-9]\d{9}$/.test(who.trim())
   if (!opt.data) return opt.error ? <Problem error={opt.error} retry={() => void opt.reload()} /> : <Loading />
-  if (!opt.data.codes) return <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">Codes by SMS or email are not connected here yet. Ask your hospital's admin for a reset link: they can make one from the staff list.</p>
+  if (!opt.data.codes) return <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">Codes by SMS and email are not switched on here. Ask your hospital’s administrator for a reset link. They make one on the Organization page, next to your name.</p>
   if (step === 'done') return <div className="space-y-4"><p role="status" className="rounded-xl bg-brand-50 p-4 text-sm font-medium text-brand-800">Your password is changed and every device was signed out. If you use two-step sign-in, you still need your code.</p>{onDone}</div>
   const ask = (e?: FormEvent) => { e?.preventDefault(); void act.run(async () => { await api('/auth/password/forgot', send('POST', contact)); setStep('code') }) }
   return step === 'who' ? (

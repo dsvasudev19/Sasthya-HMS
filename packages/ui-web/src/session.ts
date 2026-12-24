@@ -48,13 +48,16 @@ export function useIdle(o: { on: boolean; limitMinutes: number; channel: TabChan
     const onInput = () => used()
     const stop = ref.current.channel.listen((m) => { if (m.type === 'active') { last.current = Math.max(last.current, Date.now()); setLeft(null) } })
     for (const e of INPUTS) window.addEventListener(e, onInput, { capture: true, passive: true })
+    // A press inside an embedded page (a PDF, a video) never reaches this one; all it sees is that the frame took the focus.
+    const onFrame = () => { if (document.activeElement?.tagName === 'IFRAME') used() }
+    window.addEventListener('blur', onFrame)
     const timer = setInterval(() => {
       const now = Date.now(), left = Math.ceil((limit - (now - last.current)) / 1000)
       if (left <= 0) return ref.current.onIdle()
       if (last.current > told.current && now - told.current > 30_000) { told.current = now; ref.current.report() }
       setLeft(left <= WARN_SECONDS ? left : null)
     }, 1000)
-    return () => { clearInterval(timer); stop(); for (const e of INPUTS) window.removeEventListener(e, onInput, { capture: true }) }
+    return () => { clearInterval(timer); stop(); window.removeEventListener('blur', onFrame); for (const e of INPUTS) window.removeEventListener(e, onInput, { capture: true }) }
   }, [o.on, limit, used])
   return { secondsLeft: o.on ? secondsLeft : null, stay }
 }

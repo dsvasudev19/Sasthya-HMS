@@ -114,7 +114,7 @@ export function Kpi({ label, value, sub, delta, tone = 'plain', icon, trend, onC
   const up = (delta?.value ?? 0) > 0
   const good = delta ? (delta.good === 'down' ? !up : up) : true
   return (
-    <Tag onClick={onClick} className={clsx('rounded-2xl border bg-white p-4 text-left shadow-sm transition', onClick && 'hover:border-brand-300 hover:shadow-md', tone === 'alert' ? 'border-red-200' : tone === 'warn' ? 'border-amber-200' : 'border-line')}>
+    <Tag onClick={onClick} className={clsx('flex flex-col rounded-2xl border bg-white p-4 text-left shadow-sm transition [&>*]:w-full', onClick && 'outline-none hover:border-brand-300 hover:shadow-md focus-visible:ring-4 focus-visible:ring-brand-200', tone === 'alert' ? 'border-red-200' : tone === 'warn' ? 'border-amber-200' : 'border-line')}>
       <div className="flex items-start justify-between gap-2">
         <p className="text-xs font-medium text-muted">{label}</p>
         {icon && <span className={clsx('grid size-8 place-items-center rounded-lg', tone === 'alert' ? 'bg-red-50 text-red-600' : tone === 'warn' ? 'bg-amber-50 text-amber-600' : 'bg-brand-50 text-brand-700')}>{icon}</span>}
