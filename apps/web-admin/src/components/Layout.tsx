@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
-  BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, Inbox, LayoutGrid,
-  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu, Package,
+  Ambulance, BarChart3, BedDouble, Droplet, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, Inbox, LayoutGrid,
+  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, ReceiptIndianRupee, Settings as SettingsIcon, Users, UtensilsCrossed, Video, WalletCards, LogOut, Lock, Menu, Package,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -21,7 +21,7 @@ import Select from './Select'
 import { canOpen, PAGE_NEEDS, pageOf } from '../lib/access'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
-const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string }[] }[] = [
+const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string; /** Not part of any plan: hidden, not offered, where it is off. */ optional?: true }[] }[] = [
   {
     title: 'Front office',
     items: [
@@ -41,6 +41,9 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd' },
       { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot' },
       { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab' },
+      { to: '/blood', label: 'Blood bank', icon: <Droplet size={18} />, feature: 'blood_bank', optional: true },
+      { to: '/diet', label: 'Diet', icon: <UtensilsCrossed size={18} />, feature: 'diet', optional: true },
+      { to: '/ambulance', label: 'Ambulance', icon: <Ambulance size={18} />, feature: 'ambulance', optional: true },
       { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy' },
       { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents' },
     ],
@@ -61,6 +64,8 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
       { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
       { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
+      { to: '/payroll', label: 'Payroll', icon: <WalletCards size={18} />, feature: 'payroll', optional: true },
+      { to: '/payslips', label: 'My payslips', icon: <ReceiptIndianRupee size={18} />, feature: 'payroll', optional: true },
       { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
       { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
       { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
@@ -79,7 +84,7 @@ function Sidebar({ drawer = false }: { drawer?: boolean }) {
       <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={pharmacyOnly ? 'Pharmacy' : me?.tenant.name} />
       <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
         {groups.map((g) => {
-          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && canOpen(i.to, can))
+          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && canOpen(i.to, can) && (!i.optional || hasFeature(i.feature!) || isReadOnly(i.feature!)))
           if (items.length === 0) return null
           return (
           <div key={g.title}>

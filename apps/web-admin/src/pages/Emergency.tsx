@@ -19,6 +19,7 @@ import { ER_INTERVENTION_PRESETS } from '../lib/ipdTemplates'
 import { rupees } from '../lib/format'
 import type { AllergyStatus } from '../lib/safety'
 import type { PatientRow } from '../lib/types'
+import { OnTheWay } from './modules/Ambulance'
 
 interface Visit {
   id: string
@@ -544,6 +545,8 @@ export default function Emergency() {
         <Kpi label="Arrivals today" value={b.stats.arrivalsToday} sub={`${b.stats.lwbsToday} left unseen`} />
         <Kpi label="Usual wait for a doctor" value={b.stats.medianDoorToDoctorMinutes !== null ? `${b.stats.medianDoorToDoctorMinutes} min` : '-'} tone="good" />
       </div>
+
+      <OnTheWay />
 
       {b.visits.length === 0 ? (
         <div className="rounded-3xl border border-dashed border-line bg-surface p-12 text-center">

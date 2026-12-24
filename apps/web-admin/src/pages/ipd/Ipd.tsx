@@ -12,6 +12,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
+import { NbmOnBed, useNbm } from '../modules/OnStay'
 
 interface Bed { id: string; code: string; status: 'AVAILABLE' | 'OCCUPIED' | 'CLEANING' | 'MAINTENANCE'; active: boolean; admission: { id: string; admissionNo: string; patientName: string; patientNo: string; admittedAt: string; expectedDischargeOn: string | null; doctorName: string | null } | null }
 interface Ward { id: string; name: string; kind: string; dailyRatePaise: number; active: boolean; beds: Bed[] }
@@ -98,7 +99,7 @@ export default function Ipd() {
   const setTab = (t: typeof tab) => setParams(t === 'board' ? {} : { view: t })
   const [admit, setAdmit] = useState<{ bed?: Bed } | null>(null)
   const [ward, setWard] = useState<{ ward?: Ward } | null>(null)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(''), nbm = useNbm()
   const unbilled = useQuery({ queryKey: ['unbilled', '30', branchId], queryFn: () => api<{ items: { finalBill?: boolean }[] }>('/billing/unbilled?days=30'), enabled: seesBills })
   const toBill = unbilled.data?.items.filter((i) => i.finalBill).length ?? 0
   const overview = useQuery({ queryKey: ['ipd', 'overview', branchId], queryFn: () => api<Overview>('/ipd/overview'), refetchInterval: 20000 })
@@ -137,7 +138,7 @@ export default function Ipd() {
                     <button key={b.id} type="button" onClick={() => b.admission ? nav(`/ipd/${b.admission.id}`) : b.status === 'AVAILABLE' ? can('ipd:write') && planned && setAdmit({ bed: b }) : (b.status === 'CLEANING' || b.status === 'MAINTENANCE') && can('ipd:write') ? free.mutate(b.id) : undefined}
                       title={b.status === 'CLEANING' || b.status === 'MAINTENANCE' ? 'Click to make bed available' : undefined} className={clsx('min-h-20 rounded-xl border p-3 text-left text-sm transition hover:shadow', TONE[b.status])}>
                       <span className="flex justify-between font-bold">{b.code}{(b.status === 'CLEANING' || b.status === 'MAINTENANCE') && <span className="text-xs font-semibold text-amber-700">tap when ready</span>}</span>
-                      {b.admission ? <><span className="block truncate font-medium">{b.admission.patientName}</span><span className="block text-xs text-muted">Day {days(b.admission.admittedAt)}{b.admission.expectedDischargeOn && new Date(b.admission.expectedDischargeOn) < new Date(Date.now() - 86_400_000) ? ' · past expected discharge' : ''}</span></> : <span className="text-xs text-muted">{b.status === 'AVAILABLE' ? 'Free' : b.status.toLowerCase()}</span>}
+                      {b.admission ? <><span className="block truncate font-medium">{b.admission.patientName}</span><span className="block text-xs text-muted">Day {days(b.admission.admittedAt)}{b.admission.expectedDischargeOn && new Date(b.admission.expectedDischargeOn) < new Date(Date.now() - 86_400_000) ? ' · past expected discharge' : ''}</span><NbmOnBed row={nbm(b.admission.id)} /></> : <span className="text-xs text-muted">{b.status === 'AVAILABLE' ? 'Free' : b.status.toLowerCase()}</span>}
                     </button>
                   ))}
                 </div>

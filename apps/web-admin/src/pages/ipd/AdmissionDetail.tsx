@@ -21,6 +21,7 @@ import type { AllergyStatus } from '../../lib/safety'
 import AccountPanel, { FinalBillModal } from './Account'
 import type { PatientRow } from '../../lib/types'
 import NewClaim from '../insurance/NewClaim'
+import OnStay from '../modules/OnStay'
 
 interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; /** When it was made; later than that it reached the hospital if it waited on a phone. */ recordedAt: string; sentLate: boolean; createdAt: string; author: string | null }
 interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
@@ -157,6 +158,7 @@ export default function AdmissionDetail() {
         {!open && <>{a.may.summaryPdf && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> Discharge summary</Button>}{a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
       </div>
       <Problem error={pdf.error ?? markAdministered.error} />
+      <OnStay admissionId={id} patient={a.patient} open={open} />
       {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
       {can('clinical:read') && <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>}
       {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (

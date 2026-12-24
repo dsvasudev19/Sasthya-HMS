@@ -47,6 +47,13 @@ import VerifyRx from './pages/VerifyRx'
 import Tele from './pages/Tele'
 import Workspace from './pages/Workspace'
 import QueueDisplay from './pages/QueueDisplay'
+import Ambulance from './pages/modules/Ambulance'
+import BloodBank from './pages/modules/blood/BloodBank'
+import { RequestPage } from './pages/modules/blood/Requests'
+import Diet from './pages/modules/Diet'
+import MyPayslips from './pages/modules/payroll/MyPayslips'
+import Payroll from './pages/modules/payroll/Payroll'
+import PayrollRun from './pages/modules/payroll/Run'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -100,6 +107,13 @@ export default function App() {
               <Route path="executive" element={<Executive />} />
               <Route path="ipd" element={<Ipd />} />
               <Route path="ipd/:id" element={<AdmissionDetail />} />
+              <Route path="blood" element={<BloodBank />} />
+              <Route path="blood/requests/:id" element={<RequestPage />} />
+              <Route path="diet" element={<Diet />} />
+              <Route path="ambulance" element={<Ambulance />} />
+              <Route path="payroll" element={<Payroll />} />
+              <Route path="payroll/runs/:id" element={<PayrollRun />} />
+              <Route path="payslips" element={<MyPayslips />} />
               <Route path="organization" element={<Organization />} />
               <Route path="tasks" element={<Tasks />} />
               <Route path="audit" element={<Audit />} />
