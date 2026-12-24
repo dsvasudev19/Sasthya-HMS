@@ -26,6 +26,17 @@ export function flagFor(value: number, t: Limits): Flag | null {
   return rl === null && rh === null ? null : "NORMAL";
 }
 
+const BEYOND = /^([<>≤≥]=?)\s*(\d+(?:\.\d+)?)$/;
+/** An analyser that runs out of scale prints "> 600". Judged by the number it did print, because the real value is at least that far out. */
+export function flagForText(text: string | null, t: Limits): Flag | null {
+  const m = BEYOND.exec(text?.trim() ?? "");
+  if (!m) return null;
+  const v = Number(m[2]), high = m[1]!.startsWith(">") || m[1]!.startsWith("≥");
+  const [cl, rl, rh, ch] = [n(t.critLow), n(t.refLow), n(t.refHigh), n(t.critHigh)];
+  if (high) return ch !== null && v >= ch ? "CRITICAL_HIGH" : rh !== null && v >= rh ? "HIGH" : null;
+  return cl !== null && v <= cl ? "CRITICAL_LOW" : rl !== null && v <= rl ? "LOW" : null;
+}
+
 export const rangeText = (t: { refLow: Num; refHigh: Num }) => {
   const [lo, hi] = [n(t.refLow), n(t.refHigh)];
   if (lo !== null && hi !== null) return `${lo} - ${hi}`;
@@ -156,7 +167,7 @@ const isStaffDoctor = async (tx: TenantTx, tenantId: string, id: string) =>
 
 /** Who has to hear about a result: the doctor who ordered it and, for an inpatient, the doctor the patient is under now. */
 async function responsibleDoctors(tx: TenantTx, tenantId: string, order: { patientId: string; consultationId: string | null; orderedBy: string | null }) {
-  const onStaff = async (id: string | null | undefined) => (id && (await tx.tenantMembership.count({ where: { tenantId, identityId: id } })) > 0 ? id : null);
+  const onStaff = async (id: string | null | undefined) => (id && (await tx.tenantMembership.count({ where: { tenantId, identityId: id, pausedAt: null } })) > 0 ? id : null); // not someone on leave, who will not see it
   let doctorId: string | null = null;
   if (order.consultationId) {
     const c = await tx.consultation.findUnique({ where: { id: order.consultationId }, select: { doctorId: true, appointment: { select: { doctorId: true } } } });
@@ -177,7 +188,7 @@ interface NewValue { resultValue: number | null; resultText: string | null; note
 async function writeRevision(tx: TenantTx, o: { tenantId: string; order: LockedOrder; item: Item; value: NewValue; kind: Kind; by: string; reason?: string; reportVersion?: number }) {
   const { tenantId, order, item, value } = o;
   const limits = limitsOf(item);
-  const flag = value.resultValue === null ? null : flagFor(value.resultValue, limits);
+  const flag = value.resultValue === null ? flagForText(value.resultText, limits) : flagFor(value.resultValue, limits);
   const refRange = rangeText(limits) ?? item.refRange;
   const revision = item.revision + 1;
   const now = new Date();
@@ -219,15 +230,22 @@ async function writeRevision(tx: TenantTx, o: { tenantId: string; order: LockedO
 }
 
 const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;
+/** "1,50,000", "5.1 mmol/L" and "> 600 mg/dL" as the number or the limit they are, without the commas and the test's own unit. */
+const bare = (text: string, unit: string | null) => {
+  let t = text.trim();
+  if (unit && t.toLowerCase().endsWith(unit.trim().toLowerCase())) t = t.slice(0, -unit.trim().length).trim();
+  return /^[<>≤≥]?=?\s*[+-]?\d{1,3}(,\d{2,3})+(\.\d+)?$/.test(t) ? t.replace(/,/g, "") : t;
+};
 
 /** One row as typed, made unambiguous: a number or words, never both. */
 function readValue(r: LabResultRow, item: Item): NewValue {
-  const text = r.resultText || undefined;
+  const typed = r.resultText || undefined;
+  const hasLimits = Object.values(limitsOf(item)).some((v) => v !== null), plain = typed && hasLimits ? bare(typed, item.unit) : typed;
+  const text = plain && (PLAIN_NUMBER.test(plain) || BEYOND.test(plain)) ? plain : typed;
   if (r.resultValue === undefined && text === undefined) throw httpError(400, `Enter a result for ${item.testName}`);
   if (r.resultValue !== undefined && text !== undefined) throw httpError(400, `Give ${item.testName} as a number or as words, not both. Put a comment in the notes.`);
   const notes = r.notes || null;
   // A number typed as text on a test that has limits would escape the critical check, so it is read as the number it is.
-  const hasLimits = Object.values(limitsOf(item)).some((v) => v !== null);
   if (text !== undefined && hasLimits && PLAIN_NUMBER.test(text)) {
     const v = Number(text);
     if (Number(v.toFixed(3)) !== v || Math.abs(v) > 999_999_999) throw httpError(400, `Use at most 3 decimal places for ${item.testName}`);

@@ -4,7 +4,7 @@ import { labAckInput, labPhoneInput } from "@hms/contracts";
 import { withTenant, type PrismaClient, type Prisma, type TenantTx } from "@hms/db";
 import { getLabSettings } from "@hms/db/lab";
 import { staff, staffGuard } from "../guards";
-import { alertScope, canAcknowledge, canRecordCall, findAlerts, isEscalated, presentAlerts } from "../labAlerts";
+import { ALL_OPEN, alertScope, canAcknowledge, canRecordCall, findAlerts, isEscalated, presentAlerts } from "../labAlerts";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -25,7 +25,7 @@ export default async function labAlertRoutes(app: FastifyInstance, { db }: { db:
       ...(q.mine === "true" ? [{ OR: [{ doctorId: me }, { admissionDoctorId: me }] }] : []),
       ...(q.patientId ? [{ patientId: q.patientId }] : []),
     ];
-    return withTenant(db, staff(req).tid, async (tx) => presentAlerts(db, tx, req, await findAlerts(tx, { AND: and })));
+    return withTenant(db, staff(req).tid, async (tx) => presentAlerts(db, tx, req, await findAlerts(tx, { AND: and }, q.view === "open" ? ALL_OPEN : 100)));
   });
 
   /** Closes an open alert exactly once. The second of two people is told who got there first. */
