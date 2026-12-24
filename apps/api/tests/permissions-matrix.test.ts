@@ -8,20 +8,22 @@ import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp
  * Who may call what. Every staff route is listed under what it needs ("a|b": either is enough, "a & b": both), and every permission says which of
  * the built-in roles have it. The test then calls every route as every role. A new route, or a role that gains or loses something, fails here until
  * the table says so.
- *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician
+ *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician, X radiologist, G radiographer, M medical records
  */
-const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH" };
-const EVERYONE = "OADNRPCHL";
+const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH", X: "RADIOLOGIST", G: "RADIOGRAPHER", M: "MRD" };
+const EVERYONE = "OADNRPCHLXGM";
 const HAS: Record<string, string> = {
   "patients:read": EVERYONE, "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
   "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
-  "clinical:read": "OADN", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
-  "documents:read": "OADNRHL", "documents:write": "OADNRL",
+  "clinical:read": "OADNM", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
+  "documents:read": "OADNRHLXGM", "documents:write": "OADNRLM",
   "cards:read": "OADNR", "cards:write": "OAR", "billing:read": "OAR", "billing:write": "OAR", "billing:refund": "OA", "billing:close": "OA",
   "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
   "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
+  "radiology:read": "OADNRXG", "radiology:order": "OAD", "radiology:schedule": "OARG", "radiology:write": "OAXG", "radiology:report": "OAX", "radiology:verify": "OAX", "radiology:catalogue": "OAX", "radiology:policy": "O", "radiology:release_override": "OA",
+  "records:read": "OAM", "records:manage": "OAM", "records:code": "OAM", "records:mlc": "OADM",
   "messages:read": "OAR", "messages:write": "OAR",
-  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "ipd:read": "OADNRM", "ipd:write": "OADNR", "ipd:manage": "OA", "er:read": "OADNRM", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
   "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
   "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
   "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
@@ -37,7 +39,7 @@ const ROUTES: Record<string, string> = {
   "appointments:read": "GET /appointments, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule",
   "appointments:write": "POST /appointments, PATCH /appointments/:id",
   "tele:conduct": "POST /appointments/:id/tele/start, POST /appointments/:id/tele/end",
-  "clinical:read": "GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf",
+  "clinical:read": "GET /appointments/:id/diagnoses, GET /ipd/admissions/:id/diagnoses, GET /er/visits/:id/diagnoses, GET /ipd/admissions/:id/procedures, GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf",
   "clinical:read & abdm:write": "GET /consultations/:id/fhir",
   "clinical:write": "PUT /appointments/:id/consultation, POST /appointments/:id/consultation/complete, PUT /patients/:id/clinical-profile, POST /appointments/:id/safety-check",
   "clinical:safety": "POST /safety/rules, PATCH /safety/rules/:id, POST /safety/rules/:id/review",
@@ -91,7 +93,7 @@ const ROUTES: Record<string, string> = {
   "roster:manage": "POST /roster/shifts, DELETE /roster/shifts/:id, POST /leave/:id/decide",
   "payouts:read": "GET /payouts/shares, GET /payouts/statement",
   "payouts:manage": "PUT /payouts/shares, POST /payouts/approve, POST /payouts/:id/pay",
-  "settings:write": "PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config",
+  "settings:write": "PATCH /radiology/settings, PUT /radiology/pacs, POST /radiology/worklist-key, POST /radiology/pacs/test, PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config",
   "abdm:read": "GET /abdm/facility-config",
   "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
   "roles:manage": "POST /roles, PATCH /roles/:id, DELETE /roles/:id, POST /team/:id/overrides, DELETE /team/:id/overrides/:oid",
@@ -106,6 +108,28 @@ const ROUTES: Record<string, string> = {
   "feedback:read": "GET /feedback",
   "exports:read": "GET /exports/reports, GET /exports/:report",
   "exports:read & branches:all": "GET /exports/schedules/list, POST /exports/schedules, DELETE /exports/schedules/:id, POST /exports/schedules/:id/run, GET /exports/runs, GET /exports/runs/:id/download",
+  "radiology:read": "GET /radiology/studies, GET /radiology/rooms, GET /radiology/settings, GET /radiology/orders, GET /radiology/orders/:id, GET /radiology/schedule, GET /radiology/orders/:id/report.pdf, GET /radiology/stats",
+  "radiology:catalogue": "POST /radiology/studies, PATCH /radiology/studies/:id, POST /radiology/rooms, PATCH /radiology/rooms/:id",
+  "radiology:order|radiology:schedule": "GET /radiology/check, POST /radiology/orders",
+  "radiology:schedule|radiology:write": "POST /radiology/orders/:id/schedule, POST /radiology/orders/:id/arrive",
+  "radiology:write": "POST /radiology/orders/:id/perform, POST /radiology/orders/:id/files, DELETE /radiology/files/:id, POST /radiology/orders/:id/pacs-import, POST /radiology/orders/:id/pacs-send",
+  "radiology:order|radiology:schedule|radiology:write": "POST /radiology/orders/:id/cancel",
+  "radiology:write|radiology:schedule": "PUT /radiology/orders/:id/form-f, GET /radiology/worklist",
+  "radiology:report|radiology:verify": "POST /radiology/orders/:id/form-f/declare",
+  "radiology:write|radiology:report|radiology:verify": "GET /radiology/orders/:id/form-f.pdf",
+  "radiology:report": "PUT /radiology/orders/:id/report",
+  "radiology:verify": "POST /radiology/orders/:id/release, POST /radiology/orders/:id/amend",
+  "radiology:read & abdm:write": "GET /radiology/orders/:id/fhir",
+  "clinical:read|radiology:write|radiology:report|radiology:verify": "GET /radiology/alerts, POST /radiology/alerts/:id/acknowledge, POST /radiology/alerts/:id/phone",
+  "radiology:read & clinical:read|radiology:write|radiology:report|radiology:verify": "GET /radiology/files/:id/content, GET /radiology/orders/:id/pacs",
+  "clinical:read|records:read|records:code": "GET /codes/search, GET /codes/mine, POST /codes/favourites, DELETE /codes/favourites/:id, GET /codes/sets",
+  "records:code": "POST /codes/sets",
+  "clinical:write|records:code": "PUT /appointments/:id/diagnoses, PUT /ipd/admissions/:id/diagnoses, PUT /er/visits/:id/diagnoses, PUT /ipd/admissions/:id/procedures",
+  "records:read|clinical:read": "GET /records/settings, GET /records/births, GET /records/births/:id, GET /records/deaths, GET /records/deaths/:id",
+  "records:manage": "PATCH /records/settings, PUT /records/files/:id/items, POST /records/files/:id/deficiencies, POST /records/deficiencies/:id/remind, POST /records/deficiencies/:id/withdraw, POST /records/files/:id/move, POST /records/files/:id/lock, POST /records/files/:id/hold, POST /records/files/:id/unhold, PATCH /records/births/:id, PATCH /records/deaths/:id, POST /records/releases, POST /records/releases/:id/decide",
+  "records:read": "GET /records/files, GET /records/files/:id, GET /records/deficiencies, GET /records/births/:id/extract.pdf, GET /records/deaths/:id/extract.pdf, GET /records/releases, GET /records/statistics, GET /records/statistics.csv",
+  "records:manage|clinical:write": "POST /records/files/:id/amend, POST /records/births, POST /records/deaths",
+  "records:mlc": "GET /records/mlc, GET /records/mlc/:id, POST /records/mlc, PATCH /records/mlc/:id, GET /records/mlc/:id/extract.pdf",
 };
 /** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
 const NOT_STAFF = /^(GET \/health|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
