@@ -18,7 +18,7 @@ import { assertPatientPart, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { payLink } from "../payLinks";
-import { moneyBetween, postingDay } from "../money";
+import { lockPatientMoney, moneyBetween, postingDay } from "../money";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { findBills } from "../search";
 import { httpError } from "../util";
@@ -145,9 +145,11 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const input = bodySchema.parse(req.body);
     const tenantId = staff(req).tid;
     return once(db, req, reply, 201, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
-      if (!inv) throw httpError(404, "Invoice not found");
+      const found = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { patientId: true } });
+      if (!found) throw httpError(404, "Invoice not found");
       authorize(req, "billing:write", { amountPaise: input.amountPaise });
+      await lockPatientMoney(tx, tenantId, found.patientId); // then read: what a company takes on at this moment is no longer the patient's to pay
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
       await assertPatientPart(tx, inv, input.amountPaise);
 
       if (input.method === "ADVANCE") {

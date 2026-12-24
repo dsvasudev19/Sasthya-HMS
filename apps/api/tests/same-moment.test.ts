@@ -96,6 +96,17 @@ describe("beds", () => {
   });
 });
 
+describe("one bill, two payers", () => {
+  it("a payment at the desk does not use up the part a company is just taking on", async () => {
+    const p = await h.patient("Company Person"), inv = await h.bill(p.id, 1_000);
+    const co = await h.ok(h.call(h.adm, "POST", "/companies", { name: "Moment Works" }));
+    const [m] = await h.ok(h.call(h.adm, "POST", `/companies/${co.id}/members`, { members: [{ employeeNo: "E1", fullName: "Company Person" }] }));
+    const [share, pay] = await together("invoices", inv.id, [() => h.call(h.adm, "POST", `/invoices/${inv.id}/company`, { accountId: co.id, memberId: m.id, sharePercent: 80 }), () => h.call(rec(), "POST", `/invoices/${inv.id}/payments`, { amountPaise: 100_000, method: "UPI" })]);
+    assert.equal(share!.status, 201); assert.equal(pay!.status, 409, JSON.stringify(pay!.body));
+    assert.equal((await h.call(rec(), "POST", `/invoices/${inv.id}/payments`, { amountPaise: 20_000, method: "UPI" })).status, 201);
+  });
+});
+
 describe("emergency", () => {
   it("one patient leaves in one way: the second decision is refused", async () => {
     const er = await staffToken(h.app, (await addStaff(h.T, "ADMIN", "Er Admin")).phone);
