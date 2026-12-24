@@ -1,14 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutDashboard, Lock, LogOut, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, IndianRupee, LayoutDashboard, Lock, LogOut, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
 import { BranchSwitcher } from '../../components/Layout'
+import { UnconfirmedSends } from '../../components/Money'
 import ThemeToggle from '../../components/ThemeToggle'
 import { Avatar, navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
+import Billing from '../Billing'
+import { useAsks } from '../billing/Discounts'
 import Credit from './Credit'
 import Dashboard from './Dashboard'
 import Inventory from './Inventory'
@@ -20,7 +23,7 @@ import Suppliers from './Suppliers'
 import Transfers from './Transfers'
 
 /** `trade` pages buy, move or report on stock, so they need the module itself. The others stay open for patients and records. */
-const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: boolean }[] = [
+const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: boolean; /** Only in a pharmacy on its own: a hospital has these under Billing. */ alone?: boolean }[] = [
   { to: '', label: 'Dashboard', icon: <LayoutDashboard size={18} />, perm: 'pharmacy:read' },
   { to: 'pos', label: 'Point of sale', icon: <ShoppingCart size={18} />, perm: 'pharmacy:pos' },
   { to: 'credit', label: 'Credit', icon: <HandCoins size={18} />, perm: 'pharmacy:pos' },
@@ -29,6 +32,7 @@ const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: b
   { to: 'suppliers', label: 'Suppliers', icon: <Truck size={18} />, perm: 'pharmacy:purchase', trade: true },
   { to: 'returns', label: 'Returns', icon: <RotateCcw size={18} />, perm: 'pharmacy:returns' },
   { to: 'transfers', label: 'Transfers', icon: <ArrowRightLeft size={18} />, perm: 'pharmacy:transfer', trade: true },
+  { to: 'money', label: 'Money', icon: <IndianRupee size={18} />, perm: 'billing:close', alone: true },
   { to: 'reports', label: 'Reports', icon: <BarChart3 size={18} />, perm: 'pharmacy:reports', trade: true },
 ]
 
@@ -38,7 +42,10 @@ export default function PharmacyApp() {
   const [closing, setClosing] = useState(false)
   const [menu, setMenu] = useState(false)
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift'), enabled: can('pharmacy:pos') })
-  const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')))
+  const alone = me?.tenant.kind === 'PHARMACY'
+  const asks = useAsks(can('billing:discount_approve'))
+  const waiting = asks.data?.filter((a) => !a.mine).length ?? 0
+  const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')) && (!n.alone || alone))
   const allowed = (to: string) => items.some((n) => n.to === to)
   const { pathname } = useLocation()
   useEffect(() => setMenu(false), [pathname])
@@ -68,11 +75,13 @@ export default function PharmacyApp() {
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-5">
           <AccountBanner />
           <ModuleNotice feature="pharmacy" />
+          <UnconfirmedSends />
           <header className="mb-4 flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
             <button onClick={() => setMenu(true)} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
             <div className="mr-auto min-w-0"><p className="truncate text-sm font-semibold">{me?.tenant.name}</p><p className="text-xs text-muted">Pharmacy workspace</p></div>
             <BranchSwitcher />
             <ThemeToggle />
+            {waiting > 0 && <NavLink to={alone ? '/pharmacy/money?tab=discounts' : '/billing?tab=discounts'} className="rounded-full bg-amber-100 px-4 py-2 text-xs font-semibold text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200">{waiting} discount{waiting > 1 ? 's' : ''} to approve</NavLink>}
             {can('pharmacy:pos') && shift.data && (
               shift.data.shift
                 ? <button onClick={() => setClosing(true)} className="flex items-center gap-2 rounded-full bg-brand-100 px-4 py-2 text-xs font-semibold text-brand-800 ring-1 ring-brand-200 hover:bg-brand-200"><Wallet size={14} />Shift open · {shift.data.sales} sales · cash {rupees(shift.data.expectedCashPaise)} · Close</button>
@@ -92,6 +101,7 @@ export default function PharmacyApp() {
               <Route path="suppliers" element={allowed('suppliers') ? <Suppliers /> : <Navigate to="/pharmacy" replace />} />
               <Route path="returns" element={allowed('returns') ? <Returns /> : <Navigate to="/pharmacy" replace />} />
               <Route path="transfers" element={allowed('transfers') ? <Transfers /> : <Navigate to="/pharmacy" replace />} />
+              <Route path="money" element={allowed('money') ? <Billing pharmacy /> : <Navigate to="/pharmacy" replace />} />
               <Route path="reports" element={allowed('reports') ? <Reports /> : <Navigate to="/pharmacy" replace />} />
               <Route path="*" element={<Navigate to="/pharmacy" replace />} />
             </Routes>

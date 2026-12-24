@@ -14,7 +14,7 @@ export interface Bill {
   /** False on the receipt of a hospital that is not registered: then no word about GST appears anywhere. */ gst: boolean;
   /** Some line carries tax. */ taxed: boolean;
   lines: BillLine[]; taxRows: TaxRow[]; stateTax: string; subtotalPaise: number; discountPaise: number; totalPaise: number; taxPaise: number;
-  payments: { method: string; amountPaise: number }[]; refundedPaise: number; duePaise: number; status: string; notes: string[];
+  payments: { method: string; amountPaise: number }[]; /** Returned goods taken off what was still owed. */ creditedPaise: number; refundedPaise: number; duePaise: number; status: string; notes: string[];
   pharmacy: boolean; scheduled: boolean; prescriber?: string | null;
   /** Prices on the operator's invoice are before tax; everywhere else they include it. */ pricesBeforeTax?: boolean;
 }
@@ -170,6 +170,7 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
   }
   totals.push([b.taxed ? "Total, with GST" : "Total", rs(b.totalPaise), true]);
   for (const x of b.payments) totals.push([paidBy(x.method), rs(x.amountPaise)]);
+  if (b.creditedPaise) totals.push(["Returned goods", `-${rs(b.creditedPaise)}`]);
   if (b.refundedPaise) totals.push(["Refunded", rs(b.refundedPaise)]);
   if (b.duePaise > 0) totals.push(["Balance due", rs(b.duePaise), true]);
   const tall = Math.max(totals.reduce((a, t) => a + (t[2] ? 17 : 13), 0), b.taxRows.length * 12 + 14);
@@ -291,6 +292,7 @@ export async function rollReceiptPdf(b: Bill, barcode: Buffer): Promise<Buffer> 
     if (b.discountPaise) { two("Subtotal", num(b.subtotalPaise)); two("Discount", `-${num(b.discountPaise)}`); }
     two("TOTAL", rs(b.totalPaise), true, 11);
     for (const x of b.payments) two(paidBy(x.method), num(x.amountPaise));
+    if (b.creditedPaise) two("Returned goods", `-${num(b.creditedPaise)}`);
     if (b.refundedPaise) two("Refunded", num(b.refundedPaise));
     if (b.duePaise > 0) two("Balance due", rs(b.duePaise), true);
     if (b.taxRows.length) {

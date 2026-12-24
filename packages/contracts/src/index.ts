@@ -152,6 +152,8 @@ const billedTo = { customerGstin: gstinSchema.optional(), customerAddress: z.str
 const paise = z.number().int().min(0).max(100_000_000);
 export const lineKindSchema = z.enum(["CONSULTATION", "CARD_ISSUE", "CARD_PLAN", "SERVICE", "MEDICINE", "LAB", "OTHER"]);
 
+/** Goes with any discount: why it is given and, above the giver's ceiling, the approval a second person gave for it. */
+export const discountFields = { discountReason: z.string().trim().max(200).optional(), discountApprovalId: z.string().uuid().optional() };
 export const createInvoiceInput = z.object({
   patientId: z.string().uuid(),
   appointmentId: z.string().uuid().optional(),
@@ -163,12 +165,21 @@ export const createInvoiceInput = z.object({
     .max(30),
   ...billedTo,
   discountPaise: paise.default(0),
+  ...discountFields,
   note: z.string().trim().max(300).optional(),
   // Optional immediate payment: omit amountPaise to pay the full total.
   payment: z.object({ method: paymentMethodSchema, amountPaise: paise.min(1).optional(), reference: z.string().trim().max(80).optional() }).optional(),
 });
 export const paymentInput = z.object({ amountPaise: paise.min(1), method: paymentMethodSchema, reference: z.string().trim().max(80).optional() });
-export const closingInput = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), countedCashPaise: paise, notes: z.string().trim().max(300).optional() });
+const dayTotal = z.number().int().min(0).max(2_000_000_000);
+export const closingInput = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), countedCashPaise: dayTotal,
+  /** What the UPI app, the card machine, the cheques in hand and the bank show. Leave one out when it was not checked. */
+  counted: z.object({ UPI: dayTotal, CARD: dayTotal, CHEQUE: dayTotal, BANK_TRANSFER: dayTotal }).partial().optional(),
+  /** Counters are still open: their cash so far is included, and the person closing knows it. */
+  openShiftsOk: z.boolean().default(false),
+  notes: z.string().trim().max(300).optional(),
+});
 export const patientAdvanceInput = z.object({
   patientId: z.string().uuid(),
   amountPaise: paise.min(1),
@@ -506,7 +517,39 @@ export const enforceInput = z.object({ tenantIds: z.array(z.string().uuid()).max
 export const payPlatformInvoiceInput = z.object({ paymentRef: z.string().trim().min(2).max(80) });
 
 // ── refunds, profile, payment links ──
-export const refundInput = z.object({ amountPaise: z.number().int().min(1).max(100_000_000), method: paymentMethodSchema, reason: z.string().trim().min(3).max(200) });
+/** Paying money back. Which way it goes is always said, never guessed. */
+const refundFields = {
+  amountPaise: z.number().int().min(1).max(100_000_000),
+  reason: z.string().trim().min(3).max(200),
+  /** Why it is not returned the way it was paid (paid by card, returned in cash). */
+  otherMethodReason: z.string().trim().max(200).optional(),
+  /** The cheque it was paid with has not cleared, and the person refunding knows it. */
+  unclearedOk: z.boolean().optional(),
+  reference: z.string().trim().max(80).optional(),
+};
+/** `to` is needed only on a bill paid from a deposit: back onto the deposit, or out as money. */
+export const refundInput = z.object({ ...refundFields, method: paymentMethodSchema.optional(), to: z.enum(["MONEY", "ADVANCE"]).optional() })
+  .refine((r) => r.to === "ADVANCE" || r.method, { message: "Choose how the money is returned", path: ["method"] });
+export const advanceRefundInput = z.object({ ...refundFields, method: paymentMethodSchema });
+export const voidInput = z.object({ reason: z.string().trim().max(200).optional(), medicinesReturned: z.boolean().optional() });
+export const discountApprovalInput = z.object({
+  context: z.enum(["BILL", "POS", "IPD"]), patientId: z.string().uuid().optional(), customerName: z.string().trim().max(100).optional(),
+  subtotalPaise: z.number().int().min(0).max(2_000_000_000), discountPaise: z.number().int().min(0).max(2_000_000_000), reason: z.string().trim().min(3).max(200),
+}).refine((d) => d.discountPaise <= d.subtotalPaise, { message: "The discount is more than the bill", path: ["discountPaise"] });
+export const unmatchedInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("APPLY"), invoiceId: z.string().uuid(), note: z.string().trim().min(3).max(200) }),
+  z.object({ action: z.literal("DEPOSIT"), patientId: z.string().uuid().optional(), note: z.string().trim().min(3).max(200) }),
+  /** The money was sent back from the payment company's own screen; the reference is theirs. */
+  z.object({ action: z.literal("REFUNDED"), reference: z.string().trim().min(3).max(80), note: z.string().trim().min(3).max(200) }),
+]);
+export const chequeInput = z.object({ outcome: z.enum(["CLEARED", "BOUNCED"]), note: z.string().trim().max(200).optional() });
+/** Two lakh rupees, in paise. A hospital may set a lower limit; it cannot set a higher one, only switch the block off with a reason. */
+export const CASH_LIMIT_PAISE = 20_000_000;
+export const moneySettingsInput = z.object({
+  cashLimitOn: z.boolean(), cashLimitPaise: z.number().int().min(100_000).max(CASH_LIMIT_PAISE),
+  discountCeilings: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{1,30}$/), z.number().min(0).max(100)),
+  reason: z.string().trim().max(300).optional(),
+});
 export const profileInput = z.object({
   legalName: z.string().trim().min(2).max(120),
   address: z.string().trim().max(300).optional().default(""),
@@ -626,6 +669,7 @@ export const posSaleInput = z.object({
   items: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(60),
   discountPercent: z.number().min(0).max(100).optional(),
   discountPaise: money.optional(),
+  ...discountFields,
   acknowledgements: safetyAcknowledgements,
   payments: z.array(z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() })).max(4).default([]),
 });
@@ -635,7 +679,10 @@ export const saleReturnInput = z.object({
   dispenseId: z.string().uuid(),
   items: z.array(z.object({ dispenseLineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(60),
   reason: z.string().trim().min(3).max(200),
-  refundMethod: paymentMethodSchema,
+  /** ADVANCE puts it back onto the deposit the bill was paid from. */
+  refundMethod: z.union([paymentMethodSchema, z.literal("ADVANCE")]),
+  otherMethodReason: z.string().trim().max(200).optional(),
+  unclearedOk: z.boolean().optional(),
 });
 export const supplierInput = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20).optional(), gstin: gstinSchema.optional(), address: z.string().trim().max(300).optional() });
 export const supplierPatch = supplierInput.partial().extend({ active: z.boolean().optional() });
@@ -679,13 +726,16 @@ export const chargesInput = z.object({
   items: z.array(chargeLine).min(1).max(30),
   /** Made up by the screen for each press of Save, so that a retry on a bad connection is not a second charge. */
   requestId: z.string().uuid().optional(),
+  ...discountFields,
 });
+/** For a stay: also the operation they belong to, when it is one. */
+export const stayChargesInput = chargesInput.extend({ surgeryId: z.string().uuid().optional() });
 export const optionalCharges = z.array(chargeLine).max(30).default([]);
 const noChargeReason = z.string().trim().min(3, "Say why there is no charge").max(200);
 export const noChargeInput = z.object({ reason: noChargeReason });
 export const noChargeField = noChargeReason.optional();
 export const chargeQuantityInput = z.object({ quantity: z.number().int().min(1).max(1000) });
-export const billCareInput = z.object({ items: optionalCharges, payment: z.object({ method: paymentMethodSchema, amountPaise: paise.min(1).optional(), reference: z.string().trim().max(80).optional() }).optional() });
+export const billCareInput = z.object({ items: optionalCharges, ...discountFields, payment: z.object({ method: paymentMethodSchema, amountPaise: paise.min(1).optional(), reference: z.string().trim().max(80).optional() }).optional() });
 export const chargeSettingsInput = z.object({ teleBillAt: z.enum(["BOOKING", "START"]) });
 // ── GST rules and the operator's own details ──
 export const gstRuleInput = z.object({

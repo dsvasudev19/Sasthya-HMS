@@ -24,6 +24,7 @@ import clinicalRoutes from "./routes/clinical";
 import doctorRoutes from "./routes/doctors";
 import labRoutes from "./routes/lab";
 import labAlertRoutes from "./routes/labAlerts";
+import moneyControlRoutes from "./routes/moneyControls";
 import messagesRoutes from "./routes/messages";
 import pharmacyAdminRoutes from "./routes/pharmacyAdmin";
 import pharmacyRoutes from "./routes/pharmacy";
@@ -91,7 +92,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   });
 
   await app.register(helmet);
-  await app.register(cors, { origin: opts.corsOrigins ?? false, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"], credentials: true, allowedHeaders: ["content-type", "authorization", "x-requested-with", "x-branch-id"] });
+  await app.register(cors, { origin: opts.corsOrigins ?? false, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"], credentials: true, allowedHeaders: ["content-type", "authorization", "x-requested-with", "x-branch-id", "idempotency-key"] });
   await app.register(cookie);
   // Brute force and runaway clients: generous for a busy desk behind one address, strict on sign-in and one-time codes.
   if (opts.rateLimit !== false) await app.register(rateLimit, { global: true, max: 1200, timeWindow: "1 minute", allowList: (req) => req.url === "/health" });
@@ -139,6 +140,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(messagesRoutes, { db });
   await app.register(billingRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(chargeRoutes, { db });
+  await app.register(moneyControlRoutes, { db });
   await app.register(webhookRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(clinicalRoutes, { db });
   await app.register(pharmacyRoutes, { db });

@@ -1,6 +1,7 @@
 import { monthOf } from "@hms/billing-core";
 import { createDb } from "@hms/db";
 import { escalateLabAlerts } from "@hms/db/lab";
+import { purgeIdempotencyKeys } from "@hms/db/money";
 import { enforceBilling, generateInvoices } from "@hms/db/platform-billing";
 import { createProvider, deliverDue, scheduleReminders } from "@hms/notifications";
 
@@ -29,6 +30,7 @@ async function tick() {
       const month = monthOf(new Date()).label;
       const inv = month === prev ? { created: 0 } : await generateInvoices(db, prev);
       const b = await enforceBilling(db);
+      await purgeIdempotencyKeys(db);
       if (inv.created || b.trialsEnded || b.suspended || b.reactivated) console.log(`[worker] billing: ${inv.created} invoices, ${b.trialsEnded} trials ended, ${b.suspended} suspended, ${b.reactivated} reactivated`);
     }
   } catch (e) {

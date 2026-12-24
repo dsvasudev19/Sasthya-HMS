@@ -17,11 +17,11 @@ const HAS: Record<string, string> = {
   "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
   "clinical:read": "OADN", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
   "documents:read": "OADNRHL", "documents:write": "OADNRL",
-  "cards:read": "OADNR", "cards:write": "OAR", "billing:read": "OAR", "billing:write": "OAR", "billing:refund": "OA", "billing:close": "OA",
+  "cards:read": "OADNR", "cards:write": "OAR", "billing:read": "OAR", "billing:write": "OAR", "billing:refund": "OA", "billing:close": "OA", "billing:reopen": "OA", "billing:discount_approve": "OA", "billing:controls": "O",
   "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
   "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
   "messages:read": "OAR", "messages:write": "OAR",
-  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
   "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
   "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
   "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
@@ -47,10 +47,15 @@ const ROUTES: Record<string, string> = {
   "documents:write": "POST /patients/:id/documents, PATCH /documents/:id, DELETE /documents/:id",
   "cards:read": "GET /card-plans, GET /cards, GET /cards/lookup, GET /cards/:id",
   "cards:write": "POST /cards, POST /cards/:id/renew, POST /cards/:id/members",
-  "billing:read": "GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled, GET /billing/tax-setup, GET /credit-notes, GET /credit-notes/:id/pdf",
-  "billing:write": "POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge",
-  "billing:refund": "POST /invoices/:id/refunds",
-  "billing:close": "POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive",
+  "billing:read": "GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled, GET /billing/tax-setup, GET /credit-notes, GET /credit-notes/:id/pdf, GET /ipd/admissions/:id/account, GET /ipd/admissions/:id/interim-bill.pdf, GET /advances/:id, GET /billing/cheques, GET /billing/unmatched",
+  "billing:write": "POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge, POST /ipd/admissions/:id/bill",
+  "billing:refund": "POST /invoices/:id/refunds, POST /advances/:id/refunds",
+  "billing:close": "POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive, GET /billing/discounts, POST /billing/cheques/:kind/:id, POST /billing/unmatched/:id/resolve",
+  "billing:reopen": "POST /billing/closings/:id/reopen",
+  "billing:controls": "PUT /settings/money",
+  "billing:discount_approve": "POST /billing/discount-approvals/:id/decide",
+  "billing:write|pharmacy:pos|billing:discount_approve": "POST /billing/discount-approvals, GET /billing/discount-approvals, GET /billing/discount-approvals/:id, POST /billing/discount-approvals/:id/cancel",
+  "billing:read|billing:write|pharmacy:pos": "GET /settings/money",
   "billing:read|er:treat|ot:write|ipd:write": "GET /charge-items",
   "er:read": "GET /er/board, GET /er/visits, GET /er/visits/:id, GET /er/metrics",
   "er:write": "POST /er/visits",
@@ -64,7 +69,8 @@ const ROUTES: Record<string, string> = {
   "ot:write|billing:write": "POST /ot/surgeries/:id/charges, PATCH /ot/surgeries/:id/charges/:chargeId",
   "ipd:read": "GET /ipd/overview, GET /ipd/admissions, GET /ipd/admissions/:id, GET /ipd/admissions/:id/charges",
   "ipd:read & clinical:read|insurance:write|ipd:discharge": "GET /ipd/admissions/:id/summary.pdf",
-  "ipd:write": "PATCH /ipd/beds/:id, POST /ipd/admissions, POST /ipd/admissions/:id/transfer, POST /ipd/admissions/:id/discharge",
+  "ipd:write": "PATCH /ipd/beds/:id, POST /ipd/admissions, POST /ipd/admissions/:id/transfer",
+  "ipd:discharge": "POST /ipd/admissions/:id/discharge",
   "ipd:write|billing:write": "POST /ipd/admissions/:id/charges",
   "ipd:manage": "POST /ipd/wards, PATCH /ipd/wards/:id, POST /ipd/wards/:id/beds",
   "vitals:write|clinical:write": "POST /ipd/admissions/:id/notes",
@@ -127,7 +133,7 @@ before(async () => {
 });
 after(async () => { await cleanupTenant(T); await cleanupIdentities([phone]); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
-const url = (path: string) => path.replace(":type", "ER").replace(":set", "patients").replace(":report", "COLLECTIONS").replace(/:\w+/g, () => randomUUID());
+const url = (path: string) => path.replace(":type", "ER").replace(":kind", "payment").replace(":set", "patients").replace(":report", "COLLECTIONS").replace(/:\w+/g, () => randomUUID());
 /** A request that cannot succeed: an empty form about records that do not exist. Only the door is being tested. */
 const knock = async (route: string, token?: string) => {
   const [method, path] = route.split(" ") as ["GET" | "POST", string];

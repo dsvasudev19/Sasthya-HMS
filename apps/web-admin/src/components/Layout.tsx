@@ -10,6 +10,7 @@ import { useAuth } from '../auth'
 import { AccountBanner, ModuleNotice } from './AccountNotices'
 import Announcements from './Announcements'
 import CommandPalette from './CommandPalette'
+import { UnconfirmedSends } from './Money'
 import NewAppointmentModal from './NewAppointmentModal'
 import NewInvoiceModal from './NewInvoiceModal'
 import NewPatientModal from './NewPatientModal'
@@ -213,6 +214,7 @@ export default function Layout() {
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-6">
           <AccountBanner />
           <Announcements />
+          <UnconfirmedSends />
           <Topbar onSearch={() => setPalette(true)} onMenu={() => setMenu(true)} />
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1 pt-6 outline-none">
             <ModuleNotice feature={featureOf(pathname)} />

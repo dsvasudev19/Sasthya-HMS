@@ -4,6 +4,7 @@ import { goodsReceiptInput, purchaseCloseInput, purchaseOrderInput, supplierInpu
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope } from "../authz";
 import { featureGate } from "../gates";
+import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday, stockTotals } from "../stock";
 import { gstRules } from "../tax";
@@ -86,13 +87,12 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     const { id } = idParam.parse(req.params);
     const input = supplierPaymentInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const p = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.supplier.findUnique({ where: { id } }))) throw httpError(404, "Supplier not found");
       authorize(req, "pharmacy:purchase", { amountPaise: input.amountPaise });
       await allocateSupplierPayment(tx, id, input.amountPaise, input.grnId);
       return tx.supplierPayment.create({ data: { tenantId, supplierId: id, grnId: input.grnId, amountPaise: input.amountPaise, method: input.method, reference: input.reference, paidBy: staff(req).sub } });
     });
-    return reply.code(201).send(p);
   });
 
   // ── purchase orders ──
@@ -118,7 +118,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   app.post("/purchase-orders", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
     const input = purchaseOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const po = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.supplier.findFirst({ where: { id: input.supplierId, active: true } }))) throw httpError(404, "Supplier not found");
       const ids = [...new Set(input.lines.map((l) => l.medicineId))];
       if ((await tx.medicine.count({ where: { id: { in: ids } } })) !== ids.length) throw httpError(404, "Medicine not found");
@@ -131,7 +131,6 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       await tx.purchaseOrderLine.createMany({ data: input.lines.map((l) => ({ tenantId, poId: created.id, medicineId: l.medicineId, qty: l.qty, costPaise: l.costPaise })) });
       return tx.purchaseOrder.findUniqueOrThrow({ where: { id: created.id }, include: { lines: true, supplier: { select: { name: true } } } });
     });
-    return reply.code(201).send(po);
   });
 
   const transition = (path: string, from: string[], to: "ORDERED" | "CANCELLED", action: string) =>
@@ -188,7 +187,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     const input = goodsReceiptInput.parse(req.body);
     const tenantId = staff(req).tid;
     const { branchId, branchCode } = req.access!;
-    const grn = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.supplier.findFirst({ where: { id: input.supplierId, active: true } }))) throw httpError(404, "Supplier not found");
       // Stock goes to the branch being worked in, so the order must be that branch's.
       const po = input.poId ? await lockPo(tx, input.poId, [branchId]) : null;
@@ -237,6 +236,5 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       }
       return tx.goodsReceipt.findUniqueOrThrow({ where: { id: g.id }, include: { lines: true, supplier: { select: { name: true } }, po: { select: { id: true, poNo: true, status: true } } } });
     });
-    return reply.code(201).send(grn);
   });
 }

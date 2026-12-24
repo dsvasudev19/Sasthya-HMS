@@ -110,7 +110,10 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "billing:read", group: "Billing", label: "View bills and collections" },
   { key: "billing:write", group: "Billing", label: "Create bills and take payments" },
   { key: "billing:refund", group: "Billing", label: "Refund money" },
-  { key: "billing:close", group: "Billing", label: "Void bills, waive charges, close the day, change prices" },
+  { key: "billing:close", group: "Billing", label: "Void bills, waive charges, close the day, change prices, match online payments" },
+  { key: "billing:reopen", group: "Billing", label: "Reopen a day that was closed" },
+  { key: "billing:discount_approve", group: "Billing", label: "Approve someone else's discount above their ceiling" },
+  { key: "billing:controls", group: "Billing", label: "Set the cash limit and the discount ceilings" },
   { key: "pharmacy:read", group: "Pharmacy", label: "View medicines and stock" },
   { key: "pharmacy:write", group: "Pharmacy", label: "Manage medicines and adjust stock" },
   { key: "pharmacy:pos", group: "Pharmacy", label: "Sell at the counter (POS)" },
@@ -135,6 +138,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "branches:all", group: "Administration", label: "Work in every branch" },
   { key: "ipd:read", group: "Inpatient", label: "View wards, beds and admitted patients" },
   { key: "ipd:write", group: "Inpatient", label: "Admit, move and free beds" },
+  { key: "ipd:discharge", group: "Inpatient", label: "Discharge a patient (outcome and summary)" },
   { key: "ipd:manage", group: "Inpatient", label: "Set up wards and beds" },
   { key: "insurance:read", group: "Insurance", label: "View claims and payers" },
   { key: "insurance:write", group: "Insurance", label: "Raise claims, pre-authorisations and record settlements" },
@@ -164,7 +168,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 
 export type Permission = string;
 export const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
-const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy"];
+const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy", "billing:controls"];
 
 export interface RoleDef { key: string; name: string; description: string; permissions: string[] }
 
@@ -172,7 +176,7 @@ export interface RoleDef { key: string; name: string; description: string; permi
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
   { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
   { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },

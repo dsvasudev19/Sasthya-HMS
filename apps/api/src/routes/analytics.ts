@@ -6,6 +6,7 @@ import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { MOVES, moneyBetween } from "../money";
 import { httpError } from "../util";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -52,17 +53,15 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       }
 
       if (money) {
-        const [c] = await tx.$queryRaw<{ today: bigint; yday: bigint }[]>`
-          SELECT COALESCE(sum(p.amount_paise) FILTER (WHERE p.received_at >= ${t.from} AND p.received_at < ${t.to}), 0) AS today,
-                 COALESCE(sum(p.amount_paise) FILTER (WHERE p.received_at >= ${y.from} AND p.received_at < ${y.to}), 0) AS yday
-          FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${y.from}`;
-        const [b] = await tx.$queryRaw<{ billed: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise), 0) AS billed, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${t.from} AND created_at < ${t.to}`;
-        const [o] = await tx.$queryRaw<{ due: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise - paid_paise), 0) AS due, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
+        // Money by the day it counts for, deposits included and a deposit's later use left out (MOVES in ../money).
         const days = await tx.$queryRaw<{ day: string; v: bigint }[]>`
-          SELECT to_char((p.received_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(p.amount_paise) AS v FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id
-          WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${istDay(addDays(today, -6)).from} AND p.received_at < ${t.to} GROUP BY 1 ORDER BY 1`;
-        out["money"] = { collectedPaise: num(c?.today), collectedYesterdayPaise: num(c?.yday), billedPaise: num(b?.billed), bills: num(b?.n), outstandingPaise: num(o?.due), unpaidBills: num(o?.n) };
-        out["collectionsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, paise: num(days.find((w) => w.day === d)?.v) }; });
+          SELECT to_char(business_date, 'YYYY-MM-DD') AS day, sum(amount) AS v FROM ${MOVES} m
+          WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${addDays(today, -6)}::date AND ${today}::date GROUP BY 1 ORDER BY 1`;
+        const on = (d: string) => num(days.find((w) => w.day === d)?.v);
+        const [b] = await tx.$queryRaw<{ billed: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise), 0) AS billed, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${t.from} AND created_at < ${t.to}`;
+        const [o] = await tx.$queryRaw<{ due: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise - credited_paise - paid_paise), 0) AS due, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
+        out["money"] = { collectedPaise: on(today), collectedYesterdayPaise: on(addDays(today, -1)), billedPaise: num(b?.billed), bills: num(b?.n), outstandingPaise: num(o?.due), unpaidBills: num(o?.n) };
+        out["collectionsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, paise: on(d) }; });
       }
 
       const attention: Record<string, number> = {};
@@ -202,17 +201,17 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         const billed = await tx.$queryRaw<{ day: string; billed: bigint; collected: bigint }[]>`
           SELECT d.day, COALESCE(b.billed, 0) AS billed, COALESCE(c.collected, 0) AS collected FROM (SELECT to_char(g, 'YYYY-MM-DD') AS day FROM generate_series(${from}::date, ${to}::date, interval '1 day') g) d
           LEFT JOIN (SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS billed FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1) b ON b.day = d.day
-          LEFT JOIN (SELECT to_char((p.received_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(p.amount_paise) AS collected FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1) c ON c.day = d.day ORDER BY d.day`;
+          LEFT JOIN (SELECT to_char(business_date, 'YYYY-MM-DD') AS day, sum(amount) AS collected FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1) c ON c.day = d.day ORDER BY d.day`;
         const bySource = await tx.$queryRaw<{ source: string; total: bigint; n: bigint }[]>`SELECT source::text AS source, sum(total_paise) AS total, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1 ORDER BY total DESC`;
-        const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`SELECT p.method::text AS method, sum(p.amount_paise) AS total FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1 ORDER BY total DESC`;
-        const [ref] = await tx.$queryRaw<{ total: bigint | null }[]>`SELECT sum(r.amount_paise) AS total FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND r.created_at >= ${A} AND r.created_at < ${Z}`;
+        const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`SELECT method, sum(amount) AS total FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1 ORDER BY total DESC`;
+        const { refundedPaise } = await moneyBetween(tx, ids, from, to);
         const byBranch = await tx.$queryRaw<{ code: string; billed: bigint; n: bigint }[]>`SELECT b.code, COALESCE(sum(i.total_paise), 0) AS billed, count(i.id) AS n FROM hms.branches b LEFT JOIN hms.invoices i ON i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${A} AND i.created_at < ${Z} WHERE b.id = ANY(${ids}::uuid[]) GROUP BY 1 ORDER BY billed DESC`;
         const [aging] = await tx.$queryRaw<{ d0: bigint; d7: bigint; d30: bigint }[]>`
-          SELECT COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d0, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d7,
-                 COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS d30 FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
+          SELECT COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d0, COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d7,
+                 COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS d30 FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
         const series = billed.map((r) => ({ day: r.day, billed: num(r.billed), collected: num(r.collected) }));
         out["money"] = {
-          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise: num(ref?.total), series,
+          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise, series,
           bySource: bySource.map((s) => ({ source: s.source, totalPaise: num(s.total), bills: num(s.n) })), byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: num(m.total) })),
           byBranch: byBranch.map((b) => ({ code: b.code, billedPaise: num(b.billed), bills: num(b.n) })), outstanding: { under7Paise: num(aging?.d0), under30Paise: num(aging?.d7), over30Paise: num(aging?.d30) },
         };

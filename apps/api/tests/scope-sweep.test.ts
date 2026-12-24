@@ -37,7 +37,7 @@ before(async () => {
   await admin.staffBranch.create({ data: { tenantId: T.tenantId, identityId: h.id, branchId: mainBranch } });
   await admin.staffBranch.create({ data: { tenantId: T.tenantId, identityId: T.doctor.id, branchId: branchB } });
   doctor = await staffToken(app, T.doctor.phone);
-  id.doctorId = T.doctor.id; id.staff = T.receptionist.id; id.none = "00000000-0000-4000-8000-000000000000";
+  id.chequeKind = "payment"; id.doctorId = T.doctor.id; id.staff = T.receptionist.id; id.none = "00000000-0000-4000-8000-000000000000";
 
   const patient = async (name: string) => (await noKnownAllergies(T, (await make("/patients", { fullName: name })) as { id: string })).id;
   id.patient = await patient("Sweep Patient"); id.patient2 = await patient("Second Person"); id.patient3 = await patient("Third Person");
@@ -55,6 +55,12 @@ before(async () => {
   id.invoice = (await make("/invoices", { patientId: id.patient, lines: [{ description: "Dressing", unitPaise: 10_000 }] })).id;
   id.advance = (await make(`/patients/${id.patient}/advances`, { amountPaise: 5_000, method: "CASH" })).id;
   id.advance ??= (await inTenant(T, (tx) => tx.patientAdvance.findFirstOrThrow())).id;
+  // Money: a cheque at the bank, an online payment nobody could place, a request for a discount, and a closed day.
+  const cheque = await make("/invoices", { patientId: id.patient, lines: [{ description: "Plaster", unitPaise: 10_000 }], payment: { method: "CHEQUE", reference: "000111" } });
+  id.cheque = (await inTenant(T, (tx) => tx.payment.findFirstOrThrow({ where: { invoiceId: cheque.id } }))).id;
+  id.unmatched = await inTenant(T, async (tx) => (await tx.unmatchedPayment.create({ data: { tenantId: T.tenantId, branchId: branchB, patientId: id.patient, gatewayPaymentId: "pay_sweep", amountPaise: 500, cause: "LINK_NOT_FOUND" } })).id);
+  id.discountAsk = (await make("/billing/discount-approvals", { context: "BILL", patientId: id.patient, subtotalPaise: 100, discountPaise: 50, reason: "Staff family" })).id;
+  id.closing = (await make("/billing/closings", { date: day(-3), countedCashPaise: 0 })).id;
   const paid = (await make("/invoices", { patientId: id.patient, lines: [{ description: "Cast", unitPaise: 10_000 }], payment: { method: "CASH" } })).id;
   await make(`/invoices/${paid}/refunds`, { amountPaise: 1_000, method: "CASH", reason: "Charged twice" });
   id.creditNote = (await inTenant(T, (tx) => tx.creditNote.findFirstOrThrow())).id;
@@ -152,7 +158,10 @@ const rows: Row[] = [
   ["GET /doctors/:id/slots", "none", "hospital"],
   // bills
   ["GET /invoices/:id", "invoice", "branch"], ["GET /invoices/:id/pdf", "invoice", "branch"], ["POST /invoices/:id/payments", "invoice", "branch", () => ({ amountPaise: 100, method: "CASH" })], ["POST /invoices/:id/refunds", "invoice", "branch", () => ({ amountPaise: 1, method: "CASH", reason: "Test" })], ["POST /invoices/:id/void", "invoice", "branch", () => ({})],
-  ["GET /advances/:id/receipt.pdf", "advance", "hospital"], ["GET /credit-notes/:id/pdf", "creditNote", "branch"], ["PATCH /price-list/:id", "fee", "hospital", () => ({ pricePaise: 10_000 })],
+  ["GET /advances/:id/receipt.pdf", "advance", "hospital"], ["GET /advances/:id", "advance", "branch"], ["POST /advances/:id/refunds", "advance", "branch", () => ({ amountPaise: 100, method: "CASH", reason: "Not needed" })],
+  ["POST /billing/cheques/:kind/:id", "chequeKind,cheque", "branch", () => ({ outcome: "CLEARED" })], ["POST /billing/unmatched/:id/resolve", "unmatched", "branch", () => ({ action: "DEPOSIT", note: "No bill to match" })], ["POST /billing/closings/:id/reopen", "closing", "branch", () => ({ reason: "Counted the wrong drawer" })],
+  ["GET /billing/discount-approvals/:id", "discountAsk", "branch"], ["POST /billing/discount-approvals/:id/cancel", "discountAsk", "branch", () => ({})],
+  ["GET /credit-notes/:id/pdf", "creditNote", "branch"], ["PATCH /price-list/:id", "fee", "hospital", () => ({ pricePaise: 10_000 })],
   // emergency, theatre and the wards
   ["GET /er/visits/:id", "er", "branch"], ["GET /er/visits/:id/charges", "er", "branch"], ["PATCH /er/visits/:id", "er", "branch", () => ({ triage: 2 })], ["POST /er/visits/:id/charges", "er", "branch", () => ({ items: [{ description: "Splint", unitPaise: 100 }] })],
   ["PATCH /er/visits/:id/charges/:chargeId", "er,erCharge", "branch", () => ({ quantity: 2 })], ["POST /er/visits/:id/bill", "er", "branch", () => ({})], ["POST /er/visits/:id/act", "er", "branch", () => ({ action: "observe" })],
@@ -161,7 +170,8 @@ const rows: Row[] = [
   ["GET /ipd/admissions/:id", "admission", "branch"], ["GET /ipd/admissions/:id/charges", "admission", "branch"], ["GET /ipd/admissions/:id/summary.pdf", "admission", "branch"], ["POST /ipd/admissions/:id/notes", "admission", "branch", () => ({ kind: "NOTE", text: "Sleeping" })],
   ["POST /ipd/admissions/:id/charges", "admission", "branch", () => ({ items: [{ feeItemId: id.fee }] })], ["POST /ipd/admissions/:id/charges/:chargeId/waive", "admission,admissionCharge", "branch", () => ({ reason: "Staff family" })],
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],
-  ["POST /ipd/admissions/:id/discharge", "admission", "branch", () => ({ type: "RECOVERED", summary: { diagnosis: "Fever, better" } })],
+  ["GET /ipd/admissions/:id/account", "admission", "branch"], ["GET /ipd/admissions/:id/interim-bill.pdf", "admission", "branch"],
+  ["POST /ipd/admissions/:id/discharge", "admission", "branch", () => ({ type: "RECOVERED", summary: { diagnosis: "Fever, better" } })], ["POST /ipd/admissions/:id/bill", "admission", "branch", () => ({})],
   // laboratory
   ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
   ["PUT /lab/orders/:id/results", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 4.1, expectedRevision: 1 }], reason: "Read again" })], ["POST /lab/orders/:id/release", "labCritical", "branch", () => ({})], ["POST /lab/orders/:id/amend", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 5 }], reason: "Mixed up" })],
@@ -187,6 +197,7 @@ const rows: Row[] = [
 ];
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
+  "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
   "GET /exports/patient-data/:set": "names a list, not a record", "GET /exports/:report": "names a report; branch scope is in chairman.test.ts",
   "GET /patients/:id/policies": "a list that is empty for a stranger, below", "GET /patients/:id/advances": "a list that is empty for a stranger, below", "GET /medicines/:id/batches": "a list that is empty elsewhere, below",
   "POST /patients/:id/documents": "a file upload, below", "POST /patients/:id/merge": "patient-merge.test.ts", "POST /pharmacy/receivables/:patientId/collect": "nothing is owed to a stranger, below",

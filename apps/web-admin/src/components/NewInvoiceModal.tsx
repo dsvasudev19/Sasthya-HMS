@@ -1,11 +1,14 @@
 import { NAME_AND_ADDRESS_FROM_PAISE } from '@hms/billing-core/gst'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
-import { api } from '../lib/api'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, ApiError } from '../lib/api'
 import { rupees } from '../lib/format'
+import { onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
 import { taxText, treatmentInput, treatmentOptions, type Treatment } from '../lib/tax'
 import type { FeeItem, InvoiceDetail, PatientRow, TaxSetup } from '../lib/types'
+import { DiscountPanel, useDiscount } from './Discount'
+import { Hold, MoneyNotice } from './Money'
 import { Load, Notice } from './States'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
@@ -16,17 +19,7 @@ import { Button, Field, inputCls, Modal } from './ui'
 interface Line { description: string; quantity: string; price: string; item?: FeeItem; tax: Treatment }
 const BLANK: Line = { description: '', quantity: '1', price: '', tax: 'UNSPECIFIED' }
 
-
-const PAYMENT_OPTIONS = [
-  { value: 'CASH', label: 'Cash' },
-  { value: 'UPI', label: 'UPI' },
-  { value: 'CARD', label: 'Card' },
-  { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
-  { value: 'CHEQUE', label: 'Cheque' },
-  { value: 'NONE', label: 'Bill only, pay later' },
-] as const
-
-type PayOption = (typeof PAYMENT_OPTIONS)[number]['value']
+type PayOption = Tender | 'NONE'
 
 export default function NewInvoiceModal({ onClose, onCreated, initialPatient = null }: { onClose: () => void; onCreated: (id: string) => void; initialPatient?: PatientRow | null }) {
   const qc = useQueryClient()
@@ -34,7 +27,7 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   const [lines, setLines] = useState<Line[]>([BLANK])
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<PayOption>('CASH')
-
+  const [reference, setReference] = useState('')
   const [buyer, setBuyer] = useState({ open: false, gstin: '', address: '', state: '' })
   const [created, setCreated] = useState<InvoiceDetail | null>(null)
   const [find, setFind] = useState('')
@@ -43,8 +36,18 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   const { data: setup } = useQuery({ queryKey: ['tax-setup'], queryFn: () => api<TaxSetup>('/billing/tax-setup') })
   const registered = setup?.status === 'REGISTERED'
 
-  const subtotal = lines.reduce((s, l) => s + Math.round(Number(l.price || 0) * 100) * Math.max(1, Number(l.quantity || 1)), 0)
-  const disc = Math.min(subtotal, Math.round(Number(discount || 0) * 100))
+  // A line counts once it has a name and a price; a price of 0 is allowed, and is a gift that needs a reason.
+  const filled = lines.filter((l) => l.description.trim() && l.price !== '').map((l) => ({ description: l.description.trim(), quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: paiseOf(l.price), ...(l.item ? { feeItemId: l.item.id } : treatmentInput(l.tax)) }))
+  const subtotal = filled.reduce((s, l) => s + l.unitPaise * l.quantity, 0)
+  const disc = Math.min(subtotal, paiseOf(discount))
+  // The same comparison the server makes: a price typed below the price list is a discount too.
+  // An item nobody has priced cannot be billed.
+  const priced = (fees.data ?? []).filter((f) => f.pricePaise > 0)
+  const listed = new Map((fees.data ?? []).flatMap((f) => [[f.id, f.pricePaise] as const, [f.name.trim().toLowerCase(), f.pricePaise] as const]))
+  const listPrice = (l: (typeof filled)[number]) => listed.get(('feeItemId' in l && l.feeItemId) || l.description.toLowerCase())
+  const under = filled.reduce((s, l) => s + Math.max(0, (listPrice(l) ?? 0) - l.unitPaise) * l.quantity, 0)
+  const freeLine = filled.some((l) => l.unitPaise === 0 && listPrice(l) === undefined)
+  const d = useDiscount({ context: 'BILL', subtotalPaise: subtotal + under, offPaise: disc + under, freeLine, patientId: patient?.id })
 
   const addFeeItem = (f: FeeItem) => {
     const line: Line = { description: f.name, quantity: '1', price: String(f.pricePaise / 100), item: f, tax: '' }
@@ -57,23 +60,21 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
     })
   }
 
-  const create = useMutation({
-    mutationFn: () =>
-      api<InvoiceDetail>('/invoices', {
-        method: 'POST',
-        body: JSON.stringify({
-          patientId: patient!.id,
-          lines: lines.filter((l) => l.description && l.price).map((l) => ({ description: l.description, quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: Math.round(Number(l.price) * 100), ...(l.item ? { feeItemId: l.item.id } : treatmentInput(l.tax)) })),
-          customerGstin: buyer.gstin || undefined, customerAddress: buyer.address.trim() || undefined, customerState: buyer.gstin ? buyer.gstin.slice(0, 2) : buyer.state || undefined,
-          discountPaise: disc,
-          payment: method !== 'NONE' ? { method } : undefined,
-        }),
-      }),
-    onSuccess: (inv) => { qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['collections'] }); if (inv.taxWarnings?.length) setCreated(inv); else onCreated(inv.id) },
+  const total = subtotal - disc
+  const create = useMoney<InvoiceDetail>({
+    scope: 'new-bill', label: `Bill of ${rupees(total)} for ${patient?.fullName ?? 'a patient'}`, path: '/invoices',
+    body: () => ({
+      patientId: patient!.id, lines: filled, discountPaise: disc, ...d.body,
+      customerGstin: buyer.gstin || undefined, customerAddress: buyer.address.trim() || undefined, customerState: buyer.gstin ? buyer.gstin.slice(0, 2) : buyer.state || undefined,
+      payment: method !== 'NONE' && total > 0 ? { method, reference: reference.trim() || undefined } : undefined,
+    }),
+    onSuccess: (inv) => { for (const k of ['invoices', 'collections', 'patient', 'today']) void qc.invalidateQueries({ queryKey: [k] }); if (inv.taxWarnings?.length) setCreated(inv); else onCreated(inv.id) },
   })
+  const code = create.error instanceof ApiError ? create.error.code : undefined
+  useEffect(() => { if (code === 'DISCOUNT_APPROVAL') d.recheck() }, [create.error]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)))
-  const submit = (e: FormEvent) => { e.preventDefault(); create.mutate() }
-  const valid = !!patient && lines.some((l) => l.description && Number(l.price) > 0) && gstinReady(buyer.gstin)
+  const submit = (e: FormEvent) => { e.preventDefault(); if (valid && d.ready) create.send() }
+  const valid = !!patient && filled.length > 0 && filled.length === lines.filter((l) => l.description.trim() || l.price).length && gstinReady(buyer.gstin)
 
   // The bill exists by now; this only tells the desk what the accountant will ask about.
   if (created) return (
@@ -81,14 +82,13 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
       <div className="space-y-4"><Notice title="Please check" items={created.taxWarnings} /><Button className="w-full" onClick={() => onCreated(created.id)}>Open the bill</Button></div>
     </Modal>
   )
-  // An item nobody has priced cannot be billed.
-  const priced = (fees.data ?? []).filter((f) => f.pricePaise > 0)
   const shown = priced.filter((f) => !find.trim() || f.name.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 10)
 
   return (
     <Modal title="New bill" onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
         {setup?.status === 'NOT_SET' && <Notice tone="red" title="GST status is not set">This will be a plain receipt with no GST. The owner or an admin sets the GSTIN under Settings, Hospital profile.</Notice>}
+        <Hold m={create} className="space-y-4">
         <Field label="Patient"><PatientSearch value={patient} onChange={setPatient} autoFocus={!initialPatient} /></Field>
 
         <Load q={fees} what="The price list">{() => priced.length === 0 ? null : (
@@ -112,8 +112,8 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
               {registered && (l.item
                 ? <span className="flex w-40 shrink-0 items-center rounded-xl bg-surface px-3 text-xs text-muted ring-1 ring-line">{taxText(l.item)}</span>
                 : <div className="w-40 shrink-0"><Select value={l.tax} onChange={(tax) => set(i, { tax })} options={treatmentOptions(setup.serviceRates, { goods: false, undecided: true })} ariaLabel="GST" /></div>)}
-              <input className={`${inputCls} !w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
-              <input className={`${inputCls} !w-28`} inputMode="decimal" placeholder="₹ each" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
+              <input className={`${inputCls} !w-16 shrink-0`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
+              <input className={`${inputCls} !w-28 shrink-0`} inputMode="decimal" placeholder="₹ each" value={l.price} onChange={(e) => set(i, { price: onlyAmount(e.target.value) })} aria-label="Price" />
               {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="px-1 text-muted hover:text-red-600" aria-label={`Remove ${l.description || 'this item'}`}><Trash2 size={16} /></button>}
             </div>
           ))}
@@ -132,13 +132,16 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
           </div>
         ) : <button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setBuyer({ ...buyer, open: true })}>+ Address or company GSTIN on the bill</button>}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>
+          <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(onlyAmount(e.target.value))} /></Field>
           <Field label="Collect now">
-            <Select value={method} onChange={setMethod} options={[...PAYMENT_OPTIONS]} />
+            <Select value={method} onChange={setMethod} options={[...TENDERS, { value: 'NONE' as const, label: 'Bill only, pay later' }]} ariaLabel="Collect now" />
           </Field>
         </div>
-        {create.error && <p className="text-sm text-red-600">{(create.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!valid || create.isPending}>{method !== 'NONE' ? `Collect ${rupees(subtotal - disc)}` : `Create bill for ${rupees(subtotal - disc)}`}</Button>
+        {method !== 'CASH' && method !== 'NONE' && <Field label={method === 'CHEQUE' ? 'Cheque number and bank' : 'Payment reference'}><input className={inputCls} maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
+        <DiscountPanel d={d} offPaise={disc + under} note={freeLine ? 'An item has a price of 0, so it is given at no charge.' : under > 0 ? `Prices are ${rupees(under)} below the hospital's price list. That counts as a discount.` : undefined} />
+        <Button type="submit" className="w-full" disabled={!valid || !d.ready}>{create.isPending ? 'Saving…' : d.missing ?? (method !== 'NONE' && total > 0 ? `Collect ${rupees(total)}` : `Create bill for ${rupees(total)}`)}</Button>
+        </Hold>
+        <MoneyNotice m={create} />
       </form>
     </Modal>
   )

@@ -112,37 +112,6 @@ ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_surgery_
 ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_fee_item_id_fkey" FOREIGN KEY ("tenant_id", "fee_item_id") REFERENCES "hms"."fee_items"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_invoice_id_fkey" FOREIGN KEY ("tenant_id", "invoice_id") REFERENCES "hms"."invoices"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
--- Everything an inpatient will be billed for besides the bed, as it builds up. The final bill takes the pending rows.
-CREATE TABLE "hms"."admission_charges" (
-    "id" UUID NOT NULL,
-    "tenant_id" UUID NOT NULL,
-    "admission_id" UUID NOT NULL,
-    -- What it came from: LAB (a test on an order), ER or OT (a row of care_charges), or MANUAL. The pair is unique, so nothing is captured twice.
-    "source_type" TEXT NOT NULL,
-    "source_id" UUID NOT NULL,
-    "fee_item_id" UUID,
-    "description" TEXT NOT NULL,
-    "quantity" INTEGER NOT NULL DEFAULT 1,
-    "unit_paise" INTEGER NOT NULL,
-    "status" TEXT NOT NULL DEFAULT 'PENDING',
-    "invoice_id" UUID,
-    "reason" TEXT,
-    "decided_by" UUID,
-    "decided_at" TIMESTAMPTZ(3),
-    "created_by" UUID NOT NULL,
-    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT "admission_charges_pkey" PRIMARY KEY ("id"),
-    CONSTRAINT "admission_charges_status_chk" CHECK ("status" IN ('PENDING', 'BILLED', 'WAIVED') AND ("status" <> 'WAIVED' OR "reason" IS NOT NULL)),
-    CONSTRAINT "admission_charges_amount_chk" CHECK ("quantity" > 0 AND "unit_paise" >= 0)
-);
-CREATE UNIQUE INDEX "admission_charges_tenant_id_id_key" ON "hms"."admission_charges"("tenant_id", "id");
-CREATE UNIQUE INDEX "admission_charges_tenant_id_source_type_source_id_key" ON "hms"."admission_charges"("tenant_id", "source_type", "source_id");
-CREATE INDEX "admission_charges_tenant_id_admission_id_status_idx" ON "hms"."admission_charges"("tenant_id", "admission_id", "status");
-ALTER TABLE "hms"."admission_charges" ADD CONSTRAINT "admission_charges_tenant_id_admission_id_fkey" FOREIGN KEY ("tenant_id", "admission_id") REFERENCES "hms"."admissions"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "hms"."admission_charges" ADD CONSTRAINT "admission_charges_tenant_id_fee_item_id_fkey" FOREIGN KEY ("tenant_id", "fee_item_id") REFERENCES "hms"."fee_items"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
-ALTER TABLE "hms"."admission_charges" ADD CONSTRAINT "admission_charges_tenant_id_invoice_id_fkey" FOREIGN KEY ("tenant_id", "invoice_id") REFERENCES "hms"."invoices"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
-
 -- Care somebody decided not to charge for, with the reason. Written once.
 CREATE TABLE "hms"."charge_decisions" (
     "id" UUID NOT NULL,
@@ -163,7 +132,7 @@ CREATE UNIQUE INDEX "charge_decisions_tenant_id_source_type_source_id_key" ON "h
 DO $$
 DECLARE t TEXT;
 BEGIN
-  FOREACH t IN ARRAY ARRAY['patient_merges', 'care_charges', 'admission_charges', 'charge_decisions'] LOOP
+  FOREACH t IN ARRAY ARRAY['patient_merges', 'care_charges', 'charge_decisions'] LOOP
     EXECUTE format('ALTER TABLE hms.%I ADD CONSTRAINT %I FOREIGN KEY (tenant_id) REFERENCES platform.tenants(id) ON DELETE RESTRICT ON UPDATE CASCADE', t, t || '_tenant_id_fkey');
     EXECUTE format('ALTER TABLE hms.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE hms.%I FORCE ROW LEVEL SECURITY', t);
@@ -174,7 +143,6 @@ BEGIN
 END $$;
 -- A charge is billed, moved or waived; its price and what it was for are never rewritten.
 GRANT UPDATE ("quantity", "status", "invoice_id", "reason", "decided_by", "decided_at") ON "hms"."care_charges" TO "hms_app";
-GRANT UPDATE ("status", "invoice_id", "reason", "decided_by", "decided_at") ON "hms"."admission_charges" TO "hms_app";
 
 -- ═════════ Joining two records of one person ═════════
 -- Moves every row that belongs to one patient to another: whatever table refers to patients, including ones added later. Some of those tables are

@@ -80,7 +80,7 @@ export function limitsFor(test: Limits & { ranges?: Band[] }, patient: { gender:
 export const orderInclude = {
   items: { orderBy: { testName: "asc" as const } },
   patient: { select: { id: true, fullName: true, patientNo: true, phone: true, dateOfBirth: true, dobEstimated: true, gender: true } },
-  invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } },
+  invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } },
   versions: { orderBy: { version: "asc" as const }, select: { version: true, reason: true, verification: true, issuedAt: true, issuedBy: true } },
 } as const;
 

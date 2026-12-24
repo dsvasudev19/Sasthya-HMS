@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { PaymentGateway } from "@hms/billing-core";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { recordPayment } from "../billing";
+import { dueOn, recordPayment } from "../billing";
+import { lockPatientMoney } from "../money";
 import { settlePlatformInvoice } from "../platformPay";
 
 const uuid = z.string().uuid();
@@ -35,19 +36,29 @@ export default async function webhookRoutes(app: FastifyInstance, { db, gateway 
     if (!link?.id || !pay?.id || !pay.amount || !tenantId.success || !invoiceId.success) return { ignored: true };
 
     try {
+      const method = pay.method === "card" ? "CARD" as const : "UPI" as const;
       const outcome = await withTenant(db, tenantId.data, async (tx) => {
         const pl = await tx.paymentLink.findUnique({ where: { tenantId_gatewayRef: { tenantId: tenantId.data, gatewayRef: link.id! } } });
-        if (!pl || pl.invoiceId !== invoiceId.data) return "unknown";
-        if (await tx.payment.findUnique({ where: { tenantId_externalId: { tenantId: tenantId.data, externalId: pay.id! } } })) return "duplicate";
         const inv = await tx.invoice.findUnique({ where: { id: invoiceId.data } });
-        if (!inv || pay.amount! > inv.totalPaise - inv.paidPaise || inv.status === "VOID" || inv.status === "REFUNDED") {
-          // Money arrived that the invoice cannot absorb (paid twice, or voided meanwhile): keep it visible for a manual refund.
-          await tx.auditLog.create({ data: { tenantId: tenantId.data, action: "payment.unmatched", entity: "invoice", entityId: invoiceId.data, meta: { gatewayPaymentId: pay.id, amountPaise: pay.amount } } });
-          await tx.paymentLink.update({ where: { id: pl.id }, data: { status: "PAID" } });
-          return "unmatched";
+        if (inv) await lockPatientMoney(tx, tenantId.data, inv.patientId);
+        if (await tx.payment.findUnique({ where: { tenantId_externalId: { tenantId: tenantId.data, externalId: pay.id! } } })) return "duplicate";
+        if (await tx.unmatchedPayment.findUnique({ where: { tenantId_gatewayPaymentId: { tenantId: tenantId.data, gatewayPaymentId: pay.id! } } })) return "duplicate";
+        // Money that the bill cannot take (paid twice, voided or refunded meanwhile, or a link this system did not make) is real money all the same.
+        // It waits on the "Online payments without a bill" list until someone uses it, keeps it as a deposit, or sends it back.
+        const park = async (cause: string, at: { branchId: string; invoiceId?: string; patientId?: string | null }) => {
+          await tx.unmatchedPayment.create({ data: { tenantId: tenantId.data, branchId: at.branchId, invoiceId: at.invoiceId, patientId: at.patientId, gatewayPaymentId: pay.id!, amountPaise: pay.amount!, method, cause } });
+          await tx.auditLog.create({ data: { tenantId: tenantId.data, action: "payment.unmatched", entity: "invoice", entityId: invoiceId.data, meta: { gatewayPaymentId: pay.id, amountPaise: pay.amount, cause } } });
+        };
+        if (!pl || pl.invoiceId !== invoiceId.data || !inv) {
+          const branchId = inv?.branchId ?? (await tx.branch.findFirst({ where: { isMain: true }, select: { id: true } }))?.id;
+          if (branchId) await park("LINK_NOT_FOUND", { branchId, invoiceId: inv?.id, patientId: inv?.patientId });
+          return "unknown";
         }
-        await recordPayment(tx, tenantId.data, invoiceId.data, { amountPaise: pay.amount!, method: pay.method === "card" ? "CARD" : "UPI", reference: pay.id, externalId: pay.id });
+        const now = await tx.invoice.findUniqueOrThrow({ where: { id: inv.id } }); // as it is now that nobody else is changing it
         await tx.paymentLink.update({ where: { id: pl.id }, data: { status: "PAID" } });
+        const cause = now.status === "VOID" ? "BILL_VOID" : now.status === "REFUNDED" ? "BILL_REFUNDED" : pay.amount! > dueOn(now) ? "MORE_THAN_DUE" : null;
+        if (cause) { await park(cause, { branchId: now.branchId, invoiceId: now.id, patientId: now.patientId }); return "unmatched"; }
+        await recordPayment(tx, tenantId.data, invoiceId.data, { amountPaise: pay.amount!, method, reference: pay.id, externalId: pay.id });
         return "recorded";
       });
       return { outcome };

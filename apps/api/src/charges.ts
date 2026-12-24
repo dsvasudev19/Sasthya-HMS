@@ -5,6 +5,7 @@ import { need } from "./authz";
 import { SAC } from "@hms/billing-core";
 import { consultationInvoice, createInvoice, feeTax, type BranchRef } from "./billing";
 import { applyCoverage } from "./cards";
+import { allowDiscount, belowList } from "./discounts";
 import { staff } from "./guards";
 import { httpError } from "./util";
 
@@ -33,9 +34,10 @@ export async function bookTele(tx: TenantTx, a: { id: string; tenantId: string; 
 export interface PricedLine { feeItemId: string | null; description: string; quantity: number; unitPaise: number }
 /**
  * Reads the lines someone entered. The price comes from the price list; a price of one's own, or something not on the list, is a billing decision.
- * An item the hospital has not priced is refused rather than recorded at nothing.
+ * An item the hospital has not priced is refused rather than recorded at nothing. A price below the list is a discount without the name, so the same
+ * limits hold for it as on a bill: a reason, and above the person's ceiling someone else's approval.
  */
-export async function priceLines(tx: TenantTx, req: FastifyRequest, items: ChargeLine[]): Promise<PricedLine[]> {
+export async function priceLines(tx: TenantTx, req: FastifyRequest, items: ChargeLine[], under: { discountReason?: string; discountApprovalId?: string } = {}): Promise<PricedLine[]> {
   const ids = [...new Set(items.map((i) => i.feeItemId).filter((x): x is string => !!x))];
   const list = ids.length ? await tx.feeItem.findMany({ where: { id: { in: ids }, active: true } }) : [];
   if (list.length !== ids.length) throw httpError(404, "That item is no longer on the price list");
@@ -47,6 +49,15 @@ export async function priceLines(tx: TenantTx, req: FastifyRequest, items: Charg
     const unitPaise = own ? i.unitPaise! : fee!.pricePaise;
     if (fee && !own && unitPaise === 0) throw httpError(409, `“${fee.name}” has no price yet. Set it in Settings, under Price list.`, { code: "NO_PRICE", feeItemId: fee.id });
     out.push({ feeItemId: fee?.id ?? null, description: i.description ?? fee!.name, quantity: i.quantity, unitPaise });
+  }
+  const own = items.filter((i) => i.unitPaise !== undefined);
+  if (own.length) {
+    const typed = own.map((i) => ({ feeItemId: i.feeItemId, description: i.description ?? "", quantity: i.quantity, unitPaise: i.unitPaise! }));
+    const off = await belowList(tx, typed);
+    if (off.underPricePaise > 0 || off.freeLine) {
+      const r = await allowDiscount(req, tx, { context: "BILL", permission: "billing:write", subtotalPaise: typed.reduce((a, l) => a + l.quantity * l.unitPaise, 0), discountPaise: 0, ...off, reason: under.discountReason, approvalId: under.discountApprovalId });
+      await tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "charge.below_list", entity: "charge", meta: { items: typed, reason: r.reason, approvedBy: r.approvedBy ?? null } } });
+    }
   }
   return out;
 }
@@ -139,3 +150,5 @@ export const chargesOf = async (tx: TenantTx, source: CareSource) => {
 
 /** The admission a patient is in right now, if any: what is done for them goes on its running charges. */
 export const activeAdmission = (tx: TenantTx, patientId: string) => tx.admission.findFirst({ where: { patientId, status: "ADMITTED" }, select: { id: true } });
+/** The stay whose bill is still open: the patient is in, or has gone home and the final bill is not raised yet. */
+export const openStay = (tx: TenantTx, patientId: string) => tx.admission.findFirst({ where: { patientId, billStatus: { in: ["OPEN", "PENDING"] } }, select: { id: true }, orderBy: { admittedAt: "desc" } });

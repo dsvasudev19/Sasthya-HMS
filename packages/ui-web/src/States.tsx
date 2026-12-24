@@ -23,8 +23,8 @@ export function LoadError({ error, retry, what = 'This page' }: { error: unknown
 
 interface Query<T> { data: T | undefined; error: Error | null; refetch: () => unknown }
 /** A query and what to draw once it has an answer. What was loaded before stays on screen when a refresh fails. */
-export function Load<T>({ q, what, children }: { q: Query<T>; /** As it stands at the start of a sentence: "The price list". */ what: string; children: (data: T) => ReactNode }) {
-  if (q.data !== undefined) return <>{children(q.data)}</>
+export function Load<T>({ q, what, children }: { q: Query<T>; /** As it stands at the start of a sentence: "The price list". */ what: string; children?: (data: T) => ReactNode }) {
+  if (q.data !== undefined) return <>{children?.(q.data)}</>
   return q.error ? <LoadError error={q.error} retry={() => void q.refetch()} what={what} /> : <Loading />
 }
 

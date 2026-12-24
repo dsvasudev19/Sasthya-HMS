@@ -4,11 +4,13 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../auth'
 import { Kpi, Panel } from '../components/charts'
+import { Hold, MoneyNotice } from '../components/Money'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
+import { paiseOf, useMoney } from '../lib/money'
 import type { PatientRow } from '../lib/types'
 
 interface Payer { id: string; name: string; kind: string; creditDays: number; active: boolean }
@@ -66,8 +68,8 @@ function ClaimModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [amount, setAmount] = useState('')
   const [note, setNote] = useState('')
   const [pick, setPick] = useState<string | null>(null)
-  const act = useMutation({
-    mutationFn: (action: string) => api(`/insurance/claims/${id}/act`, { method: 'POST', body: JSON.stringify({ action, note: note || undefined, ...(amount ? { amountPaise: Math.round(Number(amount) * 100) } : {}) }) }),
+  const act = useMoney<unknown, string>({
+    scope: `claim:${id}`, label: (action) => `${ACTION[action]?.label ?? 'Claim'}, ${c?.claimNo ?? ''}`, path: `/insurance/claims/${id}/act`, body: (action) => ({ action, note: note || undefined, ...(amount ? { amountPaise: paiseOf(amount) } : {}) }),
     onSuccess: () => { setAmount(''); setNote(''); setPick(null); for (const k of ['claim', 'claims', 'ins-summary', 'invoices']) qc.invalidateQueries({ queryKey: [k] }) },
   })
   if (!c) return null
@@ -81,13 +83,13 @@ function ClaimModal({ id, onClose }: { id: string; onClose: () => void }) {
         {can('insurance:write') && c.next.length > 0 && (
           <div className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
             {!pick ? <div className="flex flex-wrap gap-2">{c.next.map((n) => <Button key={n} variant={n === 'close' || n.startsWith('reject') ? 'ghost' : 'primary'} onClick={() => setPick(n)}>{ACTION[n]?.label ?? n}</Button>)}</div> : (
-              <>
+              <Hold m={act} className="space-y-3">
                 <p className="font-semibold">{a?.label}</p>
                 {a?.ask && <Field label={a.ask}><input className={`${inputCls} !w-48`} inputMode="decimal" autoFocus value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>}
                 <Field label="Note (kept on the trail)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-                {act.error && <p className="text-red-600">{(act.error as Error).message}</p>}
-                <div className="flex gap-2"><Button disabled={act.isPending || (!!a?.ask && !Number(amount))} onClick={() => act.mutate(pick)}>Confirm</Button><Button variant="ghost" onClick={() => { setPick(null); act.reset() }}>Back</Button></div>
-              </>)}
+                <div className="flex gap-2"><Button disabled={!!a?.ask && !Number(amount)} onClick={() => act.send(pick)}>{act.isPending ? 'Saving…' : 'Confirm'}</Button><Button variant="ghost" onClick={() => { setPick(null); act.reset() }}>Back</Button></div>
+              </Hold>)}
+            <MoneyNotice m={act} />
           </div>)}
         <ol className="space-y-2 border-l-2 border-line pl-4">{c.events.map((e) => <li key={e.id}><p className="font-medium capitalize">{label(e.status)}{e.amountPaise ? ` · ${rupees(e.amountPaise)}` : ''}</p><p className="text-xs text-muted">{e.note ? `${e.note} · ` : ''}{e.by} · {new Date(e.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></li>)}</ol>
       </div>

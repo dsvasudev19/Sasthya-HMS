@@ -63,7 +63,7 @@ export default function Visits() {
       {payError ? <Muted>{payError}</Muted> : null}
       <View style={{ gap: 10 }}>
         {(bills ?? []).filter((b) => b.status !== 'VOID').map((b) => {
-          const due = b.totalPaise - b.paidPaise
+          const due = b.status === 'REFUNDED' ? 0 : b.totalPaise - b.paidPaise - b.creditedPaise
           return (
             <Card key={b.id} style={{ gap: 6 }}>
               <Row style={{ justifyContent: 'space-between' }}>

@@ -149,6 +149,11 @@ model Tenant {
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
   interactionRules       InteractionRule[]
+  advanceRefunds     AdvanceRefund[]
+  advanceAllocations AdvanceAllocation[]
+  idempotencyKeys    IdempotencyKey[]
+  discountApprovals  DiscountApproval[]
+  unmatchedPayments  UnmatchedPayment[]
   sessions               Session[]
   staffInvites           StaffInvite[]
   patientMerges          PatientMerge[]
@@ -280,6 +285,8 @@ model Patient {
   advances       PatientAdvance[]
   allergyRecords PatientAllergy[]
   overrides      SafetyOverride[]
+  discountApprovals DiscountApproval[]
+  unmatchedPayments UnmatchedPayment[]
   mergedInto     Patient?              @relation("MergedPatient", fields: [tenantId, mergedIntoId], references: [tenantId, id])
   formerRecords  Patient[]             @relation("MergedPatient")
   mergesKept     PatientMerge[]        @relation("MergeKept")
@@ -420,6 +427,8 @@ enum PaymentMethod {
   INSURANCE
   CHEQUE
   BANK_TRANSFER
+  /// Only on a payment or refund that moves money between a bill and a patient's deposit. Nothing is received or handed over.
+  ADVANCE
 
   @@schema("hms")
 }
@@ -641,6 +650,12 @@ model Invoice {
   createdBy     String?       @map("created_by") @db.Uuid
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(3)
+  /// Value of returned goods taken off what was still owed. Due = total - credited - paid.
+  creditedPaise      Int     @default(0) @map("credited_paise")
+  discountReason     String? @map("discount_reason")
+  discountApprovedBy String? @map("discount_approved_by") @db.Uuid
+  voidedBy   String? @map("voided_by") @db.Uuid
+  voidReason String? @map("void_reason")
 
   tenant           Tenant            @relation(fields: [tenantId], references: [id])
   branch           Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -653,6 +668,9 @@ model Invoice {
   paymentLinks     PaymentLink[]
   dispense         Dispense?
   labOrder         LabOrder?
+  allocations AdvanceAllocation[]
+  approvals   DiscountApproval[]
+  unmatched   UnmatchedPayment[]
   careCharges      CareCharge[]
   admissionCharges AdmissionCharge[]
   creditNotes      CreditNote[]
@@ -709,11 +727,34 @@ model Payment {
   externalId  String?       @map("external_id")
   receivedBy  String?       @map("received_by") @db.Uuid
   receivedAt  DateTime      @default(now()) @map("received_at") @db.Timestamptz(3)
+  /// RECEIVED: money came in. ADVANCE: a deposit was used; the money was counted on the day the deposit was received.
+  kind            String    @default("RECEIVED")
+  branchId        String    @map("branch_id") @db.Uuid
+  /// The day this counts towards. The database moves it to the next open day when the branch has already closed.
+  businessDate    DateTime  @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  /// The counter shift whose drawer it went into.
+  shiftId         String?   @map("shift_id") @db.Uuid
+  /// A returned cheque: this row cancels that one, with the opposite amount.
+  reversesId      String?   @map("reverses_id") @db.Uuid
+  /// Cheques only: PENDING, CLEARED or BOUNCED. Null on a cheque taken before this was tracked.
+  chequeStatus    String?   @map("cheque_status")
+  chequeDecidedBy String?   @map("cheque_decided_by") @db.Uuid
+  chequeDecidedAt DateTime? @map("cheque_decided_at") @db.Timestamptz(3)
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
   invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  shift       PosShift?           @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  reverses    Payment?            @relation("Reversal", fields: [tenantId, reversesId], references: [tenantId, id])
+  reversedBy  Payment?            @relation("Reversal")
+  allocations AdvanceAllocation[]
+  unmatched   UnmatchedPayment[]
+  @@unique([tenantId, id])
 
   @@unique([tenantId, externalId])
+  @@unique([tenantId, reversesId])
+  @@index([tenantId, branchId, businessDate])
+  @@index([tenantId, shiftId])
   @@index([tenantId, receivedAt])
   @@index([tenantId, invoiceId])
   @@map("payments")
@@ -732,11 +773,20 @@ model DailyClosing {
   notes               String?
   closedBy            String?  @map("closed_by") @db.Uuid
   closedAt            DateTime @default(now()) @map("closed_at") @db.Timestamptz(3)
+  /// ALL_MONEY counts bills, deposits and refunds. PAYMENTS_ONLY: closed before deposits were part of the day.
+  basis        String    @default("PAYMENTS_ONLY")
+  expected     Json?
+  counted      Json?
+  openShifts   Int       @default(0) @map("open_shifts")
+  reopenedAt   DateTime? @map("reopened_at") @db.Timestamptz(3)
+  reopenedBy   String?   @map("reopened_by") @db.Uuid
+  reopenReason String?   @map("reopen_reason")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
   branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  // One closing in force per day: a partial unique index in the migration (reopened ones stay on record).
+  @@index([tenantId, branchId, date])
 
-  @@unique([tenantId, branchId, date])
   @@map("daily_closings")
   @@schema("hms")
 }
@@ -1027,6 +1077,9 @@ model Dispense {
   safetyCheck    Json?    @map("safety_check")
   createdBy      String?  @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Set when the bill was voided and the medicines went back on the shelf.
+  voidedAt DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedBy String?   @map("voided_by") @db.Uuid
 
   tenant       Tenant           @relation(fields: [tenantId], references: [id])
   branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -1348,12 +1401,31 @@ model PatientAdvance {
   notes        String?
   receivedBy   String?       @map("received_by") @db.Uuid
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Used on bills, and given back. balance = amount - applied - refunded, checked by the database.
+  appliedPaise  Int     @default(0) @map("applied_paise")
+  refundedPaise Int     @default(0) @map("refunded_paise")
+  branchId      String  @map("branch_id") @db.Uuid
+  admissionId   String? @map("admission_id") @db.Uuid
+  businessDate    DateTime  @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  /// Id from the payment gateway, when an online payment that no bill could take was kept as a deposit.
+  externalId      String?   @map("external_id")
+  /// Cheques only: PENDING, CLEARED or BOUNCED. Null on a cheque taken before this was tracked.
+  chequeStatus    String?   @map("cheque_status")
+  chequeDecidedBy String?   @map("cheque_decided_by") @db.Uuid
+  chequeDecidedAt DateTime? @map("cheque_decided_at") @db.Timestamptz(3)
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
   patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  admission   Admission?          @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  allocations AdvanceAllocation[]
+  refunds     AdvanceRefund[]
+  unmatched   UnmatchedPayment[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, receiptNo])
+  @@unique([tenantId, externalId])
+  @@index([tenantId, branchId, businessDate])
   @@index([tenantId, patientId])
   @@index([tenantId, createdAt])
   @@map("patient_advances")
@@ -1623,9 +1695,22 @@ model Refund {
   reason      String
   createdBy   String?       @map("created_by") @db.Uuid
   createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// PAID_OUT: money was handed back. TO_ADVANCE: it went back onto the deposit the bill was paid from.
+  kind              String   @default("PAID_OUT")
+  branchId          String   @map("branch_id") @db.Uuid
+  businessDate      DateTime @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  shiftId           String?  @map("shift_id") @db.Uuid
+  /// Why the money was not returned the way it was paid.
+  otherMethodReason String?  @map("other_method_reason")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
   invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  branch      Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  shift       PosShift?           @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  allocations AdvanceAllocation[]
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, businessDate])
+  @@index([tenantId, shiftId])
 
   @@index([tenantId, createdAt])
   @@index([tenantId, invoiceId])
@@ -1769,6 +1854,12 @@ model Branch {
   surgeries       Surgery[]
   erVisits        ErVisit[]
   claims          Claim[]
+  payments          Payment[]
+  refunds           Refund[]
+  advances          PatientAdvance[]
+  advanceRefunds    AdvanceRefund[]
+  discountApprovals DiscountApproval[]
+  unmatchedPayments UnmatchedPayment[]
   careCharges     CareCharge[]
   creditNotes     CreditNote[]
 
@@ -2008,6 +2099,8 @@ model SaleReturn {
   amountPaise  Int           @map("amount_paise")
   createdBy    String?       @map("created_by") @db.Uuid
   createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// The part of the return that lowered what the customer owed. amountPaise is the money handed back.
+  creditPaise Int @default(0) @map("credit_paise")
 
   tenant   Tenant           @relation(fields: [tenantId], references: [id])
   branch   Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -2055,6 +2148,8 @@ model PosShift {
   tenant    Tenant     @relation(fields: [tenantId], references: [id])
   branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id])
   dispenses Dispense[]
+  payments Payment[]
+  refunds  Refund[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, openedAt])
@@ -2488,6 +2583,8 @@ model Admission {
   invoiceId            String?         @map("invoice_id") @db.Uuid
   createdBy            String          @map("created_by") @db.Uuid
   createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// OPEN, PENDING (discharged, final bill not raised), BILLED or NOTHING_TO_BILL.
+  billStatus String @default("OPEN") @map("bill_status")
 
   tenant    Tenant            @relation(fields: [tenantId], references: [id])
   branch    Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -2499,11 +2596,13 @@ model Admission {
   surgeries Surgery[]
   erVisit   ErVisit[]
   charges   AdmissionCharge[]
+  advances PatientAdvance[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, admissionNo])
   @@index([tenantId, status, admittedAt(sort: Desc)])
   @@index([tenantId, patientId])
+  @@index([tenantId, billStatus])
   @@map("admissions")
   @@schema("hms")
 }
@@ -3085,6 +3184,7 @@ model AdmissionCharge {
   description String
   quantity    Int       @default(1)
   unitPaise   Int       @map("unit_paise")
+  chargedOn   DateTime  @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("charged_on") @db.Date
   status      String    @default("PENDING") // PENDING, BILLED, WAIVED
   invoiceId   String?   @map("invoice_id") @db.Uuid
   reason      String?
@@ -3226,4 +3326,147 @@ model DocumentCounter {
 
   @@map("document_counters")
   @@schema("platform")
+}
+
+/// Money given back from a deposit. Append-only.
+model AdvanceRefund {
+  id                String        @id @default(uuid(7)) @db.Uuid
+  tenantId          String        @map("tenant_id") @db.Uuid
+  voucherNo         String        @map("voucher_no")
+  advanceId         String        @map("advance_id") @db.Uuid
+  branchId          String        @map("branch_id") @db.Uuid
+  kind              String        @default("PAID_OUT")
+  amountPaise       Int           @map("amount_paise")
+  method            PaymentMethod
+  reason            String
+  otherMethodReason String?       @map("other_method_reason")
+  reference         String?
+  businessDate      DateTime      @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @map("business_date") @db.Date
+  createdBy         String?       @map("created_by") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  advance PatientAdvance @relation(fields: [tenantId, advanceId], references: [tenantId, id])
+  branch  Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, voucherNo])
+  @@index([tenantId, advanceId])
+  @@index([tenantId, branchId, businessDate])
+  @@map("advance_refunds")
+  @@schema("hms")
+}
+
+/// Which deposit paid which bill. Negative when the money goes back onto the deposit. Append-only.
+model AdvanceAllocation {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  advanceId   String   @map("advance_id") @db.Uuid
+  invoiceId   String   @map("invoice_id") @db.Uuid
+  paymentId   String?  @map("payment_id") @db.Uuid
+  refundId    String?  @map("refund_id") @db.Uuid
+  amountPaise Int      @map("amount_paise")
+  createdBy   String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant         @relation(fields: [tenantId], references: [id])
+  advance PatientAdvance @relation(fields: [tenantId, advanceId], references: [tenantId, id])
+  invoice Invoice        @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  payment Payment?       @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+  refund  Refund?        @relation(fields: [tenantId, refundId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, advanceId])
+  @@index([tenantId, invoiceId])
+  @@map("advance_allocations")
+  @@schema("hms")
+}
+
+/// The answer to a request that moved money or stock, kept for a week so the same request sent again gets the same answer.
+model IdempotencyKey {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  key         String
+  route       String
+  requestHash String   @map("request_hash")
+  actorId     String   @map("actor_id") @db.Uuid
+  status      Int?
+  response    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, key])
+  @@index([tenantId, expiresAt])
+  @@map("idempotency_keys")
+  @@schema("hms")
+}
+
+/// A discount above the asker's ceiling, waiting for or given by a second person. The database refuses a decision by the asker.
+model DiscountApproval {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  context       String // BILL, POS, IPD
+  patientId     String?   @map("patient_id") @db.Uuid
+  customerName  String?   @map("customer_name")
+  subtotalPaise Int       @map("subtotal_paise")
+  discountPaise Int       @map("discount_paise")
+  reason        String
+  status        String    @default("PENDING") // PENDING, APPROVED, REFUSED, USED, CANCELLED
+  requestedBy   String    @map("requested_by") @db.Uuid
+  requestedAt   DateTime  @default(now()) @map("requested_at") @db.Timestamptz(3)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  decidedBy     String?   @map("decided_by") @db.Uuid
+  decidedAt     DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?   @map("decision_note")
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(3)
+  invoiceId     String?   @map("invoice_id") @db.Uuid
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  branch  Branch   @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  invoice Invoice? @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, status])
+  @@map("discount_approvals")
+  @@schema("hms")
+}
+
+/// Money that arrived online and that its bill could not take. Not part of any day's collections until someone resolves it.
+model UnmatchedPayment {
+  id               String         @id @default(uuid(7)) @db.Uuid
+  tenantId         String         @map("tenant_id") @db.Uuid
+  branchId         String         @map("branch_id") @db.Uuid
+  invoiceId        String?        @map("invoice_id") @db.Uuid
+  patientId        String?        @map("patient_id") @db.Uuid
+  gatewayPaymentId String         @map("gateway_payment_id")
+  amountPaise      Int            @map("amount_paise")
+  method           PaymentMethod?
+  cause            String // MORE_THAN_DUE, BILL_VOID, BILL_REFUNDED, LINK_NOT_FOUND, NOT_RECORDED
+  receivedAt       DateTime       @default(now()) @map("received_at") @db.Timestamptz(3)
+  status           String         @default("OPEN")
+  resolution       String? // APPLIED, DEPOSIT, REFUNDED
+  resolvedBy       String?        @map("resolved_by") @db.Uuid
+  resolvedAt       DateTime?      @map("resolved_at") @db.Timestamptz(3)
+  note             String?
+  appliedPaise     Int            @default(0) @map("applied_paise")
+  advanceId        String?        @map("advance_id") @db.Uuid
+  paymentId        String?        @map("payment_id") @db.Uuid
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  branch  Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  invoice Invoice?        @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  patient Patient?        @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  advance PatientAdvance? @relation(fields: [tenantId, advanceId], references: [tenantId, id])
+  payment Payment?        @relation(fields: [tenantId, paymentId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, gatewayPaymentId])
+  @@index([tenantId, branchId, status])
+  @@map("unmatched_payments")
+  @@schema("hms")
 }

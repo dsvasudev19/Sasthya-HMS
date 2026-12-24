@@ -1,10 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
+import { useMoney } from '../lib/money'
 import type { CardDetail, CardPlan, PatientRow } from '../lib/types'
+import { Hold, MoneyNotice } from './Money'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
 import { Button, Field, Modal } from './ui'
@@ -19,17 +21,18 @@ export default function IssueCardModal({ onClose, onIssued }: { onClose: () => v
   const plans = useQuery({ queryKey: ['card-plans'], queryFn: () => api<CardPlan[]>('/card-plans') })
   const plan = plans.data?.find((p) => p.id === planId)
 
-  const issue = useMutation({
-    mutationFn: () => api<CardDetail>('/cards', { method: 'POST', body: JSON.stringify({ planId, ownerPatientId: owner!.id, memberPatientIds: others.map((o) => o.id), paymentMethod: method }) }),
+  const issue = useMoney<CardDetail>({
+    scope: 'card-new', label: `Health card for ${owner?.fullName ?? 'a patient'}`, path: '/cards', body: () => ({ planId, ownerPatientId: owner!.id, memberPatientIds: others.map((o) => o.id), paymentMethod: method }),
     onSuccess: (c) => { qc.invalidateQueries({ queryKey: ['cards'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); onIssued(c) },
   })
-  const submit = (e: FormEvent) => { e.preventDefault(); issue.mutate() }
+  const submit = (e: FormEvent) => { e.preventDefault(); issue.send() }
   const taken = [owner?.id, ...others.map((o) => o.id)].filter(Boolean) as string[]
   const room = plan ? plan.maxMembers - 1 - others.length : 0
 
   return (
     <Modal title="Issue health card" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
+        <Hold m={issue} className="space-y-4">
         <div className="space-y-2">
           {plans.data?.map((p) => (
             <button type="button" key={p.id} onClick={() => { setPlanId(p.id); setOthers([]) }}
@@ -60,8 +63,9 @@ export default function IssueCardModal({ onClose, onIssued }: { onClose: () => v
             </Field>
           </>
         )}
-        {issue.error && <p className="text-sm text-red-600">{(issue.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!plan || !owner || issue.isPending}>{plan ? `Collect ${rupees(plan.issueFeePaise + plan.planPricePaise)} and issue card` : 'Choose a plan'}</Button>
+        <Button type="submit" className="w-full" disabled={!plan || !owner}>{issue.isPending ? 'Saving…' : plan ? `Collect ${rupees(plan.issueFeePaise + plan.planPricePaise)} and issue card` : 'Choose a plan'}</Button>
+        </Hold>
+        <MoneyNotice m={issue} />
       </form>
     </Modal>
   )

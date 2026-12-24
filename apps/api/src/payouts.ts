@@ -1,27 +1,29 @@
 import { withTenant, type PrismaClient } from "@hms/db";
-import { istDay } from "./billing";
 
 const DAY = 86_400_000;
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 const names = async (db: PrismaClient, ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
-/** What each doctor earned the hospital in a month (money actually received, less refunds) and their share of it at the rate in force on the last day. */
+/**
+ * What each doctor earned the hospital in a month (money paid on their bills, less refunds) and their share of it at the rate in force on the last day.
+ * A deposit counts here when it is used on the doctor's bill, not when it is taken: until then nobody has earned it. So all kinds of payment are added
+ * up, and every kind of refund taken off, the one that goes back onto a deposit included.
+ */
 export async function doctorStatement(db: PrismaClient, tenantId: string, p: string) {
   const [y, m] = p.split("-").map(Number) as [number, number];
   const first = `${p}-01`, next = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
-  const A = istDay(first).from, Z = istDay(addDays(next, -1)).to;
   const { gross, refunds, shares } = await withTenant(db, tenantId, async (tx) => ({
     gross: await tx.$queryRaw<{ doctor_id: string; source: string; v: bigint; bills: bigint }[]>`
       SELECT a.doctor_id, 'CONSULTATION' AS source, sum(p.amount_paise) AS v, count(DISTINCT i.id) AS bills FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id JOIN hms.appointments a ON a.id = i.appointment_id
-      WHERE a.doctor_id IS NOT NULL AND p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1
+      WHERE a.doctor_id IS NOT NULL AND p.business_date >= ${first}::date AND p.business_date < ${next}::date GROUP BY 1
       UNION ALL
       SELECT ad.doctor_id, 'IPD', sum(p.amount_paise), count(DISTINCT i.id) FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id JOIN hms.admissions ad ON ad.invoice_id = i.id
-      WHERE p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1`,
+      WHERE p.business_date >= ${first}::date AND p.business_date < ${next}::date GROUP BY 1`,
     refunds: await tx.$queryRaw<{ doctor_id: string; source: string; v: bigint }[]>`
-      SELECT a.doctor_id, 'CONSULTATION' AS source, sum(r.amount_paise) AS v FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id JOIN hms.appointments a ON a.id = i.appointment_id WHERE a.doctor_id IS NOT NULL AND r.created_at >= ${A} AND r.created_at < ${Z} GROUP BY 1
+      SELECT a.doctor_id, 'CONSULTATION' AS source, sum(r.amount_paise) AS v FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id JOIN hms.appointments a ON a.id = i.appointment_id WHERE a.doctor_id IS NOT NULL AND r.business_date >= ${first}::date AND r.business_date < ${next}::date GROUP BY 1
       UNION ALL
-      SELECT ad.doctor_id, 'IPD', sum(r.amount_paise) FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id JOIN hms.admissions ad ON ad.invoice_id = i.id WHERE r.created_at >= ${A} AND r.created_at < ${Z} GROUP BY 1`,
+      SELECT ad.doctor_id, 'IPD', sum(r.amount_paise) FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id JOIN hms.admissions ad ON ad.invoice_id = i.id WHERE r.business_date >= ${first}::date AND r.business_date < ${next}::date GROUP BY 1`,
     shares: await tx.doctorShare.findMany({ where: { effectiveFrom: { lte: new Date(`${addDays(next, -1)}T00:00:00Z`) } }, orderBy: { effectiveFrom: "desc" } }),
   }));
   const doctors = [...new Set([...gross.map((g) => g.doctor_id)])];

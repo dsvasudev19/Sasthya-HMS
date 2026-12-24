@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Pause, Play, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, inputCls, Select } from '@hms/ui-web'
+import { Button, inputCls, Select, useAsk } from '@hms/ui-web'
 import { api } from '../lib/api'
 
 interface Log { id: string; createdAt: string; level: 'INFO' | 'WARN' | 'ERROR' | 'SECURITY'; source: string; message: string; route: string | null; method: string | null; status: number | null; durationMs: number | null; requestId: string | null; tenantId: string | null; tenantName: string | null; meta: unknown }
@@ -22,6 +22,7 @@ function Activity({ s }: { s: Stats }) {
 }
 
 export default function Logs() {
+  const ask = useAsk()
   const qc = useQueryClient()
   const [f, setF] = useState({ level: '', source: '', q: '', status: '', tenantId: '' })
   const [live, setLive] = useState(true)
@@ -42,7 +43,7 @@ export default function Logs() {
         <h1 className="text-3xl font-semibold tracking-tight">System logs</h1>
         <div className="ml-auto flex gap-2">
           <Button variant="ghost" onClick={() => setLive(!live)}>{live ? <><Pause size={15} /> Live</> : <><Play size={15} /> Paused</>}</Button>
-          <Button variant="ghost" onClick={async () => { if (confirm('Delete logs older than the retention period?')) { await api('/platform/logs', { method: 'DELETE' }); qc.invalidateQueries({ queryKey: ['logs'] }) } }}><Trash2 size={15} /> Purge old</Button>
+          <Button variant="ghost" onClick={() => void ask({ title: 'Delete old logs?', body: 'Logs older than the retention period are deleted for good.', yes: 'Delete them', danger: true, run: async () => { await api('/platform/logs', { method: 'DELETE' }); void qc.invalidateQueries({ queryKey: ['logs'] }) } })}><Trash2 size={15} /> Purge old</Button>
         </div>
       </div>
       {stats && (

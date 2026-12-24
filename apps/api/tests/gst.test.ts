@@ -105,9 +105,9 @@ describe("money", () => {
     const meds = [await medicine({ pricePaise: 333 }), await medicine({ pricePaise: 1_999, gstPercent: 18 }), await medicine({ pricePaise: 77, taxCategory: "NIL", gstPercent: 0 })];
     const items = meds.map((m, i) => ({ medicineId: m.id, qty: 3 + i * 4 }));
     const gross = 333 * 3 + 1_999 * 7 + 77 * 11;
-    const inv = (await ok(sell(items, gross - 1_234, { discountPaise: 1_234 }))).invoice;
+    const inv = (await ok(sell(items, gross - 700, { discountPaise: 700, discountReason: "Round figure" }))).invoice;
     const t = lineSums(inv.lines);
-    assert.equal(t.amount, gross); assert.equal(t.discount, 1_234); assert.equal(t.value + t.tax, inv.totalPaise); assert.equal(t.tax, inv.taxPaise);
+    assert.equal(t.amount, gross); assert.equal(t.discount, 700); assert.equal(t.value + t.tax, inv.totalPaise); assert.equal(t.tax, inv.taxPaise);
     for (const l of inv.lines) assert.equal(l.cgstPaise, l.sgstPaise);
     assert.equal(inv.docType, "INVOICE_CUM_BILL_OF_SUPPLY");
   });
@@ -176,7 +176,7 @@ describe("numbers", () => {
 describe("credit notes", () => {
   it("a return takes back exactly the returned goods; the last piece takes the last paisa of tax", async () => {
     const m = await medicine({ pricePaise: 333 }), n = await medicine({ pricePaise: 1_000, gstPercent: 18 });
-    const s = await ok(sell([{ medicineId: m.id, qty: 3 }, { medicineId: n.id, qty: 1 }], 1_949, { discountPaise: 50 }));
+    const s = await ok(sell([{ medicineId: m.id, qty: 3 }, { medicineId: n.id, qty: 1 }], 1_949, { discountPaise: 50, discountReason: "Round figure" }));
     const detail = await ok(call(pharm, "GET", `/pos/sales/${s.saleId}`));
     const line = detail.lines.find((l: { medicineId: string }) => l.medicineId === m.id);
     const notes = [];

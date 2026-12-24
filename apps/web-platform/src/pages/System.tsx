@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState } from 'react'
-import { Button, inputCls } from '@hms/ui-web'
+import { Button, inputCls, useAsk } from '@hms/ui-web'
 import { api } from '../lib/api'
 
 interface Health { ok: boolean; checkedAt: string; database: { latencyMs: number }; messages: { queued: number; failedLast24h: number; oldestQueuedSeconds: number }; errors: { lastHour: number; last24h: number }; securityEvents24h: number; hospitals: Record<string, number>; maintenance: boolean; uptimeSeconds: number }
 interface Flag { key: string; enabled: boolean; value: { message?: string; days?: number } | null }
 
 export default function System() {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { data: h } = useQuery({ queryKey: ['health'], queryFn: () => api<Health>('/platform/health'), refetchInterval: 15000 })
   const { data: flags = [] } = useQuery({ queryKey: ['flags'], queryFn: () => api<Flag[]>('/platform/flags') })
@@ -32,7 +33,7 @@ export default function System() {
       </div>}
       <section className={clsx('max-w-2xl space-y-3 rounded-2xl p-5 text-sm ring-1', m?.enabled ? 'bg-amber-50 ring-amber-300' : 'ring-line')}>
         <div className="flex items-center justify-between"><div><h2 className="text-lg font-semibold">Maintenance mode</h2><p className="text-muted">Hospitals can still sign in and read; anything that saves is paused with your message.</p></div>
-          <Button variant={m?.enabled ? 'primary' : 'ghost'} onClick={() => confirm(m?.enabled ? 'Resume normal service?' : 'Pause all saving for every hospital?') && put.mutate({ key: 'maintenance_mode', enabled: !m?.enabled, value: { message: msg ?? m?.value?.message ?? 'We are doing scheduled maintenance. Please try again shortly.' } })}>{m?.enabled ? 'Turn off' : 'Turn on'}</Button></div>
+          <Button variant={m?.enabled ? 'primary' : 'ghost'} onClick={() => void ask({ title: m?.enabled ? 'Resume normal service?' : 'Pause all saving for every hospital?', body: m?.enabled ? 'Every hospital can save again.' : 'Staff can still sign in and read. Anything that saves is stopped until you turn this off.', yes: m?.enabled ? 'Resume' : 'Pause saving', danger: !m?.enabled, run: () => put.mutateAsync({ key: 'maintenance_mode', enabled: !m?.enabled, value: { message: msg ?? m?.value?.message ?? 'We are doing scheduled maintenance. Please try again shortly.' } }) })}>{m?.enabled ? 'Turn off' : 'Turn on'}</Button></div>
         <input className={inputCls} value={msg ?? m?.value?.message ?? ''} onChange={(e) => setMsg(e.target.value)} placeholder="Message hospitals will see" />
         {msg !== null && m?.enabled && <Button variant="ghost" onClick={() => put.mutate({ key: 'maintenance_mode', enabled: true, value: { message: msg } })}>Update message</Button>}
       </section>

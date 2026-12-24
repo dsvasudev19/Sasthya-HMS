@@ -25,7 +25,7 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
   const csv = (reply: import("fastify").FastifyReply, name: string, body: string) => reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`).send(body);
 
   /** A download shows what a page would, so it takes the same permission as that page. */
-  const NEEDS: Record<ReportName, string> = { COLLECTIONS: "billing:read", GST_REGISTER: "billing:read", GST_B2B: "billing:read", GST_B2C: "billing:read", GST_HSN: "billing:read", GST_EXEMPT: "billing:read", GST_CREDIT_NOTES: "billing:read", GST_DOCUMENTS: "billing:read", GST_PURCHASES: "billing:read", RECEIVABLES: "billing:read", CLAIMS: "insurance:read", DOCTOR_SHARE: "payouts:read" };
+  const NEEDS: Record<ReportName, string> = { COLLECTIONS: "billing:read", DISCOUNTS: "billing:close", GST_REGISTER: "billing:read", GST_B2B: "billing:read", GST_B2C: "billing:read", GST_HSN: "billing:read", GST_EXEMPT: "billing:read", GST_CREDIT_NOTES: "billing:read", GST_DOCUMENTS: "billing:read", GST_PURCHASES: "billing:read", RECEIVABLES: "billing:read", CLAIMS: "insurance:read", DOCTOR_SHARE: "payouts:read" };
   const readable = (req: FastifyRequest) => REPORTS.filter((r) => hasPermission(req, NEEDS[r]));
   /** Scheduled reports cover the whole hospital, so they are for people who work in every branch. */
   const everyBranch = { preHandler: [...pre.preHandler, staffGuard("branches:all")] };

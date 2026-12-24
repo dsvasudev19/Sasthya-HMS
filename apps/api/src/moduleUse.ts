@@ -19,7 +19,7 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     (SELECT count(DISTINCT patient_id)::int FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED')) AS lab_n,
     EXISTS (SELECT 1 FROM hms.dispenses) OR EXISTS (SELECT 1 FROM hms.stock_batches) AS pharmacy,
     (SELECT count(DISTINCT c.patient_id)::int FROM hms.consultations c WHERE c.completed_at > now() - interval '3 days'
-      AND EXISTS (SELECT 1 FROM hms.prescription_items i WHERE i.consultation_id = c.id) AND NOT EXISTS (SELECT 1 FROM hms.dispenses d WHERE d.consultation_id = c.id)) AS pharmacy_n,
+      AND EXISTS (SELECT 1 FROM hms.prescription_items i WHERE i.consultation_id = c.id) AND NOT EXISTS (SELECT 1 FROM hms.dispenses d WHERE d.consultation_id = c.id AND d.voided_at IS NULL)) AS pharmacy_n,
     EXISTS (SELECT 1 FROM hms.appointments WHERE channel = 'TELE') AS tele,
     (SELECT count(DISTINCT patient_id)::int FROM hms.appointments WHERE channel = 'TELE' AND status IN ('SCHEDULED', 'CHECKED_IN', 'IN_PROGRESS') AND scheduled_at > now() - interval '3 hours') AS tele_n,
     EXISTS (SELECT 1 FROM hms.claims) AS insurance,
