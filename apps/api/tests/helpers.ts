@@ -7,7 +7,7 @@ import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } 
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { AbdmGateway } from "../src/abdm/gateway";
+import type { AbdmPlatform } from "../src/abdm/config";
 import { buildApp } from "../src/app";
 import { LocalFileStore } from "../src/storage";
 
@@ -26,7 +26,7 @@ export const provider = new ConsoleProvider();
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
 /** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
-export async function makeApp(o: { abdm?: AbdmGateway; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
+export async function makeApp(o: { abdm?: AbdmPlatform; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
   return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, provider: o.provider ?? provider, store: testStore, rateLimit: false, systemLog: false, logger: false, messagingLive: o.messagingLive, devCodes: o.devCodes ?? true, operatorSecondStep: o.operatorSecondStep ?? false });
 }
 
@@ -96,7 +96,15 @@ export async function cleanupTenant(f: Fixture) {
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
     await tx.abdmGatewayRequest.deleteMany();
+    await tx.abdmExchange.deleteMany();
+    await tx.abdmExternalRecord.deleteMany();
+    await tx.abdmTransfer.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
+    await tx.abdmConsentRequest.deleteMany();
+    await tx.abdmLinkSession.deleteMany();
+    await tx.abdmLinkToken.deleteMany();
+    await tx.abdmProfileShare.deleteMany();
+    await tx.abdmAbhaSession.deleteMany();
     await tx.abdmCareContext.deleteMany();
     await tx.abdmFacilityConfig.deleteMany();
     await tx.claimEvent.deleteMany();

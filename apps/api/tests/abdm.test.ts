@@ -3,8 +3,9 @@ import { createSign, generateKeyPairSync, randomUUID, type JsonWebKey, type KeyO
 import { after, before, describe, it } from "node:test";
 import { withTenant } from "@hms/db";
 import { buildFhirDocumentBundle, type FhirVisit } from "../src/abdm/fhir";
-import { isFromGateway, type AbdmGateway, type DiscoveryResult } from "../src/abdm/gateway";
-import { sameName } from "../src/routes/abdmGateway";
+import type { GatewayTrust } from "../src/abdm/config";
+import { isFromGateway } from "../src/abdm/gateway";
+import { sameName } from "../src/abdm/hip";
 import { seal, unseal } from "../src/sealed";
 import { addStaff, admin, appDb, APP_SECRET, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
@@ -109,10 +110,11 @@ describe("ABDM settings", () => {
     assert.equal((await stored()).clientSecretEnc, null);
   });
 
-  it("cannot be switched on without a gateway, and is closed to other roles", async () => {
-    assert.equal((await call(owner, "PUT", "/abdm/facility-config", { active: true })).status, 409);
+  it("cannot be switched on without a connection, and is closed to other roles", async () => {
+    for (const [method, url, body] of [["POST", "/abdm/live", { on: true }], ["POST", "/abdm/connection/check"], ["POST", "/abdm/connection/callback"]] as const) assert.equal((await call(owner, method, url, body)).status, 409, url);
+    await call(owner, "PUT", "/abdm/facility-config", { active: true, lastOkAt: new Date().toISOString() });
     const v = (await call(owner, "GET", "/abdm/facility-config")).body;
-    assert.equal(v.active, false); assert.equal(v.gatewayAvailable, false);
+    assert.equal(v.active, false); assert.equal(v.gatewayAvailable, false); assert.equal(v.lastOkAt, null);
     assert.equal((await call(doc, "GET", "/abdm/facility-config")).status, 403);
     assert.equal((await call(doc, "PUT", "/abdm/facility-config", { hipId: "X" })).status, 403);
     assert.equal((await call(null, "GET", "/abdm/facility-config")).status, 401);
@@ -131,15 +133,10 @@ const token = (claims: object = {}, o: { header?: object; key?: KeyObject } = {}
   const s = Math.floor(Date.now() / 1000), body = `${b64({ alg: "RS256", typ: "JWT", kid: KID, ...o.header })}.${b64({ iss: ISS, azp: "gateway", iat: s, exp: s + 300, ...claims })}`;
   return `${body}.${createSign("RSA-SHA256").update(body).sign(o.key ?? privateKey).toString("base64url")}`;
 };
-const makeGateway = () => {
-  const sent: { hipId: string; result: DiscoveryResult }[] = [];
-  const gateway: AbdmGateway = { name: "test", issuer: ISS, caller: { claim: "azp", value: "gateway" }, signingKeys: async () => [{ ...(publicKey.export({ format: "jwk" }) as JsonWebKey), kid: KID, use: "sig" }], sendDiscoveryResult: async (hipId, result) => { sent.push({ hipId, result }); } };
-  return { gateway, sent };
-};
+const trust: GatewayTrust = { issuer: ISS, caller: { claim: "azp", value: "gateway" }, signingKeys: async () => [{ ...(publicKey.export({ format: "jwk" }) as JsonWebKey), kid: KID, use: "sig" }] };
 
 describe("gateway tokens", () => {
-  const { gateway } = makeGateway();
-  const ok = (t?: string) => isFromGateway(gateway, t && `Bearer ${t}`);
+  const ok = (t?: string) => isFromGateway(trust, t && `Bearer ${t}`);
   const s = Math.floor(Date.now() / 1000);
   it("accepts the gateway's own token", async () => assert.equal(await ok(token()), true));
   it("refuses everything else", async () => {
@@ -159,104 +156,6 @@ describe("matching a name", () => {
   it("allows order, initials and a missing part, and nothing looser", () => {
     for (const [a, b] of [["Rohan Sharma", "rohan sharma"], ["Rohan Sharma", "Sharma Rohan"], ["R Sharma", "Rohan Sharma"], ["Rohan", "Rohan Sharma"], ["Mr. Rohan Sharma", "Rohan K Sharma"]] as const) assert.ok(sameName(a, b), `${a} / ${b}`);
     for (const [a, b] of [["Rohan Sharma", "Priya Sharma"], ["R S", "Rohan Sharma"], ["Rohan Sharma", ""], ["Rohan Sharma", "Rohini Sharma"], ["Rohan Rohan", "Rohan Sharma"]] as const) assert.ok(!sameName(a, b), `${a} / ${b}`);
-  });
-});
-
-describe("care-context discovery", () => {
-  const { gateway, sent } = makeGateway();
-  const URL = "/abdm/v0.5/care-contexts/discover", HIP = `HIP-${randomUUID().slice(0, 8)}`, phone = newPhone();
-  let app: App, call: ReturnType<typeof caller>, f: Fixture, g: Fixture, desk: string, owner: string, ownerG: string, patient: { id: string; patientNo: string }, visitId: string;
-  const ask = (o: { patient?: object; body?: object; bearer?: string | null; hip?: string; headers?: Record<string, string> } = {}) =>
-    call(o.bearer === undefined ? token() : o.bearer, "POST", URL, {
-      requestId: randomUUID(), transactionId: randomUUID(), timestamp: new Date().toISOString(),
-      patient: { id: "someone@sbx", verifiedIdentifiers: [{ type: "MOBILE", value: `+91${phone}` }], unverifiedIdentifiers: [], name: "Rohan Sharma", gender: "M", yearOfBirth: 1992, ...o.patient }, ...o.body,
-    }, { "x-hip-id": o.hip ?? HIP, ...o.headers });
-  before(async () => {
-    app = await makeApp({ abdm: gateway }); call = caller(app); f = await makeTenant("disc"); g = await makeTenant("disc-b");
-    desk = await staffToken(app, f.receptionist.phone); owner = await staffToken(app, (await addStaff(f, "OWNER", "Owner F")).phone); ownerG = await staffToken(app, (await addStaff(g, "OWNER", "Owner G")).phone);
-    patient = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone })).body;
-    // The same family phone, and the same person known to another hospital.
-    await call(desk, "POST", "/patients", { fullName: "Priya Sharma", gender: "FEMALE", dateOfBirth: "1994-01-20", phone });
-    await call(await staffToken(app, g.receptionist.phone), "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone });
-    visitId = (await call(desk, "POST", "/appointments", { patientId: patient.id, scheduledAt: new Date().toISOString(), reason: "Private reason" })).body.id;
-    await withTenant(admin, f.tenantId, (tx) => tx.appointment.update({ where: { id: visitId }, data: { status: "COMPLETED" } }));
-    await call(desk, "POST", "/appointments", { patientId: patient.id, scheduledAt: new Date().toISOString() });
-  });
-  after(async () => { await cleanupTenant(f); await cleanupTenant(g); await app.close(); });
-
-  it("does not exist while no gateway is configured", async () => {
-    const plain = await makeApp();
-    for (const url of [URL, "/abdm/v1.0/care-contexts/discover"]) assert.equal((await plain.inject({ method: "POST", url, headers: { authorization: `Bearer ${token()}`, "x-hip-id": HIP, "x-tenant-id": f.tenantId }, payload: {} })).statusCode, 404);
-    await plain.close();
-  });
-
-  it("finds no hospital until one switches the HIP ID on itself", async () => {
-    assert.equal((await ask()).status, 404);
-    assert.equal((await call(owner, "PUT", "/abdm/facility-config", { active: true })).status, 409, "needs a HIP ID");
-    assert.equal((await call(owner, "PUT", "/abdm/facility-config", { hipId: HIP })).status, 200);
-    assert.equal((await ask()).status, 404, "saved but not on");
-    assert.equal((await call(owner, "PUT", "/abdm/facility-config", { active: true })).body.active, true);
-    assert.equal((await call(ownerG, "PUT", "/abdm/facility-config", { hipId: HIP, active: true })).status, 409, "one hospital per HIP ID");
-    assert.equal((await ask({ hip: "SOMETHING-ELSE" })).status, 404);
-    assert.equal(sent.length, 0);
-  });
-
-  it("answers nobody who is not the gateway, before looking at the request", async () => {
-    for (const bearer of [null, token({ azp: "some-hospital" }), owner]) { const r = await ask({ bearer }); assert.equal(r.status, 401); assert.deepEqual(r.body, { error: "Unauthorized" }); }
-    assert.equal((await ask({ bearer: null, body: { requestId: "bad" } })).status, 401);
-    assert.equal(sent.length, 0);
-  });
-
-  it("sends the least the contract asks for, and only to the gateway", async () => {
-    const before = sent.length, requestId = randomUUID();
-    const r = await ask({ body: { requestId }, headers: { "x-tenant-id": g.tenantId } });
-    assert.equal(r.status, 202); assert.deepEqual(r.body, { accepted: true });
-    const { hipId, result } = sent[before]!;
-    assert.equal(hipId, HIP); assert.equal(result.resp.requestId, requestId);
-    assert.deepEqual({ ...result.patient, careContexts: result.patient!.careContexts.map((c) => c.referenceNumber) }, { referenceNumber: patient.id, display: "R*** S***", matchedBy: ["MOBILE"], careContexts: [`OP-${visitId}`] });
-    for (const hidden of ["Rohan", "Sharma", phone, "Private reason", "1992"]) assert.ok(!JSON.stringify(result).includes(hidden), hidden);
-    const log = (await audits(f.tenantId, "abdm.discovery")).at(-1)!;
-    assert.equal(log.entityId, patient.id); assert.equal((log.meta as { requestId: string }).requestId, requestId);
-    assert.equal((await audits(g.tenantId, "abdm.discovery")).length, 0, "the other hospital was never touched");
-  });
-
-  it("needs a verified identifier and every other detail to agree, and tells the caller nothing either way", async () => {
-    const wrong: Record<string, object> = {
-      name: { name: "Someone Else" }, gender: { gender: "F" }, "gender not given": { gender: "U" }, "year of birth": { yearOfBirth: 1980 }, phone: { verifiedIdentifiers: [{ type: "MOBILE", value: `+91${newPhone()}` }] },
-      "foreign number": { verifiedIdentifiers: [{ type: "MOBILE", value: `+1${phone}` }] }, "an identifier we cannot check": { verifiedIdentifiers: [{ type: "EMAIL", value: phone }] },
-      "phone only claimed": { verifiedIdentifiers: [{ type: "MR", value: "NOPE" }], unverifiedIdentifiers: [{ type: "MOBILE", value: `+91${phone}` }] }, "record number that is not theirs": { unverifiedIdentifiers: [{ type: "MR", value: "NOPE" }] },
-    };
-    for (const [name, p] of Object.entries(wrong)) {
-      const n = sent.length, r = await ask({ patient: p });
-      assert.equal(r.status, 202, name); assert.deepEqual(r.body, { accepted: true }, name);
-      assert.equal(sent[n]!.result.patient, undefined, name); assert.equal(sent[n]!.result.error?.code, 1000, name);
-    }
-    const n = sent.length;
-    await ask({ patient: { unverifiedIdentifiers: [{ type: "MR", value: patient.patientNo }], yearOfBirth: 1994 } });
-    assert.equal(sent[n]!.result.patient?.referenceNumber, patient.id);
-    assert.equal((await ask({ patient: { verifiedIdentifiers: [] } })).status, 400);
-  });
-
-  it("refuses to choose between two people who both fit", async () => {
-    const twin = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone, notDuplicate: true })).body;
-    const n = sent.length;
-    await ask();
-    assert.equal(sent[n]!.result.patient, undefined); assert.match(sent[n]!.result.error!.message, /More than one/);
-    await withTenant(admin, f.tenantId, (tx) => tx.patient.delete({ where: { id: twin.id } }));
-  });
-
-  it("refuses old, future and repeated requests, also when they arrive together", async () => {
-    for (const ms of [-6 * 60_000, 6 * 60_000]) assert.equal((await ask({ body: { timestamp: new Date(Date.now() + ms).toISOString() } })).status, 400);
-    const requestId = randomUUID(), n = sent.length;
-    const r = await Promise.all([1, 2, 3].map(() => ask({ body: { requestId } })));
-    assert.deepEqual(r.map((x) => x.status).sort(), [202, 409, 409]);
-    assert.equal((await ask({ body: { requestId } })).status, 409);
-    assert.equal(sent.length, n + 1);
-  });
-
-  it("stops when the hospital switches it off", async () => {
-    await call(owner, "PUT", "/abdm/facility-config", { active: false });
-    assert.equal((await ask()).status, 404);
   });
 });
 
