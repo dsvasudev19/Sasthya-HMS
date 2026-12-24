@@ -26,7 +26,8 @@ export async function doctorStatement(db: PrismaClient, tenantId: string, p: str
       SELECT ad.doctor_id, 'IPD', sum(r.amount_paise) FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id JOIN hms.admissions ad ON ad.invoice_id = i.id WHERE r.business_date >= ${first}::date AND r.business_date < ${next}::date GROUP BY 1`,
     shares: await tx.doctorShare.findMany({ where: { effectiveFrom: { lte: new Date(`${addDays(next, -1)}T00:00:00Z`) } }, orderBy: { effectiveFrom: "desc" } }),
   }));
-  const doctors = [...new Set([...gross.map((g) => g.doctor_id)])];
+  // A doctor whose bills only saw refunds this month is shown too: that money comes off what they earned.
+  const doctors = [...new Set([...gross.map((g) => g.doctor_id), ...refunds.map((r) => r.doctor_id)])];
   const who = await names(db, doctors);
   return doctors.map((d) => {
     const lines = (["CONSULTATION", "IPD"] as const).map((source) => {

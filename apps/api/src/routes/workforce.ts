@@ -6,7 +6,9 @@ import { hasPermission, inScope } from "../authz";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { payoutPdf } from "../payerPdf";
 import { doctorStatement } from "../payouts";
+import { headOf } from "../tax";
 import { once } from "../idempotency";
 import { httpError } from "../util";
 
@@ -168,12 +170,22 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     const approved = await withTenant(db, tenantId, (tx) => tx.doctorPayout.findMany({ where: { period: p } }));
     return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => ({ ...s, payout: (() => { const a = approved.find((x) => x.doctorId === s.doctorId); return a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference } : null; })() })) };
   });
+  app.get("/payouts/statement.pdf", { ...pRead, config: { care: "commercial" } }, async (req, reply) => {
+    const q = z.object({ period, doctorId: z.string().uuid() }).parse(req.query);
+    const tenantId = staff(req).tid;
+    const s = (await doctorStatement(db, tenantId, q.period)).find((x) => x.doctorId === q.doctorId);
+    if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    if (s.sharePaise < 0) throw httpError(409, "More was refunded than received on this doctor's bills that month, so there is nothing to pay out. Settle the difference with the doctor.");
+    const { payout, head } = await withTenant(db, tenantId, async (tx) => ({ payout: await tx.doctorPayout.findFirst({ where: { period: q.period, doctorId: q.doctorId } }), head: await headOf(tx, tenantId, req.access!.branchId) }));
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="payout-${q.period}.pdf"`).send(await payoutPdf({ ...s, doctor: s.doctor ?? "Doctor", payout }, head));
+  });
   app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);
     const tenantId = staff(req).tid;
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
     const s = (await doctorStatement(db, tenantId, i.period)).find((x) => x.doctorId === i.doctorId);
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    if (s.sharePaise < 0) throw httpError(409, "More was refunded than received on this doctor's bills that month, so there is nothing to pay out. Settle the difference with the doctor.");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
   });
   app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {

@@ -19,7 +19,7 @@ import { useLargeText, ThemeItem } from './ThemeToggle'
 import Select from './Select'
 import { canOpen } from '../lib/access'
 import { moneyUser, useOrphans } from '../lib/money'
-import { featureOf, useMenu } from '../lib/nav'
+import { featureOf, PHARMACY_PAGES, useMenu } from '../lib/nav'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
 function Sidebar({ drawer = false }: { drawer?: boolean }) {
@@ -127,7 +127,7 @@ function NoAccess() {
     <div className="mx-auto max-w-md py-16 text-center">
       <Lock className="mx-auto mb-3 text-muted" size={26} />
       <h1 className="text-lg font-semibold">This page is not part of your role</h1>
-      <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Settings, Roles.</p>
+      <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Staff, Roles.</p>
       <Link to="/" className="mt-5 inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Go to your first page</Link>
     </div>
   )
@@ -162,8 +162,8 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // A standalone pharmacy lives in the pharmacy workspace; only settings are reached from here.
-  if (me?.tenant.kind === 'PHARMACY' && !pathname.startsWith('/settings')) return <Navigate to="/pharmacy" replace />
+  // A standalone pharmacy lives in the pharmacy workspace; only staff, sign-in and settings are reached from here.
+  if (me?.tenant.kind === 'PHARMACY' && !PHARMACY_PAGES.some((p) => pathname.startsWith(p))) return <Navigate to="/pharmacy" replace />
   return (
     <div className="h-screen overflow-hidden bg-white">
       <a href="#main" className="sr-only z-[90] rounded-xl bg-brand-700 px-4 py-2 font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>

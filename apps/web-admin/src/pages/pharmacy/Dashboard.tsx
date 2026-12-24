@@ -1,68 +1,71 @@
+import { Empty, Kpi, numCls, PageHeader, Panel, Table } from '@hms/ui-web'
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ArrowRight, ClipboardList, PackageX, Receipt, RotateCcw, ShoppingCart, TimerReset } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { ShoppingCart } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import { Load } from '../../components/States'
 import { Button } from '../../components/ui'
 import { api } from '../../lib/api'
-import { rupees } from '../../lib/format'
+import { fmtTime, rupees } from '../../lib/format'
 import type { PendingRx } from '../../lib/types'
-import { PageHead, Stat, Table } from './shared'
 
 interface Dash {
   salesPaise: number; salesCount: number; returnsPaise: number; returnsCount: number
   lowStock: number; expiringSoon: number; expired: number; waitingPrescriptions: number; shiftOpen: boolean
   topItems: { medicineId: string; name: string; qty: number; amountPaise: number }[]
 }
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 export default function Dashboard() {
   const nav = useNavigate()
-  const { can, branch, branchId } = useAuth()
-  const { data: d } = useQuery({ queryKey: ['pharmacy-dashboard', branchId], queryFn: () => api<Dash>('/pharmacy/dashboard'), refetchInterval: 60_000 })
+  const { can, hasFeature, branch, branchId } = useAuth()
+  const q = useQuery({ queryKey: ['pharmacy-dashboard', branchId], queryFn: () => api<Dash>('/pharmacy/dashboard'), refetchInterval: 60_000 })
   const rx = useQuery({ queryKey: ['pharmacy-rx'], queryFn: () => api<PendingRx[]>('/pharmacy/prescriptions'), enabled: can('pharmacy:pos') })
-  if (!d) return null
+  const buys = can('pharmacy:purchase') && hasFeature('pharmacy')
   return (
     <div>
-      <PageHead title="Pharmacy dashboard" sub={`${branchId === 'all' ? 'All branches' : branch?.name ?? ''} · today`}>
-        {can('pharmacy:pos') && <Button onClick={() => nav('/pharmacy/pos')}><ShoppingCart size={18} /> {d.shiftOpen ? 'Go to counter' : 'Open counter'}</Button>}
-      </PageHead>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat tone="green" label="Sales today" value={rupees(d.salesPaise)} sub={`${d.salesCount} ${d.salesCount === 1 ? 'bill' : 'bills'}`} />
-        <Stat label="Returns today" value={rupees(d.returnsPaise)} sub={`${d.returnsCount} ${d.returnsCount === 1 ? 'return' : 'returns'}`} onClick={can('pharmacy:returns') ? () => nav('/pharmacy/returns') : undefined} />
-        <Stat tone={d.waitingPrescriptions ? 'amber' : 'plain'} label="Prescriptions waiting" value={d.waitingPrescriptions} sub="from doctors, not yet dispensed" onClick={can('pharmacy:pos') ? () => nav('/pharmacy/pos') : undefined} />
-        <Stat label="Net today" value={rupees(d.salesPaise - d.returnsPaise)} sub="sales minus returns" />
-        <Stat tone={d.lowStock ? 'amber' : 'plain'} label="Low stock" value={d.lowStock} sub="at or below reorder level" onClick={() => nav('/pharmacy/inventory?view=low')} />
-        <Stat tone={d.expiringSoon ? 'amber' : 'plain'} label="Expiring in 60 days" value={d.expiringSoon} sub="batches with stock" onClick={() => nav('/pharmacy/inventory?view=alerts')} />
-        <Stat tone={d.expired ? 'red' : 'plain'} label="Expired on shelf" value={d.expired} sub={d.expired ? 'remove and write off' : 'nothing to remove'} onClick={() => nav('/pharmacy/inventory?view=alerts')} />
-        <Stat tone={d.shiftOpen ? 'green' : 'plain'} label="Your counter" value={d.shiftOpen ? 'Open' : 'Closed'} sub={d.shiftOpen ? 'shift running' : 'open a shift to sell'} />
-      </div>
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section>
-          <h2 className="mb-2 text-sm font-semibold">Best sellers today</h2>
-          <Table head={['Medicine', 'Sold', 'Revenue']} empty={d.topItems.length ? undefined : 'No sales yet today.'}>
-            {d.topItems.map((t) => <tr key={t.medicineId}><td className="px-4 py-3 font-medium">{t.name}</td><td className="px-4 py-3">{t.qty}</td><td className="px-4 py-3">{rupees(t.amountPaise)}</td></tr>)}
-          </Table>
-        </section>
-        <section>
-          <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold"><ClipboardList size={15} /> Waiting at the counter</h2>
-          <div className="space-y-2">
-            {rx.data?.slice(0, 5).map((r) => (
-              <button key={r.id} onClick={() => nav(`/pharmacy/pos?rx=${r.id}`)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50">
-                <div className="min-w-0 flex-1"><p className="truncate font-semibold">{r.patient.fullName}</p><p className="truncate text-xs text-muted">{r.items.map((i) => i.name).join(', ')}</p></div><ArrowRight size={16} className="text-muted" />
-              </button>
-            ))}
-            {rx.data?.length === 0 && <p className="rounded-2xl bg-surface py-8 text-center text-sm text-muted">No prescriptions are waiting.</p>}
-          </div>
-        </section>
-      </div>
-      <div className="mt-6 grid gap-3 sm:grid-cols-3">
-        {[
-          { icon: <PackageX size={18} />, text: 'Check what is expiring', to: '/pharmacy/inventory?view=alerts', perm: 'pharmacy:read' },
-          { icon: <TimerReset size={18} />, text: 'Reorder low stock', to: '/pharmacy/purchases', perm: 'pharmacy:purchase' },
-          { icon: <RotateCcw size={18} />, text: 'Take a return', to: '/pharmacy/returns', perm: 'pharmacy:returns' },
-          { icon: <Receipt size={18} />, text: 'See sales reports', to: '/pharmacy/reports', perm: 'pharmacy:reports' },
-          { icon: <AlertTriangle size={18} />, text: 'Write off damaged stock', to: '/pharmacy/inventory', perm: 'pharmacy:write' },
-        ].filter((x) => can(x.perm)).map((x) => <button key={x.to + x.text} onClick={() => nav(x.to)} className="flex items-center gap-3 rounded-2xl bg-surface p-4 text-left text-sm font-medium ring-1 ring-line hover:bg-brand-50">{x.icon}{x.text}</button>)}
-      </div>
+      <PageHeader title="Pharmacy today" sub={branchId === 'all' ? 'All branches' : branch?.name}>
+        {can('pharmacy:pos') && <Button onClick={() => nav('/pharmacy/pos')}><ShoppingCart size={16} /> {q.data?.shiftOpen ? 'Go to the counter' : 'Open the counter'}</Button>}
+      </PageHeader>
+      <Load q={q} what="The pharmacy’s figures">{(d) => {
+        const todo = [
+          { n: d.expired, text: `${count(d.expired, 'batch', 'batches')} on the shelf ${d.expired === 1 ? 'has' : 'have'} expired`, sub: 'Take them off the shelf and write them off.', to: '/pharmacy/inventory?view=expiry', act: 'Write off', bad: true },
+          { n: d.lowStock, text: `${count(d.lowStock, 'medicine')} at or below the reorder level`, sub: 'Order before the counter has to say no.', to: buys ? '/pharmacy/purchases' : '/pharmacy/inventory?view=low', act: buys ? 'Order' : 'See the list' },
+          { n: d.expiringSoon, text: `${count(d.expiringSoon, 'batch', 'batches')} ${d.expiringSoon === 1 ? 'expires' : 'expire'} within 60 days`, sub: 'Sell them first or send them where they move faster.', to: '/pharmacy/inventory?view=expiry', act: 'See the list' },
+        ].filter((x) => x.n > 0)
+        return (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Kpi label="Sold today" value={rupees(d.salesPaise)} sub={count(d.salesCount, 'bill')} onClick={can('pharmacy:reports') && hasFeature('pharmacy') ? () => nav('/pharmacy/reports') : undefined} />
+              <Kpi label="Returned today" value={rupees(d.returnsPaise)} sub={d.returnsCount ? `${count(d.returnsCount, 'return')}, ${rupees(d.salesPaise - d.returnsPaise)} after returns` : 'no returns'} onClick={can('pharmacy:returns') ? () => nav('/pharmacy/returns?tab=history') : undefined} />
+              <Kpi label="Prescriptions waiting" value={d.waitingPrescriptions} tone={d.waitingPrescriptions ? 'warn' : 'plain'} sub="signed, not yet given out" onClick={can('pharmacy:pos') ? () => nav('/pharmacy/pos?show=rx') : undefined} />
+              <Kpi label="Your counter" value={d.shiftOpen ? 'Open' : 'Closed'} sub={d.shiftOpen ? 'close it when you count the drawer' : 'open a shift to sell'} onClick={can('pharmacy:pos') ? () => nav('/pharmacy/pos') : undefined} />
+            </div>
+            <div className="mt-5 grid items-start gap-5 xl:grid-cols-2">
+              <Panel title="Needs doing">
+                {todo.length === 0 ? <p className="py-4 text-sm text-muted">Nothing is expired or running low.</p> : (
+                  <ul className="-my-3 divide-y divide-line">
+                    {todo.map((t) => <li key={t.text} className="flex items-center gap-3 py-3"><span className={`size-2 shrink-0 rounded-full ${t.bad ? 'bg-red-600' : 'bg-amber-500'}`} aria-hidden /><div className="min-w-0 flex-1 text-sm"><p className="font-medium">{t.text}</p><p className="text-xs text-muted">{t.sub}</p></div><Button size="sm" variant="ghost" onClick={() => nav(t.to)}>{t.act}</Button></li>)}
+                  </ul>
+                )}
+              </Panel>
+              {can('pharmacy:pos') && (
+                <Panel title="Waiting at the counter" action={(rx.data?.length ?? 0) > 5 && <Link className="text-xs font-semibold text-brand-700 hover:underline" to="/pharmacy/pos?show=rx">All {rx.data!.length}</Link>}>
+                  <Load q={rx} what="The prescriptions">{(list) => list.length === 0 ? <p className="py-4 text-sm text-muted">No prescriptions are waiting.</p> : (
+                    <ul className="-my-3 divide-y divide-line">
+                      {list.slice(0, 5).map((r) => <li key={r.id} className="flex items-center gap-3 py-3 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{r.patient.fullName} <span className="text-xs font-normal text-muted">since {fmtTime(r.completedAt)}</span></p><p className="truncate text-xs text-muted">{r.items.map((i) => i.name).join(', ')}</p></div><Button size="sm" variant="ghost" onClick={() => nav(`/pharmacy/pos?rx=${r.id}`)}>Give out</Button></li>)}
+                    </ul>
+                  )}</Load>
+                </Panel>
+              )}
+            </div>
+            <h2 className="mb-2 mt-6 text-sm font-semibold">Best sellers today</h2>
+            <Table label="Best sellers today" minWidth={420} head={['Medicine', { label: 'Units', right: true }, { label: 'Sold for', right: true }]} empty={d.topItems.length ? undefined : <Empty>No sales yet today.</Empty>}>
+              {d.topItems.map((t) => <tr key={t.medicineId}><td className="font-medium">{t.name}</td><td className={numCls}>{t.qty}</td><td className={numCls}>{rupees(t.amountPaise)}</td></tr>)}
+            </Table>
+          </>
+        )
+      }}</Load>
     </div>
   )
 }

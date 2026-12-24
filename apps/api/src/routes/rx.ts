@@ -5,6 +5,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { prescriptionPdf } from "../pdf";
 import { staff, staffGuard } from "../guards";
 import { IN_ORDER } from "../safety";
+import { headOf } from "../tax";
 import { httpError } from "../util";
 import { FIELD_WORDS, type NoteField } from "../visitNote";
 
@@ -16,7 +17,7 @@ const publicUrl = () => (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173
 export async function buildPrescription(db: PrismaClient, tenantId: string, tx: TenantTx, consultationId: string, opts: { completedOnly: boolean; /** An earlier version of a corrected note, for the record. */ version?: number }): Promise<{ bytes: Buffer; name: string }> {
   const c = await tx.consultation.findFirst({
     where: { id: consultationId, ...(opts.completedOnly ? { completedAt: { not: null } } : {}) },
-    include: { items: { orderBy: IN_ORDER }, overrides: { where: { stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } }, amendments: { orderBy: { version: "asc" } }, patient: true, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true, address: true, phone: true } } } } },
+    include: { items: { orderBy: IN_ORDER }, overrides: { where: { stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } }, amendments: { orderBy: { version: "asc" } }, patient: true, appointment: { select: { channel: true, scheduledAt: true, branchId: true } } },
   });
   if (!c) throw httpError(404, "Prescription not found");
   // What each correction replaced is kept whole, so version 2 of 3 is what the third one started from.
@@ -25,9 +26,6 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
   const note = old ? { ...old, followUpOn: old.followUpOn ? new Date(`${old.followUpOn}T00:00:00Z`) : null } : c;
   const made = c.amendments.find((a) => a.version === wanted);
   const by = made ? await tx.identity.findUnique({ where: { id: made.amendedBy }, select: { fullName: true } }) : null;
-  const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-  const profileRow = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } });
-  const profile = (profileRow?.value as { legalName?: string; address?: string; phone?: string } | undefined) ?? {};
   const identity = c.doctorId ? await db.identity.findUnique({ where: { id: c.doctorId }, select: { fullName: true } }) : null;
   const dp = c.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: c.doctorId } } }) : null;
   const dob = c.patient.dateOfBirth;
@@ -39,7 +37,7 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
   const then = at ? at.allergies.map((a) => a.text) : c.patient.allergies;
   const since = at && !old ? c.patient.allergies.filter((a) => !then.some((t) => t.toLowerCase() === a.toLowerCase())) : [];
   const bytes = await prescriptionPdf({
-    hospital: { name: profile.legalName || tenant.name, branch: c.appointment.branch.name, address: profile.address || c.appointment.branch.address, phone: profile.phone || c.appointment.branch.phone },
+    hospital: await headOf(tx, tenantId, c.appointment.branchId),
     doctor: identity ? { name: `Dr ${(dp?.displayName ?? identity.fullName ?? "").replace(/^Dr\.?\s+/i, "")}`, specialty: dp?.specialty, qualification: dp?.qualification, registrationNo: dp?.registrationNo } : null,
     patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: then, allergyStatus: at?.allergyStatus ?? c.patient.allergyStatus, since, bloodGroup: c.patient.bloodGroup },
     safetyNotes: (old ? [] : c.overrides.filter((o) => o.rxVersion === c.rxVersion)).map((o) => ({ title: o.title, reason: o.reason })),

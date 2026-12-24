@@ -233,7 +233,7 @@ const rows: Row[] = [
   // pharmacy
   ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
-  ["GET /purchase-orders/:id", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
+  ["GET /purchase-orders/:id", "po", "branch"], ["GET /purchase-orders/:id/pdf", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
   ["GET /suppliers/:id/ledger", "supplier", "hospital"], ["PATCH /suppliers/:id", "supplier", "hospital", () => ({ phone: "1" })], ["POST /suppliers/:id/payments", "supplier", "hospital", () => ({ amountPaise: 1, method: "CASH" })],
   // insurance
   ["GET /insurance/claims/:id", "claim", "branch"], ["POST /insurance/claims/:id/act", "claim", "branch", () => ({ action: "submit" })], ["PATCH /insurance/payers/:id", "payer", "hospital", () => ({ creditDays: 20 })],

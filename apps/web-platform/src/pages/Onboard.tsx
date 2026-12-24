@@ -1,248 +1,192 @@
-import { gstinProblem } from '@hms/billing-core/gst'
+import { Button, CopyBox, Field, inputCls, Load, PageHeader, Problem, Select, useLeaveWarning } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ArrowLeft, Check, ShieldCheck } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Check } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Button, CopyBox, inputCls, Select } from '@hms/ui-web'
-import { api } from '../lib/api'
-import { fmtDate } from '../lib/format'
+import { AddressFields, addressProblems, BLANK_ORG, EMAIL, orgBody, orgProblems, RegistrationFields, type Org } from '../components/OrgFields'
+import { ApiError, api } from '../lib/api'
+import { draft } from '../lib/drafts'
+import { fmtDate, many, rupees, ymd } from '../lib/format'
+import { AGREEMENT, KIND } from '../lib/words'
 
-interface Catalog { catalog: { key: string; label: string; description: string; group: string }[]; plans: { code: string; label: string; features: string[] }[] }
-interface Result { tenant: { id: string; name: string; status: string; trialEndsAt: string | null }; owner: { name: string; email?: string; phone?: string; inviteLink: string; expiresAt: string; delivery: { sent: boolean; to: string[] } } }
-type Kind = 'HOSPITAL' | 'CLINIC' | 'PHARMACY'
+export interface PlanInfo { code: 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED'; label: string; features: string[]; monthlyPaise: number; perPatientPaise: number; seats: number }
+export interface Catalog { catalog: { key: string; label: string; description: string; group: string }[]; plans: PlanInfo[] }
+export const planPrice = (p: PlanInfo) => (p.monthlyPaise ? `${rupees(p.monthlyPaise)} a month` : `${rupees(p.perPatientPaise)} for each new patient, once`)
+interface Result { tenant: { id: string; name: string }; owner: { name: string; email?: string; phone?: string; inviteLink: string; expiresAt: string; delivery: { sent: boolean; to: string[] } } }
 type AgKind = 'MSA' | 'DPA' | 'ORDER_FORM'
 interface Ag { on: boolean; version: string; signedByName: string; signedByTitle: string; signedByEmail: string; signedAt: string; effectiveFrom: string; termMonths: string; autoRenew: boolean; documentRef: string }
-const today = new Date().toISOString().slice(0, 10)
-const blankAg = (version: string, term: string, on: boolean): Ag => ({ on, version, signedByName: '', signedByTitle: '', signedByEmail: '', signedAt: today, effectiveFrom: today, termMonths: term, autoRenew: true, documentRef: '' })
-const INITIAL = {
-  kind: 'HOSPITAL' as Kind, name: '', legalName: '', entityType: 'PRIVATE_LIMITED', registrationNo: '', drugLicenceNo: '', gstin: '', pan: '', bedCount: '',
-  addressLine1: '', addressLine2: '', city: '', state: '', pincode: '', contactEmail: '', contactPhone: '', website: '', billingContact: '', billingEmail: '',
-  adminName: '', adminDesignation: '', adminPhone: '', adminEmail: '',
-  planCode: 'STARTER' as 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED', status: 'TRIAL' as 'TRIAL' | 'ACTIVE', trialDays: '30', branchName: '', note: '',
-  maxSeats: '', maxBranches: '', flip: {} as Record<string, boolean>,
-  ag: { MSA: blankAg('2026.1', '12', true), DPA: blankAg('2026.1', '12', true), ORDER_FORM: blankAg('2026.1', '12', false) } as Record<AgKind, Ag>, attest: false,
-}
-type Form = typeof INITIAL
-const AG_LABEL: Record<AgKind, [string, string]> = { MSA: ['Master Services Agreement', 'Required. Governs the service, fees, uptime and termination.'], DPA: ['Data Processing Agreement', 'Recommended. How patient data is held, processed and protected (DPDP Act).'], ORDER_FORM: ['Order Form', 'Optional. Commercial terms specific to this account.'] }
-const STATES = ['Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka', 'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal', 'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Jammu and Kashmir', 'Ladakh', 'Lakshadweep', 'Puducherry']
-const ENTITY = [['PRIVATE_LIMITED', 'Private limited company'], ['LLP', 'LLP'], ['PARTNERSHIP', 'Partnership firm'], ['PROPRIETORSHIP', 'Proprietorship'], ['TRUST', 'Trust / society'], ['GOVERNMENT', 'Government'], ['OTHER', 'Other']] as const
-const STEPS = ['Organization', 'Address & contacts', 'Organization admin', 'Plan & commercial', 'Modules & limits', 'Agreements', 'Review & create']
-const PAN = /^[A-Z]{5}\d{4}[A-Z]$/
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const blankAg = (on: boolean): Ag => ({ on, version: '', signedByName: '', signedByTitle: '', signedByEmail: '', signedAt: ymd(), effectiveFrom: ymd(), termMonths: '12', autoRenew: true, documentRef: '' })
+const blank = () => ({
+  kind: 'HOSPITAL', name: '', org: BLANK_ORG as Org, adminName: '', adminDesignation: '', adminPhone: '', adminEmail: '',
+  planCode: 'STARTER' as PlanInfo['code'], status: 'TRIAL' as 'TRIAL' | 'ACTIVE', trialDays: '30', branchName: '', note: '', maxSeats: '', maxBranches: '', flip: {} as Record<string, boolean>,
+  ag: { MSA: blankAg(true), DPA: blankAg(true), ORDER_FORM: blankAg(false) } as Record<AgKind, Ag>, attest: false,
+})
+type Form = ReturnType<typeof blank>
+const ABOUT: Record<AgKind, string> = { MSA: 'Always needed: the service, its price and how it ends.', DPA: 'How patient data is held and protected.', ORDER_FORM: 'Terms agreed only for this account.' }
+const STEPS = ['The hospital', 'Address and contacts', 'Organization admin', 'Plan', 'Modules and limits', 'Agreements', 'Check and create']
+const SAYS = ['Who they are, and the registrations that allow them to operate.', 'Where they are and who to write to.', 'The person who will run this account for them.', 'What they pay, and how the account starts.', 'What this hospital can use, and how much of it.', 'The signed papers. An account cannot be created without a master services agreement.', 'Read it through once before the account is created.']
+const KEY = 'onboard'
 
-function F({ label, hint, error, children, wide }: { label: string; hint?: string; error?: string | false; children: ReactNode; wide?: boolean }) {
-  return <label className={clsx('block text-sm font-medium', wide && 'sm:col-span-2')}>{label}<div className="mt-1.5">{children}</div>{error ? <span className="mt-1 block text-xs text-red-600">{error}</span> : hint && <span className="mt-1 block text-xs font-normal text-muted">{hint}</span>}</label>
-}
-
-/** The errors that stop someone moving on from a step. */
 function problems(f: Form, step: number): Record<string, string> {
   const e: Record<string, string> = {}
-  if (step === 0) {
-    if (f.name.trim().length < 3) e.name = 'Enter the name people know it by'
-    if (f.legalName.trim().length < 3) e.legalName = 'Enter the registered legal name'
-    if (f.kind === 'PHARMACY' ? !f.drugLicenceNo.trim() : !f.registrationNo.trim()) e[f.kind === 'PHARMACY' ? 'drugLicenceNo' : 'registrationNo'] = f.kind === 'PHARMACY' ? 'A drug licence number is required' : 'A clinical establishment registration number is required'
-    const gstin = f.gstin && gstinProblem(f.gstin.toUpperCase())
-    if (gstin) e.gstin = gstin
-    if (f.pan && !PAN.test(f.pan.toUpperCase())) e.pan = 'This is not a valid PAN'
-  }
-  if (step === 1) {
-    if (f.addressLine1.trim().length < 3) e.addressLine1 = 'Required'
-    if (f.city.trim().length < 2) e.city = 'Required'
-    if (!f.state) e.state = 'Choose a state'
-    if (!/^[1-9]\d{5}$/.test(f.pincode)) e.pincode = 'Enter a 6-digit pincode'
-    if (!EMAIL.test(f.contactEmail)) e.contactEmail = 'Enter an official email address'
-    if (f.billingEmail && !EMAIL.test(f.billingEmail)) e.billingEmail = 'Not a valid email'
-  }
+  if (step === 0) { if (f.name.trim().length < 3) e.name = 'Enter the name people know it by'; Object.assign(e, orgProblems(f.org, f.kind)) }
+  if (step === 1) Object.assign(e, addressProblems(f.org))
   if (step === 2) {
-    if (f.adminName.trim().length < 2) e.adminName = 'Required'
+    if (f.adminName.trim().length < 2) e.adminName = 'Enter their full name'
     if (!/^[6-9]\d{9}$/.test(f.adminPhone)) e.adminPhone = 'Enter a 10-digit Indian mobile number'
     if (!EMAIL.test(f.adminEmail)) e.adminEmail = 'Enter their official email address'
   }
-  if (step === 3 && f.status === 'TRIAL' && !(Number(f.trialDays) >= 1 && Number(f.trialDays) <= 365)) e.trialDays = '1 to 365 days'
+  if (step === 3 && f.status === 'TRIAL' && !(Number(f.trialDays) >= 1 && Number(f.trialDays) <= 365)) e.trialDays = 'Between 1 and 365 days'
   if (step === 5) {
     for (const k of Object.keys(f.ag) as AgKind[]) {
       const a = f.ag[k]; if (!a.on) continue
-      if (a.signedByName.trim().length < 2 || a.signedByTitle.trim().length < 2 || !EMAIL.test(a.signedByEmail) || !a.version.trim() || !(Number(a.termMonths) >= 1)) e[k] = 'Complete the signatory, version and term'
+      if (!a.version.trim()) e[`${k}.version`] = 'Enter the version, as printed on the paper'
+      if (a.signedByName.trim().length < 2) e[`${k}.signedByName`] = 'Enter who signed'
+      if (a.signedByTitle.trim().length < 2) e[`${k}.signedByTitle`] = 'Enter their position'
+      if (!EMAIL.test(a.signedByEmail)) e[`${k}.signedByEmail`] = 'Enter their email address'
+      if (!(Number(a.termMonths) >= 1 && Number(a.termMonths) <= 120)) e[`${k}.termMonths`] = 'Between 1 and 120 months'
     }
-    if (!f.attest) e.attest = 'Confirm that signed copies are on file'
+    if (!f.attest) e.attest = 'Confirm that the signed copies are on file'
   }
   return e
 }
+const stepOf = (e: unknown) => { const p = ((e as { body?: { issues?: { path?: string[] }[] } } | null)?.body?.issues?.[0]?.path ?? []).map(String); return p[0] === 'profile' ? (['legalName', 'entityType', 'registrationNo', 'drugLicenceNo', 'gstin', 'pan', 'bedCount'].includes(p[1] ?? '') ? 0 : 1) : p[0] === 'owner' ? 2 : p[0] === 'agreements' ? 5 : p[0] === 'name' ? 0 : p[0] ? 3 : null }
 
 export default function Onboard() {
-  const nav = useNavigate()
-  const qc = useQueryClient()
-  const { data: cat } = useQuery({ queryKey: ['feature-catalog'], queryFn: () => api<Catalog>('/platform/features') })
-  const { data: operator } = useQuery({ queryKey: ['operator-profile'], queryFn: () => api<{ profile: { gstPercent: number | null } | null }>('/platform/operator-profile') })
-  const [f, setF] = useState<Form>(() => { try { const d = sessionStorage.getItem('onboard-draft'); return d ? { ...INITIAL, ...JSON.parse(d) } : INITIAL } catch { return INITIAL } })
-  const [step, setStep] = useState(0)
-  const [done, setDone] = useState(0)
-  const [shown, setShown] = useState(false)
-  const [result, setResult] = useState<Result | null>(null)
-  useEffect(() => { try { sessionStorage.setItem('onboard-draft', JSON.stringify({ ...f, attest: false })) } catch { /* no storage */ } }, [f])
-  const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }))
-  const txt = (k: keyof Form, extra?: { upper?: boolean; digits?: boolean; max?: number; ph?: string }) => (
-    <input className={inputCls} value={f[k] as string} maxLength={extra?.max} placeholder={extra?.ph} onChange={(e) => { let v = e.target.value; if (extra?.digits) v = v.replace(/\D/g, ''); if (extra?.upper) v = v.toUpperCase(); set(k, v as never) }} />
-  )
-  const err = shown ? problems(f, step) : {}
-  const planOn = (key: string) => (cat?.plans.find((p) => p.code === f.planCode)?.features ?? []).includes(key) || (f.kind === 'PHARMACY' && key === 'pharmacy')
-  const on = (key: string) => (key in f.flip ? f.flip[key]! : planOn(key))
-  const next = () => { setShown(true); if (Object.keys(problems(f, step)).length === 0) { setShown(false); setDone(Math.max(done, step + 1)); setStep(step + 1); window.scrollTo(0, 0) } }
-  const go = (i: number) => { if (i <= done) { setShown(false); setStep(i) } }
-
+  const nav = useNavigate(), qc = useQueryClient(), top = useRef<HTMLHeadingElement>(null)
+  const cat = useQuery({ queryKey: ['feature-catalog'], queryFn: () => api<Catalog>('/platform/features') })
+  const operator = useQuery({ queryKey: ['operator-profile'], queryFn: () => api<{ profile: { gstPercent: number | null } | null }>('/platform/operator-profile') })
+  const [kept] = useState(() => draft.read<{ f: Form; step: number; done: number }>(KEY))
+  const [f, setF] = useState<Form>(() => kept?.f ?? blank()), [step, setStep] = useState(kept?.step ?? 0), [done, setDone] = useState(kept?.done ?? 0), [shown, setShown] = useState(false), [result, setResult] = useState<Result | null>(null)
+  const touched = JSON.stringify(f) !== JSON.stringify(blank())
+  useLeaveWarning(touched && !result)
+  useEffect(() => { draft.write(KEY, result ? null : { f, step, done }) }, [f, step, done, result])
+  const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p })), setOrg = (p: Partial<Org>) => setF((x) => ({ ...x, org: { ...x.org, ...p } }))
+  const all = problems(f, step), err = shown ? all : {}
+  const planOn = (key: string) => (cat.data?.plans.find((p) => p.code === f.planCode)?.features ?? []).includes(key) || (f.kind === 'PHARMACY' && key === 'pharmacy')
+  const on = (key: string) => f.flip[key] ?? planOn(key)
+  const show = (i: number) => { setShown(false); setStep(i); requestAnimationFrame(() => { top.current?.focus(); top.current?.scrollIntoView({ block: 'nearest' }) }) }
+  const next = () => { setShown(true); if (Object.keys(all).length === 0) { setDone(Math.max(done, step + 1)); show(step + 1) } }
   const create = useMutation({
     mutationFn: () => api<Result>('/platform/tenants', { method: 'POST', body: JSON.stringify({
       name: f.name, kind: f.kind, planCode: f.planCode, status: f.status, trialDays: Number(f.trialDays) || 30, branchName: f.branchName || undefined, note: f.note || undefined,
       owner: { name: f.adminName, email: f.adminEmail, phone: f.adminPhone || undefined },
-      profile: { legalName: f.legalName, entityType: f.entityType, registrationNo: f.registrationNo, drugLicenceNo: f.drugLicenceNo, gstin: f.gstin, pan: f.pan, addressLine1: f.addressLine1, addressLine2: f.addressLine2, city: f.city, state: f.state, pincode: f.pincode, contactEmail: f.contactEmail, contactPhone: f.contactPhone, website: f.website, bedCount: f.bedCount ? Number(f.bedCount) : undefined, adminDesignation: f.adminDesignation, adminEmail: f.adminEmail, billingEmail: f.billingEmail, billingContact: f.billingContact },
-      agreements: (Object.entries(f.ag) as [AgKind, Ag][]).filter(([, a]) => a.on).map(([kind, a]) => ({ kind, version: a.version, signedByName: a.signedByName, signedByTitle: a.signedByTitle, signedByEmail: a.signedByEmail, signedAt: new Date(a.signedAt).toISOString(), effectiveFrom: a.effectiveFrom, termMonths: Number(a.termMonths), autoRenew: a.autoRenew, documentRef: a.documentRef })),
+      profile: { ...orgBody(f.org), adminDesignation: f.adminDesignation, adminEmail: f.adminEmail },
+      agreements: (Object.entries(f.ag) as [AgKind, Ag][]).filter(([, a]) => a.on).map(([kind, { on: _, ...a }]) => ({ ...a, kind, termMonths: Number(a.termMonths) })),
       features: Object.entries(f.flip).filter(([k, v]) => v !== planOn(k)).map(([feature, enabled]) => ({ feature, enabled })),
       limits: f.maxSeats || f.maxBranches ? { maxSeats: f.maxSeats ? Number(f.maxSeats) : null, maxBranches: f.maxBranches ? Number(f.maxBranches) : null } : undefined,
     }) }),
-    onSuccess: (r) => { try { sessionStorage.removeItem('onboard-draft') } catch { /* no storage */ } setResult(r); for (const k of ['hospitals', 'overview']) qc.invalidateQueries({ queryKey: [k] }) },
+    onSuccess: (r) => { setResult(r); for (const k of ['hospitals', 'overview', 'audit']) void qc.invalidateQueries({ queryKey: [k] }) },
   })
 
-  if (result) {
-    const adminContact = result.owner.phone || result.owner.email || ''
-    return (
-      <div className="mx-auto max-w-xl py-10 text-sm">
-        <p className="mb-6 flex items-center gap-2 rounded-xl bg-brand-50 px-4 py-3 font-semibold text-brand-800"><Check size={16} /> {result.tenant.name} has been onboarded.</p>
-        <div className="space-y-3 rounded-2xl p-5 ring-1 ring-line">
-          <div><p className="text-xs text-muted">Organization admin, invited</p><p className="font-semibold">{result.owner.name} · {adminContact}</p></div>
-          <p>{result.owner.delivery.sent ? `The invitation was sent to ${result.owner.delivery.to.join(' and ')}. You can also pass the link on yourself.` : 'Messages are not connected, so pass this link on yourself.'}</p>
-          <CopyBox label={`Works once, until ${fmtDate(result.owner.expiresAt)}. Shown only now; you can make a new one on the Users tab.`} value={result.owner.inviteLink} />
-        </div>
-        <p className="mt-4 text-muted">They choose their own password, or sign in with the one they have, and then control the organization's roles, policies and staff within the modules and limits you set. Nobody can sign in to the hospital until they accept.</p>
-        <Button className="mt-5" onClick={() => nav(`/hospitals/${result.tenant.id}`)}>Open organization</Button>
+  if (result) return (
+    <div className="max-w-xl text-sm">
+      <PageHeader title={`${result.tenant.name} is set up`} sub="One step is left: their organization admin has to accept the invitation." />
+      <div className="space-y-4 rounded-2xl p-5 ring-1 ring-line">
+        <p><b>{result.owner.name}</b><span className="block text-muted">{[result.owner.phone, result.owner.email].filter(Boolean).join(' · ')}</span></p>
+        <p>{result.owner.delivery.sent ? `The invitation was sent to ${result.owner.delivery.to.join(' and ')}. You can also pass the link on yourself.` : 'Messages are not connected, so the invitation was not sent. Pass this link on yourself, only to them.'}</p>
+        <CopyBox label={`Works once, until ${fmtDate(result.owner.expiresAt)}. Shown only now; a new one can be made on the hospital’s People tab.`} value={result.owner.inviteLink} />
       </div>
-    )
-  }
+      <p className="mt-4 text-muted">They choose their own password, or use the one they have. Nobody can sign in to the hospital until they accept.</p>
+      <Button className="mt-5" onClick={() => nav(`/hospitals/${result.tenant.id}`)}>Open {result.tenant.name}</Button>
+    </div>
+  )
 
-  const pharmacy = f.kind === 'PHARMACY'
-  const sum = (rows: [string, string | undefined][], title: string, i: number) => (
-    <section className="rounded-2xl p-5 ring-1 ring-line"><div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">{title}</h3><button className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => go(i)}>Edit</button></div>
-      <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">{rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="text-right font-medium">{v}</dd></div>)}</dl></section>
+  const txt = (k: 'name' | 'adminName' | 'adminDesignation' | 'adminPhone' | 'adminEmail' | 'trialDays' | 'branchName' | 'note' | 'maxSeats' | 'maxBranches', o: { digits?: boolean; max?: number; ph?: string } = {}) => <input className={inputCls} value={f[k]} maxLength={o.max ?? 100} placeholder={o.ph} inputMode={o.digits ? 'numeric' : undefined} onChange={(e) => set({ [k]: o.digits ? e.target.value.replace(/\D/g, '') : e.target.value })} />
+  const sum = (title: string, i: number, rows: [string, string | undefined | false][]) => (
+    <section className="rounded-2xl p-5 ring-1 ring-line"><div className="mb-3 flex items-center justify-between"><h3 className="font-semibold">{title}</h3><Button type="button" size="sm" variant="ghost" aria-label={`Change ${title.toLowerCase()}`} onClick={() => show(i)}>Change</Button></div>
+      <dl className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">{rows.filter(([, v]) => v).map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="shrink-0 text-muted">{k}</dt><dd className="min-w-0 break-words text-right font-medium">{v}</dd></div>)}</dl></section>
   )
   return (
     <div>
-      <Link to="/hospitals" className="mb-3 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> Organizations</Link>
-      <h1 className="mb-8 text-3xl font-semibold tracking-tight">Onboard an organization</h1>
-      <div className="grid gap-10 lg:grid-cols-[15rem_1fr]">
-        <nav aria-label="Onboarding steps" className="lg:sticky lg:top-6 lg:self-start">
-          <ol className="flex gap-2 overflow-x-auto lg:flex-col lg:gap-1">
-            {STEPS.map((s, i) => (
-              <li key={s}><button type="button" disabled={i > done} onClick={() => go(i)} aria-current={i === step ? 'step' : undefined} className={clsx('flex w-full items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-sm', i === step ? 'bg-brand-50 font-semibold text-brand-800' : i <= done ? 'hover:bg-surface' : 'text-slate-400')}>
-                <span className={clsx('grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold', i < done && i !== step ? 'bg-brand-700 text-white' : i === step ? 'bg-brand-700 text-white' : 'bg-slate-200 text-slate-500')}>{i < done && i !== step ? <Check size={13} /> : i + 1}</span>{s}</button></li>
-            ))}
+      <PageHeader back={<Link to="/hospitals" className="hover:text-ink hover:underline">Hospitals</Link>} title="Set up a hospital" sub="What you have typed stays here until you finish, as long as this tab is open." />
+      <div className="grid gap-8 lg:grid-cols-[14rem_minmax(0,1fr)]">
+        <nav aria-label="Steps" className="lg:sticky lg:top-0 lg:self-start">
+          <ol className="flex gap-1 overflow-x-auto pb-1 lg:flex-col">
+            {STEPS.map((s, i) => { const ok = i < done && i !== step; return (
+              <li key={s} className="shrink-0"><button type="button" disabled={i > done} onClick={() => show(i)} aria-current={i === step ? 'step' : undefined} className={clsx('flex min-h-11 w-full items-center gap-2.5 whitespace-nowrap rounded-xl px-3 text-left text-sm outline-none focus-visible:ring-4 focus-visible:ring-brand-200', i === step ? 'bg-brand-50 font-semibold text-brand-800' : i <= done ? 'hover:bg-surface' : 'text-muted')}>
+                <span className={clsx('grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold', ok || i === step ? 'bg-brand-700 text-white' : 'bg-surface text-muted ring-1 ring-line')}>{ok ? <Check size={13} aria-label="done" /> : i + 1}</span><span className={i === step ? '' : 'max-lg:sr-only'}>{s}</span></button></li>
+            ) })}
           </ol>
         </nav>
-        <div className="max-w-3xl">
-          <h2 className="mb-1 text-xl font-semibold">{STEPS[step]}</h2>
-          <p className="mb-6 text-sm text-muted">{['Who the organization is, and the registrations that allow it to operate.', 'Where it operates and who to contact.', 'The person who will administer this organization. They control roles, permissions and access for their own staff.', 'The plan and how the account starts.', 'Which modules this organization can use, and its limits.', 'Record the signed agreements. The account cannot be created without a master services agreement.', 'Check everything before the account is created.'][step]}</p>
+        <form className="max-w-3xl" noValidate onSubmit={(e) => { e.preventDefault(); if (step < 6) next(); else if (!create.isPending) create.mutate() }}>
+          <h2 ref={top} tabIndex={-1} className="text-lg font-semibold outline-none">{STEPS[step]}</h2>
+          <p className="mb-5 text-sm text-muted">{SAYS[step]}</p>
           {step === 0 && (
             <div className="grid gap-5 sm:grid-cols-2">
-              <F label="Type of organization" wide><Select value={f.kind} onChange={(v) => set('kind', v)} options={[{ value: 'HOSPITAL', label: 'Hospital' }, { value: 'CLINIC', label: 'Clinic or independent practice' }, { value: 'PHARMACY', label: 'Pharmacy / medical store (standalone)' }]} /></F>
-              <F label="Display name" error={err.name} hint="How staff and patients know it">{txt('name', { ph: 'Sunrise Rural Hospital' })}</F>
-              <F label="Registered legal name" error={err.legalName}>{txt('legalName', { ph: 'Sunrise Healthcare Pvt Ltd' })}</F>
-              <F label="Entity type"><Select value={f.entityType} onChange={(v) => set('entityType', v)} options={ENTITY.map(([value, label]) => ({ value, label }))} /></F>
-              {pharmacy ? <F label="Drug licence number" error={err.drugLicenceNo} hint="Form 20/21 licence">{txt('drugLicenceNo')}</F> : <F label="Clinical establishment registration no." error={err.registrationNo}>{txt('registrationNo')}</F>}
-              <F label="GSTIN" error={err.gstin} hint="Needed to issue GST invoices">{txt('gstin', { upper: true, max: 15 })}</F>
-              <F label="PAN" error={err.pan}>{txt('pan', { upper: true, max: 10 })}</F>
-              {f.kind === 'HOSPITAL' && <F label="Number of beds">{txt('bedCount', { digits: true, max: 5 })}</F>}
+              <Field label="What it is"><Select value={f.kind} onChange={(kind) => set({ kind })} ariaLabel="What it is" options={[{ value: 'HOSPITAL', label: 'Hospital' }, { value: 'CLINIC', label: 'Clinic or practice' }, { value: 'PHARMACY', label: 'Pharmacy on its own' }]} /></Field>
+              <Field label="Name" required error={err.name} hint="As staff and patients know it">{txt('name', { ph: 'Sunrise Hospital' })}</Field>
+              <RegistrationFields f={f.org} set={setOrg} err={err} kind={f.kind} />
             </div>
           )}
-          {step === 1 && (
-            <div className="grid gap-5 sm:grid-cols-2">
-              <F label="Address line 1" error={err.addressLine1} wide>{txt('addressLine1')}</F>
-              <F label="Address line 2" wide>{txt('addressLine2')}</F>
-              <F label="City" error={err.city}>{txt('city')}</F>
-              <F label="State" error={err.state}><Select value={f.state} onChange={(v) => set('state', v)} options={[{ value: '', label: 'Choose a state' }, ...STATES.map((s) => ({ value: s, label: s }))]} /></F>
-              <F label="Pincode" error={err.pincode}>{txt('pincode', { digits: true, max: 6 })}</F>
-              <F label="Official email" error={err.contactEmail}>{txt('contactEmail')}</F>
-              <F label="Phone">{txt('contactPhone', { digits: true, max: 12 })}</F>
-              <F label="Website">{txt('website')}</F>
-              <F label="Billing contact" hint="Who receives invoices. Leave blank to use the administrator.">{txt('billingContact')}</F>
-              <F label="Billing email" error={err.billingEmail}>{txt('billingEmail')}</F>
-            </div>
-          )}
+          {step === 1 && <div className="grid gap-5 sm:grid-cols-2"><AddressFields f={f.org} set={setOrg} err={err} /></div>}
           {step === 2 && (
             <div className="space-y-6">
               <div className="grid gap-5 sm:grid-cols-2">
-                <F label="Full name" error={err.adminName}>{txt('adminName')}</F>
-                <F label="Designation" hint="For example Director, Medical Superintendent">{txt('adminDesignation')}</F>
-                <F label="Mobile number" error={err.adminPhone} hint="They sign in with this number">{txt('adminPhone', { digits: true, max: 10 })}</F>
-                <F label="Official email" error={err.adminEmail}>{txt('adminEmail')}</F>
+                <Field label="Full name" required error={err.adminName}>{txt('adminName')}</Field>
+                <Field label="Position" hint="For example Director or Medical Superintendent">{txt('adminDesignation', { max: 60 })}</Field>
+                <Field label="Mobile number" required error={err.adminPhone} hint="They sign in with it">{txt('adminPhone', { digits: true, max: 10 })}</Field>
+                <Field label="Official email" required error={err.adminEmail}>{txt('adminEmail', { max: 120 })}</Field>
               </div>
-              <div className="flex gap-3 rounded-2xl bg-surface p-5 text-sm ring-1 ring-line"><ShieldCheck className="mt-0.5 shrink-0 text-brand-700" size={18} />
-                <div><p className="font-semibold">What the organization admin can do</p><ul className="mt-1.5 list-disc space-y-1 pl-5 text-muted"><li>Create and edit roles, and decide what each role may do</li><li>Grant or revoke individual permissions, and set access policies and limits</li><li>Add staff, assign branches, and deactivate accounts</li><li>See their organization's audit trail</li></ul>
-                  <p className="mt-2 text-muted">They cannot use a module you have switched off, exceed the staff limit, or see any other organization. They get an invitation and choose their own password.</p></div></div>
+              <p className="rounded-2xl bg-surface p-4 text-sm text-muted ring-1 ring-line">They decide who works there, what each role may do, and which branch each person sees. They cannot use a module you switch off, go over the staff limit, or see any other hospital. They get an invitation and choose their own password.</p>
             </div>
           )}
           {step === 3 && (
-            <div className="grid gap-5 sm:grid-cols-2">
-              <F label="Plan"><Select value={f.planCode} onChange={(v) => set('planCode', v)} options={[{ value: 'PAY_PER_PATIENT', label: 'Pay per patient · Rs 200 lifetime per patient' }, { value: 'STARTER', label: 'Starter · Rs 10,000 per month' }, { value: 'UNLIMITED', label: 'Unlimited · Rs 20,000 per month' }]} /></F>
-              <F label="Account starts as"><Select value={f.status} onChange={(v) => set('status', v)} options={[{ value: 'TRIAL', label: 'Free trial (every module)' }, { value: 'ACTIVE', label: 'Active (billed from the agreement start)' }]} /></F>
-              {f.status === 'TRIAL' && <F label="Trial length (days)" error={err.trialDays}>{txt('trialDays', { digits: true, max: 3 })}</F>}
-              <F label="First branch name" hint="Defaults to Main branch">{txt('branchName')}</F>
-              <F label="Internal note" wide>{txt('note', { max: 300 })}</F>
-              <p className="text-xs text-muted sm:col-span-2">{operator?.profile?.gstPercent ? `All prices are before ${operator.profile.gstPercent}% GST.` : 'No GST is added to our invoices until our own GSTIN is entered under GST and our details.'}</p>
+            <div className="space-y-5">
+              <Load q={cat} what="The plans">{(c) => <Field label="Plan" group><div className="grid gap-3 sm:grid-cols-3">{c.plans.map((p) => (
+                <button key={p.code} type="button" aria-pressed={f.planCode === p.code} onClick={() => set({ planCode: p.code })} className={clsx('rounded-xl p-4 text-left outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200', f.planCode === p.code ? 'bg-brand-50 ring-2 ring-brand-600' : 'ring-line hover:bg-surface')}><span className="block font-semibold">{p.label}</span><span className="block text-sm">{planPrice(p)}</span><span className="mt-1 block text-xs font-normal text-muted">{p.seats >= 1000 ? 'No practical limit on staff' : `Up to ${many(p.seats, 'staff account')}`}</span></button>))}</div></Field>}</Load>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <Field label="The account starts" hint={f.status === 'TRIAL' ? 'Every module is open during a trial. When it ends the account is billed on the plan above.' : 'Billed on the plan above from this month.'}><Select value={f.status} onChange={(status) => set({ status })} ariaLabel="The account starts" options={[{ value: 'TRIAL', label: 'With a free trial' }, { value: 'ACTIVE', label: 'As a paying account' }]} /></Field>
+                {f.status === 'TRIAL' && <Field label="Days of trial" required error={err.trialDays}>{txt('trialDays', { digits: true, max: 3 })}</Field>}
+                <Field label="Name of the first branch" hint="Empty means Main branch">{txt('branchName')}</Field>
+                <Field label="Note for ourselves" hint="The hospital does not see it">{txt('note', { max: 300 })}</Field>
+              </div>
+              {operator.data && <p className="text-xs text-muted">{operator.data.profile?.gstPercent ? `Prices are before ${operator.data.profile.gstPercent}% GST.` : 'No GST is added to our invoices until our own GSTIN is entered.'}</p>}
             </div>
           )}
           {step === 4 && (
             <div className="space-y-6">
-              <ul className="grid gap-2 sm:grid-cols-2">
-                {cat?.catalog.map((c) => { const v = on(c.key); const changed = v !== planOn(c.key); return (
-                  <li key={c.key}><button type="button" role="switch" aria-checked={v} onClick={() => set('flip', { ...f.flip, [c.key]: !v })} className={clsx('flex w-full items-start gap-3 rounded-xl border p-3 text-left transition', v ? 'border-brand-300 bg-brand-50' : 'border-line bg-white', changed && 'ring-2 ring-amber-300')}>
-                    <span className={clsx('mt-0.5 grid size-5 shrink-0 place-items-center rounded-md', v ? 'bg-brand-700 text-white' : 'border border-slate-300')}>{v && <Check size={13} />}</span>
-                    <span><span className="block text-sm font-semibold">{c.label}{changed && <span className="ml-2 text-[10px] font-bold uppercase text-amber-700">differs from plan</span>}</span><span className="block text-xs text-muted">{c.description}</span></span></button></li>) })}
-              </ul>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <F label="Staff accounts allowed" hint="Blank follows the plan">{txt('maxSeats', { digits: true, max: 5 })}</F>
-                <F label="Branches allowed" hint="Blank means no limit">{txt('maxBranches', { digits: true, max: 3 })}</F>
-              </div>
+              <Load q={cat} what="The modules">{(c) => <ul className="grid gap-2 sm:grid-cols-2">{c.catalog.map((m) => { const v = on(m.key), changed = v !== planOn(m.key); return (
+                <li key={m.key}><label className={clsx('flex h-full items-start gap-3 rounded-xl p-3 ring-1', v ? 'bg-brand-50 ring-brand-200' : 'ring-line')}><input type="checkbox" className="mt-1" checked={v} onChange={() => set({ flip: { ...f.flip, [m.key]: !v } })} /><span><span className="block text-sm font-medium">{m.label}</span><span className="block text-xs text-muted">{m.description}</span>{changed && <span className="block text-xs text-amber-700">{v ? 'Not in the plan, given to this hospital' : 'In the plan, held back for this hospital'}</span>}</span></label></li>) })}</ul>}</Load>
+              <div className="grid gap-5 sm:grid-cols-2"><Field label="Staff accounts allowed" hint="Empty follows the plan">{txt('maxSeats', { digits: true, max: 5 })}</Field><Field label="Branches allowed" hint="Empty means no limit">{txt('maxBranches', { digits: true, max: 3 })}</Field></div>
             </div>
           )}
           {step === 5 && (
             <div className="space-y-5">
-              {(Object.keys(f.ag) as AgKind[]).map((k) => { const a = f.ag[k]; const up = (p: Partial<Ag>) => set('ag', { ...f.ag, [k]: { ...a, ...p } }); return (
-                <section key={k} className={clsx('rounded-2xl p-5 ring-1', a.on ? 'ring-line' : 'bg-surface/60 ring-line')}>
-                  <div className="flex items-start justify-between gap-4"><div><h3 className="font-semibold">{AG_LABEL[k][0]}</h3><p className="text-xs text-muted">{AG_LABEL[k][1]}</p></div>
-                    {k === 'MSA' ? <span className="rounded-full bg-brand-100 px-2.5 py-1 text-[11px] font-bold text-brand-700">REQUIRED</span> : <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={a.on} onChange={(e) => up({ on: e.target.checked })} /> Signed</label>}</div>
+              {(Object.keys(f.ag) as AgKind[]).map((k) => { const a = f.ag[k], up = (p: Partial<Ag>) => set({ ag: { ...f.ag, [k]: { ...a, ...p } } }), e = (x: string) => err[`${k}.${x}`], t = (x: 'version' | 'signedByName' | 'signedByTitle' | 'signedByEmail' | 'documentRef', max: number, ph?: string) => <input className={inputCls} maxLength={max} placeholder={ph} value={a[x]} onChange={(v) => up({ [x]: v.target.value })} />; return (
+                <section key={k} className="rounded-2xl p-5 ring-1 ring-line">
+                  <div className="flex items-start justify-between gap-4"><div><h3 className="font-semibold">{AGREEMENT[k]}</h3><p className="text-xs text-muted">{ABOUT[k]}</p></div>{k !== 'MSA' && <label className="flex shrink-0 items-center gap-2 text-sm"><input type="checkbox" checked={a.on} onChange={(x) => up({ on: x.target.checked })} /> Signed</label>}</div>
                   {a.on && (
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
-                      <F label="Version"><input className={inputCls} value={a.version} onChange={(e) => up({ version: e.target.value })} /></F>
-                      <F label="Term (months)"><input className={inputCls} inputMode="numeric" value={a.termMonths} onChange={(e) => up({ termMonths: e.target.value.replace(/\D/g, '') })} /></F>
-                      <F label="Signed by (name)"><input className={inputCls} value={a.signedByName} onChange={(e) => up({ signedByName: e.target.value })} /></F>
-                      <F label="Designation"><input className={inputCls} value={a.signedByTitle} onChange={(e) => up({ signedByTitle: e.target.value })} /></F>
-                      <F label="Signatory email"><input className={inputCls} value={a.signedByEmail} onChange={(e) => up({ signedByEmail: e.target.value })} /></F>
-                      <F label="Document reference" hint="E-sign envelope id or file number"><input className={inputCls} value={a.documentRef} onChange={(e) => up({ documentRef: e.target.value })} /></F>
-                      <F label="Date signed"><input type="date" max={today} className={inputCls} value={a.signedAt} onChange={(e) => up({ signedAt: e.target.value })} /></F>
-                      <F label="Effective from"><input type="date" className={inputCls} value={a.effectiveFrom} onChange={(e) => up({ effectiveFrom: e.target.value })} /></F>
-                      <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={a.autoRenew} onChange={(e) => up({ autoRenew: e.target.checked })} /> Renews automatically at the end of the term</label>
+                      <Field label="Signed by" required error={e('signedByName')}>{t('signedByName', 100)}</Field><Field label="Their position" required error={e('signedByTitle')}>{t('signedByTitle', 80)}</Field>
+                      <Field label="Their email" required error={e('signedByEmail')}>{t('signedByEmail', 120)}</Field><Field label="Version" required error={e('version')}>{t('version', 30, '2026.1')}</Field>
+                      <Field label="Signed on"><input type="date" max={ymd()} className={inputCls} value={a.signedAt} onChange={(x) => x.target.value && up({ signedAt: x.target.value })} /></Field><Field label="Starts on"><input type="date" className={inputCls} value={a.effectiveFrom} onChange={(x) => x.target.value && up({ effectiveFrom: x.target.value })} /></Field>
+                      <Field label="Months it lasts" required error={e('termMonths')}><input className={inputCls} inputMode="numeric" maxLength={3} value={a.termMonths} onChange={(x) => up({ termMonths: x.target.value.replace(/\D/g, '') })} /></Field><Field label="Where the paper is kept" hint="File number or e-signature number">{t('documentRef', 120)}</Field>
+                      <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={a.autoRenew} onChange={(x) => up({ autoRenew: x.target.checked })} /> It renews by itself at the end</label>
                     </div>)}
-                  {err[k] && <p className="mt-3 text-xs text-red-600">{err[k]}</p>}
                 </section>) })}
-              <label className="flex items-start gap-3 rounded-2xl bg-surface p-4 text-sm ring-1 ring-line"><input type="checkbox" className="mt-1" checked={f.attest} onChange={(e) => set('attest', e.target.checked)} /><span>I confirm that signed copies of these agreements are held on file, and that the signatory is authorised to bind the organization.{err.attest && <span className="mt-1 block text-xs text-red-600">{err.attest}</span>}</span></label>
-              <p className="text-xs text-muted">Agreements are stored as a permanent record. They cannot be edited or deleted afterwards. A renewal or amendment is added as a new entry.</p>
+              <div><label className="flex items-start gap-3 rounded-2xl bg-surface p-4 text-sm ring-1 ring-line"><input type="checkbox" className="mt-1" checked={f.attest} onChange={(e) => set({ attest: e.target.checked })} /><span>I confirm that signed copies are on file, and that the person who signed may do so for this hospital.</span></label>{err.attest && <p role="alert" className="mt-1 text-xs text-red-600">{err.attest}</p>}</div>
+              <p className="text-xs text-muted">An agreement cannot be changed or deleted once the account exists. A renewal is added as a new one.</p>
             </div>
           )}
           {step === 6 && (
             <div className="space-y-4">
-              {sum([['Display name', f.name], ['Legal name', f.legalName], ['Type', f.kind.toLowerCase()], [pharmacy ? 'Drug licence' : 'Registration', pharmacy ? f.drugLicenceNo : f.registrationNo], ['GSTIN', f.gstin], ['PAN', f.pan]], 'Organization', 0)}
-              {sum([['Address', [f.addressLine1, f.addressLine2, f.city, f.state, f.pincode].filter(Boolean).join(', ')], ['Email', f.contactEmail], ['Billing', f.billingEmail]], 'Address and contacts', 1)}
-              {sum([['Name', f.adminName], ['Designation', f.adminDesignation], ['Mobile', f.adminPhone], ['Email', f.adminEmail]], 'Organization admin', 2)}
-              {sum([['Plan', f.planCode.replace(/_/g, ' ').toLowerCase()], ['Starts as', f.status === 'TRIAL' ? `Trial, ${f.trialDays} days` : 'Active']], 'Plan', 3)}
-              {sum([['Modules on', String(cat?.catalog.filter((c) => on(c.key)).length ?? 0)], ['Changed from plan', String(Object.entries(f.flip).filter(([k, v]) => v !== planOn(k)).length)], ['Staff limit', f.maxSeats || 'Plan default'], ['Branch limit', f.maxBranches || 'None']], 'Modules and limits', 4)}
-              {sum((Object.entries(f.ag) as [AgKind, Ag][]).filter(([, a]) => a.on).map(([k, a]) => [AG_LABEL[k][0], `v${a.version} · ${a.termMonths} months · ${a.signedByName}`] as [string, string]), 'Agreements', 5)}
-              {create.error && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{(create.error as Error).message}</p>}
+              {sum('The hospital', 0, [['Name', f.name], ['Registered name', f.org.legalName], ['What it is', KIND[f.kind]], [f.kind === 'PHARMACY' ? 'Drug licence' : 'Registration', f.kind === 'PHARMACY' ? f.org.drugLicenceNo : f.org.registrationNo], ['GSTIN', f.org.gstin || 'Not given'], ['PAN', f.org.pan]])}
+              {sum('Address and contacts', 1, [['Address', [f.org.addressLine1, f.org.addressLine2, f.org.city, f.org.state, f.org.pincode].filter(Boolean).join(', ')], ['Email', f.org.contactEmail], ['Our invoices go to', f.org.billingEmail || f.adminEmail]])}
+              {sum('Organization admin', 2, [['Name', f.adminName], ['Position', f.adminDesignation], ['Mobile', f.adminPhone], ['Email', f.adminEmail]])}
+              {sum('Plan', 3, [['Plan', cat.data?.plans.find((p) => p.code === f.planCode)?.label], ['Starts', f.status === 'TRIAL' ? `with ${many(Number(f.trialDays), 'day')} of trial` : 'as a paying account']])}
+              {sum('Modules and limits', 4, [['Modules on', String(cat.data?.catalog.filter((c) => on(c.key)).length ?? 0)], ['Different from the plan', (cat.data?.catalog ?? []).filter((c) => on(c.key) !== planOn(c.key)).map((c) => `${c.label} ${on(c.key) ? 'on' : 'off'}`).join(', ')], ['Staff accounts', f.maxSeats || 'As in the plan'], ['Branches', f.maxBranches || 'No limit']])}
+              {sum('Agreements', 5, (Object.entries(f.ag) as [AgKind, Ag][]).filter(([, a]) => a.on).map(([k, a]) => [AGREEMENT[k]!, `${a.signedByName}, ${many(Number(a.termMonths), 'month')}`]))}
+              <Problem error={create.error} />
+              {create.error instanceof ApiError && stepOf(create.error) !== null && <Button type="button" size="sm" variant="ghost" onClick={() => show(stepOf(create.error)!)}>Go to “{STEPS[stepOf(create.error)!]}”</Button>}
             </div>
           )}
           <div className="mt-8 flex justify-between gap-2 border-t border-line pt-5">
-            <Button variant="ghost" onClick={() => (step === 0 ? nav('/hospitals') : go(step - 1))}>{step === 0 ? 'Cancel' : 'Back'}</Button>
-            {step < 6 ? <Button onClick={next}>Continue</Button> : <Button disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending ? 'Creating…' : 'Create organization'}</Button>}
+            <Button type="button" variant="ghost" onClick={() => (step === 0 ? nav('/hospitals') : show(step - 1))}>{step === 0 ? 'Back to the list' : 'Back'}</Button>
+            <Button type="submit" disabled={create.isPending}>{step < 6 ? 'Continue' : create.isPending ? 'Creating…' : 'Create the account'}</Button>
           </div>
-        </div>
+        </form>
       </div>
     </div>
   )

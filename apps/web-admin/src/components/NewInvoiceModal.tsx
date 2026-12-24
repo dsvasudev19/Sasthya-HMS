@@ -1,17 +1,18 @@
 import { NAME_AND_ADDRESS_FROM_PAISE } from '@hms/billing-core/gst'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../auth'
 import { api, ApiError } from '../lib/api'
 import { rupees } from '../lib/format'
-import { onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
+import { inWords, onlyAmount, paiseOf, useMoney, type Tender } from '../lib/money'
 import { taxText, treatmentInput, treatmentOptions, type Treatment } from '../lib/tax'
 import type { FeeItem, InvoiceDetail, PatientRow, TaxSetup } from '../lib/types'
 import { ShareFields, useShare } from './CompanyShare'
 import { DiscountPanel, useDiscount } from './Discount'
 import { Hold, MoneyNotice } from './Money'
 import { Load, Notice, Problem } from './States'
+import { REFERENCE, TenderPick } from './TakePayment'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
 import { GstinInput, gstinReady, StateSelect } from './TaxFields'
@@ -21,7 +22,8 @@ import { Button, Field, inputCls, Modal } from './ui'
 interface Line { description: string; quantity: string; price: string; item?: FeeItem; tax: Treatment }
 const BLANK: Line = { description: '', quantity: '1', price: '', tax: 'UNSPECIFIED' }
 
-type PayOption = Tender | 'NONE'
+/** Nothing is chosen for the desk: null until they say how, or that it is paid later. */
+type PayOption = Tender | 'NONE' | null
 
 export default function NewInvoiceModal({ onClose, onCreated, initialPatient = null }: { onClose: () => void; onCreated: (id: string) => void; initialPatient?: PatientRow | null }) {
   const qc = useQueryClient()
@@ -31,7 +33,7 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
   const [lines, setLines] = useState<Line[]>([BLANK])
   const [discount, setDiscount] = useState('')
-  const [method, setMethod] = useState<PayOption>('CASH')
+  const [method, setMethod] = useState<PayOption>(null)
   const [reference, setReference] = useState('')
   const [buyer, setBuyer] = useState({ open: false, gstin: '', address: '', state: '' })
   const [created, setCreated] = useState<{ id: string; invoiceNo: string; title?: string; taxWarnings: string[] } | null>(null)
@@ -73,8 +75,8 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   const share = useShare(patient?.id, quoted, toCompany)
   if (share.f.accountId !== companyId) setCompanyId(share.f.accountId)
   const due = toCompany ? quoted - share.sharePaise : subtotal - disc, whole = toCompany ? quoted : due
-  const payment = method !== 'NONE' && due > 0 ? { method, reference: reference.trim() || undefined } : undefined
-  const fresh = () => { for (const k of ['invoices', 'collections', 'patient', 'today', 'companies']) void qc.invalidateQueries({ queryKey: [k] }) }
+  const payment = method && method !== 'NONE' && due > 0 ? { method, reference: reference.trim() || undefined } : undefined
+  const fresh = () => { for (const k of ['invoices', 'dues', 'collections', 'patient', 'today', 'companies']) void qc.invalidateQueries({ queryKey: [k] }) }
 
   const forCompany = useMoney<{ invoiceId: string; invoiceNo: string; taxWarnings: string[] }>({
     scope: 'new-company-bill', label: `Bill of ${rupees(whole)} for ${patient?.fullName ?? 'a patient'}`, path: `/companies/${companyId}/bills`,
@@ -108,13 +110,13 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   return (
     <Modal title="New bill" onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
-        {setup?.status === 'NOT_SET' && <Notice tone="red" title="GST status is not set">This will be a plain receipt with no GST. The owner or an admin sets the GSTIN under Settings, Hospital profile.</Notice>}
+        {setup?.status === 'NOT_SET' && <Notice tone="red" title="GST status is not set">This will be a plain receipt with no GST. The owner or an admin sets the GSTIN under Settings, GST.</Notice>}
         <Hold m={create} className="space-y-4">
         <Field label="Patient"><PatientSearch value={patient} onChange={setPatient} autoFocus={!initialPatient} /></Field>
 
         <Load q={fees} what="The price list">{() => priced.length === 0 ? null : (
           <div className="space-y-2 rounded-xl bg-surface p-3 ring-1 ring-line">
-            <div className="flex items-center gap-3"><p className="flex items-center gap-1.5 text-xs font-semibold text-muted"><Sparkles size={13} className="text-brand-600" /> Price list</p>
+            <div className="flex items-center gap-3"><p className="flex items-center gap-1.5 text-xs font-semibold text-muted">Price list</p>
               {priced.length > 10 && <input className={`${inputCls} ml-auto !w-56 !py-1.5`} placeholder="Find an item" aria-label="Find an item in the price list" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (shown[0]) { addFeeItem(shown[0]); setFind('') } } }} />}</div>
             <div className="flex flex-wrap gap-1.5">
               {shown.map((f) => (
@@ -157,15 +159,14 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
             </div>
           </div>
         ) : <button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setBuyer({ ...buyer, open: true })}>+ Address or GSTIN on the bill</button>}
-        <div className="grid grid-cols-2 gap-3">
-          {!toCompany && <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(onlyAmount(e.target.value))} /></Field>}
-          <Field label={toCompany ? 'Patient’s part' : 'Collect now'}>
-            <Select value={method} onChange={setMethod} options={[...TENDERS, { value: 'NONE' as const, label: 'Bill only, pay later' }]} ariaLabel="Collect now" />
-          </Field>
-        </div>
-        {method !== 'CASH' && method !== 'NONE' && <Field label={method === 'CHEQUE' ? 'Cheque number and bank' : 'Payment reference'}><input className={inputCls} maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
+        {!toCompany && <Field label="Discount (₹)" className="max-w-48"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(onlyAmount(e.target.value))} /></Field>}
         <DiscountPanel d={d} offPaise={off} note={freeLine ? 'An item has a price of 0, so it is given at no charge.' : under > 0 ? `Prices are ${rupees(under)} below the hospital's price list. That counts as a discount.` : undefined} />
-        <Button type="submit" className="w-full" disabled={!valid || !d.ready}>{create.isPending ? 'Saving…' : d.missing ?? (payment ? `Collect ${rupees(due)}` : `Create bill for ${rupees(whole)}`)}</Button>
+        {due > 0 && <TenderPick wide label={toCompany ? 'The patient’s part is paid by' : 'Payment'} value={method === 'NONE' ? null : method} onChange={setMethod} more={{ on: method === 'NONE', label: 'Pay later', onPick: () => setMethod('NONE') }} />}
+        {method && method !== 'CASH' && method !== 'NONE' && <Field label={`${REFERENCE[method]} (optional)`}><input className={inputCls} maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
+        <div className="sticky -bottom-6 -mx-6 -mb-6 flex flex-wrap items-center gap-3 rounded-b-card border-t border-line bg-white px-6 py-4">
+          <p className="mr-auto"><span className="block text-xs text-muted">{toCompany ? 'Patient’s part' : 'Total'}</span><span className="text-xl font-bold tabular-nums">{rupees(due)}</span></p>
+          <Button type="submit" disabled={!valid || !d.ready || (due > 0 && !method)}>{create.isPending ? 'Saving…' : d.missing ?? (due > 0 && !method ? 'Choose the payment' : payment ? `Take ${rupees(due)} by ${inWords(payment.method)}` : 'Save the bill')}</Button>
+        </div>
         </Hold>
         <MoneyNotice m={create} />
       </form>

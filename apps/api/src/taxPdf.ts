@@ -1,4 +1,5 @@
 import { E_INVOICE_DECLARATION, GST_STATES } from "@hms/billing-core";
+import { drawHead, BOTTOM, GREEN, L, MUTE, num, pageFeet, R, rs, TINT, W } from "./letter";
 import { Paper } from "./paper";
 import type { Seller } from "./tax";
 
@@ -15,17 +16,15 @@ export interface Bill {
   /** Some line carries tax. */ taxed: boolean;
   lines: BillLine[]; taxRows: TaxRow[]; stateTax: string; subtotalPaise: number; discountPaise: number; totalPaise: number; taxPaise: number;
   payments: { method: string; amountPaise: number }[]; /** Settled without money: returned goods, tax a payer deducted, an amount written off. */ credits: { label: string; amountPaise: number }[]; /** A company or an insurer that pays part of it. */ payer?: { label: string; paise: number } | null; refundedPaise: number; duePaise: number; status: string; notes: string[];
+  /** The hospital's picture, as it is today; the rest of the heading is as it was on the day of the bill. */ logo?: Buffer | null;
   pharmacy: boolean; scheduled: boolean; prescriber?: string | null;
   /** Prices on the operator's invoice are before tax; everywhere else they include it. */ pricesBeforeTax?: boolean;
 }
 export interface CreditNotePaper {
   number: string; date: Date; seller: Seller; buyer: { name: string; lines: string[] }; against: { title: string; number: string; date: Date }; reason: string; returnNo: string | null; withinTime: boolean;
-  placeOfSupply: string | null; stateTax: string; taxRows: TaxRow[]; valuePaise: number; taxPaise: number; totalPaise: number; lines: BillLine[];
+  placeOfSupply: string | null; stateTax: string; taxRows: TaxRow[]; valuePaise: number; taxPaise: number; totalPaise: number; lines: BillLine[]; logo?: Buffer | null;
 }
 
-const INK = "#111", MUTE = "#5b6470", GREEN = "#0f5a5b", TINT = "#e6f4f3";
-const num = (paise: number) => (paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const rs = (paise: number) => (paise < 0 ? `- ₹${num(-paise)}` : `₹${num(paise)}`);
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const clock = (d: Date) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const METHOD: Record<string, string> = { CASH: "cash", UPI: "UPI", CARD: "card", INSURANCE: "insurance", CHEQUE: "cheque", BANK_TRANSFER: "bank transfer", ADVANCE: "deposit" };
@@ -54,28 +53,17 @@ export function rupeesInWords(paise: number): string {
 }
 
 // ───────────── A4 ─────────────
-const L = 36, R = 559, W = R - L, BOTTOM = 800;
-
-function letterhead(p: Paper, o: { title: string; number: string; date: Date; seller: Seller; gst: boolean; pharmacy: boolean; extra?: string[]; copy?: string }): number {
+function letterhead(p: Paper, o: { title: string; number: string; date: Date; seller: Seller; logo?: Buffer | null; gst: boolean; pharmacy: boolean; extra?: string[]; copy?: string }): number {
   const s = o.seller;
   if (s.statement) p.text(s.statement, L, 20, { width: W, align: "center", size: 8.5, bold: true });
-  let y = 36;
-  y += p.text(s.name, L, y, { width: 310, size: 15, bold: true, color: GREEN });
-  const about = [
-    s.branch && s.branch !== s.name ? s.branch : "", s.address, s.phone ? `Phone ${s.phone}` : "",
-    o.gst && s.gstin ? `GSTIN ${s.gstin}${s.stateCode && GST_STATES[s.stateCode] ? ` · State ${GST_STATES[s.stateCode]} (${s.stateCode})` : ""}` : "",
-    o.pharmacy && s.drugLicence ? `Drug licence ${s.drugLicence}` : "",
-  ].filter(Boolean);
-  for (const a of about) y += p.text(a, L, y, { width: 310, size: 8.5, color: MUTE });
-  let r = 36;
-  r += p.text(o.title.toUpperCase(), 356, r, { width: 203, align: "right", size: o.title.length > 20 ? 11.5 : 15, bold: true, color: GREEN }) + 2;
-  r += p.text(`No. ${o.number}`, 356, r, { width: 203, align: "right", size: 10, bold: true });
-  r += p.text(`Date ${day(o.date)}, ${clock(o.date)}`, 356, r, { width: 203, align: "right", size: 8.5, color: MUTE });
-  for (const e of o.extra ?? []) r += p.text(e, 356, r, { width: 203, align: "right", size: 8.5, color: MUTE });
-  if (o.copy) r += p.text(o.copy, 356, r, { width: 203, align: "right", size: 7.5, color: MUTE });
-  y = Math.max(y, r) + 6;
-  p.line(L, y, R, GREEN, 1);
-  return y + 8;
+  return drawHead(p, {
+    name: s.name, logo: o.logo, title: o.title, strong: `No. ${o.number}`, right: [`Date ${day(o.date)}, ${clock(o.date)}`, ...(o.extra ?? [])], small: o.copy,
+    about: [
+      s.branch !== s.name && s.branch, s.address, s.phone && `Phone ${s.phone}`,
+      o.gst && s.gstin && `GSTIN ${s.gstin}${s.stateCode && GST_STATES[s.stateCode] ? ` · State ${GST_STATES[s.stateCode]} (${s.stateCode})` : ""}`,
+      o.pharmacy && s.drugLicence && `Drug licence ${s.drugLicence}`,
+    ],
+  });
 }
 
 type Col = { k: string; w: number; right?: boolean; of: (l: BillLine, i: number) => string };
@@ -133,8 +121,7 @@ function closing(p: Paper, y: number, o: { inWords: string; notes: string[]; sig
     p.line(x + 8, y + 42, x + wide - 8, "#6b7280");
     p.text([s.under, s.name].filter(Boolean).join("\n"), x, y + 45, { width: wide, align: "center", size: 7.5, color: MUTE });
   });
-  const { count } = p.pdf.bufferedPageRange();
-  for (let i = 0; i < count; i++) { p.pdf.switchToPage(i); p.text(`${o.footer}${count > 1 ? ` · Page ${i + 1} of ${count}` : ""}`, L, 818, { width: W, align: "center", size: 7.5, color: MUTE }); }
+  pageFeet(p, o.footer);
 }
 
 const NAME_COL = (w: number): Col => ({ k: "Description", w, of: (l) => l.name });
@@ -145,8 +132,8 @@ const TAX_COLS: Col[] = [{ k: "Taxable value", w: 56, right: true, of: (l) => (l
 
 export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
   const p = new Paper("A4", `${b.title} ${b.number}`);
-  const newPage = () => { p.pdf.addPage(); p.text(`${b.title} ${b.number}, continued`, L, 30, { size: 8, color: MUTE }); return 46; };
-  let y = letterhead(p, { title: b.title, number: b.number, date: b.date, seller: b.seller, gst: b.gst, pharmacy: b.pharmacy, extra: b.meta.map(([k, v]) => `${k}: ${v}`), copy: b.title === "Tax invoice" || b.title === "Invoice-cum-bill of supply" ? "Original for recipient" : undefined });
+  const newPage = () => { p.pdf.addPage(); p.text(`${b.title} ${b.number}, ${b.buyer.name}, continued`, L, 30, { size: 8, color: MUTE }); return 46; };
+  let y = letterhead(p, { title: b.title, number: b.number, date: b.date, seller: b.seller, logo: b.logo, gst: b.gst, pharmacy: b.pharmacy, extra: b.meta.map(([k, v]) => `${k}: ${v}`), copy: b.title === "Tax invoice" || b.title === "Invoice-cum-bill of supply" ? "Original for recipient" : undefined });
   y += p.text("Billed to", L, y, { size: 8, bold: true, color: GREEN });
   y += p.text(b.buyer.name, L, y, { width: W, size: 10, bold: true });
   if (b.buyer.lines.length) y += p.text(b.buyer.lines.join(" · "), L, y, { width: W, size: 8.5, color: MUTE });
@@ -193,7 +180,7 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
       ...(b.pharmacy ? [{ under: "Registered pharmacist", name: b.seller.pharmacistName ? `${b.seller.pharmacistName}${b.seller.pharmacistRegNo ? `, reg. no. ${b.seller.pharmacistRegNo}` : ""}` : undefined }] : []),
       { over: `For ${b.seller.name}`, under: "Authorised signatory" },
     ],
-    barcode, newPage, footer: `Printed from Swasthya HMS.${b.status === "PAID" ? " · PAID IN FULL" : ""}`,
+    barcode, newPage, footer: `${b.title} ${b.number}${b.status === "PAID" ? " · Paid in full" : ""} · Printed from Swasthya HMS`,
   });
   return p.finish();
 }
@@ -201,8 +188,8 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
 /** Section 34, rule 53(1A): its own number and date, the bill it corrects, and the value and tax taken back. */
 export async function creditNotePdf(n: CreditNotePaper, barcode: Buffer): Promise<Buffer> {
   const p = new Paper("A4", `Credit note ${n.number}`);
-  const newPage = () => { p.pdf.addPage(); p.text(`Credit note ${n.number}, continued`, L, 30, { size: 8, color: MUTE }); return 46; };
-  let y = letterhead(p, { title: "Credit note", number: n.number, date: n.date, seller: n.seller, gst: true, pharmacy: !!n.returnNo, extra: n.placeOfSupply ? [`Place of supply: ${n.placeOfSupply}`] : [], copy: "Original for recipient" });
+  const newPage = () => { p.pdf.addPage(); p.text(`Credit note ${n.number}, ${n.buyer.name}, continued`, L, 30, { size: 8, color: MUTE }); return 46; };
+  let y = letterhead(p, { title: "Credit note", number: n.number, date: n.date, seller: n.seller, logo: n.logo, gst: true, pharmacy: !!n.returnNo, extra: n.placeOfSupply ? [`Place of supply: ${n.placeOfSupply}`] : [], copy: "Original for recipient" });
   const top = y;
   y += p.text("Issued to", L, y, { size: 8, bold: true, color: GREEN });
   y += p.text(n.buyer.name, L, y, { width: 250, size: 10, bold: true });
@@ -221,27 +208,19 @@ export async function creditNotePdf(n: CreditNotePaper, barcode: Buffer): Promis
   closing(p, y, {
     inWords: rupeesInWords(n.totalPaise),
     notes: [n.withinTime ? "" : "Issued after 30 November following the financial year of the bill: the tax already reported on that bill does not go down (CGST Act, section 34(2)).", n.seller.statement ?? ""],
-    signers: [{ over: `For ${n.seller.name}`, under: "Authorised signatory" }], barcode, newPage, footer: "Printed from Swasthya HMS.",
+    signers: [{ over: `For ${n.seller.name}`, under: "Authorised signatory" }], barcode, newPage, footer: `Credit note ${n.number} · Printed from Swasthya HMS`,
   });
   return p.finish();
 }
 
 export interface AdvanceReceipt {
-  seller: Seller; receiptNo: string; createdAt: Date; patient: { name: string; patientNo: string; phone?: string | null };
+  seller: Seller; logo?: Buffer | null; receiptNo: string; createdAt: Date; patient: { name: string; patientNo: string; phone?: string | null };
   amountPaise: number; balancePaise: number; method: string; reference?: string | null; notes?: string | null;
 }
 /** Money taken before the bill: a receipt voucher (CGST Act, section 31(3)(d); rule 50) for a registered hospital, a plain receipt for any other. A5, the size of a receipt book. */
 export async function advanceReceiptPdf(d: AdvanceReceipt, barcode: Buffer): Promise<Buffer> {
   const p = new Paper("A5", `Advance receipt ${d.receiptNo}`), X = 30, IW = 360, s = d.seller, gst = s.status === "REGISTERED" || s.status === "COMPOSITION";
-  let y = 28;
-  y += p.text(s.name, X, y, { width: 220, size: 13, bold: true, color: GREEN });
-  for (const t of [s.address, s.phone ? `Phone ${s.phone}` : "", gst ? `GSTIN ${s.gstin}` : ""].filter(Boolean)) y += p.text(t, X, y, { width: 220, size: 8, color: MUTE });
-  let r = 28;
-  r += p.text(gst ? "RECEIPT VOUCHER" : "ADVANCE RECEIPT", 256, r, { width: 134, align: "right", size: 12, bold: true, color: GREEN }) + 2;
-  r += p.text(`No. ${d.receiptNo}`, 256, r, { width: 134, align: "right", size: 9, bold: true });
-  r += p.text(`Date ${day(d.createdAt)}`, 256, r, { width: 134, align: "right", size: 8, color: MUTE });
-  y = Math.max(y, r) + 6;
-  p.line(X, y, X + IW, GREEN, 1); y += 10;
+  let y = drawHead(p, { name: s.name, about: [s.address, s.phone && `Phone ${s.phone}`, gst && `GSTIN ${s.gstin}`], logo: d.logo, title: gst ? "Receipt voucher" : "Advance receipt", strong: `No. ${d.receiptNo}`, right: [`Date ${day(d.createdAt)}, ${clock(d.createdAt)}`] }, { x: X, w: IW, top: 28 }) + 2;
   y += p.text("Received from", X, y, { size: 8, bold: true, color: GREEN });
   y += p.text(d.patient.name, X, y, { width: IW, size: 10, bold: true });
   y += p.text([`Patient no. ${d.patient.patientNo}`, d.patient.phone].filter(Boolean).join(" · "), X, y, { width: IW, size: 8.5, color: MUTE }) + 8;
@@ -256,7 +235,7 @@ export async function advanceReceiptPdf(d: AdvanceReceipt, barcode: Buffer): Pro
   p.text(`For ${s.name}`, X + 200, y, { width: 160, align: "center", size: 8 });
   p.line(X + 210, y + 44, X + 350, "#6b7280");
   p.text("Authorised signatory", X + 200, y + 47, { width: 160, align: "center", size: 7.5, color: MUTE });
-  p.text("Keep this receipt. It is needed to settle the final bill or to get the balance back.", X, 565, { width: IW, align: "center", size: 7.5, color: MUTE });
+  p.text("Keep this receipt. It is needed to settle the final bill or to get the balance back.", X, 568, { width: IW, align: "center", size: 7.5, color: MUTE });
   return p.finish();
 }
 

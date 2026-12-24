@@ -1,30 +1,49 @@
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { inputCls } from '@hms/ui-web'
+import { Button, Empty, LoadError, Loading, PageHeader, Select, Table, Toolbar } from '@hms/ui-web'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
+import { fmtWhen } from '../lib/format'
+import { OPERATOR_GROUPS, operatorDetail, operatorWords } from '../lib/words'
 
-interface Row { id: string; action: string; operatorName: string | null; tenantName: string | null; targetType: string | null; createdAt: string; meta: unknown }
+interface Row { id: string; action: string; operatorName: string | null; targetTenantId: string | null; tenantName: string | null; createdAt: string; meta: unknown }
+
+/** Every change an operator made, in words. */
+export function OperatorTrail({ tenantId, action = '' }: { tenantId?: string; action?: string }) {
+  const q = useInfiniteQuery({
+    queryKey: ['audit', tenantId ?? '', action], initialPageParam: '' as string,
+    queryFn: ({ pageParam }) => api<{ rows: Row[]; next: string | null }>(`/platform/audit?${new URLSearchParams({ limit: '60', ...(action ? { action } : {}), ...(tenantId ? { tenantId } : {}), ...(pageParam ? { before: pageParam } : {}) })}`),
+    getNextPageParam: (l) => l.next ?? undefined,
+  })
+  const rows = q.data?.pages.flatMap((p) => p.rows) ?? []
+  if (q.isLoading) return <Loading />
+  if (q.error && !rows.length) return <LoadError what="The operator audit" error={q.error} retry={() => void q.refetch()} />
+  if (!rows.length) return <Empty>Nothing has been recorded{action || tenantId ? ' that matches' : ' yet'}.</Empty>
+  return (
+    <>
+      <Table label="Operator audit" minWidth={680} head={['When', 'Who', 'What', ...(tenantId ? [] : ['Hospital']), 'Details']}>
+        {rows.map((r) => (
+          <tr key={r.id} className="align-top"><td className="whitespace-nowrap px-4 py-3 text-muted">{fmtWhen(r.createdAt)}</td><td className="px-4 py-3">{r.operatorName ?? 'An operator'}</td><td className="px-4 py-3 font-medium">{operatorWords(r.action)}</td>
+            {!tenantId && <td className="px-4 py-3">{r.targetTenantId && r.tenantName ? <Link className="text-brand-700 hover:underline" to={`/hospitals/${r.targetTenantId}`}>{r.tenantName}</Link> : <span className="text-muted">–</span>}</td>}
+            <td className="break-words px-4 py-3 text-muted">{operatorDetail(r.action, r.meta, r.tenantName)}</td></tr>
+        ))}
+      </Table>
+      {q.hasNextPage && <div className="mt-4 text-center"><Button variant="ghost" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>{q.isFetchingNextPage ? 'Loading…' : 'Show older entries'}</Button></div>}
+    </>
+  )
+}
 
 export default function Audit() {
-  const [action, setAction] = useState('')
-  const [open, setOpen] = useState<string | null>(null)
-  const { data } = useQuery({ queryKey: ['audit', action], queryFn: () => api<{ rows: Row[] }>(`/platform/audit?${new URLSearchParams({ limit: '150', ...(action ? { action } : {}) })}`) })
+  const [params, setParams] = useSearchParams(), about = params.get('about') ?? '', tenant = params.get('hospital') ?? ''
+  const hospitals = useQuery({ queryKey: ['hospitals', '', ''], queryFn: () => api<{ id: string; name: string }[]>('/platform/tenants') })
+  const set = (k: string, v: string) => setParams((o) => { const n = new URLSearchParams(o); if (v) n.set(k, v); else n.delete(k); return n }, { replace: true })
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight">Operator audit</h1><input className={`${inputCls} ml-auto !w-64`} placeholder="Filter, e.g. tenant. or flag." value={action} onChange={(e) => setAction(e.target.value)} /></div>
-      <p className="mb-4 text-sm text-muted">Every change made from this console. It can't be edited or deleted.</p>
-      <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">
-        {data?.rows.map((r) => (
-          <li key={r.id} className="px-4 py-3 text-sm">
-            <button className="flex w-full flex-wrap items-center justify-between gap-2 text-left" onClick={() => setOpen(open === r.id ? null : r.id)}>
-              <span><span className="font-mono text-xs font-semibold">{r.action}</span> <span className="text-muted">· {r.operatorName ?? 'operator'}{r.tenantName ? ` · ${r.tenantName}` : ''}</span></span>
-              <span className="text-xs text-muted">{new Date(r.createdAt).toLocaleString('en-IN')}</span>
-            </button>
-            {open === r.id && r.meta != null && <pre className="mt-2 overflow-x-auto rounded-xl bg-surface p-3 text-[11px]">{JSON.stringify(r.meta, null, 2)}</pre>}
-          </li>
-        ))}
-        {data?.rows.length === 0 && <li className="py-10 text-center text-sm text-muted">Nothing yet.</li>}
-      </ul>
+      <PageHeader title="Operator audit" sub="Every change made from this console. Nobody can change or delete these entries." />
+      <Toolbar>
+        <div className="w-64"><Select value={about} onChange={(v) => set('about', v)} ariaLabel="About" options={OPERATOR_GROUPS} /></div>
+        <div className="w-64"><Select value={tenant} onChange={(v) => set('hospital', v)} ariaLabel="Hospital" options={[{ value: '', label: 'Every hospital' }, ...(hospitals.data ?? []).map((h) => ({ value: h.id, label: h.name }))]} /></div>
+      </Toolbar>
+      <OperatorTrail action={about} tenantId={tenant || undefined} />
     </div>
   )
 }

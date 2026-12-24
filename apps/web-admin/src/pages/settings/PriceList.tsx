@@ -1,8 +1,10 @@
 import { FEE_CATEGORIES, type FeeCategory } from '@hms/contracts'
+import { numCls, Pill, RowMenu, SearchBox, Table, toast, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Plus } from 'lucide-react'
+import { Fragment, useState, type FormEvent } from 'react'
 import { useAuth } from '../../auth'
+import { useAsk } from '../../components/Ask'
 import Select from '../../components/Select'
 import { Empty, Load, Loading, LoadError, MoneyInput, Notice, Problem, toPaise } from '../../components/States'
 import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
@@ -11,6 +13,7 @@ import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import { taxText, treatmentInput, treatmentOf, treatmentOptions, type Treatment } from '../../lib/tax'
 import type { FeeItem, TaxSetup } from '../../lib/types'
+import { fieldError, restOf } from '../../lib/unsaved'
 
 interface Item extends FeeItem { category: FeeCategory; active: boolean; required: boolean }
 const options = (Object.entries(FEE_CATEGORIES) as [FeeCategory, string][]).map(([value, label]) => ({ value, label }))
@@ -26,23 +29,25 @@ function ItemModal({ item, setup, onClose, onSaved }: { item: Item | null; setup
         ? api(`/price-list/${item.id}`, { method: 'PATCH', body: JSON.stringify({ ...base, sacCode: f.sac, ...(tax === treatmentOf(item) ? {} : treatmentInput(tax)) }) })
         : api('/price-list', { method: 'POST', body: JSON.stringify({ ...base, ...treatmentInput(tax), sacCode: f.sac || undefined }) })
     },
-    onSuccess: () => { onSaved(); onClose() },
+    onSuccess: () => { toast(item ? `${f.name.trim()} saved` : `${f.name.trim()} added to the price list`); onSaved(); onClose() },
   })
+  const e = (k: string) => fieldError(save.error, k), newTax = !!item && tax !== treatmentOf(item)
   const ready = f.name.trim().length >= 2 && tax !== '' && hsnReady(f.sac)
   return (
     <Modal title={item ? `Change ${item.name}` : 'Add to the price list'} onClose={onClose}>
-      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); save.mutate() }}>
-        <Field label="Name, as it appears on the bill"><input className={inputCls} required minLength={2} maxLength={120} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus={!item} placeholder="Wound dressing, small" /></Field>
+      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (ready && !save.isPending) save.mutate() }}>
+        <Field label="Name, as it appears on the bill" required error={e('name')}><input className={inputCls} required minLength={2} maxLength={120} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus={!item} placeholder="Wound dressing, small" /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           {!item?.required && <Field label="Kind"><Select value={f.category} onChange={(category) => setF({ ...f, category })} options={options} ariaLabel="Kind" /></Field>}
-          <Field label="Price (₹), with any GST included"><MoneyInput value={f.price} onChange={(price) => setF({ ...f, price })} autoFocus={!!item} placeholder={item?.required ? '0 if visits are free' : 'Empty if not decided yet'} /></Field>
-          <Field label="GST"><Select value={tax} onChange={setTax} placeholder="Choose how it is taxed" ariaLabel="GST" options={treatmentOptions(setup.serviceRates, { goods: false, saved: item ? treatmentOf(item) : undefined, undecided: true })} /></Field>
-          <Field label="Service code (SAC), optional"><HsnInput value={f.sac} onChange={(sac) => setF({ ...f, sac })} list="sac-choices" placeholder="999312" /></Field>
+          <Field label="Price (₹), with any GST included" error={e('pricePaise')}><MoneyInput value={f.price} onChange={(price) => setF({ ...f, price })} autoFocus={!!item} placeholder={item?.required ? '0 if visits are free' : 'Empty if not decided yet'} /></Field>
+          <Field label="GST" required error={e('taxCategory') ?? e('gstPercent')}><Select value={tax} onChange={setTax} placeholder="Choose how it is taxed" ariaLabel="GST" options={treatmentOptions(setup.serviceRates, { goods: false, saved: item ? treatmentOf(item) : undefined, undecided: true })} /></Field>
+          <Field label="Service code (SAC), optional" error={e('sacCode')}><HsnInput value={f.sac} onChange={(sac) => setF({ ...f, sac })} list="sac-choices" placeholder="999312" /></Field>
         </div>
         <datalist id="sac-choices">{setup.sacChoices.map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</datalist>
         <p className="text-xs text-muted">{!hsnReady(f.sac) ? HSN_HINT : setup.sacChoices.find((c) => c.code === f.sac)?.label ?? 'Diagnosis, treatment and care by a hospital are exempt. Cosmetic surgery, hair transplant, food for visitors and other sales are not. If you are not sure, choose “Not decided” and ask your accountant.'}</p>
+        {newTax && <Notice title="This changes the GST on every new bill with this item">The price stays the same for the patient. What changes is how much of it is GST. Ask your accountant if you are not sure.</Notice>}
         <p className="text-xs text-muted">Bills already made keep their price and their GST.{!item?.required && ' An item without a price cannot be charged.'}</p>
-        <Problem error={save.error} />
+        <Problem error={restOf(save.error, 'name', 'pricePaise', 'taxCategory', 'gstPercent', 'sacCode')} />
         <Button type="submit" className="w-full" disabled={!ready || save.isPending}>{save.isPending ? 'Saving…' : item ? 'Save' : 'Add item'}</Button>
       </form>
     </Modal>
@@ -53,7 +58,7 @@ function VideoVisits() {
   const { can } = useAuth()
   const qc = useQueryClient()
   const charging = useQuery({ queryKey: ['charging'], queryFn: () => api<{ teleBillAt: 'BOOKING' | 'START' }>('/settings/charging') })
-  const tele = useMutation({ mutationFn: (teleBillAt: 'BOOKING' | 'START') => api('/settings/charging', { method: 'PUT', body: JSON.stringify({ teleBillAt }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['charging'] }) })
+  const tele = useMutation({ mutationFn: (teleBillAt: 'BOOKING' | 'START') => api('/settings/charging', { method: 'PUT', body: JSON.stringify({ teleBillAt }) }), onSuccess: () => { toast('Saved'); void qc.invalidateQueries({ queryKey: ['charging'] }) } })
   return (
     <section className="rounded-2xl p-5 text-sm ring-1 ring-line">
       <h2 className="font-semibold">Video visits</h2>
@@ -71,56 +76,56 @@ function VideoVisits() {
 
 /** Everything the hospital charges for by name, each with its price and its place under GST, and when a video visit is billed. */
 export default function PriceList() {
-  const { can } = useAuth()
+  const { can } = useAuth(), ask = useAsk()
   const qc = useQueryClient()
+  const [q, setQ] = useState('')
   const edits = can('billing:close')
   const [open, setOpen] = useState<Item | 'new' | null>(null)
   const [off, setOff] = useState(false)
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['price-list'], queryFn: () => api<{ items: Item[] }>('/price-list') })
   const setup = useQuery({ queryKey: ['tax-setup'], queryFn: () => api<TaxSetup>('/billing/tax-setup') })
   const fresh = () => { for (const k of ['price-list', 'charge-items', 'fee-items', 'tax-setup']) void qc.invalidateQueries({ queryKey: [k] }) }
-  const toggle = useMutation({ mutationFn: (i: Item) => api(`/price-list/${i.id}`, { method: 'PATCH', body: JSON.stringify({ active: !i.active }) }), onSuccess: fresh })
+  const toggle = useMutation({ mutationFn: (i: Item) => api(`/price-list/${i.id}`, { method: 'PATCH', body: JSON.stringify({ active: !i.active }) }), onSuccess: (_, i) => { toast(i.active ? `${i.name} switched off` : `${i.name} can be charged again`); fresh() } })
+  const switchOff = async (i: Item) => { if ((await ask({ title: `Switch off ${i.name}?`, body: 'Doctors, nurses and the desk can no longer pick it. Bills already made keep it, and you can switch it on again.', yes: 'Switch off' })) !== null) toggle.mutate(i) }
   if (isLoading || setup.isLoading) return <Loading />
   if (error || !data) return <LoadError error={error} retry={() => void refetch()} what="The price list" />
   if (!setup.data) return <LoadError error={setup.error} retry={() => void setup.refetch()} what="The GST rates" />
   const s = setup.data
-  const items = data.items.filter((i) => off || i.active), hidden = data.items.length - data.items.filter((i) => i.active).length
+  const find = q.trim().toLowerCase(), items = data.items.filter((i) => (off || i.active) && (!find || `${i.name} ${i.sacCode ?? ''}`.toLowerCase().includes(find))), hidden = data.items.length - data.items.filter((i) => i.active).length
   const unpriced = data.items.filter((i) => i.active && i.pricePaise === 0 && !i.required).length
   return (
     <div className="max-w-5xl space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="mr-auto max-w-2xl text-sm text-muted">What doctors and nurses pick from when they note what was done, and the desk when it makes a bill. The GST you choose here goes with each item. Lab tests have their prices in Laboratory, beds in Inpatients, medicines in Pharmacy.</p>
+        <p className="mr-auto max-w-2xl text-sm text-muted">Lab tests have their prices in Laboratory, beds in Inpatients, medicines in Pharmacy.</p>
         {edits && <Button onClick={() => setOpen('new')}><Plus size={16} /> Add an item</Button>}
       </div>
       {unpriced > 0 && <Notice title={`${unpriced} ${unpriced === 1 ? 'item has' : 'items have'} no price yet`}>{unpriced === 1 ? 'It is' : 'They are'} not charged.{edits ? ' Set a price, or switch off what your hospital does not charge for.' : ' An administrator can set it.'}</Notice>}
       {s.undecidedItems > 0 && <Notice title={`${s.undecidedItems} ${s.undecidedItems === 1 ? 'item has' : 'items have'} no GST decision`}>No GST is added for {s.undecidedItems === 1 ? 'it' : 'them'}. Ask your accountant, then choose exempt or a rate.</Notice>}
-      {items.length === 0 ? <Empty>The price list is empty. Add what you charge for most often.</Empty> : (
-        <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <thead className="bg-surface text-xs font-semibold"><tr>{['Item', 'Price', 'GST', 'SAC'].map((h) => <th key={h} scope="col" className="px-4 py-3">{h}</th>)}<th scope="col" className="px-4 py-3"><span className="sr-only">Actions</span></th></tr></thead>
-            {options.map(({ value, label }) => {
-              const rows = items.filter((i) => i.category === value)
-              return rows.length > 0 && (
-                <tbody key={value} className="divide-y divide-line border-t border-line">
-                  <tr><th scope="rowgroup" colSpan={5} className="bg-surface/60 px-4 py-2 text-xs font-semibold text-muted">{label}</th></tr>
-                  {rows.map((i) => (
-                    <tr key={i.id} className={i.active ? '' : 'text-muted'}>
-                      <td className="px-4 py-2.5 font-medium">{i.name}{!i.active && <span className="ml-2 rounded-full bg-surface px-2 py-0.5 text-xs ring-1 ring-line">Switched off</span>}</td>
-                      <td className={`whitespace-nowrap px-4 py-2.5 ${i.pricePaise === 0 && !i.required ? 'text-amber-700' : 'font-semibold'}`}>{i.pricePaise === 0 ? (i.required ? 'Free' : 'No price yet') : rupees(i.pricePaise)}</td>
-                      <td className="whitespace-nowrap px-4 py-2.5">{i.taxCategory === 'UNSPECIFIED' ? <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">Not decided</span> : taxText(i)}</td>
-                      <td className="px-4 py-2.5 text-muted" title={s.sacChoices.find((c) => c.code === i.sacCode)?.label}>{i.sacCode ?? '-'}</td>
-                      <td className="px-3 py-1.5 text-right">{edits && <span className="inline-flex gap-1.5"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" aria-label={`Change ${i.name}`} onClick={() => setOpen(i)}><Pencil size={13} /> Change</Button>
-                        {!i.required && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={toggle.isPending} aria-label={`${i.active ? 'Switch off' : 'Switch on'} ${i.name}`} onClick={() => toggle.mutate(i)}>{i.active ? 'Switch off' : 'Switch on'}</Button>}</span>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              )
-            })}
-          </table>
-        </div>
-      )}
-      <Problem error={toggle.error} />
-      {hidden > 0 && <button className="rounded text-xs font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => setOff(!off)}>{off ? 'Hide' : 'Show'} what is switched off ({hidden})</button>}
+      <div>
+        <Toolbar>
+          <SearchBox value={q} onChange={setQ} placeholder="Name or service code" label="Find an item" className="w-72 max-sm:w-full" />
+          {hidden > 0 && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={off} onChange={(e) => setOff(e.target.checked)} /> Show what is switched off ({hidden})</label>}
+        </Toolbar>
+        <Problem error={toggle.error} />
+        {items.length === 0 ? <Empty>{find ? `Nothing on the price list matches “${q.trim()}”.` : 'The price list is empty. Add what you charge for most often.'}</Empty> : (
+          <Table label="Price list" minWidth={640} dense head={['Item', { label: 'Price', right: true }, 'GST', 'Service code', ...(edits ? [{ label: '', sr: 'Actions' }] : [])]}>
+            {options.map(({ value, label }) => { const rows = items.filter((i) => i.category === value); return rows.length > 0 && (
+              <Fragment key={value}>
+                <tr><th scope="rowgroup" colSpan={edits ? 5 : 4} className="bg-surface px-4 py-2 text-left text-xs font-semibold text-muted">{label}</th></tr>
+                {rows.map((i) => (
+                  <tr key={i.id} className={i.active ? '' : 'text-muted'}>
+                    <td className="px-4 py-2.5 font-medium">{edits ? <button type="button" className="text-left text-brand-700 hover:underline" onClick={() => setOpen(i)}>{i.name}</button> : i.name}{!i.active && <Pill className="ml-2 bg-surface text-muted ring-1 ring-line">Switched off</Pill>}</td>
+                    <td className={`${numCls} ${i.pricePaise === 0 && !i.required ? 'text-amber-700' : ''}`}>{i.pricePaise === 0 ? (i.required ? 'Free' : 'No price yet') : rupees(i.pricePaise)}</td>
+                    <td className="whitespace-nowrap px-4 py-2.5">{i.taxCategory === 'UNSPECIFIED' ? <Pill className="bg-amber-100 text-amber-800">Not decided</Pill> : taxText(i)}</td>
+                    <td className="px-4 py-2.5 text-muted" title={s.sacChoices.find((c) => c.code === i.sacCode)?.label}>{i.sacCode ?? '–'}</td>
+                    {edits && <td className="px-3 py-1 text-right"><RowMenu label={`Actions for ${i.name}`} items={[{ label: 'Change', onSelect: () => setOpen(i) }, !i.required && (i.active ? { label: 'Switch off', onSelect: () => void switchOff(i) } : { label: 'Switch on again', onSelect: () => toggle.mutate(i) })]} /></td>}
+                  </tr>
+                ))}
+              </Fragment>
+            ) })}
+          </Table>
+        )}
+      </div>
       {s.roomRent && <p className="rounded-xl bg-surface px-4 py-3 text-xs text-muted ring-1 ring-line">Room rent is worked out by itself on the final bill: {s.roomRent.ratePercent}% GST when a room costs more than {rupees(s.roomRent.thresholdPaise)} a day, except intensive care. Set the type of each ward under Inpatients. Source: {s.roomRent.source}</p>}
       <VideoVisits />
       {open && <ItemModal item={open === 'new' ? null : open} setup={s} onClose={() => setOpen(null)} onSaved={fresh} />}

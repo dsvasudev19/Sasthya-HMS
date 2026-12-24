@@ -1,3 +1,4 @@
+import { type Column, Empty, Kpi, numCls, Table } from '@hms/ui-web'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
@@ -33,41 +34,40 @@ export default function GstSummary({ from, to }: { from: string; to: string }) {
   const report = PARTS.find((p) => p.k === part)!.report
   const dl = useMutation({ mutationFn: () => downloadFile(`/exports/${report}?from=${from}&to=${to}`, `${report.toLowerCase()}-${from}-to-${to}.csv`) })
   return (
-    <section className="space-y-4 rounded-2xl p-5 ring-1 ring-line">
-      <div><h2 className="font-semibold">GST summary</h2><p className="text-xs text-muted">For the dates above and the branch you are viewing, arranged like GSTR-1. Your accountant checks it and files the return; nothing is sent to the GST portal from here.</p></div>
+    <section className="space-y-4">
+      <div><h2 className="font-semibold">GST summary</h2><p className="text-sm text-muted">For the dates above and the branch you are viewing, arranged like GSTR-1. Your accountant checks it and files the return; nothing is sent to the GST portal from here.</p></div>
       <Load q={q} what="The GST summary">{(s) => {
         const a = s.attention
         const items = [
           a.receipts.bills > 0 && `${a.receipts.bills} bills (${rupees(a.receipts.totalPaise)}) were plain receipts, because no GSTIN was in use. They are not in the figures below.`,
           a.withoutGstin > 0 && `${a.withoutGstin} bills charged GST without a GSTIN on them.`,
-          a.undecidedPaise > 0 && `${rupees(a.undecidedPaise)} was billed for items whose GST has not been decided. Settle them in Settings, Price list.`,
+          a.undecidedPaise > 0 && `${rupees(a.undecidedPaise)} was billed for items whose GST has not been decided. Settle them under Settings, Price list.`,
           a.withoutHsnPaise > 0 && `${rupees(a.withoutHsnPaise)} of sales have no HSN or SAC code.`,
           a.lateCreditNotes.length > 0 && `${a.lateCreditNotes.length} credit notes came after 30 November of the next year, so their GST (${rupees(a.lateCreditNotes.reduce((n, x) => n + x.taxPaise, 0))}) is not taken off.`,
         ].filter((x): x is string => !!x)
-        const box = (label: string, v: Sums, sub: string) => <div className="rounded-xl bg-surface p-4 ring-1 ring-line"><p className="text-xs text-muted">{label}</p><p className="mt-1 text-xl font-bold">{rupees(v.cgstPaise + v.sgstPaise + v.igstPaise)}</p><p className="text-xs text-muted">GST on {rupees(v.valuePaise)} · {sub}</p></div>
-        const head = (...h: string[]) => <thead className="bg-surface text-xs font-semibold"><tr>{h.map((x) => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
-        const tax = (r: Sums) => <><td className="px-4 py-2.5">{rupees(r.valuePaise)}</td><td className="px-4 py-2.5">{rupees(r.cgstPaise)}</td><td className="px-4 py-2.5">{rupees(r.sgstPaise)}</td><td className="px-4 py-2.5">{rupees(r.igstPaise)}</td></>
-        const TAX = ['Taxable value', 'CGST', 'SGST/UTGST', 'IGST']
-        const td = (x: React.ReactNode) => <td className="px-4 py-2.5">{x}</td>
+        const box = (label: string, v: Sums, sub: string) => <Kpi label={label} value={rupees(v.cgstPaise + v.sgstPaise + v.igstPaise)} sub={`on ${rupees(v.valuePaise)}, ${sub}`} />
+        const num = (label: string): Column => ({ label, right: true }), TAX = ['Taxable value', 'CGST', 'SGST/UTGST', 'IGST'].map(num)
+        const tax = (r: Sums) => <>{[r.valuePaise, r.cgstPaise, r.sgstPaise, r.igstPaise].map((v, i) => <td key={i} className={numCls}>{rupees(v)}</td>)}</>
+        const rate = (r: { gstPercent: number }) => <td className={numCls}>{r.gstPercent}%</td>
         const business = [...s.b2b, ...s.b2cLarge]
-        const body: Record<Part, { n: number; table: React.ReactNode }> = {
-          b2c: { n: s.b2c.length, table: <>{head('State', 'GST', ...TAX)}<tbody className="divide-y divide-line">{s.b2c.map((r, i) => <tr key={i}>{td(r.place)}{td(`${r.gstPercent}%`)}{tax(r)}</tr>)}</tbody></> },
-          b2b: { n: business.length, table: <>{head('Bill', 'Customer', 'GSTIN', 'GST', ...TAX)}<tbody className="divide-y divide-line">{business.map((r, i) => <tr key={i}>{td(r.docNo)}{td(r.customer)}{td(r.customerGstin ?? '-')}{td(`${r.gstPercent}%`)}{tax(r)}</tr>)}</tbody></> },
-          exempt: { n: s.exempt.length, table: <>{head('Buyer', 'Treatment', 'Value')}<tbody className="divide-y divide-line">{s.exempt.map((r, i) => <tr key={i}>{td(r.buyer)}{td(taxText({ taxCategory: r.category, gstPercent: 0 }))}{td(rupees(r.valuePaise))}</tr>)}</tbody></> },
-          hsn: { n: s.hsn.length, table: <>{head('HSN or SAC', 'Buyer', 'Quantity', 'GST', ...TAX)}<tbody className="divide-y divide-line">{s.hsn.map((r, i) => <tr key={i}>{td(r.hsn || <span className="text-amber-700">Not entered</span>)}{td(r.buyer === 'B2B' ? 'Business' : 'Patient')}{td(`${r.quantity}${r.unit ? ` ${r.unit}` : ''}`)}{td(`${r.gstPercent}%`)}{tax(r)}</tr>)}</tbody></> },
-          credit: { n: s.creditNotes.length, table: <>{head('Credit note', 'Against', 'Customer', 'GST', ...TAX)}<tbody className="divide-y divide-line">{s.creditNotes.map((r, i) => <tr key={i}>{td(r.docNo)}{td(r.against)}{td(r.customer)}{td(`${r.gstPercent}%`)}{tax(r)}</tr>)}</tbody></> },
-          docs: { n: s.documents.length, table: <>{head('Paper', 'From', 'To', 'Total', 'Cancelled')}<tbody className="divide-y divide-line">{s.documents.map((r, i) => <tr key={i}>{td(r.nature)}{td(r.first)}{td(r.last)}{td(r.count)}{td(r.cancelled)}</tr>)}</tbody></> },
+        const body: Record<Part, { head: (string | Column)[]; rows: React.ReactNode[] }> = {
+          b2c: { head: ['State', num('GST'), ...TAX], rows: s.b2c.map((r, i) => <tr key={i}><td>{r.place}</td>{rate(r)}{tax(r)}</tr>) },
+          b2b: { head: ['Bill', 'Customer', 'GSTIN', num('GST'), ...TAX], rows: business.map((r, i) => <tr key={i}><td className="whitespace-nowrap font-medium">{r.docNo}</td><td>{r.customer}</td><td>{r.customerGstin || '-'}</td>{rate(r)}{tax(r)}</tr>) },
+          exempt: { head: ['Buyer', 'Treatment', num('Value')], rows: s.exempt.map((r, i) => <tr key={i}><td>{r.buyer}</td><td>{taxText({ taxCategory: r.category, gstPercent: 0 })}</td><td className={numCls}>{rupees(r.valuePaise)}</td></tr>) },
+          hsn: { head: ['HSN or SAC', 'Buyer', num('Quantity'), num('GST'), ...TAX], rows: s.hsn.map((r, i) => <tr key={i}><td>{r.hsn || <span className="text-amber-800">Not entered</span>}</td><td>{r.buyer === 'B2B' ? 'Business' : 'Patient'}</td><td className={numCls}>{r.quantity}{r.unit ? ` ${r.unit}` : ''}</td>{rate(r)}{tax(r)}</tr>) },
+          credit: { head: ['Credit note', 'Against', 'Customer', num('GST'), ...TAX], rows: s.creditNotes.map((r, i) => <tr key={i}><td className="whitespace-nowrap font-medium">{r.docNo}</td><td className="whitespace-nowrap">{r.against}</td><td>{r.customer}</td>{rate(r)}{tax(r)}</tr>) },
+          docs: { head: ['Paper', 'From', 'To', num('Total'), num('Cancelled')], rows: s.documents.map((r, i) => <tr key={i}><td>{r.nature}</td><td className="whitespace-nowrap">{r.first}</td><td className="whitespace-nowrap">{r.last}</td><td className={numCls}>{r.count}</td><td className={numCls}>{r.cancelled}</td></tr>) },
         }
         return (
           <>
             <Notice title={items.length > 1 ? 'Look at these first' : undefined} items={items} />
             <div className="grid gap-3 sm:grid-cols-3">{box('GST on bills', s.totals.sales, `${s.totals.documents} bills`)}{box('Taken off by credit notes', s.totals.credits, `${s.totals.creditNotes} notes`)}{box('Net GST', s.totals.net, 'bills less credit notes')}</div>
             <div className="flex flex-wrap items-center gap-2">
-              {PARTS.map((p) => <button key={p.k} aria-pressed={part === p.k} onClick={() => setPart(p.k)} className={`rounded-full px-3.5 py-2 text-sm font-medium ring-1 focus-visible:ring-4 focus-visible:ring-brand-200 ${part === p.k ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line hover:text-ink'}`}>{p.label}</button>)}
-              <Button variant="ghost" className="ml-auto !py-2" disabled={dl.isPending} onClick={() => dl.mutate()}><Download size={15} /> CSV</Button>
+              {PARTS.map((p) => <button key={p.k} aria-pressed={part === p.k} onClick={() => setPart(p.k)} className={`rounded-xl px-3.5 py-2 text-sm font-medium outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200 ${part === p.k ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-muted ring-line hover:text-ink'}`}>{p.label}</button>)}
+              <Button variant="ghost" className="ml-auto" disabled={dl.isPending} onClick={() => dl.mutate()}><Download size={15} /> CSV</Button>
             </div>
             {dl.error && <p role="alert" className="text-sm text-red-600">{dl.error.message}</p>}
-            <div className="max-h-96 overflow-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[640px] text-left text-sm">{body[part].table}</table>{body[part].n === 0 && <p className="py-8 text-center text-sm text-muted">Nothing here for these dates.</p>}</div>
+            <Table label={PARTS.find((p) => p.k === part)!.label} minWidth={760} dense head={body[part].head} empty={body[part].rows.length ? undefined : <Empty>Nothing here for these dates.</Empty>}>{body[part].rows}</Table>
           </>
         )
       }}</Load>

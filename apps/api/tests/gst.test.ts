@@ -325,7 +325,7 @@ describe("medicines", () => {
     const sup = await ok(call(pharm, "POST", "/suppliers", { name: `Supplier ${seq}`, gstin: "24AAICS5593B1ZC" }));
     assert.equal((await call(pharm, "POST", "/suppliers", { name: "Bad", gstin: "24AAICS5593B1ZD" })).status, 400);
     const m = await medicine();
-    const grn = (billDate: string, gstPercent: number) => call(pharm, "POST", "/goods-receipts", { supplierId: sup.id, billNo: "S-1", billDate, lines: [{ medicineId: m.id, batchNo: `P${++seq}`, expiryDate: day(400), qty: 10, costPaise: 1_120, gstPercent }] });
+    const grn = (billDate: string, gstPercent: number) => call(pharm, "POST", "/goods-receipts", { supplierId: sup.id, billNo: `S-${++seq}`, billDate, lines: [{ medicineId: m.id, batchNo: `P${++seq}`, expiryDate: day(400), qty: 10, costPaise: 1_120, gstPercent }] });
     // A rate that was in force for ten days last month, as when a notification changes one.
     await admin.gstRule.create({ data: { kind: "GOODS_RATE", label: "Ended", ratePercent: 3, effectiveFrom: new Date(day(-40)), effectiveTo: new Date(day(-30)), source: "Made up for this test" } });
     try {
@@ -333,7 +333,7 @@ describe("medicines", () => {
       await ok(grn(day(-35), 3));
     } finally { await admin.gstRule.deleteMany({ where: { source: "Made up for this test" } }); }
     const csv = String(await ok(call(owner, "GET", `/exports/GST_PURCHASES?from=${today}&to=${today}`)));
-    assert.match(csv, /24AAICS5593B1ZC,S-1,\d{4}-\d\d-\d\d,.*,3,108\.74,3\.26,112\.00/);
+    assert.match(csv, /24AAICS5593B1ZC,S-\d+,\d{4}-\d\d-\d\d,.*,3,108\.74,3\.26,112\.00/);
   });
 });
 

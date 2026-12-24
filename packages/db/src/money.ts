@@ -6,6 +6,8 @@ export interface MoneySettings {
   cashLimitPaise: number;
   /** The most each role may take off a bill by itself, in percent. Above it a second person approves. */
   discountCeilings: Record<string, number>;
+  /** How much of what it bills the hospital aims to collect, in percent. Null until someone sets it: then nothing is called too low. */
+  collectionTargetPercent: number | null;
 }
 /**
  * Two lakh rupees is the amount in section 186(1) of the Income-tax Act, 2025, in force since 1 April 2026 (section 269ST of the 1961 Act before
@@ -16,7 +18,7 @@ export interface MoneySettings {
  *
  * The discount ceilings are only a cautious starting point for the hospital to change. They come from no law or standard.
  */
-export const DEFAULT_MONEY_SETTINGS: MoneySettings = { cashLimitOn: true, cashLimitPaise: 20_000_000, discountCeilings: { OWNER: 100, ADMIN: 10 } };
+export const DEFAULT_MONEY_SETTINGS: MoneySettings = { cashLimitOn: true, cashLimitPaise: 20_000_000, discountCeilings: { OWNER: 100, ADMIN: 10 }, collectionTargetPercent: null };
 export const DEFAULT_CEILING = 5;
 
 export async function getMoneySettings(tx: TenantTx, tenantId: string): Promise<MoneySettings> {

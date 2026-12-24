@@ -39,14 +39,14 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
     // The shortest way to a first patient seen and billed comes first, in the order it is done.
     const steps: Step[] = [
       { key: "profile", title: `Your ${store ? "shop" : tenant.kind === "CLINIC" ? "clinic" : "hospital"}'s details`, detail: `The name, address and phone printed on every bill${store ? "" : " and prescription"}.`, done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
-      { key: "gst", title: "GST", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
+      { key: "gst", title: "GST", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=tax" },
       ...(store ? [] : [{ key: "doctors", title: "Doctors, their hours and fees", detail: "The days and times each doctor sees patients, and the consultation fee.", done: data.doctors > 0, href: "/settings?tab=doctors" }]),
       ...(pharmacy ? [{ key: "medicines", title: "Medicines and opening stock", detail: "Bring them in from a spreadsheet with batch, expiry and quantity.", done: data.medicines > 0 && data.stock > 0, href: "/pharmacy/inventory", optional: !store }] : []),
       store ? { key: "first", title: "Your first sale", detail: "Open the counter, sell one medicine and print the bill.", done: data.sales > 0, href: "/pharmacy/pos" }
         : { key: "first", title: "Your first patient and bill", detail: "At the front desk, press New patient. They are registered, given a token and billed in one step.", done: data.visits > 0, href: "/checkin" },
-      { key: "staff", title: "Your team", detail: "Give every person their own sign-in and a role.", done: members > 1, href: "/settings?tab=team", optional: tenant.kind !== "HOSPITAL" },
+      { key: "staff", title: "Your team", detail: "Give every person their own sign-in and a role.", done: members > 1, href: "/staff", optional: tenant.kind !== "HOSPITAL" },
       ...(store ? [] : [{ key: "patients", title: "Your patient register", detail: "Bring the patients you already have in from a spreadsheet.", done: data.patients > 0, href: "/patients", optional: true }]),
-      ...(pharmacy ? [{ key: "licence", title: "Drug licence on medicine bills", detail: "The licence number is printed on every medicine bill.", done: !!p.drugLicence, href: "/settings?tab=profile", optional: true }] : []),
+      ...(pharmacy ? [{ key: "licence", title: "Drug licence on medicine bills", detail: "The licence number is printed on every medicine bill.", done: !!p.drugLicence, href: "/settings?tab=licence", optional: true }] : []),
       { key: "payments", title: "Take payments by UPI", detail: paymentsLive ? "Online payment links are switched on." : "Add your UPI id, and a QR code for the exact amount shows while you take a payment. Payment links need a payment gateway account.", done: !!p.upiVpa || paymentsLive, href: "/settings?tab=profile", optional: true },
       { key: "messages", title: "SMS and WhatsApp", detail: messagingLive ? "Messages are sent through your provider." : "No message reaches a patient until an SMS or WhatsApp provider is connected.", done: messagingLive, href: "/messages", optional: true },
     ];

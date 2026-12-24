@@ -3,7 +3,7 @@ import type { PrismaClient, TenantTx } from "@hms/db";
 import { dueOn, invoiceInclude } from "./billing";
 import { rupees, whoPays } from "./credits";
 import { SCHEDULE_LABEL } from "./rule65";
-import { issuerOf, taxBreakup, type Seller } from "./tax";
+import { issuerOf, logoOf, taxBreakup, type Seller } from "./tax";
 import type { Bill, BillLine, CreditNotePaper } from "./taxPdf";
 import { httpError } from "./util";
 
@@ -32,7 +32,7 @@ async function billOf(db: PrismaClient, tx: TenantTx, tenant: Tenant, inv: Await
   const payer = who.company?.duePaise ? { name: who.company.name, paise: who.company.duePaise } : null;
   const gst = old ? inv.taxPaise > 0 : inv.docType !== "RECEIPT";
   return {
-    title: old && inv.taxPaise > 0 && seller.gstin ? DOC_TITLE.TAX_INVOICE : DOC_TITLE[inv.docType as DocType | "INVOICE"], number: inv.invoiceNo, date: inv.createdAt, seller, gst, taxed: inv.taxPaise > 0,
+    title: old && inv.taxPaise > 0 && seller.gstin ? DOC_TITLE.TAX_INVOICE : DOC_TITLE[inv.docType as DocType | "INVOICE"], number: inv.invoiceNo, date: inv.createdAt, seller, logo: await logoOf(tx, tenant.id), gst, taxed: inv.taxPaise > 0,
     buyer: { name: inv.patient?.fullName ?? inv.customerName ?? "Walk-in customer", lines: [inv.patient ? `Patient no. ${inv.patient.patientNo}` : "", inv.patient?.phone ?? inv.customerPhone ?? "", inv.customerAddress ?? "", inv.customerGstin ? `GSTIN ${inv.customerGstin}` : ""].filter(Boolean) },
     meta: [...(inv.placeOfSupply ? ([["Place of supply", stateText(inv.placeOfSupply)!]] as [string, string][]) : []), ...(by ? ([["Billed by", by]] as [string, string][]) : [])],
     lines, taxRows: taxBreakup(inv), stateTax: stateTaxName(seller.stateCode), subtotalPaise: inv.subtotalPaise, discountPaise: inv.discountPaise, totalPaise: inv.totalPaise, taxPaise: inv.taxPaise,
@@ -78,7 +78,7 @@ export async function loadCreditNote(tx: TenantTx, id: string, branchIds: string
     rows.set(r.gstPercent, { ...r, taxablePaise: r.taxablePaise + l.valuePaise, cgstPaise: r.cgstPaise + l.cgstPaise, sgstPaise: r.sgstPaise + l.sgstPaise, igstPaise: r.igstPaise + l.igstPaise });
   }
   return {
-    number: n.noteNo, date: n.createdAt, seller, against: { title: DOC_TITLE[n.invoice.docType as DocType | "INVOICE"], number: n.invoice.invoiceNo, date: n.invoice.createdAt }, reason: n.reason, returnNo: n.saleReturn?.returnNo ?? null, withinTime: n.withinTime,
+    number: n.noteNo, date: n.createdAt, seller, logo: await logoOf(tx, n.tenantId), against: { title: DOC_TITLE[n.invoice.docType as DocType | "INVOICE"], number: n.invoice.invoiceNo, date: n.invoice.createdAt }, reason: n.reason, returnNo: n.saleReturn?.returnNo ?? null, withinTime: n.withinTime,
     buyer: { name: n.invoice.patient?.fullName ?? n.invoice.customerName ?? "Walk-in customer", lines: [n.invoice.patient ? `Patient no. ${n.invoice.patient.patientNo}` : "", n.invoice.patient?.phone ?? n.invoice.customerPhone ?? "", n.invoice.customerAddress ?? "", n.invoice.customerGstin ? `GSTIN ${n.invoice.customerGstin}` : ""].filter(Boolean) },
     placeOfSupply: stateText(n.invoice.placeOfSupply), stateTax: stateTaxName(seller.stateCode), taxRows: [...rows.values()], valuePaise: n.valuePaise, totalPaise: n.totalPaise, taxPaise: n.cgstPaise + n.sgstPaise + n.igstPaise,
     lines: n.lines.map((l) => ({ name: l.invoiceLine.description, details: [], hsn: l.invoiceLine.hsnSac, qty: l.quantity, unit: l.invoiceLine.unitLabel, ratePaise: l.invoiceLine.unitPaise, discountPaise: 0, valuePaise: l.valuePaise, gstPercent: l.invoiceLine.gstPercent, category: l.invoiceLine.taxCategory, taxPaise: taxOf(l), amountPaise: l.amountPaise })),

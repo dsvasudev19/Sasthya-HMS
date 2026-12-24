@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { discountFields, lineKindSchema, paymentMethodSchema, taxCategorySchema } from "@hms/contracts";
-import { checkRate } from "../tax";
+import { checkRate, headOf } from "../tax";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope, need } from "../authz";
 import { createInvoice, feeTax, recordPayment } from "../billing";
@@ -249,9 +249,9 @@ export default async function companyRoutes(app: FastifyInstance, { db }: { db: 
       return s;
     });
   });
-  const statement = async (req: FastifyRequest, id: string): Promise<StatementPaper & { id: string; accountId: string; branch: { name: string; address: string | null; phone: string | null }; lines: (StatementPaper["lines"][number] & { chargeId: string; invoiceId: string })[] }> =>
+  const statement = async (req: FastifyRequest, id: string): Promise<StatementPaper & { id: string; accountId: string; branch: { id: string; name: string; address: string | null; phone: string | null }; lines: (StatementPaper["lines"][number] & { chargeId: string; invoiceId: string })[] }> =>
     withTenant(db, staff(req).tid, async (tx) => {
-      const s = await tx.companyStatement.findFirst({ where: { id, ...inScope(req) }, include: { branch: { select: { name: true, address: true, phone: true } }, account: { include: { payer: true } }, lines: { include: { charge: { include: { invoice: { select: { invoiceNo: true, createdAt: true, totalPaise: true } }, patient: { select: { fullName: true } }, member: { select: { employeeNo: true } }, allocations: { where: { receipt: { OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] } }, include: { receipt: true } } } } } } } });
+      const s = await tx.companyStatement.findFirst({ where: { id, ...inScope(req) }, include: { branch: { select: { id: true, name: true, address: true, phone: true } }, account: { include: { payer: true } }, lines: { include: { charge: { include: { invoice: { select: { invoiceNo: true, createdAt: true, totalPaise: true } }, patient: { select: { fullName: true } }, member: { select: { employeeNo: true } }, allocations: { where: { receipt: { OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] } }, include: { receipt: true } } } } } } } });
       if (!s) throw httpError(404, "Statement not found");
       const rows = s.lines.sort((x, y) => x.charge.invoice.createdAt.getTime() - y.charge.invoice.createdAt.getTime());
       const receipts = new Map<string, StatementPaper["receipts"][number]>();
@@ -266,9 +266,7 @@ export default async function companyRoutes(app: FastifyInstance, { db }: { db: 
   app.get("/companies/statements/:id", read, async (req) => statement(req, idParam.parse(req.params).id));
   app.get("/companies/statements/:id/pdf", read, async (req, reply: FastifyReply) => {
     const s = await statement(req, idParam.parse(req.params).id);
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid }, select: { name: true } });
-    const p = await withTenant(db, staff(req).tid, async (tx) => (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId: staff(req).tid, key: "profile" } } }))?.value as { legalName?: string; address?: string; phone?: string; gstin?: string } | undefined);
-    const bytes = await statementPdf(s, { name: p?.legalName || tenant.name, address: p?.address || s.branch.address, phone: p?.phone || s.branch.phone, gstin: p?.gstin });
+    const bytes = await statementPdf(s, await withTenant(db, staff(req).tid, (tx) => headOf(tx, staff(req).tid, s.branch.id)));
     return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="${s.statementNo}.pdf"`).send(bytes);
   });
   app.get("/companies/statements/:id/csv", read, async (req, reply: FastifyReply) => {

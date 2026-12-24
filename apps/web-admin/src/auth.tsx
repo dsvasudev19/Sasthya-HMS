@@ -92,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     moneyUser(r.user.id)
     draftUser(r.user.id)
     const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
+    if (meRef.current && whoKey(meRef.current) !== whoKey(next)) forgetDrafts()
     session.show(whoKey(next))
     session.setLocked(false)
     session.noteIdle(false)

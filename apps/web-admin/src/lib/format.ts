@@ -34,4 +34,8 @@ export const fmtDate = (iso: string | null | undefined) =>
 export const RELATION: Record<string, string> = { SPOUSE: 'husband or wife', CHILD: 'child', PARENT: 'parent', SIBLING: 'brother or sister', OTHER: 'relative' }
 
 /** Where a bill came from, in words. */
-export const BILL_SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', ER: 'Emergency', OT: 'Day-care surgery', PHARMACY: 'Pharmacy', LAB: 'Laboratory', PACKAGE: 'Packages', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }
+export const BILL_SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', ER: 'Emergency', OT: 'Day-care surgery', PHARMACY: 'Pharmacy', LAB: 'Laboratory', PACKAGE: 'Packages', HEALTH_CARD: 'Health cards', MANUAL: 'Services and other' }
+
+const short = (n: number, unit: string) => `₹${(Math.abs(n) >= 100 ? n.toFixed(0) : n.toFixed(1)).replace(/\.0$/, '')}${unit}`
+/** For the numbers beside a chart, where a full amount does not fit: "₹2.5 L", "₹40 K". */
+export const shortRupees = (paise: number) => { const r = paise / 100, a = Math.abs(r); return a >= 10_000_000 ? short(r / 10_000_000, ' Cr') : a >= 100_000 ? short(r / 100_000, ' L') : a >= 1000 ? short(r / 1000, ' K') : `₹${Math.round(r)}` }

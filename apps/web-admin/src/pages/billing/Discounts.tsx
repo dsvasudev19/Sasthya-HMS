@@ -1,3 +1,4 @@
+import { Empty, numCls, Table } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
@@ -52,13 +53,7 @@ function DiscountReport() {
         <>
           <p className="text-sm"><b>{rupees(r.discountPaise)}</b> given away on {rupees(r.billedPaise)} billed, {r.percent}%.</p>
           {r.byPerson.length > 0 && <ul className="flex flex-wrap gap-2 text-sm">{r.byPerson.map((p) => <li key={p.name} className="rounded-xl bg-surface px-3 py-2 ring-1 ring-line"><b>{p.name}</b> {rupees(p.discountPaise)} on {p.bills} bill{p.bills > 1 ? 's' : ''}</li>)}</ul>}
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[820px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Bill', 'Customer', 'Before discount', 'Discount', 'Reason', 'Given by', 'Agreed by'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line">{r.rows.map((x) => <tr key={x.id}><td className="px-4 py-3"><button className="font-semibold text-brand-700 hover:underline" onClick={() => setBill(x.id)}>{x.invoiceNo}</button><span className="block text-xs text-muted">{fmtDate(x.createdAt)}</span></td><td className="px-4 py-3">{x.customer}</td><td className="px-4 py-3">{rupees(x.subtotalPaise)}</td><td className="px-4 py-3 font-semibold">{rupees(x.discountPaise)} <span className="font-normal text-muted">{x.percent}%</span></td><td className="px-4 py-3">{x.reason ?? <span className="text-muted">Not recorded</span>}</td><td className="px-4 py-3">{x.givenBy ?? '-'}</td><td className="px-4 py-3">{x.approvedBy ?? '-'}</td></tr>)}</tbody>
-            </table>
-            {r.rows.length === 0 && <p className="py-10 text-center text-sm text-muted">No discount was given in these days.</p>}
-          </div>
+          <Table label="Discounts given" minWidth={820} head={['Bill', 'Customer', { label: 'Before discount', right: true }, { label: 'Discount', right: true }, 'Reason', 'Given by', 'Agreed by']} empty={r.rows.length === 0 && <Empty>No discount was given in these days.</Empty>}>{r.rows.map((x) => <tr key={x.id}><td><button className="font-semibold text-brand-700 hover:underline" onClick={() => setBill(x.id)}>{x.invoiceNo}</button><span className="block text-xs text-muted">{fmtDate(x.createdAt)}</span></td><td>{x.customer}</td><td className={numCls}>{rupees(x.subtotalPaise)}</td><td className={`${numCls} font-semibold`}>{rupees(x.discountPaise)} <span className="font-normal text-muted">{x.percent}%</span></td><td>{x.reason ?? <span className="text-muted">Not recorded</span>}</td><td>{x.givenBy ?? '-'}</td><td>{x.approvedBy ?? '-'}</td></tr>)}</Table>
         </>
       )}
       {bill && <InvoiceModal invoiceId={bill} onClose={() => setBill(null)} />}

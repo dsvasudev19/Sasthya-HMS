@@ -4,7 +4,9 @@ import { useAuth } from '../auth'
 import { listedAs } from './access'
 import { viewsFor } from './workspace'
 
-export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean }
+export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean }
+/** What a pharmacy on its own uses outside its own workspace. */
+export const PHARMACY_PAGES = ['/staff', '/settings', '/security']
 /** Every page of the app, once. The menu and the search box are both made from this list, so a page cannot be in one and missing from the other. */
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: 'Front office', items: [
@@ -34,13 +36,13 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/executive', label: 'Overview', icon: <Gauge size={18} />, feature: 'reports', words: 'chairman performance month' },
     { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports', words: 'analytics figures' },
     { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports', words: 'download spreadsheet excel gst' },
-    { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce', words: 'roster attendance leave shifts payouts' },
+    { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, words: 'people team access roles sign-ins roster attendance leave shifts payouts' },
     { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging', words: 'sms whatsapp reminders' },
     { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback', words: 'ratings' },
     { to: '/queue-display', label: 'Waiting-room screens', icon: <Tv size={18} />, words: 'tv queue token display' },
-    { to: '/organization', label: 'Organization', icon: <Building2 size={18} />, words: 'people access seats' },
+    { to: '/organization', label: 'Branches', icon: <Building2 size={18} />, words: 'organization compare branches side by side', group: true },
     { to: '/audit', label: 'Audit trail', icon: <Shield size={18} />, words: 'log history who' },
-    { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, words: 'profile doctors price list branches roles plan subscription' },
+    { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, words: 'hospital profile logo doctors hours price list gst branches licence safety plan subscription' },
     { to: '/security', label: 'My sign-in', icon: <Lock size={18} />, words: 'password security two-step devices sessions', aside: true },
   ] },
 ]
@@ -57,12 +59,15 @@ export function useMenu(): { title: string; items: Listed[] }[] {
     return GROUPS.map((g) => ({
       title: g.title,
       items: g.items.flatMap((i): Listed[] => {
-        if (pharmacyOnly && i.to !== '/settings' && i.to !== '/security') return []
+        if (pharmacyOnly && !PHARMACY_PAGES.includes(i.to)) return []
+        if (i.group && (me?.branches.length ?? 0) < 2) return []
+        // People and their access are always there. Someone without them only comes here for duty and leave, which the plan may not include.
+        if (i.to === '/staff' && !can('team:manage', 'policies:manage') && !hasFeature('workforce') && !isReadOnly('workforce')) return []
         if (i.to === '/checkin' && deskIsHome) return [] // it is their first page already
         const as = listedAs(i, { can, hasFeature, isReadOnly })
         if (!as) return []
         // Without the right to plan rosters, the staff page holds a person's own shifts and leave.
-        return [{ ...i, as, ...(i.to === '/staff' && !can('roster:read') ? { label: 'My shifts and leave' } : i.to === '/' && deskIsHome ? { label: 'Front desk', icon: <ScanLine size={18} /> } : {}) }]
+        return [{ ...i, as, ...(i.to === '/staff' && !can('roster:read', 'team:manage', 'policies:manage') ? { label: 'My shifts and leave' } : i.to === '/' && deskIsHome ? { label: 'Front desk', icon: <ScanLine size={18} /> } : {}) }]
       }),
     })).filter((g) => g.items.length > 0)
   }, [me, can, hasFeature, isReadOnly])

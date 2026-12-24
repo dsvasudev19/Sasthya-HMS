@@ -178,7 +178,7 @@ export const hsnSchema = z.string().trim().refine(isHsn, "An HSN or SAC code has
 export const gstinSchema = z.string().trim().toUpperCase().superRefine((v, ctx) => { const problem = gstinProblem(v); if (problem) ctx.addIssue({ code: "custom", message: problem }); });
 const stateCode = z.string().refine((v) => v in GST_STATES, "Choose a State");
 /** An empty box clears the field. */
-const clearable = <T extends z.ZodType>(t: T) => t.or(z.literal("").transform(() => null)).nullable().optional();
+const clearable = <T extends z.ZodType>(t: T) => z.string().trim().length(0).transform(() => null).or(t).nullable().optional();
 const taxChoice = { taxCategory: taxCategorySchema.optional(), gstPercent: gstRate.optional() };
 /** Who the bill is made out to, when it is a business, a large bill, or someone who asks for the details to be printed. */
 const billedTo = { customerGstin: gstinSchema.optional(), customerAddress: z.string().trim().max(300).optional(), customerState: stateCode.optional() };
@@ -588,7 +588,9 @@ const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const platformTenantPatch = z.object({
   planCode: planCodeSchema.optional(),
   status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional(),
+  /** Kept in both audit trails. Suspending and closing cannot be done without one. */
   suspendedReason: z.string().trim().max(200).optional(),
+  reason: z.string().trim().max(200).optional(),
   extendTrialDays: z.number().int().min(1).max(365).optional(),
   // More time for an overdue invoice: required when a hospital that still owes is switched back on. The day is included.
   graceUntil: ymd.optional(),
@@ -633,6 +635,8 @@ export const CASH_LIMIT_PAISE = 20_000_000;
 export const moneySettingsInput = z.object({
   cashLimitOn: z.boolean(), cashLimitPaise: z.number().int().min(100_000).max(CASH_LIMIT_PAISE),
   discountCeilings: z.record(z.string().regex(/^[A-Z][A-Z0-9_]{1,30}$/), z.number().min(0).max(100)),
+  /** Left as it is when a form does not send it. */
+  collectionTargetPercent: z.number().int().min(1).max(100).nullable().optional(),
   reason: z.string().trim().max(300).optional(),
 });
 export const profileInput = z.object({
@@ -662,6 +666,9 @@ export const profileInput = z.object({
   if (v.gstin && v.stateCode && v.gstin.slice(0, 2) !== v.stateCode) ctx.addIssue({ code: "custom", path: ["stateCode"], message: "The State does not match the GSTIN" });
 });
 
+/** A picture small enough to travel with every bill. Its first bytes must be those of the format it says it is. */
+export const logoInput = z.object({ image: z.string().max(280_000, "This picture is too large. Choose one under 200 KB.").regex(/^data:image\/(png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+={0,2}$/, "Choose a PNG or JPEG picture").nullable() });
+
 // ── branches, doctors, access control ──
 export const branchInput = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2,8}$/, "2 to 8 letters or digits"),
@@ -679,9 +686,9 @@ export const staffBranchesInput = z.object({ branchIds: z.array(z.string().uuid(
 
 export const doctorProfileInput = z.object({
   displayName: z.string().trim().min(2).max(100),
-  specialty: z.string().trim().max(80).optional(),
-  qualification: z.string().trim().max(120).optional(),
-  registrationNo: z.string().trim().max(40).optional(),
+  specialty: clearable(z.string().trim().max(80)),
+  qualification: clearable(z.string().trim().max(120)),
+  registrationNo: clearable(z.string().trim().max(40)),
   feeInPersonPaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   feeTelePaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   slotMinutes: z.number().int().min(5).max(120).default(15),
@@ -733,7 +740,8 @@ export const overrideInput = z.object({
   expiresAt: z.coerce.date().nullable().optional(),
 });
 export const auditQuery = z.object({
-  action: z.string().trim().max(60).optional(),
+  /** The start of an action, like "access.". Several can be given with commas. */
+  action: z.string().trim().max(200).optional(),
   actor: z.string().uuid().optional(),
   entity: z.string().trim().max(40).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -772,7 +780,8 @@ export const saleReturnInput = z.object({
   unclearedOk: z.boolean().optional(),
 });
 export const supplierInput = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20).optional(), gstin: gstinSchema.optional(), address: z.string().trim().max(300).optional() });
-export const supplierPatch = supplierInput.partial().extend({ active: z.boolean().optional() });
+// Null takes a detail off again.
+export const supplierPatch = supplierInput.partial().extend({ phone: supplierInput.shape.phone.nullable(), gstin: supplierInput.shape.gstin.nullable(), address: supplierInput.shape.address.nullable(), active: z.boolean().optional() });
 export const purchaseOrderInput = z.object({
   supplierId: z.string().uuid(),
   notes: z.string().trim().max(300).optional(),
@@ -787,6 +796,8 @@ export const goodsReceiptInput = z.object({
   billDate: ymdSchema.refine((d) => d <= istDate(), "The supplier's bill cannot be dated in the future").refine((d) => d >= addDaysTo(istDate(), -366), "The supplier's bill is more than a year old. Check the date.").optional(),
   /** More than was ordered has arrived, within the allowed margin, and the person receiving it has seen that. */
   acceptExtra: z.boolean().default(false),
+  /** This supplier's bill number is already in the books, and the person receiving the goods has seen that. */
+  acceptSameBill: z.boolean().default(false),
   lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money,
     // As printed on the supplier's bill; the cost per unit includes the tax.
     gstPercent: gstRate.optional(), hsnCode: hsnSchema.optional() })).min(1).max(100),

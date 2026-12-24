@@ -1,4 +1,6 @@
 import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
+import { headOn, type Letterhead } from "./letter";
 import type { chartOf } from "./wardMedicines";
 
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
@@ -7,22 +9,15 @@ const dr = (n: string) => (n ? `Dr ${n.replace(/^Dr\.? /i, "")}` : "");
 const TEAL = "#0f5a5b", INK = "#111827", MUTE = "#6b7280", LINE = "#d1d5db", RED = "#b91c1c";
 const TYPE_LABEL: Record<string, string> = { RECOVERED: "Recovered, sent home", REFERRED: "Referred to another hospital", LAMA: "Left against medical advice", ABSCONDED: "Left without telling the hospital", DEATH: "Died" };
 
-// The built-in fonts hold Western letters only. Signs with a plain twin are written with it; anything else is said to be missing, because a garbled
-// instruction on a discharge paper is worse than a gap that sends the reader to the screen.
-const TWIN: Record<string, string> = { "₂": "2", "₹": "Rs ", "−": "-", "≥": ">=", "≤": "<=", "→": "to", "′": "'", "″": '"', "\u00a0": " ", "\u202f": " ", "\u2011": "-" };
-export const printable = (t: string) => t.replace(/[₂₹−≥≤→′″\u00a0\u202f\u2011]/g, (c) => TWIN[c]!).replace(/[^\n\r\t\x20-\x7e\u00a1-\u00ff‘’‚“”„–—•…€™ŠšŽžŒœŸƒˆ˜†‡‰‹›]+(?:\s+[^\n\r\t\x20-\x7e\u00a1-\u00ff‘’‚“”„–—•…€™ŠšŽžŒœŸƒˆ˜†‡‰‹›]+)*/g, "[in another script: read it on screen]");
-
 const pages = (o: PDFKit.PDFDocumentOptions, draw: (pdf: PDFKit.PDFDocument) => void) => new Promise<Buffer>((resolve, reject) => {
-  const pdf = new PDFDocument({ size: "A4", bufferPages: true, ...o }), chunks: Buffer[] = [];
-  const text = pdf.text.bind(pdf) as (t: string, ...r: unknown[]) => PDFKit.PDFDocument, height = pdf.heightOfString.bind(pdf);
-  pdf.text = ((t: string, ...r: unknown[]) => text(printable(String(t)), ...r)) as typeof pdf.text; pdf.heightOfString = (t, o) => height(printable(String(t)), o);
+  const pdf = anyScript(new PDFDocument({ size: "A4", bufferPages: true, ...o })), chunks: Buffer[] = [];
   pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
   draw(pdf); pdf.end();
 });
 
 export interface TakeHome { name: string; dose: string; howOften: string; days?: number; instructions?: string }
 export interface SummaryPdf {
-  hospital: { name: string; address?: string | null; phone?: string | null }; admissionNo: string; admittedAt: Date; dischargedAt: Date; type: string; doctor: string; signedBy: string; ward: string; reason: string;
+  hospital: Letterhead; admissionNo: string; admittedAt: Date; dischargedAt: Date; type: string; doctor: string; signedBy: string; ward: string; reason: string;
   patient: { name: string; patientNo: string; gender?: string | null; ageYears?: number | null; phone?: string | null; allergies: string[]; allergyStatus?: string };
   summary: { diagnosis: string; course?: string; treatment?: string; condition?: string; advice?: string; medicines?: string; noMedicines?: boolean; takeHome?: TakeHome[]; warningSigns?: string; followUpOn?: string; followUpWith?: string };
 }
@@ -33,14 +28,7 @@ export function dischargeSummaryPdf(d: SummaryPdf): Promise<Buffer> {
   return pages({ margins: { top: 44, left: L, right: 44, bottom: 20 }, info: { Title: `Discharge summary ${d.admissionNo}`, Producer: "Swasthya HMS" } }, (pdf) => {
     let y = 44;
     const room = (h: number) => { if (y + h > END) { pdf.addPage(); y = 44; pdf.fillColor(MUTE).font("Helvetica").fontSize(8.5).text(`${d.patient.name}  ·  ${d.patient.patientNo}  ·  ${d.admissionNo}`, L, y); y += 20; } };
-    pdf.fillColor(TEAL).font("Helvetica-Bold").fontSize(16).text(d.hospital.name, L, y, { width: 320 });
-    pdf.fillColor("#444").font("Helvetica").fontSize(9);
-    for (const l of [d.hospital.address, d.hospital.phone && `Phone ${d.hospital.phone}`].filter(Boolean) as string[]) pdf.text(l, { width: 320 });
-    const left = pdf.y;
-    pdf.fillColor(TEAL).font("Helvetica-Bold").fontSize(14).text(d.type === "DEATH" ? "Death summary" : "Discharge summary", 371, y + 1, { width: 180, align: "right" });
-    pdf.fillColor("#444").font("Helvetica").fontSize(9).text(d.admissionNo, 371, y + 20, { width: 180, align: "right" });
-    y = Math.max(left, y + 36) + 8;
-    pdf.moveTo(L, y).lineTo(L + W, y).lineWidth(1).strokeColor(TEAL).stroke(); y += 10;
+    y = headOn(pdf, d.hospital, { title: d.type === "DEATH" ? "Death summary" : "Discharge summary", strong: d.admissionNo, right: [] }, { x: L, w: W, top: y }) + 2;
 
     const age = d.patient.ageYears != null ? `${d.patient.ageYears} years` : "", sex = d.patient.gender ? d.patient.gender[0]! + d.patient.gender.slice(1).toLowerCase() : "";
     pdf.fillColor(INK).font("Helvetica-Bold").fontSize(12.5).text(d.patient.name, L, y); y = pdf.y + 1;
@@ -102,7 +90,7 @@ function foot(pdf: PDFKit.PDFDocument, L: number, W: number, y: number, words: s
 
 type Order = ReturnType<typeof chartOf>[number];
 /** The medicine chart on paper: one row per order, one column per day, with the time and the initials of whoever gave each dose. */
-export function medicineChartPdf(d: { hospital: string; admissionNo: string; admittedAt: Date; bed: string; doctor: string; patient: { fullName: string; patientNo: string; allergies: string[]; allergyStatus: string }; from: Date; to: Date; orders: Order[] }): Promise<Buffer> {
+export function medicineChartPdf(d: { hospital: Letterhead; admissionNo: string; admittedAt: Date; bed: string; doctor: string; patient: { fullName: string; patientNo: string; allergies: string[]; allergyStatus: string }; from: Date; to: Date; orders: Order[] }): Promise<Buffer> {
   const L = 30, W = 782, END = 545, FIRST = 218;
   const days = Array.from({ length: Math.round((d.to.getTime() + 1 - d.from.getTime()) / 86_400_000) }, (_, i) => new Date(d.from.getTime() + i * 86_400_000));
   const cw = (W - FIRST) / Math.max(days.length, 1);
@@ -110,18 +98,19 @@ export function medicineChartPdf(d: { hospital: string; admissionNo: string; adm
   const inDay = (at: Date | null, day: Date) => !!at && at >= day && at.getTime() < day.getTime() + 86_400_000;
   return pages({ layout: "landscape", margins: { top: 30, left: L, right: 30, bottom: 10 }, info: { Title: `Medicine chart ${d.admissionNo}`, Producer: "Swasthya HMS" } }, (pdf) => {
     let y = 30;
-    const top = () => {
-      y = 30;
-      pdf.fillColor(TEAL).font("Helvetica-Bold").fontSize(13).text("Medicine chart", L, y); pdf.fillColor("#444").font("Helvetica").fontSize(9).text(d.hospital, L + 400, y + 2, { width: W - 400, align: "right" });
-      pdf.fillColor(INK).font("Helvetica-Bold").fontSize(10.5).text(d.patient.fullName, L, y + 18, { continued: true }).font("Helvetica").fontSize(9).text(`   ${d.patient.patientNo}  ·  ${d.admissionNo}  ·  ${d.bed || "no bed"}  ·  ${dr(d.doctor)}`);
+    const top = (first = false) => {
+      // The hospital's full head on the first page only: the chart needs the room.
+      if (first) y = headOn(pdf, d.hospital, { title: "Medicine chart", strong: d.admissionNo, right: [] }, { x: L, w: W, top: 30 });
+      else { y = 30; pdf.fillColor(TEAL).font("Helvetica-Bold").fontSize(11).text("Medicine chart, continued", L, y); pdf.fillColor("#444").font("Helvetica").fontSize(9).text(d.hospital.name, L + 400, y + 2, { width: W - 400, align: "right" }); y += 18; }
+      pdf.fillColor(INK).font("Helvetica-Bold").fontSize(10.5).text(d.patient.fullName, L, y, { continued: true }).font("Helvetica").fontSize(9).text(`   ${d.patient.patientNo}  ·  ${d.admissionNo}  ·  ${d.bed || "no bed"}  ·  ${dr(d.doctor)}`);
       const a = d.patient.allergies.length ? `Allergic to: ${d.patient.allergies.join(", ")}` : d.patient.allergyStatus === "NONE_KNOWN" ? "No known allergies" : "Allergies not recorded";
-      pdf.fillColor(d.patient.allergyStatus === "NONE_KNOWN" ? TEAL : RED).font("Helvetica-Bold").fontSize(9.5).text(a, L, y + 33, { width: W });
+      pdf.fillColor(d.patient.allergyStatus === "NONE_KNOWN" ? TEAL : RED).font("Helvetica-Bold").fontSize(9.5).text(a, L, y + 15, { width: W });
       y = pdf.y + 6;
       pdf.rect(L, y, W, 17).fill("#e6f4f3"); pdf.fillColor(TEAL).font("Helvetica-Bold").fontSize(8.5).text("Medicine, dose and order", L + 6, y + 4.5, { width: FIRST - 10 });
       days.forEach((x, i) => pdf.text(x.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", timeZone: "Asia/Kolkata" }), L + FIRST + i * cw + 4, y + 4.5, { width: cw - 6 }));
       y += 17;
     };
-    top();
+    top(true);
     if (!d.orders.length) pdf.fillColor(MUTE).font("Helvetica").fontSize(10).text("No medicines have been ordered.", L, y + 12);
     for (const o of d.orders) {
       const said = [o.when, o.instructions, o.secondCheck ? "Second person checks" : "", `${dr(o.orderedBy ?? "")}, ${date(o.startAt)} ${time(o.startAt)}`, o.stopped ? `STOPPED ${date(o.stopped.at)} ${time(o.stopped.at)}: ${o.stopped.reason}` : ""].filter(Boolean).join("\n");

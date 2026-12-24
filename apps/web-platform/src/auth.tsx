@@ -1,6 +1,7 @@
 import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, refreshSession, session } from './lib/api'
+import { forgetDrafts } from './lib/drafts'
 
 export interface Operator { user: { id: string; name: string | null; signInAs: string | null }; mustChangePassword: boolean; security: { mfaEnabled: boolean; mfaRequired: boolean }; idleMinutes: number }
 type Signed = Operator & { token: string }
@@ -68,7 +69,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const secondStepReady = useCallback(() => setMe((m) => (m ? { ...m, security: { ...m.security, mfaEnabled: true } } : m)), [])
   const logout = useCallback(async () => {
     await api('/auth/platform/logout', { method: 'POST', body: '{}' }).catch(() => undefined)
-    session.setToken(null); session.show(null); meRef.current = null
+    session.setToken(null); session.show(null); meRef.current = null; forgetDrafts()
     tabs.send({ type: 'signed-out' }); setMe(null)
   }, [])
 

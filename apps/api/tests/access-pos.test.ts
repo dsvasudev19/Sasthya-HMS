@@ -154,6 +154,15 @@ describe("branches and doctors", () => {
     assert.equal((await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: leaveDay, toDate: leaveDay, reason: "Conference" })).status, 201);
     const onLeave = (await call(owner, "GET", `/doctors/${T.doctor.id}/slots?date=${leaveDay}&branchId=${main.id}`)).body as { available: boolean }[];
     assert.ok(onLeave.every((s) => !s.available));
+    // Leave stops new bookings only, so whoever enters it learns how many patients are already booked. Leave that ends today is still leave.
+    const over = (await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(0), toDate: day(2) })).body;
+    assert.ok(over.booked >= 1, "the visits booked above are counted");
+    const today = (await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(0), toDate: day(0) })).body;
+    const seen = (await call(owner, "GET", "/doctor-profiles")).body.find((d: { id: string }) => d.id === T.doctor.id);
+    assert.ok(seen.leaves.some((l: { id: string }) => l.id === today.id), "today's leave is on the list");
+    // An emptied box clears the field.
+    await call(owner, "PUT", `/doctor-profiles/${T.doctor.id}`, { displayName: "Dr Test", specialty: "Skin", active: true });
+    assert.equal((await call(owner, "PUT", `/doctor-profiles/${T.doctor.id}`, { displayName: "Dr Test", specialty: "", active: true })).body.specialty, null);
   });
 });
 

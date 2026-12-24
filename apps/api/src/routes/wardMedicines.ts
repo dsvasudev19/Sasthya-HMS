@@ -12,6 +12,7 @@ import { closedStay, holdStay } from "../observations";
 import { noteView } from "../patients";
 import { runCheck, view } from "../safety";
 import { clearHits, limit, throttleKey, type Rule } from "../throttle";
+import { headOf } from "../tax";
 import { httpError } from "../util";
 import { medicineChartPdf } from "../wardPdf";
 import { acknowledgements, chartOf, checkOrder, correctDoseInput, doseInput, orderInput, peopleIn, recordDose, secondToken, stopOrder, writeOrder } from "../wardMedicines";
@@ -67,15 +68,14 @@ export default async function wardMedicineRoutes(app: FastifyInstance, { db }: {
   app.get("/ipd/admissions/:id/medicine-chart.pdf", read, async (req, reply: FastifyReply) => {
     const { id } = idParam.parse(req.params);
     const { days } = z.object({ days: z.coerce.number().int().min(1).max(14).default(7) }).parse(req.query);
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid }, select: { name: true } });
-    const c = await withTenant(db, staff(req).tid, async (tx) => {
+    const { hospital, ...c } = await withTenant(db, staff(req).tid, async (tx) => {
       const a = await stay(tx, req, id), last = startOfDay(new Date((a.dischargedAt ?? new Date()).getTime() + 19_800_000).toISOString().slice(0, 10));
       await noteView(tx, req, "ipd.medicine_chart", "admission", id);
       const first = Math.max(last.getTime() - (days - 1) * DAY, startOfDay(new Date(a.admittedAt.getTime() + 19_800_000).toISOString().slice(0, 10)).getTime());
-      return chart(tx, req, id, new Date(first), new Date(last.getTime() + DAY - 1));
+      return { ...(await chart(tx, req, id, new Date(first), new Date(last.getTime() + DAY - 1))), hospital: await headOf(tx, staff(req).tid, a.branchId) };
     });
     const who = await names([...peopleIn(c.orders), c.a.doctorId]);
-    const bytes = await medicineChartPdf({ hospital: tenant.name, admissionNo: c.a.admissionNo, admittedAt: c.a.admittedAt, bed: c.a.bed ? `${c.a.bed.ward.name}, bed ${c.a.bed.code}` : "", doctor: who.get(c.a.doctorId) ?? "", patient: c.a.patient, from: c.from, to: c.to, orders: chartOf(c.orders, c.from, c.to, who, c.settings) });
+    const bytes = await medicineChartPdf({ hospital, admissionNo: c.a.admissionNo, admittedAt: c.a.admittedAt, bed: c.a.bed ? `${c.a.bed.ward.name}, bed ${c.a.bed.code}` : "", doctor: who.get(c.a.doctorId) ?? "", patient: c.a.patient, from: c.from, to: c.to, orders: chartOf(c.orders, c.from, c.to, who, c.settings) });
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${c.a.admissionNo}-medicines.pdf"`).header("cache-control", "private, no-store").send(bytes);
   });
 

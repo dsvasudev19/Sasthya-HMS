@@ -162,6 +162,21 @@ export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: s
   return { url: URL.createObjectURL(blob), type: blob.type }
 }
 
+/** Hands a protected PDF to another app on this device, such as WhatsApp or mail. Where the browser cannot do that, it is downloaded. */
+export async function shareFile(path: string, name: string): Promise<void> {
+  const { url } = await fetchBlobUrl(path)
+  const file = new File([await (await fetch(url)).blob()], name, { type: 'application/pdf' })
+  URL.revokeObjectURL(url)
+  // Not all of these exist on every browser.
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean }
+  if (nav.canShare?.({ files: [file] })) {
+    try { await nav.share({ files: [file], title: name }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+  }
+  const save = URL.createObjectURL(file), a = document.createElement('a')
+  a.href = save; a.download = name; document.body.appendChild(a); a.click(); a.remove()
+  setTimeout(() => URL.revokeObjectURL(save), 10_000)
+}
+
 /** Sends a protected PDF straight to the printer through a hidden frame, so the cashier never sees a download or a new tab. */
 export async function printPdf(path: string): Promise<void> {
   const { url } = await fetchBlobUrl(path)

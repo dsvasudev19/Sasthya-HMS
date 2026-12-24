@@ -1,10 +1,12 @@
 import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
+import { headOn, type Letterhead } from "./letter";
 import { frequencyWords } from "@hms/contracts";
 
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 export interface RxData {
-  hospital: { name: string; branch?: string; address?: string | null; phone?: string | null };
+  hospital: Letterhead;
   doctor: { name: string; specialty?: string | null; qualification?: string | null; registrationNo?: string | null } | null;
   patient: { fullName: string; patientNo: string; phone?: string | null; gender?: string | null; ageYears?: number | null; allergies: string[]; bloodGroup?: string | null;
     /** NOT_RECORDED must not read as "none". `since` lists what was added after signing. */ allergyStatus?: string; since?: string[] };
@@ -22,22 +24,12 @@ const allergyText = (status?: string) => (status === "NONE_KNOWN" ? "No known al
 /** The prescription a patient carries to any pharmacy. Unsigned drafts are stamped as such; signed ones carry a QR anyone can verify. */
 export function prescriptionPdf(d: RxData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margins: { top: 44, left: 44, right: 44, bottom: 20 }, info: { Title: `Prescription ${d.rxNo ?? "draft"}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margins: { top: 44, left: 44, right: 44, bottom: 20 }, info: { Title: `Prescription ${d.rxNo ?? "draft"}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
-    const green = "#14532d", mute = "#6b7280";
+    const green = "#0f5a5b", mute = "#6b7280";
 
-    pdf.fillColor(green).font("Helvetica-Bold").fontSize(17).text(d.hospital.name, 44, 40);
-    pdf.fillColor("#444").font("Helvetica").fontSize(9);
-    for (const l of [d.hospital.branch && d.hospital.branch !== d.hospital.name ? d.hospital.branch : "", d.hospital.address, d.hospital.phone ? `Phone ${d.hospital.phone}` : ""].filter(Boolean) as string[]) pdf.text(l);
-    if (d.doctor) {
-      pdf.fillColor("#111").font("Helvetica-Bold").fontSize(11).text(d.doctor.name, 330, 40, { width: 221, align: "right" });
-      pdf.font("Helvetica").fontSize(9).fillColor("#444");
-      for (const l of [d.doctor.qualification, d.doctor.specialty, d.doctor.registrationNo ? `Reg. no. ${d.doctor.registrationNo}` : ""].filter(Boolean) as string[]) pdf.text(l, 330, pdf.y, { width: 221, align: "right" });
-    }
-    let y = Math.max(pdf.y, 100) + 10;
-    pdf.moveTo(44, y).lineTo(551, y).lineWidth(1.2).strokeColor(green).stroke();
-    y += 10;
+    let y = headOn(pdf, d.hospital, { title: "Prescription", strong: d.doctor?.name, right: [d.doctor?.qualification, d.doctor?.specialty, d.doctor?.registrationNo && `Reg. no. ${d.doctor.registrationNo}`] }, { x: 44, w: 507, top: 40 }) + 2;
 
     const age = d.patient.ageYears != null ? `${d.patient.ageYears} y` : "";
     pdf.fillColor("#111").font("Helvetica-Bold").fontSize(11).text(d.patient.fullName, 44, y);
@@ -72,7 +64,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     pdf.fillColor(green).font("Helvetica-BoldOblique").fontSize(20).text("Rx", 44, y - 2, { continued: false });
     y = pdf.y + 4;
     if (d.items.length) {
-      pdf.rect(44, y, 507, 18).fill("#ecfccb"); pdf.fillColor(green).font("Helvetica-Bold").fontSize(8.5);
+      pdf.rect(44, y, 507, 18).fill("#e6f4f3"); pdf.fillColor(green).font("Helvetica-Bold").fontSize(8.5);
       pdf.text("#", 50, y + 5).text("Medicine", 68, y + 5).text("Dose", 280, y + 5).text("How often", 340, y + 5).text("Days", 430, y + 5).text("Qty", 470, y + 5);
       y += 22; pdf.font("Helvetica").fillColor("#111").fontSize(9.5);
       d.items.forEach((i, n) => {
@@ -111,7 +103,7 @@ export interface SlipData { hospital: string; branch?: string; token: number | n
 export function tokenSlipPdf(d: SlipData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const W = 226, M = 10, IW = W - 2 * M;
-    const pdf = new PDFDocument({ size: [W, 300], margins: { top: M, left: M, right: M, bottom: 0 }, info: { Title: `Token ${d.token ?? ""}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [W, 300], margins: { top: M, left: M, right: M, bottom: 0 }, info: { Title: `Token ${d.token ?? ""}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     pdf.font("Helvetica-Bold").fontSize(10).fillColor("#000").text(d.hospital, M, M, { width: IW, align: "center" });
@@ -134,7 +126,7 @@ export function tokenSlipPdf(d: SlipData): Promise<Buffer> {
 /** A credit-card sized patient ID. The barcode is the patient number, so any desk can pull the record up with one scan. */
 export function patientCardPdf(d: { hospital: string; name: string; patientNo: string; phone?: string | null; bloodGroup?: string | null; barcode: Buffer }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: [243, 153], margins: { top: 0, left: 0, right: 0, bottom: 0 }, info: { Title: `Patient card ${d.patientNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [243, 153], margins: { top: 0, left: 0, right: 0, bottom: 0 }, info: { Title: `Patient card ${d.patientNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     pdf.rect(0, 0, 243, 30).fill("#0b1a33");
@@ -150,7 +142,7 @@ export function patientCardPdf(d: { hospital: string; name: string; patientNo: s
 /** One label per sample tube: patient, order number, tests and a barcode the lab scans to mark the sample collected. */
 export function sampleLabelsPdf(labels: { patient: string; age?: string; orderNo: string; tests: string; when: Date; barcode: Buffer; copy: number; of: number }[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: "Sample labels", Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: "Sample labels", Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     for (const l of labels) {
@@ -167,7 +159,7 @@ export function sampleLabelsPdf(labels: { patient: string; age?: string; orderNo
 
 
 export interface LabReportData {
-  hospital: { name: string; branchName?: string; address?: string | null; phone?: string | null; gstin?: string | null };
+  hospital: Letterhead;
   order: { orderNo: string; sampleBarcode?: string | null; collectedAt?: Date | null; doctor?: string | null; clinicalNotes?: string | null };
   patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null };
   items: { testName: string; unit?: string | null; refRange?: string | null; rangeLabel?: string | null; resultText?: string | null; resultValue?: string | null; flag?: string | null; notes?: string | null; method?: string | null; amended?: boolean }[];
@@ -191,29 +183,15 @@ export function verificationLines(i: LabReportData["issued"]): [string, string] 
 /** Laboratory report with reference intervals and flags. Says plainly when it is provisional and when it replaces an earlier one. */
 export function labReportPdf(d: LabReportData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `${d.issued ? "" : "PROVISIONAL "}Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margin: 44, info: { Title: `${d.issued ? "" : "PROVISIONAL "}Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));
     pdf.on("error", reject);
     const amended = !!d.issued && d.issued.version > 1;
 
-    const brand = "#0369a1"; // Diagnostic Blue
-    pdf.fillColor(brand).font("Helvetica-Bold").fontSize(18).text(d.hospital.name, 44, 44, { width: 280 });
-    pdf.fillColor("#444").font("Helvetica").fontSize(8.5);
-    if (d.hospital.branchName) pdf.text(d.hospital.branchName, { width: 280 });
-    if (d.hospital.address) pdf.text(d.hospital.address, { width: 280 });
-    pdf.text([d.hospital.phone && `Tel: ${d.hospital.phone}`, d.hospital.gstin && `GSTIN: ${d.hospital.gstin}`].filter(Boolean).join("  ·  "), { width: 280 });
-    const left = pdf.y;
-
-    pdf.fillColor(brand).font("Helvetica-Bold").fontSize(15).text("DIAGNOSTIC TEST REPORT", 330, 44, { width: 220, align: "right" });
-    pdf.fillColor("#444").font("Helvetica").fontSize(9).text(`Order No: ${d.order.orderNo}`, 330, 66, { width: 220, align: "right" });
-    if (d.order.sampleBarcode) pdf.text(`Barcode: ${d.order.sampleBarcode}`, 330, 79, { width: 220, align: "right" });
-    pdf.text(d.issued ? `Reported: ${date(d.issued.firstAt)}` : `Printed: ${date(new Date())}`, 330, 92, { width: 220, align: "right" });
-
-    let py = Math.max(114, left + 4);
-    pdf.moveTo(44, py).lineTo(551, py).strokeColor("#cbd5e1").stroke();
-    py += 8;
+    const brand = "#0f5a5b";
+    let py = headOn(pdf, d.hospital, { title: "Laboratory report", strong: d.order.orderNo, right: [d.order.sampleBarcode && d.order.sampleBarcode !== d.order.orderNo && `Sample ${d.order.sampleBarcode}`, d.issued ? `Reported ${date(d.issued.firstAt)}` : `Printed ${date(new Date())}`] }, { x: 44, w: 507, top: 44 });
 
     // A band nobody can miss: this is not final, or this replaces the one you already have.
     if (!d.issued) {
