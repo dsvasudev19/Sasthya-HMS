@@ -16,7 +16,7 @@ let app: Awaited<ReturnType<typeof buildApp>>, T: Fixture, owner: string, rec: s
 const inject = (token: string, method: "GET" | "POST", url: string, payload?: object) => app.inject({ method, url, headers: auth(token), payload });
 
 before(async () => {
-  app = await buildApp(appDb, { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, gateway, logger: false });
+  app = await buildApp(appDb, { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, gateway, rateLimit: false, logger: false });
   T = await makeTenant("pdf");
   const o = await addStaff(T, "OWNER", "Owner");
   owner = await staffToken(app, o.phone);
