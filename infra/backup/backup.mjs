@@ -8,7 +8,7 @@ import { copyFile, mkdir, open, readdir, rename, rm, stat, utimes } from "node:f
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { backupKey, connect, fail, log, measure, pgTool, record, sealing, setting } from "./lib.mjs";
+import { backupKey, connect, fail, log, measure, outdated, pgTool, record, sealing, setting } from "./lib.mjs";
 
 const url = setting("BACKUP_DATABASE_URL", "the hms_backup connection address"), dir = path.resolve(setting("BACKUP_DIR", "the folder for backups, on another disk than the database")), key = backupKey();
 const started = new Date(), name = `hms-${started.toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "")}`;
@@ -50,20 +50,12 @@ async function documents(from) {
   await walk(""); return { files, copied, bytes };
 }
 
-/** Keeps every backup of the last days, then the newest of each week, then of each month. Never touches the newest one, and never deletes anything it did not name itself. */
 async function tidy() {
-  const keep = { d: Number(process.env.BACKUP_KEEP_DAYS ?? 14), w: Number(process.env.BACKUP_KEEP_WEEKS ?? 8), m: Number(process.env.BACKUP_KEEP_MONTHS ?? 12) };
-  const all = (await readdir(path.join(dir, "database"))).map((f) => ({ f, m: /^hms-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\.dump\.sealed$/.exec(f) })).filter((x) => x.m).map((x) => ({ f: x.f, at: Date.UTC(+x.m[1], +x.m[2] - 1, +x.m[3], +x.m[4], +x.m[5], +x.m[6]) })).sort((a, b) => b.at - a.at);
-  const seen = new Set(), gone = [];
-  all.forEach((b, i) => {
-    const age = (Date.now() - b.at) / 86_400_000, week = `w${Math.floor((b.at / 86_400_000 + 3) / 7)}`, month = `m${new Date(b.at).toISOString().slice(0, 7)}`;
-    let stay = i === 0 || age <= keep.d;
-    if (!seen.has(week) && age <= keep.w * 7) stay = true; if (!seen.has(month) && age <= keep.m * 31) stay = true;
-    if (stay) { seen.add(week); seen.add(month); } else gone.push(b.f);
-  });
+  const keep = { days: Number(process.env.BACKUP_KEEP_DAYS ?? 14), weeks: Number(process.env.BACKUP_KEEP_WEEKS ?? 8), months: Number(process.env.BACKUP_KEEP_MONTHS ?? 12) };
+  const all = await readdir(path.join(dir, "database")), gone = outdated(all, Date.now(), keep);
   for (const f of gone) { await rm(path.join(dir, "database", f)); await rm(path.join(dir, "database", `${f}.manifest`), { force: true }); }
-  for (const f of await readdir(path.join(dir, "database"))) if (f.endsWith(".partial") && Date.now() - (await stat(path.join(dir, "database", f))).mtimeMs > 86_400_000) await rm(path.join(dir, "database", f));
-  return { kept: all.length - gone.length, removed: gone.length };
+  for (const f of all) if (f.endsWith(".partial") && Date.now() - (await stat(path.join(dir, "database", f))).mtimeMs > 86_400_000) await rm(path.join(dir, "database", f));
+  return { kept: all.filter((f) => f.endsWith(".sealed")).length - gone.length, removed: gone.length };
 }
 
 let ok = true;

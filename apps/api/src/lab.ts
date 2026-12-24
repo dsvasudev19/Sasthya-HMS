@@ -1,5 +1,6 @@
 import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
 import { nextSeq, Prisma, type TenantTx } from "@hms/db";
+import { olderSql, type Before } from "./older";
 import { labSupervisors } from "@hms/db/lab";
 import { enqueuePush } from "@hms/db/push";
 import { createInvoice, type BranchRef } from "./billing";
@@ -267,7 +268,7 @@ export async function withdrawResults(tx: TenantTx, o: { tenantId: string; order
 }
 
 /** Orders that still need something done, newest first. The statuses are written into the query itself, because the small index on open orders is used only then. */
-export async function openLabOrders(tx: TenantTx, branchIds: string[], statuses: ("ORDERED" | "COLLECTED" | "RESULTED")[], o: { limit: number; before?: string; oldestFirst?: boolean }): Promise<{ id: string }[]> {
-  return tx.$queryRaw`SELECT id FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND status::text = ANY (${statuses}::text[]) AND branch_id = ANY (${branchIds}::uuid[]) AND created_at < ${o.before ? new Date(o.before) : new Date(Date.now() + 60_000)}
-    ORDER BY ${o.oldestFirst ? Prisma.sql`created_at` : Prisma.sql`created_at DESC`} LIMIT ${o.limit}`;
+export async function openLabOrders(tx: TenantTx, branchIds: string[], statuses: ("ORDERED" | "COLLECTED" | "RESULTED")[], o: { limit: number; before?: Before; oldestFirst?: boolean }): Promise<{ id: string }[]> {
+  return tx.$queryRaw`SELECT id FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND status::text = ANY (${statuses}::text[]) AND branch_id = ANY (${branchIds}::uuid[]) AND ${olderSql(o.before, Prisma.sql`lab_orders`)}
+    ORDER BY ${o.oldestFirst ? Prisma.sql`created_at` : Prisma.sql`created_at DESC, id DESC`} LIMIT ${o.limit}`;
 }

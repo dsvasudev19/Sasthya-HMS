@@ -77,6 +77,10 @@ export async function measure(c) {
   await sum("invoices", "SELECT tenant_id, status::text, count(*), sum(total_paise), sum(tax_paise), sum(paid_paise) FROM hms.invoices GROUP BY 1, 2");
   await sum("payments", "SELECT tenant_id, method::text, count(*), sum(amount_paise) FROM hms.payments GROUP BY 1, 2");
   await sum("refunds", "SELECT tenant_id, count(*), sum(amount_paise) FROM hms.refunds GROUP BY 1");
+  await sum("deposits", "SELECT tenant_id, count(*), sum(amount_paise) FROM hms.patient_advances GROUP BY 1");
+  await sum("deposits used", "SELECT tenant_id, count(*), sum(amount_paise) FROM hms.advance_allocations GROUP BY 1");
+  await sum("credit notes", "SELECT tenant_id, count(*), sum(total_paise) FROM hms.credit_notes GROUP BY 1");
+  await sum("claims", "SELECT tenant_id, status::text, count(*), sum(claimed_paise) FROM hms.claims GROUP BY 1, 2");
   await sum("stock", "SELECT tenant_id, medicine_id, sum(qty_on_hand) FROM hms.stock_batches GROUP BY 1, 2");
   await sum("subscriptions", "SELECT tenant_id, status::text, count(*), sum(total_paise) FROM platform.platform_invoices GROUP BY 1, 2");
   return { rows, sums };
@@ -91,4 +95,15 @@ export function compare(was, now) {
 export async function record(url, r) {
   try { const c = await connect(url); try { await c.query("INSERT INTO platform.backup_runs (kind, ok, started_at, finished_at, size_bytes, artifact, details) VALUES ($1, $2, $3, now(), $4, $5, $6)", [r.kind, r.ok, r.startedAt, r.sizeBytes ?? null, r.artifact ?? null, r.details ?? null]); } finally { await c.end(); } }
   catch (e) { log({ level: "warn", msg: `could not record this run (${e.message}). Once, as the owner: GRANT INSERT ON platform.backup_runs TO hms_backup` }); }
+}
+
+/** Which backups may go: every one of the last days stays, then the newest of each week, then of each month. Never the newest one, and never a file with a name that is not ours. */
+export function outdated(files, now, keep) {
+  const all = files.map((f) => ({ f, m: /^hms-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\.dump\.sealed$/.exec(f) })).filter((x) => x.m).map((x) => ({ f: x.f, at: Date.UTC(+x.m[1], +x.m[2] - 1, +x.m[3], +x.m[4], +x.m[5], +x.m[6]) })).sort((a, b) => b.at - a.at);
+  const seen = new Set(), gone = [];
+  all.forEach((b, i) => {
+    const age = (now - b.at) / 86_400_000, week = `w${Math.floor((b.at / 86_400_000 + 3) / 7)}`, month = `m${new Date(b.at).toISOString().slice(0, 7)}`;
+    if (i === 0 || age <= keep.days || (!seen.has(week) && age <= keep.weeks * 7) || (!seen.has(month) && age <= keep.months * 31)) { seen.add(week); seen.add(month); } else gone.push(b.f);
+  });
+  return gone;
 }

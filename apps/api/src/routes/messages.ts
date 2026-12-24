@@ -5,20 +5,20 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { enqueueManual, getSettings, saveSettings } from "@hms/notifications";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { inUse } from "../patients";
 import { httpError } from "../util";
 
 export default async function messagesRoutes(app: FastifyInstance, { db, freeText }: { db: PrismaClient; freeText: boolean }) {
   app.addHook("preHandler", featureGate(db, "messaging"));
   app.get("/messages", { preHandler: staffGuard("messages:read") }, async (req) => {
-    // `before` is the time of the last row on screen: the next hundred older ones.
-    const { status, q, before } = z.object({ status: z.enum(["QUEUED", "SENT", "DELIVERED", "FAILED", "SKIPPED"]).optional(), q: z.string().trim().max(60).optional(), before: z.string().datetime().optional() }).parse(req.query);
+    const { status, q, before } = z.object({ status: z.enum(["QUEUED", "SENT", "DELIVERED", "FAILED", "SKIPPED"]).optional(), q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
     return withTenant(db, staff(req).tid, (tx) =>
       tx.message.findMany({
-        where: { ...(status ? { status } : {}), ...(before ? { createdAt: { lt: new Date(before) } } : {}), ...(q ? { OR: [{ toPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } : {}) },
+        where: { ...(status ? { status } : {}), ...olderThan(before), ...(q ? { OR: [{ toPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } : {}) },
         omit: { vars: true, sendingAt: true, expiresAt: true },
         include: { patient: { select: { id: true, fullName: true, patientNo: true } } },
-        orderBy: { createdAt: "desc" },
+        orderBy: NEWEST_FIRST,
         take: 100,
       }),
     );

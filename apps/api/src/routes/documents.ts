@@ -8,6 +8,7 @@ import { hasPermission } from "../authz";
 import { uploadCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { inUse, noteView } from "../patients";
 import { sniffMime, type FileStore } from "../storage";
 import { httpError } from "../util";
@@ -108,12 +109,12 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
 
   // Recent documents across all patients, for the Documents page.
   app.get("/documents", { preHandler: staffGuard("documents:read") }, async (req) => {
-    const q = z.object({ kind: documentKindSchema.optional(), q: z.string().trim().max(60).optional(), before: z.string().datetime().optional() }).parse(req.query);
+    const q = z.object({ kind: documentKindSchema.optional(), q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.patientDocument.findMany({
-        where: { removedAt: null, ...(q.before ? { createdAt: { lt: new Date(q.before) } } : {}), AND: [readableDocuments(req)], ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+        where: { removedAt: null, AND: [readableDocuments(req), olderThan(q.before)], ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
         select: { ...listSelect, patient: { select: { id: true, fullName: true, patientNo: true } } },
-        orderBy: { createdAt: "desc" }, take: 100,
+        orderBy: NEWEST_FIRST, take: 100,
       }),
     );
     const by = await names(rows.map((r) => r.uploadedBy));

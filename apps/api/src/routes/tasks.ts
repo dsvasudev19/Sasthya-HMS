@@ -48,7 +48,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const critical = await findAlerts(tx, { AND: [labAlerts, { status: "OPEN", kind: "CRITICAL" }] }, 30);
     // Making a task of it never closes the alert: that takes an acknowledgement.
     for (const a of critical) out.unshift({ key: `lab-critical:${a.id}`, kind: "LAB_CRITICAL", title: `Critical ${a.item.testName} ${valueText(a.result)}: ${a.patient.fullName}`, detail: `On ${a.order.orderNo}. No doctor has acknowledged it yet.`, href: "/lab?tab=alerts", patientId: a.patientId, priority: "URGENT" });
-    const slow = await tx.labOrder.findMany({ where: { id: { in: (await openLabOrders(tx, branchIds, ["ORDERED", "COLLECTED"], { limit: 15, before: new Date(now.getTime() - DAY).toISOString(), oldestFirst: true })).map((o) => o.id) } }, include: { patient: { select: { fullName: true } } } });
+    const slow = await tx.labOrder.findMany({ where: { id: { in: (await openLabOrders(tx, branchIds, ["ORDERED", "COLLECTED"], { limit: 15, before: { at: new Date(now.getTime() - DAY) }, oldestFirst: true })).map((o) => o.id) } }, include: { patient: { select: { fullName: true } } } });
     for (const o of slow) out.push({ key: `lab:${o.id}`, kind: "LAB", title: `Lab result pending: ${o.orderNo}`, detail: `${o.patient.fullName}'s order is over a day old and not resulted.`, href: `/lab`, patientId: o.patientId, priority: "HIGH" });
   }
   if (can("insurance:read")) {

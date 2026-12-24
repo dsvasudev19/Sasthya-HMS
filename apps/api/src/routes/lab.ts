@@ -9,6 +9,7 @@ import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { inScope, may, need, seesResults, staffWith } from "../authz";
 import { staff, staffGuard } from "../guards";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrder, openLabOrders, orderInclude, saveResults, withdrawResults, type LockedOrder } from "../lab";
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
@@ -118,12 +119,11 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   const visible = <T extends { clinicalNotes: string | null; items: { resultValue: unknown; resultText: string | null; flag: string | null; notes: string | null }[] }>(req: FastifyRequest, o: T): T =>
     seesResults(req) ? o : { ...o, clinicalNotes: null, items: o.items.map((i) => ({ ...i, resultValue: null, resultText: null, flag: null, notes: null })) };
   app.get("/lab/orders", { preHandler: staffGuard("lab:read") }, async (req) => {
-    const { status, patientId, before } = z.object({ status: z.enum(["ORDERED", "COLLECTED", "RESULTED", "RELEASED", "CANCELLED"]).optional(), patientId: z.string().uuid().optional(), before: z.string().datetime().optional() }).parse(req.query);
-    const older = before ? { createdAt: { lt: new Date(before) } } : {};
+    const { status, patientId, before } = z.object({ status: z.enum(["ORDERED", "COLLECTED", "RESULTED", "RELEASED", "CANCELLED"]).optional(), patientId: z.string().uuid().optional(), before: beforeParam }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       // Orders still being worked on are a handful among years of finished ones, and have an index of their own that only a plain status in the text of the query can use.
       const open = !patientId && (status === "ORDERED" || status === "COLLECTED" || status === "RESULTED") ? (await openLabOrders(tx, req.access!.branchIds, [status], { limit: 100, before })).map((o) => o.id) : null;
-      return tx.labOrder.findMany({ where: open ? { id: { in: open } } : { ...inScope(req), ...older, ...(status ? { status } : {}), ...(patientId ? { patientId } : {}) }, include: orderInclude, orderBy: { createdAt: "desc" }, take: 100 });
+      return tx.labOrder.findMany({ where: open ? { id: { in: open } } : { ...inScope(req), ...olderThan(before), ...(status ? { status } : {}), ...(patientId ? { patientId } : {}) }, include: orderInclude, orderBy: NEWEST_FIRST, take: 100 });
     });
     return rows.map((o) => visible(req, o));
   });

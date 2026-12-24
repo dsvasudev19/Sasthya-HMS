@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Camera, Search } from 'lucide-react'
 import { useState } from 'react'
@@ -10,8 +9,8 @@ import PatientSearch from '../components/PatientSearch'
 import ScanModal from '../components/ScanModal'
 import { LoadError, Loading } from '../components/States'
 import { Button, Modal } from '../components/ui'
-import { api } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import { useOlder } from '../lib/older'
 import type { PatientRow } from '../lib/types'
 
 type Row = DocRow & { patient: { id: string; fullName: string; patientNo: string } }
@@ -23,7 +22,7 @@ export default function Documents() {
   const [viewing, setViewing] = useState<Row | null>(null)
   const [choosing, setChoosing] = useState(false)
   const [patient, setPatient] = useState<PatientRow | null>(null)
-  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: ['documents', q, kind], queryFn: () => api<Row[]>(`/documents?${new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) })}`) })
+  const { data = [], isLoading, error, refetch, older } = useOlder<Row>(['documents', q, kind], `/documents?${new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) })}`, 100)
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -47,6 +46,7 @@ export default function Documents() {
         {error && <div className="md:col-span-2 xl:col-span-3"><LoadError error={error} retry={() => void refetch()} what="The documents" /></div>}
         {!isLoading && !error && data.length === 0 && <p className="rounded-2xl bg-surface py-14 text-center text-sm text-muted md:col-span-2 xl:col-span-3">{q || kind ? 'No documents match.' : 'No documents yet. Scan a prescription or upload a report to start the record.'}</p>}
       </div>
+      {older}
       {choosing && !patient && (
         <Modal title="Whose record is it for?" onClose={() => setChoosing(false)}>
           <PatientSearch value={null} onChange={(p) => p && setPatient(p)} autoFocus placeholder="Search patient by name, phone or number" />

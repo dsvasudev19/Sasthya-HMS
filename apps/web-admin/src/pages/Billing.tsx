@@ -10,6 +10,7 @@ import NewInvoiceModal from '../components/NewInvoiceModal'
 import Select from '../components/Select'
 import { Button } from '../components/ui'
 import { api } from '../lib/api'
+import { useOlder } from '../lib/older'
 import { fmtDate, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
 import type { InvoiceRow } from '../lib/types'
@@ -30,7 +31,7 @@ function Invoices() {
   const [adding, setAdding] = useState(false)
   // A scanned bill barcode arrives as /billing?invoice=<id> and opens straight to payment.
   useEffect(() => { const id = params.get('invoice'); if (id) { setOpen(id); setParams({}, { replace: true }) } }, [params, setParams])
-  const bills = useQuery({ queryKey: ['invoices', status, q], queryFn: () => api<InvoiceRow[]>(`/invoices?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`) })
+  const bills = useOlder<InvoiceRow>(['invoices', status, q], `/invoices?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`, 100)
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
@@ -60,6 +61,7 @@ function Invoices() {
         </table>
         {data.length === 0 && <p className="py-10 text-center text-sm text-muted">No bills found.</p>}
       </div>}</Load>
+      {bills.older}
       {open && <InvoiceModal invoiceId={open} onClose={() => setOpen(null)} />}
       {adding && <NewInvoiceModal onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); setOpen(id) }} />}
     </div>

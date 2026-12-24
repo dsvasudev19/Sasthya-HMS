@@ -1,7 +1,8 @@
 // Proves that the newest backup can be restored: puts it into a scratch database, runs the same checks as a release, compares every table and the money with
 // what they were when the backup was made, looks for the patients' files, writes down the result and removes the scratch database.
 //   node infra/backup/rehearse.mjs [file]
-// RESTORE_DATABASE_URL (owner), BACKUP_DATABASE_URL (to record the result), BACKUP_KEY, BACKUP_DIR; DOCUMENTS_KEY(S) to also open a sample of files.
+// RESTORE_DATABASE_URL (owner), BACKUP_DATABASE_URL (to record the result), BACKUP_KEY, BACKUP_DIR. That the files also open is checked with
+//   DOCUMENTS_DIR=$BACKUP_DIR/documents pnpm --filter @hms/api documents verify
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { stat } from "node:fs/promises";
@@ -26,7 +27,7 @@ try {
     for (const t of tables) await c.query(`ALTER TABLE hms."${t.relname}" NO FORCE ROW LEVEL SECURITY`);
     await timed("compare", async () => { problems.push(...compare(manifest, await measure(c))); });
     if (process.env.BACKUP_DIR && process.env.DOCUMENTS_STORE !== "s3") documents = await timed("documents", async () => {
-      const keys = (await c.query("SELECT storage_key FROM hms.patient_documents")).rows.map((r) => r.storage_key), missing = [];
+      const keys = (await c.query("SELECT storage_key FROM hms.documents")).rows.map((r) => r.storage_key), missing = [];
       for (const k of keys) if (!(await stat(path.join(process.env.BACKUP_DIR, "documents", k)).catch(() => null))) missing.push(k);
       if (missing.length) problems.push(`${missing.length} of ${keys.length} patient files are not in the backup (the first: ${missing[0]})`);
       return { files: keys.length, missing: missing.length };

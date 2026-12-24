@@ -77,6 +77,11 @@ describe("older rows and other numbers", () => {
     assert.equal(one.length, 50); assert.deepEqual(two.map((p) => p.fullName), ["Page 01", "Page 00"]);
     assert.equal(names(await call(rec, "GET", `/patients?before=${encodeURIComponent(one.at(-1)!.createdAt)}`))[0]!.fullName, "Page 01");
     assert.equal((await call(rec, "GET", "/patients?before=yesterday")).status, 400);
+    // Rows made in the same moment are told apart by their id, so none is left out.
+    await inTenant(A, (tx) => tx.patient.updateMany({ where: { fullName: { startsWith: "Page " } }, data: { createdAt: new Date("2026-01-05T04:00:00Z") } }));
+    const seen = new Set<string>(); let before = "";
+    for (let i = 0; i < 3; i++) for (const p of (await call(rec, "GET", `/patients?q=page${before}`)).body as { id: string; createdAt: string }[]) { assert.ok(!seen.has(p.id)); seen.add(p.id); before = `&before=${p.createdAt}~${p.id}`; }
+    assert.equal(seen.size, 52);
   });
   it("finds a lab order by the end of its number and counts what is open", async () => {
     const tech = await staffToken(app, (await addStaff(A, "LAB_TECH", "Find Tech")).phone);

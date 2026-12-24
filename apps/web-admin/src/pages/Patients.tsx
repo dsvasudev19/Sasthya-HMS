@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { Plus, Search, Upload } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -7,8 +6,8 @@ import PatientImport from '../components/PatientImport'
 import { Empty, LoadError, Loading } from '../components/States'
 import { useAuth } from '../auth'
 import { Button } from '../components/ui'
-import { api } from '../lib/api'
 import { ageText } from '../lib/format'
+import { useOlder } from '../lib/older'
 import type { PatientRow } from '../lib/types'
 
 export default function Patients() {
@@ -18,7 +17,7 @@ export default function Patients() {
   const [importing, setImporting] = useState(false)
   const { can } = useAuth()
   const nav = useNavigate()
-  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: ['patients', q], queryFn: () => api<PatientRow[]>(`/patients?q=${encodeURIComponent(q)}`) })
+  const { data = [], isLoading, error, refetch, older } = useOlder<PatientRow>(['patients', q], q ? `/patients?q=${encodeURIComponent(q)}` : '/patients', 50)
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-3">
@@ -48,6 +47,7 @@ export default function Patients() {
         {isLoading && <Loading />}
         {!isLoading && !error && data.length === 0 && <Empty>{q ? `No patient matches "${q}".` : 'No patients registered yet.'}</Empty>}
       </div>}
+      {older}
       {importing && <PatientImport onClose={() => setImporting(false)} />}
       {adding && <NewPatientModal onClose={() => setAdding(false)} />}
     </div>
