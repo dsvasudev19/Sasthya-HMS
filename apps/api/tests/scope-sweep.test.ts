@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
+import { OPTIONAL_FEATURES, SUGGESTED_RULES } from "@hms/billing-core";
 import type { TenantTx } from "@hms/db";
 import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
@@ -28,6 +29,7 @@ before(async () => {
   app = await makeApp();
   T = await makeTenant("sweep"); O = await makeTenant("sweep2");
   await admin.tenant.updateMany({ where: { id: { in: [T.tenantId, O.tenantId] } }, data: { planCode: "UNLIMITED" } });
+  await admin.tenantFeatureOverride.createMany({ data: [T, O].flatMap((f) => OPTIONAL_FEATURES.map((feature) => ({ tenantId: f.tenantId, feature, enabled: true, setBy: f.doctor.id }))) });
   boss = await staffToken(app, (await addStaff(T, "OWNER", "Boss")).phone);
   away = await staffToken(app, (await addStaff(O, "OWNER", "Away")).phone);
   await admin.tenantRole.create({ data: { tenantId: T.tenantId, key: "ONE_BRANCH", name: "One branch", permissions: ALL_PERMISSIONS.filter((p) => p !== "branches:all") } });
@@ -140,6 +142,33 @@ before(async () => {
   await make(`/insurance/claims/${id.claim}/documents`, { documentIds: [id.document] });
   id.claimPaper = (await inTenant(T, (tx) => tx.claimDocument.findFirstOrThrow({ where: { claimId: id.claim } }))).id;
 
+  // The optional modules. What needs two people is put in as if the doctor had done the first half.
+  assert.equal((await call(boss, "PUT", "/blood/setup", { kind: "LICENSED", name: "Sweep Blood Centre", licenceNo: "BB-1" }, branchB)).status, 200);
+  id.donor = (await make("/blood/donors", { fullName: "Sweep Donor", gender: "MALE", dateOfBirth: "1990-01-01" })).id;
+  id.bloodRequest = (await make("/blood/requests", { patientId: id.patient2, component: "RED_CELLS", quantity: 2, urgency: "URGENT", indication: "Low haemoglobin", consent: true })).id;
+  await inTenant(T, async (tx) => {
+    const base = { tenantId: T.tenantId, branchId: branchB }, by = T.doctor.id, now = new Date(), later = new Date(Date.now() + 20 * DAY);
+    id.donation = (await tx.bloodDonation.create({ data: { ...base, donorId: id.donor!, donationNo: "SWEEP-D1", donorKind: "VOLUNTARY", collectedAt: now, volumeMl: 350, bagType: "TRIPLE", anticoagulant: "CPDA-1", bagLot: "L1", weightKg: 60, hbTenths: 140, systolic: 120, diastolic: 80, pulse: 72, questionnaire: {}, consentAt: now, examinedBy: by, collectedBy: by } })).id;
+    const unit = (unitNo: string, more: object) => tx.bloodUnit.create({ data: { ...base, unitNo, sourceCentre: "City centre", sourceCertificate: "C1", component: "RED_CELLS", abo: "O", rh: "NEG", volumeMl: 280, collectedOn: now, expiresAt: later, receivedBy: by, ...more } });
+    const out = { releasedBy: T.receptionist.id, releasedAt: now, regroupAbo: "O", regroupRh: "NEG" };
+    id.bloodUnit = (await unit("SWEEP-1", {})).id; const gone = await unit("SWEEP-2", { ...out, status: "ISSUED" }), given = await unit("SWEEP-3", { ...out, status: "TRANSFUSED" });
+    id.bloodOverride = (await tx.bloodOverride.create({ data: { tenantId: T.tenantId, requestId: id.bloodRequest!, kind: "UNCROSSMATCHED", reason: "Bleeding heavily in theatre", doctorId: by } })).id;
+    const issue = (unitId: string, more: object) => tx.bloodIssue.create({ data: { ...base, requestId: id.bloodRequest!, unitId, patientId: id.patient2!, overrideId: id.bloodOverride, component: "RED_CELLS", unitAbo: "O", unitRh: "NEG", issuedBy: by, takenBy: "Porter", ...more } });
+    id.bloodIssue = (await issue(gone.id, {})).id;
+    const ran = await issue(given.id, { status: "DONE", firstCheckBy: by, firstCheckAt: now, secondCheckBy: T.receptionist.id, secondCheckAt: now, startedAt: now, endedAt: now }); id.bloodDone = ran.id;
+    id.bloodReaction = (await tx.bloodReaction.create({ data: { ...base, issueId: ran.id, patientId: id.patient2!, onsetAt: now, symptoms: ["FEVER"], actionTaken: "Stopped", notedBy: by } })).id;
+  });
+  await make("/diet/types", { common: true });
+  id.dietType = (await inTenant(T, (tx) => tx.dietType.findFirstOrThrow())).id;
+  id.dietOrder = (await make(`/diet/admissions/${id.admission}/orders`, { kind: "DIET", dietTypeId: id.dietType })).id;
+  id.vehicle = (await make("/ambulance/vehicles", { regNo: "KA01AB1234", kind: "BASIC" })).id; id.driver = (await make("/ambulance/drivers", { fullName: "Sweep Driver", phone: "9000000001" })).id;
+  id.trip = (await make("/ambulance/trips", { purpose: "EMERGENCY", patientLabel: "Unknown man", pickup: "Market road", destination: "Here", toUs: true })).id;
+  await make("/payroll/rules", { effectiveFrom: `${day(0).slice(0, 7)}-01`, rules: SUGGESTED_RULES, note: "Checked with the accountant", confirmed: true });
+  assert.equal((await call(boss, "PUT", `/payroll/people/${id.staff}`, { employeeNo: "E1", joinedOn: "2020-01-01", pfMember: true, esiMember: false, tdsMode: "NONE", payMode: "CASH" })).status, 200);
+  await make(`/payroll/people/${id.staff}/salary`, { effectiveFrom: "2020-01-01", components: [{ key: "BASIC", paise: 2_000_000 }], reason: "Joining" });
+  const payroll = await make("/payroll/runs", { period: day(0).slice(0, 7) }); id.payrun = payroll.id; id.payslip = payroll.slips[0].id;
+  id.payline = (await make(`/payroll/slips/${id.payslip}/lines`, { type: "BONUS", amountPaise: 10_000, reason: "Festival" })).slips[0].lines.find((l: { code: string }) => l.code === "BONUS").id;
+
   // A family member's access and a request, as the patient app makes them.
   await inTenant(T, async (tx) => {
     id.familyLink = (await tx.familyLink.create({ data: { tenantId: T.tenantId, identityId: T.receptionist.id, patientId: id.patient!, relation: "PARENT", via: "PHONE" } })).id;
@@ -157,6 +186,10 @@ before(async () => {
   foreign.fee = (await call(away, "POST", "/price-list", { name: "Foreign fee", pricePaise: 5 })).body.id;
   foreign.theatre = (await call(away, "POST", "/ot/theatres", { name: "Foreign OT" })).body.id;
   foreign.plan = (await call(away, "GET", "/card-plans")).body[0].id;
+  assert.equal((await call(away, "PUT", "/blood/setup", { kind: "STORAGE", name: "Away store", motherCentre: "City centre" })).status, 200);
+  foreign.bloodUnit = (await call(away, "POST", "/blood/units", { unitNo: "AWAY-1", component: "RED_CELLS", abo: "O", rh: "NEG", volumeMl: 250, collectedOn: day(-1), expiresOn: day(20), sourceCentre: "City centre", sourceCertificate: "C9" })).body.id;
+  foreign.dietType = (await call(away, "POST", "/diet/types", { name: "Foreign diet" })).body[0].id;
+  foreign.vehicle = (await call(away, "POST", "/ambulance/vehicles", { regNo: "KA02ZZ0001", kind: "BASIC" })).body.id; foreign.driver = (await call(away, "POST", "/ambulance/drivers", { fullName: "Foreign Driver", phone: "9000000009" })).body.id;
   const w = (await call(away, "POST", "/ipd/wards", { name: "Foreign ward", kind: "GENERAL", dailyRatePaise: 1, bedCount: 1 })).body;
   foreign.bed = (await inTenant(O, (tx) => tx.bed.findFirstOrThrow({ where: { wardId: w.id } }))).id;
   for (const [k, v] of Object.entries({ ...id, ...foreign })) assert.ok(v, `${k} was made`);
@@ -238,10 +271,32 @@ const rows: Row[] = [
   ["PATCH /branches/:id", "branch", "hospital", () => ({ name: "Branch Bee" })], ["GET /team/:id/access", "staff", "hospital"], ["PATCH /team/:id", "staff", "hospital", () => ({ fullName: "Desk Sweep" })], ["PUT /team/:id/roles", "staff", "hospital", () => ({ roles: ["RECEPTIONIST"] })], ["PUT /team/:id/branches", "staff", "hospital", () => ({ branchIds: [branchB] })],
   ["PUT /team/:id/paused", "staff", "hospital", () => ({ paused: false })], ["POST /team/invites/:id/renew", "invite", "hospital", () => ({})], ["DELETE /team/invites/:id", "invite", "hospital"],
   ["GET /exports/runs/:id/download", "run", "hospital"], ["POST /exports/schedules/:id/run", "schedule", "hospital", () => ({})], ["DELETE /exports/schedules/:id", "schedule", "hospital"],
+  // blood bank
+  ["GET /blood/units/:id", "bloodUnit", "branch"], ["POST /blood/units/:id/release", "bloodUnit", "branch", () => ({ abo: "O", rh: "NEG", looksGood: true })], ["GET /blood/donors/:id", "donor", "hospital"], ["PATCH /blood/donors/:id", "donor", "hospital", () => ({ phone: "9" })],
+  ["POST /blood/donations/:id/components", "donation", "branch", () => ({ abo: "O", rh: "NEG", components: [{ component: "RED_CELLS", volumeMl: 200, expiresOn: day(20) }] })], ["POST /blood/donations/:id/tests", "donation", "branch", () => ({ tests: [{ test: "HIV", result: "NON_REACTIVE" }] })],
+  ["POST /blood/donors/:id/donations", "donor", "hospital", () => ({ donationNo: "SWEEP-D2", donorKind: "VOLUNTARY", collectedAt: new Date().toISOString(), volumeMl: 350, bagType: "SINGLE", anticoagulant: "CPDA-1", bagLot: "L", weightKg: 60, hbTenths: 140, systolic: 120, diastolic: 80, pulse: 72, questionnaire: { wellToday: true, noRecentIllness: true, noInfectionRisk: true }, consent: true, examinedBy: T.doctor.id })],
+  ["POST /blood/donors/:id/deferrals", "donor", "hospital", () => ({ reasonCode: "MALARIA" })],
+  ["GET /blood/requests/:id", "bloodRequest", "branch"], ["POST /blood/requests/:id/grouping", "bloodRequest", "branch", () => ({ sampleNo: "S-100", sampleTakenAt: new Date().toISOString(), sampleTakenBy: T.doctor.id, abo: "O", rh: "NEG", antibodyScreen: "NEGATIVE" })],
+  ["POST /blood/requests/:id/crossmatch", "bloodRequest", "branch", () => ({ unitId: id.bloodUnit, method: "AHG", result: "COMPATIBLE" })], ["POST /blood/requests/:id/issue", "bloodRequest", "branch", () => ({ unitId: id.bloodUnit, takenBy: "Porter" })], ["POST /blood/requests/:id/cancel", "bloodRequest", "branch", () => ({ reason: "No longer needed" })],
+  ["GET /blood/issues/:id/slip.pdf", "bloodIssue", "branch"], ["POST /blood/issues/:id/check", "bloodIssue", "branch", () => ({ patientNo: "x", unitNo: "y" })], ["POST /blood/issues/:id/start", "bloodIssue", "branch", () => ({})], ["POST /blood/issues/:id/finish", "bloodIssue", "branch", () => ({ volumeMl: 1 })],
+  ["POST /blood/issues/:id/return", "bloodIssue", "branch", () => ({ keptCold: false, sealed: true, note: "Not used" })], ["POST /blood/issues/:id/reactions", "bloodDone", "branch", () => ({ onsetAt: new Date().toISOString(), symptoms: ["FEVER"], actionTaken: "Stopped it" })],
+  ["POST /blood/reactions/:id/review", "bloodReaction", "branch", () => ({ nature: "FNHTR", outcome: "RECOVERED", imputability: "POSSIBLE", clericalCheck: "No error" })], ["POST /blood/units/:id/discard", "bloodUnit", "branch", () => ({ reason: "Leaking" })],
+  // diet, ambulance, payroll (which belongs to the whole hospital)
+  ["PATCH /diet/types/:id", "dietType", "hospital", () => ({ description: "Rice and dal" })], ["GET /diet/admissions/:id", "admission", "branch"], ["POST /diet/admissions/:id/orders", "admission", "branch", () => ({ kind: "NBM", instructions: "Before surgery" })], ["POST /diet/admissions/:id/notes", "admission", "branch", () => ({ text: "Eats well" })],
+  ["POST /diet/admissions/:id/servings", "admission", "branch", () => ({ meal: "BREAKFAST", status: "HELD", note: "Asleep" })], ["POST /diet/orders/:id/stop", "dietOrder", "branch", () => ({ reason: "Going home" })],
+  ["PATCH /ambulance/vehicles/:id", "vehicle", "branch", () => ({ note: "New tyres" })], ["POST /ambulance/vehicles/:id/documents", "vehicle", "branch", () => ({ kind: "INSURANCE", expiresOn: day(100) })], ["PATCH /ambulance/drivers/:id", "driver", "branch", () => ({ phone: "9000000002" })],
+  ["GET /ambulance/trips/:id", "trip", "branch"], ["PATCH /ambulance/trips/:id", "trip", "branch", () => ({ condition: "Fall" })], ["POST /ambulance/trips/:id/assign", "trip", "branch", () => ({ vehicleId: id.vehicle, driverId: id.driver })], ["POST /ambulance/trips/:id/step", "trip", "branch", () => ({ step: "STARTED" })],
+  ["POST /ambulance/trips/:id/alert", "trip", "branch", () => ({ triage: 2, note: "Head injury", expectedAt: new Date(Date.now() + 600_000).toISOString() })], ["POST /ambulance/trips/:id/arrival", "trip", "branch", () => ({})], ["POST /ambulance/trips/:id/bill", "trip", "branch", () => ({})],
+  ["POST /ambulance/trips/:id/no-charge", "trip", "branch", () => ({ reason: "Free service" })], ["POST /ambulance/trips/:id/cancel", "trip", "branch", () => ({ reason: "Not needed" })],
+  ["GET /payroll/people/:id", "staff", "hospital"], ["PUT /payroll/people/:id", "staff", "hospital", () => ({ employeeNo: "E1", joinedOn: "2020-01-01", pfMember: true, esiMember: false, tdsMode: "NONE", payMode: "CASH" })], ["POST /payroll/people/:id/salary", "staff", "hospital", () => ({ effectiveFrom: day(0), components: [{ key: "BASIC", paise: 2_100_000 }], reason: "Rise" })],
+  ["POST /payroll/people/:id/final", "staff", "hospital", () => ({})], ["GET /payroll/runs/:id", "payrun", "hospital"], ["GET /payroll/slips/:id/pdf", "payslip", "hospital"], ["GET /payroll/runs/:id/statutory.csv", "payrun", "hospital"], ["GET /payroll/runs/:id/register.csv", "payrun", "hospital"], ["GET /payroll/runs/:id/bank.csv", "payrun", "hospital"],
+  ["PUT /payroll/slips/:id/days", "payslip", "hospital", () => ({ paidDays: 10, reason: "Joined late" })], ["POST /payroll/slips/:id/lines", "payslip", "hospital", () => ({ type: "LOAN", amountPaise: 100, reason: "Instalment" })], ["DELETE /payroll/slips/:id/lines/:lineId", "payslip,payline", "hospital"], ["POST /payroll/runs/:id/recalculate", "payrun", "hospital", () => ({})],
+  ["POST /payroll/runs/:id/approve", "payrun", "hospital", () => ({ netPaise: 1 })], ["POST /payroll/runs/:id/lock", "payrun", "hospital", () => ({ paidOn: day(0), reference: "UTR" })], ["POST /payroll/runs/:id/check", "payrun", "hospital", () => ({})], ["POST /payroll/runs/:id/send-back", "payrun", "hospital", () => ({ reason: "Look again" })], ["POST /payroll/runs/:id/cancel", "payrun", "hospital", () => ({ reason: "Test" })],
   ["DELETE /documents/:id", "document", "hospital", () => ({ reason: "Wrong patient" })],
 ];
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
+  "POST /blood/requests/:id/allow": "only a doctor, under their own sign-in; blood.test.ts", "GET /blood/registers/:name": "names a register, not a record; blood.test.ts", "GET /payroll/me/:id/pdf": "a person's own payslips and nobody else's; payroll.test.ts",
   "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
   "GET /exports/patient-data/:set": "names a list, not a record", "GET /exports/:report": "names a report; branch scope is in chairman.test.ts",
   "GET /patients/:id/packages": "a list that is empty for a stranger, below", "GET /pos/patients/:id/packages": "a list that is empty for a stranger, below",
@@ -315,6 +370,10 @@ describe("a record is found only where it belongs", () => {
       ["PUT", `/doctor-profiles/${T.doctor.id}/schedule`, { branchId: foreign.branch, slots: [] }], ["PUT", `/doctor-profiles/${foreign.doctor}`, { displayName: "Dr Foreign" }], ["PUT", `/team/${id.staff}/branches`, { branchIds: [foreign.branch] }],
       ["POST", "/scan", { code: "xx", patientId: foreign.patient, action: "walkin" }], ["POST", "/scan", { code: "xx", patientId: id.patient, action: "walkin", doctorId: foreign.doctor }],
       ["POST", `/patients/${id.patient}/merge`, { retiredId: foreign.patient, reason: "Same person" }],
+      ["PUT", "/blood/setup", { kind: "LICENSED", name: "Sweep", licenceNo: "BB-1", fees: { RED_CELLS: foreign.fee } }], ["POST", "/blood/requests", { patientId: foreign.patient, component: "RED_CELLS", quantity: 1, urgency: "ROUTINE", indication: "Test", consent: true }], ["POST", `/blood/requests/${id.bloodRequest}/issue`, { unitId: foreign.bloodUnit, takenBy: "Porter" }], ["POST", `/blood/requests/${id.bloodRequest}/crossmatch`, { unitId: foreign.bloodUnit, method: "AHG", result: "COMPATIBLE" }],
+      ["POST", `/blood/requests/${id.bloodRequest}/grouping`, { sampleNo: "S-101", sampleTakenAt: new Date().toISOString(), sampleTakenBy: foreign.doctor, abo: "O", rh: "NEG", antibodyScreen: "NEGATIVE" }], ["POST", `/diet/admissions/${id.admission}/orders`, { kind: "DIET", dietTypeId: foreign.dietType }],
+      ["POST", "/ambulance/trips", { purpose: "OTHER", patientId: foreign.patient, pickup: "Here", destination: "There", toUs: false }], ["POST", `/ambulance/trips/${id.trip}/assign`, { vehicleId: foreign.vehicle, driverId: id.driver }], ["POST", `/ambulance/trips/${id.trip}/assign`, { vehicleId: id.vehicle, driverId: foreign.driver }], ["PUT", "/ambulance/charges", { baseFeeItemId: foreign.fee }],
+      ["PUT", `/payroll/people/${foreign.doctor}`, { employeeNo: "F1", joinedOn: "2020-01-01", pfMember: false, esiMember: false, tdsMode: "NONE", payMode: "CASH" }], ["PUT", `/payroll/people/${id.staff}`, { employeeNo: "E1", branchId: foreign.branch, joinedOn: "2020-01-01", pfMember: false, esiMember: false, tdsMode: "NONE", payMode: "CASH" }],
     ];
     const wrong: string[] = [];
     for (const [method, url, body] of forms) { const r = await call(boss, method, url, body, branchB); if (![400, 404, 409].includes(r.status)) wrong.push(`${method} ${url} ${JSON.stringify(body)}: ${r.status}`); }

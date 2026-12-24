@@ -15,9 +15,11 @@ export const PATIENT_TABLES = {
   patient_packages: "Packages bought", patient_package_items: "What each package included", package_uses: "Package use",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  blood_requests: "Blood requests", blood_overrides: "Exceptions a doctor allowed for blood", blood_groupings: "Blood groups tested", blood_crossmatches: "Cross-matches", blood_issues: "Blood given", blood_reactions: "Transfusion reactions",
+  diet_orders: "Diet orders", diet_servings: "Meals given and refused", diet_notes: "Diet notes", ambulance_trips: "Ambulance calls",
   audit_logs: "Audit trail",
   // What the ids in the sheets above stand for.
-  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list",
+  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list", blood_units: "Blood bags", diet_types: "Diet list", ambulance_vehicles: "Ambulances", ambulance_drivers: "Ambulance drivers",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
@@ -28,7 +30,7 @@ const PAGE = 500;
 const STAFF = `(SELECT i.id, i.full_name FROM platform.identities i WHERE i.id IN (
   SELECT identity_id FROM platform.tenant_memberships WHERE tenant_id = hms.current_tenant_id() UNION SELECT doctor_id FROM hms.appointments UNION SELECT doctor_id FROM hms.consultations
   UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
-  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs
+  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs UNION SELECT requested_by FROM hms.blood_requests UNION SELECT ordered_by FROM hms.diet_orders
 )) AS staff`;
 const source = (t: PatientTable) => (t === "staff" ? STAFF : `hms.${t}`);
 
