@@ -20,7 +20,7 @@ Software for clinics and small to middle-sized hospitals in India: appointments 
 
 ## Quick start on your own computer
 
-You need, on Linux, macOS or Windows:
+You need, on Linux, macOS or Windows, and an internet connection for the first installation (packages, and Prisma's database program):
 
 | | Version | Get it |
 |---|---|---|

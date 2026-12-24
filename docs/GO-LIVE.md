@@ -40,7 +40,7 @@ The list on the start page (Workspace) ticks itself off from your own data.
 | 18 | **People.** One sign-in for each person, never shared. The smallest role that lets them work | Owner | Each has signed in once |
 | 19 | **Second step at sign-in.** Security page: ask it of everyone. Each needs an authenticator app and keeps the recovery codes | Owner | Nobody is listed without it |
 | 20 | **Laboratory.** Tests, prices, ranges for age and sex, **critical limits**. The values that come with the program are only a start | Pathologist | Signed list |
-| 21 | **Medicine safety.** Read what is and is not checked (`docs/COMPLIANCE.md`, "Limits of the safety checks"). Enter the pairs you want warnings for. There is no built-in interaction list | Doctor in charge, Pharmacist | Signed list |
+| 21 | **Medicine safety.** Read what is and is not checked (`docs/COMPLIANCE.md`, "Limits of the safety checks"). Enter the pairs you want warnings for. There is no built-in interaction list. Read the ready texts on the consultation screen too, and tell the doctors to correct every line of them | Doctor in charge, Pharmacist | Signed list |
 | 22 | **Medicines and stock.** Import from a spreadsheet: name, ingredient, schedule, GST, batch, expiry, quantity counted that evening | Pharmacist | Ten medicines checked against the shelf |
 | 23 | **Patients.** Import the register from a spreadsheet (the check runs first and shows bad rows). Allergies are not taken over: ask each patient at their first visit | Desk | Twenty names checked |
 | 24 | **Old dues and deposits.** There is no import for them. Keep the old list and collect against it; take over a deposit as a new deposit on the first day, with the old receipt number in the note | Accountant | List signed and dated |

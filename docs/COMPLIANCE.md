@@ -98,7 +98,8 @@ The checks help a careful person. They do not replace one.
 - **The same ingredient twice** is found within the prescription and those still running here, not in what another hospital prescribed.
 - **Not checked at all:** dose, age, weight, pregnancy, kidneys and liver.
 - **Laboratory.** Ranges and critical limits come ready filled as a start. **Your pathologist must review and set them** before the first report. Critical results alert the doctor and go on alerting until someone says what was done; that needs the background worker running, and does not replace the telephone.
-- Rules and lists were written by programmers from public sources. No clinician has approved them on behalf of this project. A qualified person at the hospital has to, and `docs/GO-LIVE.md` has the step.
+- **Ready texts for notes** on the consultation screen fill in typical complaints, a diagnosis and advice, with things such as "denies chest pain" that nobody has asked yet. The doctor has to correct every line before completing the visit.
+- Rules, lists and ready texts were written by programmers from public sources. No clinician has approved them on behalf of this project. A qualified person at the hospital has to, and `docs/GO-LIVE.md` has the step.
 
 ## What is stored, where, for how long, and who sees it
 

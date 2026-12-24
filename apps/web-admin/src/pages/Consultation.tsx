@@ -158,7 +158,7 @@ export default function Consultation() {
       {!locked && isDoctor && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm print:hidden">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-brand-800 mb-2">
-            <Sparkles size={14} className="text-brand-600" /> One-Click Clinical Note Templates:
+            <Sparkles size={14} className="text-brand-600" /> Ready texts, to be corrected for this patient:
           </div>
           <div className="flex flex-wrap gap-2">
             {CLINICAL_TEMPLATES.map((tmpl) => (
