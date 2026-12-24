@@ -6,7 +6,7 @@ import { Button, Select } from '@hms/ui-web'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 
-interface Row { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; lastInvoice: { status: string; totalPaise: number; dueDate: string } | null }
+interface Row { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; handoverUntil: string | null; lastInvoice: { status: string; totalPaise: number; dueDate: string } | null }
 const TONE = { TRIAL: 'bg-sky-100 text-sky-700', ACTIVE: 'bg-brand-100 text-brand-700', SUSPENDED: 'bg-red-100 text-red-600', CLOSED: 'bg-stone-200 text-stone-600' } as const
 const PLAN = { PAY_PER_PATIENT: 'Pay per patient', STARTER: 'Starter', UNLIMITED: 'Unlimited' } as Record<string, string>
 
@@ -31,7 +31,7 @@ export default function Hospitals() {
               <tr key={t.id} className="cursor-pointer hover:bg-surface/60" onClick={() => nav(`/hospitals/${t.id}`)}>
                 <td className="px-4 py-3.5 font-semibold">{t.name}<div className="text-xs font-normal capitalize text-muted">{t.kind.toLowerCase()}</div></td>
                 <td className="px-4 py-3.5 text-muted">{PLAN[t.planCode]}</td>
-                <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${TONE[t.status]}`}>{t.status}</span></td>
+                <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${TONE[t.status]}`}>{t.status}</span>{t.billingGraceUntil && <p className="mt-1 text-xs text-amber-700">more time until {fmtDate(t.billingGraceUntil)}</p>}{t.handoverUntil && <p className="mt-1 text-xs text-muted">records until {fmtDate(t.handoverUntil)}</p>}</td>
                 <td className="px-4 py-3.5">{t.staff}</td><td className="px-4 py-3.5">{t.patients}</td>
                 <td className="px-4 py-3.5 text-muted">{t.lastInvoice ? `${rupees(t.lastInvoice.totalPaise)} · ${t.lastInvoice.status}` : '-'}</td>
                 <td className="px-4 py-3.5 text-muted">{fmtDate(t.createdAt)}</td>
