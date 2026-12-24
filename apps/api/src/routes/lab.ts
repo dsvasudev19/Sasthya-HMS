@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { labResultsInput, labTestInput, labTestPatch, releaseInput, sampleRejectInput, walkInLabOrderInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
+import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { authorize, hasPermission, inScope } from "../authz";
 import { staff, staffGuard } from "../guards";
@@ -18,12 +19,12 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   app.get("/lab/tests", { preHandler: staffGuard("lab:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.labTest.findMany({ where: { active: true }, orderBy: { name: "asc" } })),
   );
-  app.post("/lab/tests", { preHandler: staffGuard("lab:write") }, async (req, reply) => {
+  app.post("/lab/tests", { config: { care: "normal" }, preHandler: staffGuard("lab:write") }, async (req, reply) => {
     const input = labTestInput.parse(req.body);
     const created = await withTenant(db, staff(req).tid, (tx) => tx.labTest.create({ data: { tenantId: staff(req).tid, ...input } }));
     return reply.code(201).send(created);
   });
-  app.patch("/lab/tests/:id", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.patch("/lab/tests/:id", { config: { care: "normal" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = labTestPatch.parse(req.body);
     return withTenant(db, staff(req).tid, (tx) => tx.labTest.update({ where: { id }, data: input }));
@@ -43,7 +44,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // Walk-in or desk order (the doctor's in-visit order is POST /appointments/:id/lab-orders).
-  app.post("/lab/orders", { preHandler: staffGuard("lab:write") }, async (req, reply) => {
+  app.post("/lab/orders", { config: { care: inHouseCare }, preHandler: staffGuard("lab:write") }, async (req, reply) => {
     const input = walkInLabOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
@@ -54,7 +55,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return reply.code(201).send(order);
   });
 
-  app.post("/lab/orders/:id/collect", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.post("/lab/orders/:id/collect", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const body = z.object({ sampleBarcode: z.string().trim().max(40).optional() }).parse(req.body ?? {});
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -73,7 +74,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
-  app.post("/lab/orders/:id/sample-reject", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.post("/lab/orders/:id/sample-reject", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { reason } = sampleRejectInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -102,7 +103,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // Enter results. Numeric results are flagged against the test's reference and critical limits.
-  app.put("/lab/orders/:id/results", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.put("/lab/orders/:id/results", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { results } = labResultsInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -134,7 +135,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // Release the report to the patient. The bill must be paid, unless an owner/admin overrides.
-  app.post("/lab/orders/:id/release", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.post("/lab/orders/:id/release", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { force } = releaseInput.parse(req.body ?? {});
     const tenantId = staff(req).tid;
@@ -155,7 +156,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
-  app.post("/lab/orders/:id/cancel", { preHandler: staffGuard("lab:write") }, async (req) => {
+  app.post("/lab/orders/:id/cancel", { config: { care: "always" }, preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, include: { invoice: true } });

@@ -16,9 +16,9 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
   const pre = { preHandler: [featureGate(db, "reports"), staffGuard("exports:read")] };
   const csv = (reply: import("fastify").FastifyReply, name: string, body: string) => reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`).send(body);
 
-  app.get("/exports/reports", pre, async () => REPORTS.map((r) => ({ key: r, label: REPORT_LABEL[r] })));
+  app.get("/exports/reports", { ...pre, config: { care: "commercial" } }, async () => REPORTS.map((r) => ({ key: r, label: REPORT_LABEL[r] })));
 
-  app.get("/exports/:report", pre, async (req, reply) => {
+  app.get("/exports/:report", { ...pre, config: { care: "commercial" } }, async (req, reply) => {
     const { report: name } = z.object({ report }).parse(req.params);
     const q = z.object({ from: ymd.default(addDays(todayIst(), -29)), to: ymd.default(todayIst()) }).parse(req.query);
     if (q.from > q.to) throw httpError(400, "The start date must not be after the end date");
@@ -28,18 +28,18 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
     return csv(reply, `${name.toLowerCase()}-${q.from}-to-${q.to}`, toCsv(r.header, r.rows));
   });
 
-  app.get("/exports/schedules/list", pre, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportSchedule.findMany({ orderBy: { createdAt: "desc" } })));
-  app.post("/exports/schedules", pre, async (req, reply) => {
+  app.get("/exports/schedules/list", { ...pre, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportSchedule.findMany({ orderBy: { createdAt: "desc" } })));
+  app.post("/exports/schedules", { ...pre, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ name: z.string().trim().min(2).max(80), report, frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY"]) }).parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.reportSchedule.create({ data: { tenantId, ...i, createdBy: staff(req).sub } })));
   });
-  app.delete("/exports/schedules/:id", pre, async (req) => {
+  app.delete("/exports/schedules/:id", { ...pre, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => { if (!(await tx.reportSchedule.findUnique({ where: { id } }))) throw httpError(404, "Schedule not found"); await tx.reportSchedule.update({ where: { id }, data: { active: false } }); return { stopped: true }; });
   });
   // Produce it now rather than waiting for the next period.
-  app.post("/exports/schedules/:id/run", pre, async (req, reply) => {
+  app.post("/exports/schedules/:id/run", { ...pre, config: { care: "normal" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const s = await withTenant(db, tenantId, (tx) => tx.reportSchedule.findUnique({ where: { id } }));
@@ -52,8 +52,8 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
       return run;
     }));
   });
-  app.get("/exports/runs", pre, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportRun.findMany({ select: { id: true, report: true, fromDate: true, toDate: true, rows: true, createdAt: true, schedule: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 60 })));
-  app.get("/exports/runs/:id/download", pre, async (req, reply) => {
+  app.get("/exports/runs", { ...pre, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportRun.findMany({ select: { id: true, report: true, fromDate: true, toDate: true, rows: true, createdAt: true, schedule: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 60 })));
+  app.get("/exports/runs/:id/download", { ...pre, config: { care: "commercial" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const r = await withTenant(db, staff(req).tid, (tx) => tx.reportRun.findUnique({ where: { id } }));
     if (!r) throw httpError(404, "Report not found");

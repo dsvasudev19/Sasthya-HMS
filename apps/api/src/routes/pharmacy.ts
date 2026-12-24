@@ -4,6 +4,7 @@ import { adjustmentInput, dispenseInput, medicineInput, medicinePatch, receiptIn
 import { withTenant, type PrismaClient } from "@hms/db";
 import { authorize, inScope } from "../authz";
 import { createInvoice } from "../billing";
+import { dispensingCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
@@ -34,13 +35,13 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  app.post("/medicines", { preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
+  app.post("/medicines", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
     const input = medicineInput.parse(req.body);
     const created = await withTenant(db, staff(req).tid, (tx) => tx.medicine.create({ data: { tenantId: staff(req).tid, ...input } }));
     return reply.code(201).send(created);
   });
 
-  app.patch("/medicines/:id", { preHandler: staffGuard("pharmacy:write") }, async (req) => {
+  app.patch("/medicines/:id", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = medicinePatch.parse(req.body);
     return withTenant(db, staff(req).tid, (tx) => tx.medicine.update({ where: { id }, data: input }));
@@ -55,7 +56,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
   });
 
   // ── stock in / adjustments (the branch being worked in) ──
-  app.post("/pharmacy/receipts", { preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
+  app.post("/pharmacy/receipts", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
     const input = receiptInput.parse(req.body);
     const tenantId = staff(req).tid;
     const expiry = day(input.expiryDate);
@@ -67,7 +68,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     return reply.code(201).send(batch);
   });
 
-  app.post("/pharmacy/adjustments", { preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
+  app.post("/pharmacy/adjustments", { config: { care: "continue" }, preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
     const input = adjustmentInput.parse(req.body);
     const tenantId = staff(req).tid;
     const result = await withTenant(db, tenantId, async (tx) => {
@@ -113,7 +114,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
   );
 
   // ── dispensing a prescription (the POS sale is POST /pos/sales) ──
-  app.post("/pharmacy/dispense", { preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
+  app.post("/pharmacy/dispense", { config: { care: dispensingCare }, preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
     const input = dispenseInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
@@ -145,7 +146,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
   });
 
   // ── stock transfer between branches ──
-  app.post("/pharmacy/transfers", { preHandler: staffGuard("pharmacy:transfer") }, async (req, reply) => {
+  app.post("/pharmacy/transfers", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:transfer") }, async (req, reply) => {
     const input = transferInput.parse(req.body);
     const tenantId = staff(req).tid;
     const from = req.access!.branchId;

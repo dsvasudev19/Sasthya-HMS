@@ -14,7 +14,7 @@ export interface Insight { level: "good" | "watch" | "act"; title: string; detai
 
 /** What a chairman looks at first: money, beds, doctors, leakage and cash control across every branch, with plain-language flags. */
 export default async function executiveRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/analytics/executive", { preHandler: [featureGate(db, "reports"), staffGuard("executive:read")] }, async (req) => {
+  app.get("/analytics/executive", { config: { care: "commercial" }, preHandler: [featureGate(db, "reports"), staffGuard("executive:read")] }, async (req) => {
     const ids = req.access!.branchIds;
     const today = todayIst();
     const monthStart = `${today.slice(0, 8)}01`;

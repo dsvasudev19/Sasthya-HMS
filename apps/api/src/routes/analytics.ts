@@ -121,7 +121,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── the reports page ──
-  app.get("/analytics/report", { preHandler: [featureGate(db, "reports"), staffGuard("reports:read")] }, async (req) => {
+  app.get("/analytics/report", { config: { care: "commercial" }, preHandler: [featureGate(db, "reports"), staffGuard("reports:read")] }, async (req) => {
     const q = z.object({ from: ymd.optional(), to: ymd.optional() }).parse(req.query);
     const to = q.to ?? todayIst();
     const from = q.from ?? addDays(to, -29);

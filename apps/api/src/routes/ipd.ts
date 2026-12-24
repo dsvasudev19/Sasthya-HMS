@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
 import { createInvoice } from "../billing";
+import { admissionCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { dischargeSummaryPdf } from "../pdf";
@@ -59,7 +60,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // ── wards and beds ──
-  app.post("/ipd/wards", manage, async (req, reply) => {
+  app.post("/ipd/wards", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const input = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(KINDS), dailyRatePaise: z.number().int().min(0).max(10_000_000), bedCount: z.number().int().min(0).max(300).default(0), bedPrefix: z.string().trim().min(1).max(6).optional() }).parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = (input.bedPrefix ?? input.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3)).toUpperCase();
@@ -72,7 +73,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return reply.code(201).send(ward);
   });
 
-  app.patch("/ipd/wards/:id", manage, async (req) => {
+  app.patch("/ipd/wards/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ name: z.string().trim().min(2).max(60).optional(), kind: z.enum(KINDS).optional(), dailyRatePaise: z.number().int().min(0).max(10_000_000).optional(), active: z.boolean().optional() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -84,7 +85,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
-  app.post("/ipd/wards/:id/beds", manage, async (req, reply) => {
+  app.post("/ipd/wards/:id/beds", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { count } = z.object({ count: z.number().int().min(1).max(100) }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -101,7 +102,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // A bed cannot be marked occupied by hand: only an admission does that. Cleaners and nurses free it; managers retire it.
-  app.patch("/ipd/beds/:id", write, async (req) => {
+  app.patch("/ipd/beds/:id", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ status: z.enum(["AVAILABLE", "CLEANING", "MAINTENANCE"]).optional(), active: z.boolean().optional() }).parse(req.body);
     if (input.active !== undefined && !(await import("../authz")).hasPermission(req, "ipd:manage")) throw httpError(403, "Only someone who sets up wards can retire a bed");
@@ -125,7 +126,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return rows.map((r) => ({ id: r.id, admissionNo: r.admissionNo, status: r.status, admittedAt: r.admittedAt, dischargedAt: r.dischargedAt, dischargeType: r.dischargeType, reason: r.reason, expectedDischargeOn: r.expectedDischargeOn, patient: r.patient, doctorName: who.get(r.doctorId) ?? null, ward: r.bed?.ward.name ?? null, bedCode: r.bed?.code ?? null }));
   });
 
-  app.post("/ipd/admissions", write, async (req, reply) => {
+  app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {
     const input = z.object({ patientId: z.string().uuid(), bedId: z.string().uuid(), doctorId: z.string().uuid(), reason: z.string().trim().min(3).max(300), provisionalDiagnosis: z.string().trim().max(300).optional(), expectedDischargeOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body);
     const tenantId = staff(req).tid;
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: input.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
@@ -168,7 +169,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     };
   });
 
-  app.post("/ipd/admissions/:id/notes", write, async (req, reply) => {
+  app.post("/ipd/admissions/:id/notes", { ...write, config: { care: "always" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ kind: z.enum(["NOTE", "VITALS", "ROUND", "ORDER"]), text: z.string().trim().min(1).max(2000).optional(), vitals: vitals.optional() }).parse(req.body);
     if (input.kind === "VITALS" ? !input.vitals : !input.text) throw httpError(400, input.kind === "VITALS" ? "Enter at least one reading" : "Write the note");
@@ -182,7 +183,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return reply.code(201).send(note);
   });
 
-  app.post("/ipd/admissions/:id/transfer", write, async (req) => {
+  app.post("/ipd/admissions/:id/transfer", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ bedId: z.string().uuid(), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -206,7 +207,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // Closes the stay: frees the bed, writes the discharge summary and raises the bill for the days stayed plus anything extra.
-  app.post("/ipd/admissions/:id/discharge", write, async (req) => {
+  app.post("/ipd/admissions/:id/discharge", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({
       type: z.enum(["RECOVERED", "REFERRED", "LAMA", "ABSCONDED", "DEATH"]), summary,

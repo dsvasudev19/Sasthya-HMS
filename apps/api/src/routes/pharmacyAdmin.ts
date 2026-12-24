@@ -16,7 +16,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
   app.addHook("preHandler", featureGate(db, "pharmacy"));
 
   // Rows are checked one by one so a typo on row 40 does not sink the other 499. `dryRun` reports what would happen without doing it.
-  app.post("/medicines/import", { preHandler: [featureGate(db, "imports"), staffGuard("pharmacy:write")] }, async (req) => {
+  app.post("/medicines/import", { config: { care: "normal" }, preHandler: [featureGate(db, "imports"), staffGuard("pharmacy:write")] }, async (req) => {
     const { rows, dryRun } = medicineImportInput.parse(req.body);
     const tenantId = staff(req).tid;
     if (!UUID.test(tenantId)) throw httpError(400, "Bad tenant");
@@ -82,7 +82,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
   });
 
   // A payment against the account is spread over the oldest open bills first.
-  app.post("/pharmacy/receivables/:patientId/collect", { preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
+  app.post("/pharmacy/receivables/:patientId/collect", { config: { care: "always" }, preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
     const { patientId } = z.object({ patientId: z.string().uuid() }).parse(req.params);
     const input = collectDuesInput.parse(req.body);
     const tenantId = staff(req).tid;

@@ -31,7 +31,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   app.addHook("preHandler", featureGate(db, "pharmacy"));
 
   // ── suppliers ──
-  app.get("/suppliers", { preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
+  app.get("/suppliers", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
       const suppliers = await tx.supplier.findMany({ orderBy: { name: "asc" } });
       const grns = await tx.goodsReceipt.groupBy({ by: ["supplierId"], _sum: { totalPaise: true, paidPaise: true } });
@@ -42,19 +42,19 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     }),
   );
 
-  app.post("/suppliers", { preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+  app.post("/suppliers", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
     const input = supplierInput.parse(req.body);
     const s = await withTenant(db, staff(req).tid, (tx) => tx.supplier.create({ data: { tenantId: staff(req).tid, ...input } }));
     return reply.code(201).send(s);
   });
 
-  app.patch("/suppliers/:id", { preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+  app.patch("/suppliers/:id", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = supplierPatch.parse(req.body);
     return withTenant(db, staff(req).tid, (tx) => tx.supplier.update({ where: { id }, data: input }));
   });
 
-  app.get("/suppliers/:id/ledger", { preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+  app.get("/suppliers/:id/ledger", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const supplier = await tx.supplier.findUnique({ where: { id } });
@@ -65,7 +65,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     });
   });
 
-  app.post("/suppliers/:id/payments", { preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+  app.post("/suppliers/:id/payments", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = supplierPaymentInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -79,14 +79,14 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   });
 
   // ── purchase orders ──
-  app.get("/purchase-orders", { preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+  app.get("/purchase-orders", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { status } = z.object({ status: z.enum(["DRAFT", "ORDERED", "RECEIVED", "CANCELLED"]).optional() }).parse(req.query);
     return withTenant(db, staff(req).tid, (tx) =>
       tx.purchaseOrder.findMany({ where: { ...inScope(req), ...(status ? { status } : {}) }, include: { supplier: { select: { name: true } }, lines: true }, orderBy: { createdAt: "desc" }, take: 80 }),
     );
   });
 
-  app.get("/purchase-orders/:id", { preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+  app.get("/purchase-orders/:id", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) }, include: { supplier: true, lines: true } });
@@ -96,7 +96,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     });
   });
 
-  app.post("/purchase-orders", { preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+  app.post("/purchase-orders", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
     const input = purchaseOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
     const po = await withTenant(db, tenantId, async (tx) => {
@@ -116,7 +116,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   });
 
   const transition = (path: string, from: string[], to: "ORDERED" | "CANCELLED") =>
-    app.post(path, { preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+    app.post(path, { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
       const { id } = idParam.parse(req.params);
       return withTenant(db, staff(req).tid, async (tx) => {
         const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) } });
@@ -129,7 +129,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   transition("/purchase-orders/:id/cancel", ["DRAFT", "ORDERED"], "CANCELLED");
 
   // Medicines at or below their reorder level, with a suggested quantity and the last cost paid.
-  app.get("/pharmacy/reorder-suggestions", { preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
+  app.get("/pharmacy/reorder-suggestions", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
       const meds = await tx.medicine.findMany({ where: { active: true } });
       const totals = await stockTotals(tx, [req.access!.branchId]);
@@ -142,11 +142,11 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   );
 
   // ── goods received (stock in against a supplier bill) ──
-  app.get("/goods-receipts", { preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
+  app.get("/goods-receipts", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.goodsReceipt.findMany({ where: inScope(req), include: { supplier: { select: { name: true } }, lines: true }, orderBy: { createdAt: "desc" }, take: 80 })),
   );
 
-  app.post("/goods-receipts", { preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
+  app.post("/goods-receipts", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {
     const input = goodsReceiptInput.parse(req.body);
     const tenantId = staff(req).tid;
     const { branchId, branchCode } = req.access!;

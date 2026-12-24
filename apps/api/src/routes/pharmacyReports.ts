@@ -12,7 +12,7 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
   app.addHook("preHandler", featureGate(db, "pharmacy"));
 
   // Sales, returns, payment mix, best sellers and margin for a date range (default: this month), for the branches in view.
-  app.get("/pharmacy/reports/sales", { preHandler: staffGuard("pharmacy:reports") }, async (req) => {
+  app.get("/pharmacy/reports/sales", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:reports") }, async (req) => {
     const q = range.parse(req.query);
     const today = todayIst();
     const from = istDay(q.from ?? `${today.slice(0, 8)}01`).from;
@@ -51,7 +51,7 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
   });
 
   // What the stock on the shelf is worth, at cost and at selling price.
-  app.get("/pharmacy/reports/stock-value", { preHandler: staffGuard("pharmacy:reports") }, async (req) => {
+  app.get("/pharmacy/reports/stock-value", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:reports") }, async (req) => {
     const ids = req.access!.branchIds;
     return withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.$queryRaw<{ id: string; name: string; strength: string | null; qty: bigint; at_cost: bigint | null; at_price: bigint }[]>`

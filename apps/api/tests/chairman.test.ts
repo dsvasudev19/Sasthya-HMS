@@ -125,7 +125,7 @@ describe("emergency", () => {
     const m = (await call(adm, "GET", "/er/metrics")).body;
     assert.equal(m.visits, 2);
     assert.equal(m.lwbsPct, 50);
-    assert.equal((await call(other, "GET", "/er/board")).status, 402);
+    assert.deepEqual((await call(other, "GET", "/er/board")).body.visits, [], "another hospital sees only its own, even without the module");
   });
 });
 

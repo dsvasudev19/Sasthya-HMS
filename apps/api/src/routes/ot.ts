@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
+import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay } from "../guards";
 import { httpError } from "../util";
@@ -19,12 +20,12 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
   const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
   app.get("/ot/theatres", read, async (req) => withTenant(db, staff(req).tid, (tx) => tx.theatre.findMany({ where: { ...inScope(req) }, orderBy: { name: "asc" } })));
-  app.post("/ot/theatres", manage, async (req, reply) => {
+  app.post("/ot/theatres", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const { name } = z.object({ name: z.string().trim().min(2).max(60) }).parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.theatre.create({ data: { tenantId, branchId: req.access!.branchId, name: name.replace(/\s+/g, " ") } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This branch already has a theatre with that name"); throw e; })));
   });
-  app.patch("/ot/theatres/:id", manage, async (req) => {
+  app.patch("/ot/theatres/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ name: z.string().trim().min(2).max(60).optional(), active: z.boolean().optional() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -71,7 +72,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     return { from, to, theatres, surgeries: rows.map((r) => ({ ...r, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
   });
 
-  app.post("/ot/surgeries", write, async (req, reply) => {
+  app.post("/ot/surgeries", { ...write, config: { care: inHouseCare } }, async (req, reply) => {
     const i = input.parse(req.body);
     const tenantId = staff(req).tid;
     await check(tenantId, i);
@@ -87,7 +88,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     }));
   });
 
-  app.patch("/ot/surgeries/:id", write, async (req) => {
+  app.patch("/ot/surgeries/:id", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = input.pick({ theatreId: true, surgeonId: true, anaesthetistId: true, start: true, end: true, procedure: true, notes: true }).partial().parse(req.body);
     const tenantId = staff(req).tid;
@@ -102,7 +103,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     });
   });
 
-  app.post("/ot/surgeries/:id/act", write, async (req) => {
+  app.post("/ot/surgeries/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional() }).parse(req.body);
     const tenantId = staff(req).tid;

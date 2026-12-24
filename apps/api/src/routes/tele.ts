@@ -30,7 +30,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
   };
 
   // The doctor opens the room: marks them present, lets the patient in, and nudges the patient by SMS once.
-  app.post("/appointments/:id/tele/start", { preHandler: staffGuard("tele:conduct") }, async (req) => {
+  app.post("/appointments/:id/tele/start", { config: { care: "always" }, preHandler: staffGuard("tele:conduct") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -60,7 +60,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     });
   });
 
-  app.post("/appointments/:id/tele/end", { preHandler: staffGuard("tele:conduct") }, async (req) => {
+  app.post("/appointments/:id/tele/end", { config: { care: "always" }, preHandler: staffGuard("tele:conduct") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {

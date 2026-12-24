@@ -14,7 +14,7 @@ const nps = (scores: number[]) => (scores.length ? Math.round(((scores.filter((s
 export default async function feedbackRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const gate = featureGate(db, "feedback");
 
-  app.post("/feedback/requests", { preHandler: [gate, staffGuard("patients:read")] }, async (req, reply) => {
+  app.post("/feedback/requests", { config: { care: "normal" }, preHandler: [gate, staffGuard("patients:read")] }, async (req, reply) => {
     const i = z.object({ patientId: z.string().uuid(), context: z.enum(["VISIT", "ADMISSION", "OTHER"]).default("VISIT"), doctorId: z.string().uuid().optional(), send: z.boolean().default(true) }).parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
@@ -37,7 +37,7 @@ export default async function feedbackRoutes(app: FastifyInstance, { db }: { db:
     const doctor = f.doctorId ? (await db.identity.findUnique({ where: { id: f.doctorId }, select: { fullName: true } }))?.fullName ?? null : null;
     return { hospital: t.name, doctor, answered: !!f.answeredAt, context: f.context };
   });
-  app.post("/public/feedback/:tenantId/:token", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+  app.post("/public/feedback/:tenantId/:token", { config: { care: "open", rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
     const { tenantId, token } = z.object({ tenantId: z.string().uuid(), token: z.string().min(8).max(40) }).parse(req.params);
     const i = z.object({ score: z.number().int().min(0).max(10), comment: z.string().trim().max(1000).optional() }).parse(req.body);
     return withTenant(db, tenantId, async (tx) => {
@@ -47,7 +47,7 @@ export default async function feedbackRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  app.get("/feedback", { preHandler: [gate, staffGuard("feedback:read")] }, async (req) => {
+  app.get("/feedback", { config: { care: "commercial" }, preHandler: [gate, staffGuard("feedback:read")] }, async (req) => {
     const { days } = z.object({ days: z.coerce.number().int().min(7).max(365).default(90) }).parse(req.query);
     const since = new Date(Date.now() - days * 86_400_000);
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.feedback.findMany({ where: { createdAt: { gte: since } }, include: { patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" } }));

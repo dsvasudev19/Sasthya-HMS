@@ -12,7 +12,7 @@ export default async function webhookRoutes(app: FastifyInstance, { db, gateway 
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
 
-  app.post("/webhooks/razorpay", async (req, reply) => {
+  app.post("/webhooks/razorpay", { config: { care: "open" } }, async (req, reply) => {
     if (!gateway) return reply.code(404).send({ error: "Not enabled" });
     const raw = req.body as string;
     if (!gateway.verifyWebhook(raw, req.headers["x-razorpay-signature"] as string | undefined)) return reply.code(401).send({ error: "Bad signature" });

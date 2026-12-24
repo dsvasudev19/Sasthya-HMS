@@ -124,7 +124,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     return { kind: "PATIENT", outcome: "DONE", tone: "success", title: patient.fullName, patient: who, message: done.feeWaived ? "Walk-in checked in. Covered by the health card." : inv ? `Walk-in checked in. Collect ${rupees(inv.totalPaise - inv.paidPaise)}.` : "Walk-in checked in.", appointmentId: done.id, facts: [{ label: "Token", value: `#${done.tokenNo}` }] };
   }
 
-  app.post("/scan", { preHandler: staffGuard("patients:read") }, async (req): Promise<ScanResult> => {
+  app.post("/scan", { config: { care: "normal" }, preHandler: staffGuard("patients:read") }, async (req): Promise<ScanResult> => {
     const input = body.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {

@@ -34,7 +34,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     return list.map((d) => ({ ...d, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
   });
 
-  app.put("/doctor-profiles/:id", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.put("/doctor-profiles/:id", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = doctorProfileInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -45,7 +45,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // Replaces the weekly schedule at one branch.
-  app.put("/doctor-profiles/:id/schedule", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.put("/doctor-profiles/:id/schedule", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { branchId, slots } = doctorScheduleInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -61,7 +61,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     });
   });
 
-  app.post("/doctor-profiles/:id/leaves", { preHandler: staffGuard("doctors:manage") }, async (req, reply) => {
+  app.post("/doctor-profiles/:id/leaves", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = doctorLeaveInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -73,7 +73,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(leave);
   });
 
-  app.delete("/doctor-leaves/:id", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.delete("/doctor-leaves/:id", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     await withTenant(db, staff(req).tid, (tx) => tx.doctorLeave.delete({ where: { id } }));
     return { removed: true };

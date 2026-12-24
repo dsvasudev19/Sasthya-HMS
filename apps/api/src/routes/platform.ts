@@ -66,7 +66,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     return { ...t, patients: await patientCount(id), usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
   });
 
-  app.patch("/platform/tenants/:id", async (req) => {
+  app.patch("/platform/tenants/:id", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { extendTrialDays, suspendedReason, ...rest } = platformTenantPatch.parse(req.body);
     const t = await db.tenant.findUnique({ where: { id } });
@@ -91,14 +91,14 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     return db.platformInvoice.findMany({ where: status ? { status } : {}, include: { tenant: { select: { id: true, name: true } } }, orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }], take: 200 });
   });
 
-  app.post("/platform/invoices/generate", async (req) => {
+  app.post("/platform/invoices/generate", { config: { care: "open" } }, async (req) => {
     const { month, tenantIds } = generateInvoicesInput.parse(req.body);
     const r = await generateInvoices(db, month, new Date(), tenantIds);
     await operatorAudit(db, req, "invoices.generate", { meta: { month, hospitals: tenantIds?.length ?? "all" } });
     return r;
   });
 
-  app.post("/platform/enforce", async (req) => {
+  app.post("/platform/enforce", { config: { care: "open" } }, async (req) => {
     const { tenantIds } = enforceInput.parse(req.body ?? {});
     const r = await enforceBilling(db, new Date(), tenantIds);
     clearTenantCache();
@@ -106,7 +106,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     return r;
   });
 
-  app.post("/platform/invoices/:id/pay", async (req) => {
+  app.post("/platform/invoices/:id/pay", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { paymentRef } = payPlatformInvoiceInput.parse(req.body);
     if (!(await db.platformInvoice.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Invoice not found");
@@ -123,7 +123,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(await platformInvoicePdf(inv, inv.tenant));
   });
 
-  app.post("/platform/invoices/:id/void", async (req) => {
+  app.post("/platform/invoices/:id/void", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const inv = await db.platformInvoice.findUnique({ where: { id } });
     const done = await db.platformInvoice.updateMany({ where: { id, status: "DUE" }, data: { status: "VOID" } });

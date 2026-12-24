@@ -38,7 +38,7 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
     };
   });
 
-  app.post("/subscription/plan", { preHandler: staffGuard("subscription:manage") }, async (req) => {
+  app.post("/subscription/plan", { config: { care: "account" }, preHandler: staffGuard("subscription:manage") }, async (req) => {
     const { planCode } = subscriptionPlanInput.parse(req.body);
     const tenantId = staff(req).tid;
     const seatsUsed = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
@@ -51,7 +51,7 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
   });
 
   // Pay a Swasthya invoice online: one Razorpay link per invoice, reused if the owner asks again.
-  app.post("/subscription/invoices/:id/pay-link", { preHandler: staffGuard("subscription:manage") }, async (req) => {
+  app.post("/subscription/invoices/:id/pay-link", { config: { care: "account" }, preHandler: staffGuard("subscription:manage") }, async (req) => {
     if (!gateway) throw httpError(503, "Online payment is not enabled yet. Ask Swasthya support for bank details.");
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;

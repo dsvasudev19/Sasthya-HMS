@@ -7,6 +7,7 @@ import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
+import { depositCare } from "../care";
 import { advanceReceiptPdf, gstInvoicePdf, patientInvoicePdf, thermalReceiptPdf } from "../pdf";
 import { loadPharmBill } from "../pharmBill";
 import { staff, staffGuard, todayIst } from "../guards";
@@ -39,7 +40,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     withTenant(db, staff(req).tid, (tx) => tx.feeItem.findMany({ where: { active: true }, orderBy: { name: "asc" } })),
   );
 
-  app.patch("/fee-items/:id", { preHandler: staffGuard("billing:close") }, async (req) => {
+  app.patch("/fee-items/:id", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { pricePaise } = updateFeeInput.parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -103,7 +104,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(pdf);
   });
 
-  app.post("/invoices", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/invoices", { config: { care: "normal" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const input = createInvoiceInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -117,7 +118,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     return reply.code(201).send(created);
   });
 
-  app.post("/invoices/:id/payments", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/invoices/:id/payments", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const bodySchema = z.object({
       amountPaise: z.number().int().min(1),
@@ -149,7 +150,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
 
   // ── Patient Advances / Deposits ──
 
-  app.post("/patients/:id/advances", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/patients/:id/advances", { config: { care: depositCare }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const body = z.object({
       amountPaise: z.number().int().min(100),
@@ -254,7 +255,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   // Void is only possible before any money is taken. Refunds are handled outside the system for now.
-  app.post("/invoices/:id/void", { preHandler: staffGuard("billing:close") }, async (req) => {
+  app.post("/invoices/:id/void", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
@@ -269,7 +270,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   // ── refunds: owner or admin, only up to what was paid, always with a reason ──
-  app.post("/invoices/:id/refunds", { preHandler: staffGuard("billing:refund") }, async (req, reply) => {
+  app.post("/invoices/:id/refunds", { config: { care: "normal" }, preHandler: staffGuard("billing:refund") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = refundInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -288,7 +289,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return withTenant(db, tenant.id, (tx) => getProfile(tx, tenant.id, tenant.name));
   });
-  app.put("/settings/profile", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.put("/settings/profile", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = profileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
@@ -299,7 +300,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   // ── online payment link (gateway) ──
-  app.post("/invoices/:id/payment-link", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/invoices/:id/payment-link", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     if (!gateway) throw httpError(503, "Online payments are not set up for this deployment");
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { sendSms } = z.object({ sendSms: z.boolean().default(false) }).parse(req.body ?? {});
@@ -353,7 +354,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   // Each branch closes its own day against its own cash drawer.
-  app.post("/billing/closings", { preHandler: staffGuard("billing:close") }, async (req, reply) => {
+  app.post("/billing/closings", { config: { care: "always" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
     const input = closingInput.parse(req.body);
     const tenantId = staff(req).tid;
     const { from, to } = istDay(input.date);

@@ -64,13 +64,13 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     app.jwt.sign({ kind: "dl", what, tid: tenantId, rid: id, sub: patient(req).sub } as never, { expiresIn: "2m" });
   const base = (req: { headers: Record<string, unknown>; protocol: string }) => `${req.protocol}://${String(req.headers["host"])}`;
 
-  app.post("/patient/prescriptions/:tenantId/:id/link", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/prescriptions/:tenantId/:id/link", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
     const l = await link(req, tenantId);
     await withTenant(db, tenantId, async (tx) => { if (!(await tx.consultation.findFirst({ where: { id, patientId: l.patientId, completedAt: { not: null } } }))) throw httpError(404, "Prescription not found"); });
     return { url: `${base(req)}/dl/${sign(req, "rx", tenantId, id)}` };
   });
-  app.post("/patient/documents/:tenantId/:id/link", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/documents/:tenantId/:id/link", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
     const l = await link(req, tenantId);
     await withTenant(db, tenantId, async (tx) => { if (!(await tx.patientDocument.findFirst({ where: { id, patientId: l.patientId, removedAt: null, visibleToPatient: true } }))) throw httpError(404, "Document not found"); });
@@ -102,7 +102,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   });
 
   // The patient taps Join: they wait in the room (shown to the doctor as "waiting") until the doctor opens it.
-  app.post("/patient/appointments/:tenantId/:id/tele/join", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/appointments/:tenantId/:id/tele/join", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
     await needs(tenantId, "tele");
     const l = await link(req, tenantId);

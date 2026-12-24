@@ -1,3 +1,4 @@
+import { dispensingCare } from "../care";
 import { gstInvoicePdf, thermalReceiptPdf } from "../pdf";
 import { loadPharmBill } from "../pharmBill";
 import type { FastifyInstance } from "fastify";
@@ -34,7 +35,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
     }),
   );
 
-  app.post("/pos/shifts/open", { preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
+  app.post("/pos/shifts/open", { config: { care: "always" }, preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
     const { openingCashPaise } = shiftOpenInput.parse(req.body);
     const tenantId = staff(req).tid;
     const shift = await withTenant(db, tenantId, async (tx) => {
@@ -46,7 +47,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
     return reply.code(201).send(shift);
   });
 
-  app.post("/pos/shifts/:id/close", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {
+  app.post("/pos/shifts/:id/close", { config: { care: "always" }, preHandler: staffGuard("pharmacy:pos") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = shiftCloseInput.parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -60,7 +61,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
-  app.get("/pos/shifts", { preHandler: staffGuard("pharmacy:reports") }, async (req) =>
+  app.get("/pos/shifts", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:reports") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.posShift.findMany({ where: inScope(req), orderBy: { openedAt: "desc" }, take: 40 });
       const names = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.openedBy))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
@@ -69,7 +70,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
   );
 
   // ── the sale ──
-  app.post("/pos/sales", { preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
+  app.post("/pos/sales", { config: { care: dispensingCare }, preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
     const input = posSaleInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
@@ -163,7 +164,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // ── returns ──
-  app.post("/pos/returns", { preHandler: staffGuard("pharmacy:returns") }, async (req, reply) => {
+  app.post("/pos/returns", { config: { care: "continue" }, preHandler: staffGuard("pharmacy:returns") }, async (req, reply) => {
     const input = saleReturnInput.parse(req.body);
     const tenantId = staff(req).tid;
     const { branchId, branchCode } = req.access!;

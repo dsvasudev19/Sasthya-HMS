@@ -3,6 +3,7 @@ import { z } from "zod";
 import { consultationInput, vitalsSchema, labOrderInput } from "@hms/contracts";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { visitOrderCare } from "../care";
 import { createLabOrder } from "../lab";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
@@ -43,7 +44,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  app.put("/appointments/:id/consultation", { preHandler: staffGuard("clinical:write") }, async (req) => {
+  app.put("/appointments/:id/consultation", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = consultationInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -76,7 +77,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
   });
 
   // Nurses record vitals before the doctor sees the patient.
-  app.put("/appointments/:id/vitals", { preHandler: staffGuard("vitals:write") }, async (req) => {
+  app.put("/appointments/:id/vitals", { config: { care: "always" }, preHandler: staffGuard("vitals:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const vitals = vitalsSchema.parse(req.body);
     const tenantId = staff(req).tid;
@@ -88,7 +89,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  app.post("/appointments/:id/consultation/complete", { preHandler: staffGuard("clinical:write") }, async (req) => {
+  app.post("/appointments/:id/consultation/complete", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
@@ -108,7 +109,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
   });
 
   // Doctors order tests during the visit; the bill is created at once.
-  app.post("/appointments/:id/lab-orders", { preHandler: [featureGate(db, "lab"), staffGuard("lab:order")] }, async (req, reply) => {
+  app.post("/appointments/:id/lab-orders", { config: { care: visitOrderCare }, preHandler: [featureGate(db, "lab"), staffGuard("lab:order")] }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { testIds } = labOrderInput.parse(req.body);
     const tenantId = staff(req).tid;

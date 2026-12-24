@@ -8,7 +8,7 @@ import { buildFhirDocumentBundle } from "../abdm/fhir";
 export default async function abdmRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   // ── M1: ABHA Generation & Verification (Sandbox & Live Bridge) ──
 
-  app.post("/abdm/abha/generate-otp", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.post("/abdm/abha/generate-otp", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const input = z.object({
       identifier: z.string().trim().min(10).max(20), // Aadhaar (12 digits), Mobile (10 digits), or ABHA (14 digits)
       authMode: z.enum(["AADHAAR_OTP", "MOBILE_OTP"]).default("MOBILE_OTP"),
@@ -25,7 +25,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db }: { db: Pri
     };
   });
 
-  app.post("/abdm/abha/verify-otp", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.post("/abdm/abha/verify-otp", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const input = z.object({
       txnId: z.string().trim().min(5),
       otp: z.string().trim().regex(/^\d{6}$/, "Enter a 6-digit OTP"),
@@ -57,7 +57,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db }: { db: Pri
     };
   });
 
-  app.post("/patients/:id/abha/link", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.post("/patients/:id/abha/link", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = z.object({
       abhaNumber: z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{14}$/, "ABHA number must be 14 digits")),
@@ -123,7 +123,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db }: { db: Pri
     });
   });
 
-  app.post("/patients/:id/abha/unlink", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.post("/patients/:id/abha/unlink", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
@@ -163,7 +163,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db }: { db: Pri
   });
 
   // NHA Discovery Callback
-  app.post("/abdm/v1.0/care-contexts/discover", async (req, reply) => {
+  app.post("/abdm/v1.0/care-contexts/discover", { config: { care: "open" } }, async (req, reply) => {
     const patientIdentifierSchema = z.object({
       id: z.string().optional(), // ABHA Address e.g. name@abdm or phone
       verifiedIdentifiers: z.array(z.object({ type: z.string(), value: z.string() })).default([]),
@@ -347,7 +347,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db }: { db: Pri
     };
   });
 
-  app.put("/abdm/facility-config", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.put("/abdm/facility-config", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = z.object({
       hfrFacilityId: z.string().trim().max(50).nullable().optional(),
       facilityName: z.string().trim().max(100).nullable().optional(),

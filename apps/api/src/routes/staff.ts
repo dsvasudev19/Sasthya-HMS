@@ -4,6 +4,7 @@ import {
   addMemberInput, createAppointmentInput, createPatientInput, issueCardInput, renewCardInput, updateAppointmentStatusInput,
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { registrationCare, visitStatusCare } from "../care";
 import { securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
@@ -89,13 +90,13 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     });
   });
 
-  app.patch("/patients/:id", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.patch("/patients/:id", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = patientPatchInput.parse(req.body);
     return withTenant(db, staff(req).tid, (tx) => tx.patient.update({ where: { id }, data: input }));
   });
 
-  app.post("/patients", { preHandler: staffGuard("patients:write") }, async (req, reply) => {
+  app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {
     const input = createPatientInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -116,7 +117,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     );
   });
 
-  app.post("/appointments", { preHandler: staffGuard("appointments:write") }, async (req, reply) => {
+  app.post("/appointments", { config: { care: "normal" }, preHandler: staffGuard("appointments:write") }, async (req, reply) => {
     const input = createAppointmentInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -130,7 +131,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return reply.code(201).send(created);
   });
 
-  app.patch("/appointments/:id", { preHandler: staffGuard("appointments:write") }, async (req) => {
+  app.patch("/appointments/:id", { config: { care: visitStatusCare }, preHandler: staffGuard("appointments:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { status } = updateAppointmentStatusInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -201,7 +202,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return withTenant(db, staff(req).tid, (tx) => cardView(tx, staff(req).tid, id));
   });
 
-  app.post("/cards", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const input = issueCardInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -238,7 +239,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   // Renewal: no card fee again, only the plan price. The new period starts when the current one ends.
-  app.post("/cards/:id/renew", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/renew", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { paymentMethod } = renewCardInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -263,7 +264,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return reply.code(201).send(view);
   });
 
-  app.post("/cards/:id/members", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/members", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { patientId } = addMemberInput.parse(req.body);
     const tenantId = staff(req).tid;

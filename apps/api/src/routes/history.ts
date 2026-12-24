@@ -58,7 +58,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
     };
   });
 
-  app.put("/patients/:id/clinical-profile", { preHandler: staffGuard("clinical:write") }, async (req) => {
+  app.put("/patients/:id/clinical-profile", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = clinicalProfileInput.parse(req.body);
     const tenantId = staff(req).tid;

@@ -39,7 +39,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
     return { members, seats: { used: members.length, limit: seatLimit(effectivePlan(t), t.maxSeats) } };
   });
 
-  app.post("/team", { preHandler: staffGuard("team:manage") }, async (req, reply) => {
+  app.post("/team", { config: { care: "normal" }, preHandler: staffGuard("team:manage") }, async (req, reply) => {
     const input = teamAddInput.parse(req.body);
     const tenantId = staff(req).tid;
     if (!(await mayGrant(req, tenantId, input.roles))) throw httpError(403, "You cannot give a role that grants more than you have");
@@ -93,7 +93,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
     if (owners.length === 1 && owners[0]!.identityId === identityId) throw httpError(409, "A hospital needs at least one owner");
   };
 
-  app.put("/team/:id/roles", { preHandler: staffGuard("team:manage") }, async (req) => {
+  app.put("/team/:id/roles", { config: { care: "normal" }, preHandler: staffGuard("team:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { roles } = teamRolesInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -112,7 +112,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
     return { identityId: id, roles };
   });
 
-  app.delete("/team/:id", { preHandler: staffGuard("team:manage") }, async (req) => {
+  app.delete("/team/:id", { config: { care: "account" }, preHandler: staffGuard("team:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     if (id === staff(req).sub) throw httpError(409, "You cannot remove yourself");
@@ -128,7 +128,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
   });
 
   // Which branches a staff member can work in. Staff whose role has "work in every branch" are not limited by this.
-  app.put("/team/:id/branches", { preHandler: staffGuard("team:manage") }, async (req) => {
+  app.put("/team/:id/branches", { config: { care: "normal" }, preHandler: staffGuard("team:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { branchIds } = staffBranchesInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -144,7 +144,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
     return { identityId: id, branchIds: valid.map((b) => b.id) };
   });
 
-  app.post("/team/:id/reset-password", { preHandler: staffGuard("team:manage") }, async (req) => {
+  app.post("/team/:id/reset-password", { config: { care: "account" }, preHandler: staffGuard("team:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const roles = (await db.tenantMembership.findMany({ where: { tenantId, identityId: id } })).map((m) => m.role as Role);
@@ -156,7 +156,7 @@ export default async function teamRoutes(app: FastifyInstance, { db }: { db: Pri
     return { temporaryPassword: temp };
   });
 
-  app.patch("/team/:id", { preHandler: staffGuard("team:manage") }, async (req) => {
+  app.patch("/team/:id", { config: { care: "normal" }, preHandler: staffGuard("team:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = teamUpdateInput.parse(req.body);
     const tenantId = staff(req).tid;

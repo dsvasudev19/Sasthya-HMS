@@ -37,7 +37,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     }
   };
 
-  app.post("/roles", { preHandler: staffGuard("roles:manage") }, async (req, reply) => {
+  app.post("/roles", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req, reply) => {
     const input = roleInput.parse(req.body);
     const tenantId = staff(req).tid;
     assertCovers(req, input.permissions);
@@ -48,7 +48,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(r);
   });
 
-  app.patch("/roles/:id", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.patch("/roles/:id", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = rolePatch.parse(req.body);
     const tenantId = staff(req).tid;
@@ -62,7 +62,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return r;
   });
 
-  app.delete("/roles/:id", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.delete("/roles/:id", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const role = await db.tenantRole.findFirst({ where: { id, tenantId } });
@@ -93,7 +93,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     }
   };
 
-  app.post("/policies", { preHandler: staffGuard("policies:manage") }, async (req, reply) => {
+  app.post("/policies", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req, reply) => {
     const input = policyInput.parse(req.body);
     checkPolicy(input);
     const tenantId = staff(req).tid;
@@ -103,7 +103,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(p);
   });
 
-  app.put("/policies/:id", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.put("/policies/:id", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = policyInput.parse(req.body);
     checkPolicy(input);
@@ -115,7 +115,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return p;
   });
 
-  app.delete("/policies/:id", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.delete("/policies/:id", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     if (!(await db.tenantPolicy.findFirst({ where: { id, tenantId } }))) throw httpError(404, "Policy not found");
@@ -126,7 +126,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // "What would happen if...": runs the hospital's policies against a made-up action without doing anything.
-  app.post("/policies/simulate", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.post("/policies/simulate", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const input = policySimulateInput.parse(req.body);
     const rows = await db.tenantPolicy.findMany({ where: { tenantId: staff(req).tid, enabled: true } });
     const policies: Policy[] = rows.map(toPolicy);
@@ -171,7 +171,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     };
   });
 
-  app.post("/team/:id/overrides", { preHandler: staffGuard("roles:manage") }, async (req, reply) => {
+  app.post("/team/:id/overrides", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = overrideInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -187,7 +187,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(o);
   });
 
-  app.delete("/team/:id/overrides/:oid", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.delete("/team/:id/overrides/:oid", { config: { care: "account" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id, oid } = z.object({ id: z.string().uuid(), oid: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     const o = await db.userAccessOverride.findFirst({ where: { id: oid, identityId: id, tenantId } });
@@ -223,7 +223,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     withTenant(db, staff(req).tid, (tx) => tx.branch.findMany({ orderBy: [{ isMain: "desc" }, { name: "asc" }] })),
   );
 
-  app.post("/branches", { preHandler: staffGuard("branches:manage") }, async (req, reply) => {
+  app.post("/branches", { config: { care: "normal" }, preHandler: staffGuard("branches:manage") }, async (req, reply) => {
     const input = branchInput.parse(req.body);
     const tenantId = staff(req).tid;
     const t = await tenantInfo(db, tenantId);
@@ -236,7 +236,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(created);
   });
 
-  app.patch("/branches/:id", { preHandler: staffGuard("branches:manage") }, async (req) => {
+  app.patch("/branches/:id", { config: { care: "normal" }, preHandler: staffGuard("branches:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = branchPatch.parse(req.body);
     const tenantId = staff(req).tid;
