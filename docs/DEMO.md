@@ -1,0 +1,100 @@
+# Showing the product: the demonstration hospital
+
+A made-up hospital with sixty days of work in it, ending in the middle of today. Every screen carries a yellow line that says so, every printed page has "DEMO · MADE UP" across it, and no message leaves it, whatever is connected.
+
+## Load it, on the day you show it
+
+```sh
+pnpm db:reset:demo      # removes the last one; a real hospital beside it is not touched
+pnpm db:seed:demo       # two to four minutes; prints the sign-ins once
+```
+
+Load it on the day itself: the queue, the emergency board and the theatre list are about now. The best time is within the hour before you start, between 10:30 am and 5 pm; earlier or later it is set to 10:30 am or 5 pm. Set `DEMO_PASSWORD` first if you want one password of your own for everybody.
+
+**On a server of its own** for salespeople, installed as in `docs/DEPLOYMENT.md`, set `ALLOW_DEMO=yes` in its `.env`, then:
+
+```sh
+docker compose --profile demo build demo
+docker compose run --rm demo reset && docker compose run --rm demo load
+```
+
+Without `ALLOW_DEMO` it refuses on a production server, and with it it still refuses where another hospital has patients. Never load it where a real hospital works.
+
+## Who signs in
+
+All end in `@demo.invalid`, an address that cannot exist.
+
+| Sign in as | To show |
+|---|---|
+| `owner` | Overview, reports, approvals |
+| `admin` | Settings, people, price list |
+| `desk` | Queue, registration, bills |
+| `doctor` | General physician with today's queue |
+| `child.doctor`, `surgeon`, `anaesthetist` | Children's clinic, theatre |
+| `nurse`, `night.nurse` | Emergency, wards |
+| `pharmacy` | Counter, stock, purchases |
+| `lab`, `pathologist` | Samples and results; verifying and releasing |
+| `insurance` | Claims and companies |
+
+Open two browsers, or one private window beside the other: one for the desk, one for the doctor.
+
+## The people worth knowing
+
+| Patient | What is waiting |
+|---|---|
+| **Harish Udaharan** | With the doctor now, sore throat. **Allergic to penicillin**, severe |
+| **Kamala Namuna** | Next in the queue. Diabetes: HbA1c 9.4, 8.6, 7.9, 7.1 over six months |
+| **Ashok Kalpit** | Haemoglobin 6.1, critical, nobody has answered yet |
+| **Unidentified man, about 40** | Emergency, level 2, brought by the police, no record yet |
+| **Aarav Udaharan** | Emergency, waiting longer than his level allows |
+| **Suresh Namuna** | Came to emergency with chest pain today, admitted from there |
+| **Bharat, Sunita, Nikhil, Shanta, Ramesh** | The other five in beds: insured, going home tomorrow, on a package, moved to a private room, in theatre now |
+| **Savitri Kalpit** | Went home this morning, final bill not made |
+
+## Twenty minutes with an owner
+
+| Min | Show | Say |
+|---|---|---|
+| 0 to 2 | `owner`, Workspace | "This is an invented hospital, the yellow line says so. This is one morning." Point to Needs attention |
+| 2 to 5 | Overview, then Reports | Billed and collected are two figures. Bills of a stay come at the end, deposits before |
+| 5 to 8 | Billing, Care given, not billed | An operation two days ago that nobody billed. This list is money that is usually lost. Open Savitri: the whole stay on one bill |
+| 8 to 11 | Billing, Discounts | The desk asked for ₹1,800 off. Approve or refuse it. Nobody can approve their own |
+| 11 to 13 | Billing, Day and closing | A day where the drawer was ₹50 short, with the reason |
+| 13 to 15 | Insurance | What insurers owe; one question to answer today; one claim cut by ₹1,200 |
+| 15 to 17 | Staff, a person's shield icon; Audit trail | Who may do what, and who did what |
+| 17 to 20 | Settings, Download records | "Your data can leave with you, as spreadsheets." Then questions |
+
+## Twenty minutes with a doctor
+
+| Min | Show | Say |
+|---|---|---|
+| 0 to 2 | `doctor`, Workspace | The queue: who is here, who has readings |
+| 2 to 7 | Harish, Continue | Add **Amoxicillin** and complete the visit: it stops, because of the allergy, and asks for a reason in writing. Take it out and choose another. "It checks allergies and the same ingredient twice. It does not check doses, and it knows only the pairs of medicines your own doctors enter" |
+| 7 to 11 | Kamala, Open | Earlier visits, files, the course of HbA1c. Write the visit and print the prescription |
+| 11 to 13 | Bell, critical result | Ashok, 6.1. Write what was done; it is kept with name and time. Until then it goes on reminding |
+| 13 to 16 | Inpatients, Bharat | Chart, rounds, orders. Corrections are new entries, nothing is rubbed out |
+| 16 to 18 | Emergency | Sickest first; who has waited too long; the man without a name |
+| 18 to 20 | Operation theatre | Ramesh in progress. Try to book the surgeon at the same time: refused |
+
+## Twenty minutes with a pharmacist
+
+| Min | Show | Say |
+|---|---|---|
+| 0 to 2 | `pharmacy`, Dashboard | Prescriptions waiting, low stock, expiry |
+| 2 to 7 | Point of sale | Load a waiting prescription. The batch that expires first goes first. Take cash and print |
+| 7 to 9 | Same, a Schedule H medicine without a prescription | It asks who prescribed |
+| 9 to 12 | Inventory, Expiry and alerts | Saline that has expired and cannot be sold; vitamin D that expires in three weeks. Write off the first |
+| 12 to 15 | Purchases | An order still on its way; a delivery received and part paid |
+| 15 to 17 | Returns, Credit | A return with its credit note; a customer who owes |
+| 17 to 20 | Reports, registers; close the shift | The Schedule H1 register is made from the sales. The drawer is counted against the screen |
+
+## Do not say
+
+- That it is certified or compliant, "ready" for ABDM or for accreditation, or approved by anyone (`docs/COMPLIANCE.md`).
+- That it checks interactions or doses, or helps with diagnosis.
+- That text messages, WhatsApp, online payment, video or phone notifications are included. Each needs an account or a server of the hospital's own, and is off until then. On your own computer the video opens on a public service, only to show it; on a server it is off.
+- That hospitals already use it, how many, or what they saved. The figures on the screen are invented.
+- Anything about radiology, ICU, blood bank, diet, ambulance, payroll, equipment or medical coding. They are not in this version. "Not yet" is the answer.
+- That it works without a network. The staff phone app keeps some entries; the web screens do not.
+
+Never type a real person's name or number into it while someone watches, not even your own.

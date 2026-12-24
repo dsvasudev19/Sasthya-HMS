@@ -1,32 +1,7 @@
-# React + TypeScript + Vite
+# The hospital's screens
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React, Vite and Tailwind. `pnpm dev` in the main folder starts it on <http://localhost:5173> together with the API it talks to (`/api` is passed on to port 4000).
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+- `src/pages`: one file or folder for each menu entry. `src/components`: shared parts. `src/lib`: calling the API, times, tax, types.
+- Texts are plain English for people at a busy desk, in sentence case. Say only what the program does.
+- `pnpm --filter @hms/web-admin build` checks the types and makes `dist`. `infra/nginx` serves it.
