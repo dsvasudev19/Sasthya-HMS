@@ -29,7 +29,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
       const labs = await tx.labOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } }, orderBy: { createdAt: "desc" }, take: 40 });
       const dispenses = await tx.dispense.findMany({ where: { patientId: id }, include: { lines: true }, orderBy: { createdAt: "desc" }, take: 30 });
       const meds = dispenses.length ? await tx.medicine.findMany({ where: { id: { in: [...new Set(dispenses.flatMap((d) => d.lines.map((l) => l.medicineId)))] } }, select: { id: true, name: true, strength: true } }) : [];
-      const docs = withDocs ? await tx.patientDocument.findMany({ where: { patientId: id, removedAt: null }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, appointmentId: true, createdAt: true, uploadedBy: true }, orderBy: { createdAt: "desc" }, take: 100 }) : [];
+      const docs = withDocs ? await tx.patientDocument.findMany({ where: { patientId: id, removedAt: null }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, appointmentId: true, fromPatient: true, createdAt: true, uploadedBy: true }, orderBy: { createdAt: "desc" }, take: 100 }) : [];
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "history.view", entity: "patient", entityId: id } });
       return { patient, consultations, labs, dispenses, meds, docs };
     });

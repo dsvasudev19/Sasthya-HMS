@@ -177,7 +177,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
       // What this person may do here, so that the page offers nothing the server would refuse.
       may: { readNotes: clinical, nursingNotes: may(req, "vitals:write"), doctorNotes: may(req, "clinical:write"), summaryPdf: summaryReaders.some((p) => hasPermission(req, p)) },
-      notes: (clinical ? a.notes : []).map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, recordedAt: n.recordedAt ?? n.createdAt, sentLate: !!n.recordedAt, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
+      notes: (clinical ? a.notes : []).map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, recordedAt: n.recordedAt ?? n.createdAt, sentLate: !!n.recordedAt, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })).sort((x, y) => y.recordedAt.getTime() - x.recordedAt.getTime()),
     };
   });
 

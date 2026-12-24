@@ -19,7 +19,7 @@ import { taxText } from '../../lib/tax'
 import type { FeeItem } from '../../lib/types'
 import type { AllergyStatus } from '../../lib/safety'
 
-interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; createdAt: string; author: string | null }
+interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; /** When it was made; later than that it reached the hospital if it waited on a phone. */ recordedAt: string; sentLate: boolean; createdAt: string; author: string | null }
 interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
 interface Adm {
   id: string; admissionNo: string; status: 'ADMITTED' | 'DISCHARGED' | 'CANCELLED'; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null
@@ -239,7 +239,7 @@ export default function AdmissionDetail() {
                       <span className={clsx('font-bold uppercase tracking-wider text-xs', n.kind === 'ORDER' ? 'text-brand-700' : n.kind === 'ROUND' ? 'text-sky-700' : 'text-slate-600')}>
                         {n.kind === 'ROUND' ? "Doctor's round" : n.kind === 'ORDER' ? 'Order' : n.kind === 'VITALS' ? 'Vitals' : 'Note'}
                       </span>
-                      <span>{n.author} · {when(n.createdAt)}</span>
+                      <span title={n.sentLate ? `Reached the hospital at ${when(n.createdAt)}` : undefined}>{n.author} · {when(n.recordedAt)}{n.sentLate ? ' · sent later from a phone' : ''}</span>
                     </p>
                     {n.text && <p className="mt-1.5 whitespace-pre-wrap text-slate-800">{n.text}</p>}
                     {n.vitals && <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-medium">{VITALS.filter(([k]) => n.vitals![k] !== undefined).map(([k, l]) => <span key={k}><span className="text-xs font-normal text-muted">{l} </span>{n.vitals![k]}</span>)}</p>}
@@ -266,7 +266,7 @@ export default function AdmissionDetail() {
               {a.summary && <p className="mt-2 font-semibold">Final diagnosis: {a.summary.diagnosis}</p>}
             </section>
             <RunningCharges admissionId={a.id} open={open} />
-            {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.createdAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
+            {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.recordedAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
           </aside>
         </div>
       )}

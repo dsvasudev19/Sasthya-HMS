@@ -28,3 +28,6 @@ export { initials } from '@hms/ui-web'
 export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
 export const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'
+
+/** Who somebody is to the person who added them in the patient app: "their child". */
+export const RELATION: Record<string, string> = { SPOUSE: 'husband or wife', CHILD: 'child', PARENT: 'parent', SIBLING: 'brother or sister', OTHER: 'relative' }

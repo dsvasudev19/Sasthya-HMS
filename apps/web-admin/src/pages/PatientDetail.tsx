@@ -7,6 +7,7 @@ import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
 import PatientAllergies from '../components/AllergyEditor'
 import AbhaModal from '../components/AbhaModal'
+import AppAccess from '../components/AppAccess'
 import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
 import InvoiceModal from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
@@ -133,6 +134,7 @@ export default function PatientDetail() {
           <label className="flex items-center gap-2"><input type="checkbox" checked={!p.reminderOptOut} onChange={(e) => prefs.mutate({ reminderOptOut: !e.target.checked })} /> Send reminders</label>
         </div>
       )}
+      {can('patients:write') && <AppAccess patientId={p.id} name={p.fullName} />}
 
       <div>
         {tabs.length > 0 && <div className="mb-4 flex rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
