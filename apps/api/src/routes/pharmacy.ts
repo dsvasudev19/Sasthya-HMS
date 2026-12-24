@@ -7,6 +7,7 @@ import { createInvoice } from "../billing";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
+import { allergyView, checkSale, prescriberReasons } from "../safety";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -103,12 +104,15 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.consultation.findMany({
         where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: {} }, appointment: inScope(req) },
-        include: { items: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
+        // The counter needs the medicines and the allergies, not the diagnosis or the notes.
+        select: { id: true, rxNo: true, completedAt: true, items: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
         orderBy: { completedAt: "asc" },
       });
       const medIds = [...new Set(rows.flatMap((r) => r.items.map((i) => i.medicineId).filter(Boolean) as string[]))];
       const totals = await stockTotals(tx, req.access!.branchIds, medIds);
-      return rows.map((r) => ({ ...r, items: r.items.map((i) => ({ ...i, available: i.medicineId ? totals.get(i.medicineId)?.onHand ?? 0 : null })) }));
+      const safety = new Map<string, { allergy: Awaited<ReturnType<typeof allergyView>>; prescriber: Awaited<ReturnType<typeof prescriberReasons>> }>();
+      for (const r of rows) safety.set(r.id, { allergy: await allergyView(tx, r.patient.id), prescriber: await prescriberReasons(tx, r.id) });
+      return rows.map((r) => ({ ...r, ...safety.get(r.id)!, items: r.items.map((i) => ({ ...i, available: i.medicineId ? totals.get(i.medicineId)?.onHand ?? 0 : null })) }));
     }),
   );
 
@@ -123,12 +127,14 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       if (input.consultationId) {
         const c = await tx.consultation.findFirst({ where: { id: input.consultationId, patientId: input.patientId } });
         if (!c) throw httpError(404, "Prescription not found for this patient");
+        if (!c.completedAt) throw httpError(409, "The doctor has not signed this prescription yet");
         if (await tx.dispense.findFirst({ where: { consultationId: c.id } })) throw httpError(409, "This prescription was already dispensed");
       }
       const want = new Map<string, number>();
       for (const i of input.items) want.set(i.medicineId, (want.get(i.medicineId) ?? 0) + i.qty);
       const meds = await tx.medicine.findMany({ where: { id: { in: [...want.keys()] }, active: true } });
       if (meds.length !== want.size) throw httpError(404, "Medicine not found");
+      const safety = await checkSale(tx, { patientId: input.patientId, consultationId: input.consultationId, medicines: meds, acknowledgements: input.acknowledgements });
       const picks = [];
       for (const m of meds) picks.push(...(await allocateFefo(tx, { branchId, medicine: m, qty: want.get(m.id)! })));
 
@@ -136,9 +142,10 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
         tenantId, tenantPrefix: prefix, branch: { id: branchId, code: branchCode }, patientId: input.patientId, source: "PHARMACY", createdBy: staff(req).sub, payment: input.payment,
         lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, gstPercent: m.gstPercent })),
       });
-      const dispense = await tx.dispense.create({ data: { tenantId, branchId, patientId: input.patientId, consultationId: input.consultationId, invoiceId: invoice.id, createdBy: staff(req).sub } });
+      const dispense = await tx.dispense.create({ data: { tenantId, branchId, patientId: input.patientId, consultationId: input.consultationId, invoiceId: invoice.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub } });
       await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: dispense.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise })) });
       await tx.stockMovement.createMany({ data: picks.map((p) => ({ tenantId, branchId, medicineId: p.medicineId, batchId: p.batchId, type: "DISPENSE" as const, qty: -p.qty, refType: "dispense", refId: dispense.id, createdBy: staff(req).sub })) });
+      await safety.keep({ tenantId, dispenseId: dispense.id, by: staff(req).sub });
       return { dispenseId: dispense.id, invoice };
     });
     return reply.code(201).send(out);

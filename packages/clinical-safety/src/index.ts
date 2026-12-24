@@ -174,6 +174,7 @@ export function readSelector(raw: string): { value: string; label: string } | nu
     const members = INGREDIENTS.filter((i) => i.atc.some((c) => c.startsWith(code)));
     return members.length ? { value: `atc:${code}`, label: `ATC ${code} (${members.slice(0, 3).map((i) => i.id).join(", ")}${members.length > 3 ? ` and ${members.length - 3} more` : ""})` } : null;
   }
+  if (byId.has(t.toLowerCase())) return { value: `ingredient:${t.toLowerCase()}`, label: t.toLowerCase() };
   const r = readText(t);
   return r.ingredients.length === 1 && r.unread.length === 0 ? { value: `ingredient:${r.ingredients[0]!.id}`, label: r.ingredients[0]!.id } : null;
 }

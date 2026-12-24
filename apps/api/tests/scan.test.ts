@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { slipCode } from "../src/codes";
-import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -90,7 +90,7 @@ describe("scanning around the hospital", () => {
   });
 
   it("a bill scan opens it with what is owed; a signed prescription goes to the counter for pharmacists", async () => {
-    const p = await newPatient("Bill And Rx");
+    const p = await noKnownAllergies(T, await newPatient("Bill And Rx"));
     const a = await book(p.id);
     await call(rec, "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" });
     const inv = (await call(rec, "GET", `/invoices?patientId=${p.id}`)).body[0] as { id: string; invoiceNo: string };

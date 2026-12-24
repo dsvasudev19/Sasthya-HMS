@@ -162,7 +162,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return {
       id: a.id, admissionNo: a.admissionNo, status: a.status, admittedAt: a.admittedAt, dischargedAt: a.dischargedAt, dischargeType: a.dischargeType, reason: a.reason, provisionalDiagnosis: a.provisionalDiagnosis, expectedDischargeOn: a.expectedDischargeOn,
       summary: a.summary, invoiceId: a.invoiceId, doctorId: a.doctorId, doctorName: who.get(a.doctorId) ?? null,
-      patient: { id: a.patient.id, fullName: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dateOfBirth: a.patient.dateOfBirth, phone: a.patient.phone, allergies: a.patient.allergies },
+      patient: { id: a.patient.id, fullName: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dateOfBirth: a.patient.dateOfBirth, phone: a.patient.phone, allergies: a.patient.allergies, allergyStatus: a.patient.allergyStatus },
       bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
       notes: a.notes.map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
     };
@@ -247,7 +247,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const who = await names([a.doctorId, a.dischargedBy]);
     const s = a.summary as z.infer<typeof summary>;
     const bytes = await dischargeSummaryPdf({
-      hospital: tenant.name, patient: { name: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dob: a.patient.dateOfBirth, phone: a.patient.phone, allergies: a.patient.allergies },
+      hospital: tenant.name, patient: { name: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dob: a.patient.dateOfBirth, phone: a.patient.phone, allergies: a.patient.allergies, allergyStatus: a.patient.allergyStatus },
       admissionNo: a.admissionNo, admittedAt: a.admittedAt, dischargedAt: a.dischargedAt!, type: a.dischargeType!, doctor: who.get(a.doctorId) ?? "", ward: a.stays.map((x) => `${x.wardName} ${x.bedCode}`).join(" → "), reason: a.reason, summary: s,
     });
     return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${a.admissionNo}-discharge.pdf"`).send(bytes);

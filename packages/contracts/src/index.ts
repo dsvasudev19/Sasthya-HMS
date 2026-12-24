@@ -133,6 +133,31 @@ export const consultationInput = z.object({
   items: z.array(prescriptionItemInput).max(30).optional(),
 });
 
+// ── prescription safety ──
+/** The alerts someone has read and is going ahead with. A STOP needs its reason; whether that is good enough is decided with the alert. */
+export const safetyAcknowledgements = z.array(z.object({ key: z.string().min(1).max(400), reason: z.string().trim().max(500).optional() })).max(200).default([]);
+export const consultationCompleteInput = z.object({ overrides: safetyAcknowledgements });
+export const safetyCheckInput = z.object({ items: z.array(z.object({ medicineId: z.string().uuid().optional(), name: z.string().trim().min(1).max(120) })).max(30) });
+export const posSafetyCheckInput = z.object({ patientId: z.string().uuid().optional(), consultationId: z.string().uuid().optional(), items: z.array(z.object({ medicineId: z.string().uuid() })).max(60) });
+export const allergiesInput = z.object({
+  status: z.enum(["NOT_RECORDED", "NONE_KNOWN", "RECORDED"]),
+  allergies: z.array(z.object({
+    text: z.string().trim().min(1).max(60),
+    reaction: z.string().trim().max(120).nullish().transform((v) => v || null),
+    severity: z.enum(["MILD", "MODERATE", "SEVERE"]).nullish().transform((v) => v ?? null),
+  })).max(30).default([]),
+  // The list the editor started from, so that one person's change never silently drops what another just added.
+  basedOn: z.array(z.string().max(60)).max(60),
+}).refine((v) => (v.status === "RECORDED") === (v.allergies.length > 0), { message: "List at least one allergy, or choose \"No known allergies\"", path: ["allergies"] });
+export const interactionRuleInput = z.object({
+  a: z.string().trim().min(2).max(80),
+  b: z.string().trim().min(2).max(80),
+  severity: z.enum(["CONTRAINDICATED", "SERIOUS", "CAUTION"]),
+  advice: z.string().trim().min(5).max(500),
+  source: z.string().trim().min(5).max(300),
+});
+export const interactionRulePatch = interactionRuleInput.partial().extend({ active: z.boolean().optional() });
+
 // ── pharmacy ──
 export const medicineFormSchema = z.enum(["TABLET", "CAPSULE", "SYRUP", "INJECTION", "OINTMENT", "DROPS", "OTHER"]);
 export const medicineInput = z.object({
@@ -227,6 +252,7 @@ export const dispenseInput = z.object({
   consultationId: z.string().uuid().optional(),
   items: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(30),
   payment: z.object({ method: paymentMethodSchema }).optional(),
+  acknowledgements: safetyAcknowledgements,
 });
 
 // ── lab ──
@@ -398,6 +424,7 @@ export const posSaleInput = z.object({
   items: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(60),
   discountPercent: z.number().min(0).max(100).optional(),
   discountPaise: money.optional(),
+  acknowledgements: safetyAcknowledgements,
   payments: z.array(z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() })).max(4).default([]),
 });
 export const shiftOpenInput = z.object({ openingCashPaise: money });

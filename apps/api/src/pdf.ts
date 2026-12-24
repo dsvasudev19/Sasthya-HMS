@@ -119,12 +119,16 @@ export function platformInvoicePdf(inv: {
 export interface RxData {
   hospital: { name: string; branch?: string; address?: string | null; phone?: string | null };
   doctor: { name: string; specialty?: string | null; qualification?: string | null; registrationNo?: string | null } | null;
-  patient: { fullName: string; patientNo: string; phone?: string | null; gender?: string | null; ageYears?: number | null; allergies: string[]; bloodGroup?: string | null };
+  patient: { fullName: string; patientNo: string; phone?: string | null; gender?: string | null; ageYears?: number | null; allergies: string[]; bloodGroup?: string | null;
+    /** NOT_RECORDED must not read as "none". `since` lists what was added after signing. */ allergyStatus?: string; since?: string[] };
+  /** Alerts the doctor went ahead with, and why, for whichever pharmacy fills this. */ safetyNotes?: { title: string; reason: string | null }[];
   date: Date; rxNo: string | null; signed: boolean; channel: "IN_PERSON" | "TELE";
   vitals: Record<string, number> | null; complaints?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null;
   items: { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity: number }[];
   qrPng?: Buffer; verifyCode?: string | null;
 }
+
+const allergyText = (status?: string) => (status === "NONE_KNOWN" ? "No known allergies" : status === "NOT_RECORDED" ? "Allergy status: not recorded" : "");
 
 /** The prescription a patient carries to any pharmacy. Unsigned drafts are stamped as such; signed ones carry a QR anyone can verify. */
 export function prescriptionPdf(d: RxData): Promise<Buffer> {
@@ -151,7 +155,14 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     pdf.font("Helvetica").fontSize(9).fillColor("#444").text([d.patient.patientNo, age, d.patient.gender ? d.patient.gender[0] + d.patient.gender.slice(1).toLowerCase() : "", d.patient.phone ?? "", d.patient.bloodGroup ? `Blood group ${d.patient.bloodGroup}` : ""].filter(Boolean).join("  ·  "));
     pdf.text(`${d.date.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })}${d.channel === "TELE" ? "  ·  Video consultation" : ""}${d.rxNo ? `   Rx ${d.rxNo}` : ""}`, 330, y + 2, { width: 221, align: "right" });
     y = Math.max(pdf.y, y + 28) + 4;
-    if (d.patient.allergies.length) { pdf.rect(44, y, 507, 20).fill("#fef2f2"); pdf.fillColor("#b91c1c").font("Helvetica-Bold").fontSize(9).text(`ALLERGIES: ${d.patient.allergies.join(", ")}`, 52, y + 6, { width: 490 }); y += 28; }
+    const allergyLine = d.patient.allergies.length ? `ALLERGIES: ${d.patient.allergies.join(", ")}` : allergyText(d.patient.allergyStatus);
+    const allergyLines = [allergyLine, d.patient.since?.length ? `RECORDED SINCE SIGNING: ${d.patient.since.join(", ")}` : ""].filter(Boolean).join("\n");
+    if (allergyLines) {
+      const alarm = d.patient.allergies.length > 0 || !!d.patient.since?.length;
+      pdf.font("Helvetica-Bold").fontSize(9);
+      const h = pdf.heightOfString(allergyLines, { width: 490 }) + 10;
+      pdf.rect(44, y, 507, h).fill(alarm ? "#fef2f2" : "#f8fafc"); pdf.fillColor(alarm ? "#b91c1c" : "#475569").text(allergyLines, 52, y + 6, { width: 490 }); y += h + 8;
+    }
 
     const v = d.vitals;
     if (v && Object.keys(v).length) {
@@ -177,6 +188,11 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
       });
     } else { pdf.fillColor(mute).font("Helvetica").fontSize(9.5).text("No medicines prescribed.", 44, y); y = pdf.y + 8; }
 
+    if (d.safetyNotes?.length) {
+      const text = d.safetyNotes.map((n) => `${n.title}. ${n.reason ? `Doctor's reason: ${n.reason}` : "Seen by the doctor."}`).join("\n");
+      if (y + pdf.font("Helvetica").fontSize(10).heightOfString(text, { width: 507 }) > 700) { pdf.addPage(); y = 50; }
+      block("Safety notes for the pharmacist", text);
+    }
     block("Advice", d.advice);
     if (d.followUpOn) block("Follow-up", d.followUpOn.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }));
 
@@ -388,7 +404,7 @@ const TYPE_LABEL: Record<string, string> = { RECOVERED: "Recovered, discharged",
 /** The document a patient takes home and the next doctor reads: why they came, what was done, what to do next. */
 export function dischargeSummaryPdf(d: {
   hospital: string; admissionNo: string; admittedAt: Date; dischargedAt: Date; type: string; doctor: string; ward: string; reason: string;
-  patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null; phone?: string | null; allergies: string[] };
+  patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null; phone?: string | null; allergies: string[]; allergyStatus?: string };
   summary: { diagnosis: string; course?: string; treatment?: string; condition?: string; advice?: string; medicines?: string; followUpOn?: string };
 }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -415,6 +431,7 @@ export function dischargeSummaryPdf(d: {
     });
     pdf.y = y + 6;
     if (d.patient.allergies.length) pdf.fillColor("#b91c1c").font("Helvetica-Bold").fontSize(10).text(`Allergies: ${d.patient.allergies.join(", ")}`, 44, pdf.y).moveDown(0.6);
+    else if (allergyText(d.patient.allergyStatus)) pdf.fillColor("#475569").font("Helvetica-Bold").fontSize(10).text(allergyText(d.patient.allergyStatus), 44, pdf.y).moveDown(0.6);
     const block = (title: string, body?: string) => {
       if (!body) return;
       pdf.fillColor(green).font("Helvetica-Bold").fontSize(10).text(title.toUpperCase(), 44, pdf.y + 6);

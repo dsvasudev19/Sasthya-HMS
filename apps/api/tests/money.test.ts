@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { signHmac, type PaymentGateway } from "@hms/billing-core";
 import { buildApp } from "../src/app";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeTenant, newPhone, patientToken, provider, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeTenant, newPhone, noKnownAllergies, patientToken, provider, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 let app: App, appNoGateway: App, T: Fixture, rec: string, owner: string, pharm: string;
@@ -74,9 +74,9 @@ describe("refunds", () => {
 
 describe("GST", () => {
   it("medicine sales carry tax inside the price, split into CGST and SGST on the receipt", async () => {
-    const m = (await call(app, pharm, "POST", "/medicines", { name: "Taxed Tab", pricePaise: 11_200, gstPercent: 12, reorderLevel: 1 })).body;
+    const m = (await call(app, pharm, "POST", "/medicines", { name: "Taxed Tab", genericName: "Paracetamol", pricePaise: 11_200, gstPercent: 12, reorderLevel: 1 })).body;
     await call(app, pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "G1", expiryDate: new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10), qty: 10 });
-    const p = await newPatient("Tax Tara");
+    const p = await noKnownAllergies(T, await newPatient("Tax Tara"));
     const d = await call(app, pharm, "POST", "/pharmacy/dispense", { patientId: p.id, items: [{ medicineId: m.id, qty: 1 }], payment: { method: "CASH" } });
     assert.equal(d.body.invoice.totalPaise, 11_200);
     assert.equal(d.body.invoice.taxPaise, 1_200);

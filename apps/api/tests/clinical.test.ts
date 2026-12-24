@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, patientToken, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -38,13 +38,13 @@ after(async () => {
   await appDb.$disconnect();
 });
 
-const newPatient = async (name: string, phone = newPhone()) => (await call(rec, "POST", "/patients", { fullName: name, phone })).body as { id: string };
+const newPatient = async (name: string, phone = newPhone()) => noKnownAllergies(T, (await call(rec, "POST", "/patients", { fullName: name, phone })).body as { id: string });
 const checkedIn = async (patientId: string) => {
   const a = (await call(rec, "POST", "/appointments", { patientId, scheduledAt: new Date(Date.now() + 3600_000).toISOString() })).body as { id: string };
   await call(rec, "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" });
   return a.id;
 };
-const newMedicine = async (name: string, price = 500, reorder = 5) => (await call(pharm, "POST", "/medicines", { name, strength: "10 mg", pricePaise: price, reorderLevel: reorder })).body as { id: string };
+const newMedicine = async (name: string, price = 500, reorder = 5) => (await call(pharm, "POST", "/medicines", { name, genericName: "Paracetamol", strength: "10 mg", pricePaise: price, reorderLevel: reorder })).body as { id: string };
 const receive = (medicineId: string, batchNo: string, expiryDate: string, qty: number) => call(pharm, "POST", "/pharmacy/receipts", { medicineId, batchNo, expiryDate, qty });
 
 describe("consultation", () => {

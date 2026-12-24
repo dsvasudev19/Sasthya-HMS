@@ -70,6 +70,15 @@ export async function makeTenant(name: string): Promise<Fixture> {
   return { tenantId: tenant.id, slug, receptionist, doctor, extra: [] };
 }
 
+/** Someone asked and there are none: the everyday starting point for a test that is not about allergies. */
+export async function noKnownAllergies<P extends { id: string }>(f: Fixture, patient: P): Promise<P> {
+  await admin.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
+    await tx.patient.update({ where: { id: patient.id }, data: { allergyStatus: "NONE_KNOWN", allergyConfirmedBy: f.doctor.id, allergyConfirmedAt: new Date() } });
+  });
+  return patient;
+}
+
 export async function cleanupTenant(f: Fixture) {
   await admin.staffBranch.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.userAccessOverride.deleteMany({ where: { tenantId: f.tenantId } });
@@ -119,6 +128,9 @@ export async function cleanupTenant(f: Fixture) {
     await tx.labOrderItem.deleteMany();
     await tx.labOrder.deleteMany();
     await tx.labTest.deleteMany();
+    await tx.safetyOverride.deleteMany();
+    await tx.interactionRule.deleteMany();
+    await tx.patientAllergy.deleteMany();
     await tx.dispenseLine.deleteMany();
     await tx.dispense.deleteMany();
     await tx.posShift.deleteMany();
