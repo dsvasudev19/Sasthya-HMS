@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { addDaysTo, istDate } from '@hms/contracts'
 import clsx from 'clsx'
 import { PackagePlus, Plus, Trash2 } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import MedicineSearch from '../../components/MedicineSearch'
 import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
+import { Hold, MoneyNotice } from '../../components/Money'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { useAsk } from '../../components/Ask'
@@ -12,6 +13,7 @@ import { LoadError, Loading } from '../../components/States'
 import { api, ApiError } from '../../lib/api'
 import { useScanner } from '../../lib/scan'
 import { fmtDate, rupees } from '../../lib/format'
+import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
 import type { Medicine } from '../../lib/types'
 import { medName, PageHead, Table, Tabs } from './shared'
 import { useSuppliers } from './Suppliers'
@@ -32,14 +34,15 @@ function PoModal({ seed, onClose }: { seed: OrderLine[]; onClose: () => void }) 
   const [lines, setLines] = useState<OrderLine[]>(seed)
   const [notes, setNotes] = useState('')
   const total = lines.reduce((a, l) => a + Number(l.qty || 0) * Math.round(Number(l.cost || 0) * 100), 0)
-  const save = useMutation({
-    mutationFn: (placeOrder: boolean) => api('/purchase-orders', { method: 'POST', body: JSON.stringify({ supplierId, notes: notes || undefined, placeOrder, lines: lines.map((l) => ({ medicineId: l.medicineId, qty: Number(l.qty), costPaise: Math.round(Number(l.cost) * 100) })) }) }),
+  const save = useMoney<unknown, boolean>({
+    scope: 'purchase-order', label: `Purchase order of ${rupees(total)}`, path: '/purchase-orders',
+    body: (placeOrder) => ({ supplierId, notes: notes || undefined, placeOrder, lines: lines.map((l) => ({ medicineId: l.medicineId, qty: Number(l.qty), costPaise: paiseOf(l.cost) })) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['purchase-orders'] }); onClose() },
   })
   const ok = supplierId && lines.length > 0 && lines.every((l) => Number(l.qty) > 0 && l.cost !== '')
   return (
     <Modal title="New purchase order" onClose={onClose} size="xl">
-      <div className="space-y-4">
+      <Hold m={save} className="space-y-4">
         <Field label="Supplier"><Select value={supplierId} onChange={setSupplierId} placeholder="Choose supplier" options={(suppliers ?? []).filter((s) => s.active).map((s) => ({ value: s.id, label: s.name, hint: s.phone ?? undefined }))} /></Field>
         <div className="space-y-2">
           {lines.map((l, i) => (
@@ -51,9 +54,9 @@ function PoModal({ seed, onClose }: { seed: OrderLine[]; onClose: () => void }) 
           <MedicineSearch placeholder="Add a medicine" onPick={(m: Medicine) => !lines.some((l) => l.medicineId === m.id) && setLines([...lines, { medicineId: m.id, name: medName(m), qty: '', cost: String(Math.round(m.pricePaise * 0.7) / 100) }])} />
         </div>
         <Field label="Notes (optional)"><input className={inputCls} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
-        {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <div className="flex items-center gap-2"><p className="mr-auto text-sm text-muted">Order value <b className="text-ink">{rupees(total)}</b></p><Button variant="ghost" disabled={!ok || save.isPending} onClick={() => save.mutate(false)}>Save draft</Button><Button disabled={!ok || save.isPending} onClick={() => save.mutate(true)}>Place order</Button></div>
-      </div>
+        <div className="flex items-center gap-2"><p className="mr-auto text-sm text-muted">Order value <b className="text-ink">{rupees(total)}</b></p><Button variant="ghost" disabled={!ok} onClick={() => save.send(false)}>Save draft</Button><Button disabled={!ok} onClick={() => save.send(true)}>Place order</Button></div>
+      </Hold>
+      <div className="mt-3 empty:hidden"><MoneyNotice m={save} /></div>
     </Modal>
   )
 }
@@ -84,23 +87,25 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
     setLines((ls) => ls.some((l) => l.medicineId === m.id) ? ls.map((l) => (l.medicineId === m.id ? { ...l, qty: String(Number(l.qty || 0) + 1) } : l)) : [...ls, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '1', cost: '', ...fromBook(m) }])
     return true
   })
-  const save = useMutation({
-    mutationFn: (acceptExtra: boolean) => api('/goods-receipts', { method: 'POST', body: JSON.stringify({
+  const save = useMoney<unknown, boolean>({
+    scope: 'goods-receipt', label: `Goods received, ${rupees(total)}`, path: '/goods-receipts',
+    body: (acceptExtra) => ({
       supplierId, poId: po?.id, acceptExtra, billNo: billNo || undefined, billDate: billDate || undefined,
-      lines: lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: l.expiry, qty: Number(l.qty), costPaise: Math.round(Number(l.cost) * 100), gstPercent: l.gst === '' ? undefined : Number(l.gst), hsnCode: l.hsn || undefined })),
-      payment: payMethod !== 'NONE' && Number(payAmount) > 0 ? { method: payMethod, amountPaise: Math.round(Number(payAmount) * 100) } : undefined,
-    }) }),
-    onError: async (e) => {
-      // A few more than ordered, within what suppliers usually round up by: the person counting confirms it.
-      if (e instanceof ApiError && e.code === 'CONFIRM_EXTRA' && (await ask({ title: 'More has arrived than was ordered', body: (e.body!.extra as { name: string; pending: number; arriving: number }[]).map((x) => `${x.name}: ${x.arriving} counted, ${x.pending} still due.`).join(' '), yes: 'Accept the extra' })) !== null) save.mutate(true)
-    },
-    onSuccess: () => { for (const k of ['reorder', 'purchase-orders', 'goods-receipts', 'suppliers', 'medicines', 'pharmacy-alerts', 'batches']) qc.invalidateQueries({ queryKey: [k] }); onClose() },
+      lines: lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: l.expiry, qty: Number(l.qty), costPaise: paiseOf(l.cost), gstPercent: l.gst === '' ? undefined : Number(l.gst), hsnCode: l.hsn || undefined })),
+      payment: payMethod !== 'NONE' && Number(payAmount) > 0 ? { method: payMethod, amountPaise: paiseOf(payAmount) } : undefined,
+    }),
+    onSuccess: () => { for (const k of ['reorder', 'purchase-orders', 'goods-receipts', 'suppliers', 'medicines', 'pharmacy-alerts', 'batches']) void qc.invalidateQueries({ queryKey: [k] }); onClose() },
   })
+  // A few more than ordered, within what suppliers usually round up by: the person counting confirms it.
+  const extra = save.error instanceof ApiError && save.error.code === 'CONFIRM_EXTRA' ? save.error.body?.extra as { name: string; pending: number; arriving: number }[] : null
+  useEffect(() => {
+    if (extra) void ask({ title: 'More has arrived than was ordered', body: extra.map((x) => `${x.name}: ${x.arriving} counted, ${x.pending} still due.`).join(' '), yes: 'Accept the extra' }).then((v) => v !== null && save.send(true))
+  }, [save.error]) // eslint-disable-line react-hooks/exhaustive-deps
   const set = (i: number, p: Partial<GrnLine>) => setLines(lines.map((x, j) => (j === i ? { ...x, ...p } : x)))
   const ok = supplierId && lines.length > 0 && lines.every((l) => l.batchNo && l.expiry > today && Number(l.qty) > 0 && l.cost !== '' && hsnReady(l.hsn))
   return (
     <Modal title={po ? `Receive goods for ${po.poNo}` : 'Receive goods'} onClose={onClose} size="xl">
-      <div className="space-y-4">
+      <Hold m={save} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Supplier"><Select value={supplierId} onChange={setSupplierId} disabled={!!po} placeholder="Choose supplier" options={(suppliers ?? []).filter((s) => s.active).map((s) => ({ value: s.id, label: s.name }))} /></Field>
           <Field label="Supplier bill no."><input className={inputCls} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
@@ -124,11 +129,11 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
         {po ? <p className="text-xs text-muted">Remove what did not come. The order stays open for the rest. Something that was not ordered is received separately, without the order.</p> : <MedicineSearch placeholder="Add a medicine received" onPick={(m: Medicine) => !lines.some((l) => l.medicineId === m.id) && setLines([...lines, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '', cost: '', ...fromBook(m) }])} />}
         <div className="grid items-end gap-3 sm:grid-cols-3">
           <Field label="Pay now (optional)"><Select value={payMethod} onChange={setPayMethod} options={[{ value: 'NONE', label: 'Pay later' }, { value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }]} /></Field>
-          {payMethod !== 'NONE' && <Field label="Amount ₹"><input className={inputCls} inputMode="decimal" value={payAmount} onChange={(e) => setPayAmount(e.target.value.replace(/[^\d.]/g, ''))} placeholder={String(total / 100)} /></Field>}
+          {payMethod !== 'NONE' && <Field label="Amount ₹"><input className={inputCls} inputMode="decimal" value={payAmount} onChange={(e) => setPayAmount(onlyAmount(e.target.value))} placeholder={String(total / 100)} /></Field>}
         </div>
-        {save.error && !(save.error instanceof ApiError && save.error.code === 'CONFIRM_EXTRA') && <p role="alert" className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <div className="flex items-center gap-3"><p className="mr-auto text-sm text-muted">Bill total <b className="text-ink">{rupees(total)}</b></p><Button disabled={!ok || save.isPending} onClick={() => save.mutate(false)}><PackagePlus size={16} /> Add to stock</Button></div>
-      </div>
+        <div className="flex items-center gap-3"><p className="mr-auto text-sm text-muted">Bill total <b className="text-ink">{rupees(total)}</b></p><Button disabled={!ok} onClick={() => save.send(false)}><PackagePlus size={16} /> {save.isPending ? 'Saving…' : 'Add to stock'}</Button></div>
+      </Hold>
+      <div className="mt-3 empty:hidden"><MoneyNotice m={save} hide={!!extra} /></div>
     </Modal>
   )
 }

@@ -26,7 +26,7 @@ export async function platformInvoicePdf(inv: PlatformInvoiceRow, tenant: { name
     lines: ((inv.lines as Line[]) ?? []).map((l) => ({ name: l.description, details: [], hsn: inv.sacCode, qty: l.quantity, unit: null, ratePaise: l.unitPaise, discountPaise: 0, valuePaise: l.amountPaise, gstPercent: rate, category: "TAXABLE", taxPaise: 0, amountPaise: l.amountPaise })),
     taxRows: tax && inv.gstPaise ? [{ gstPercent: rate, taxablePaise: inv.subtotalPaise, cgstPaise: inv.cgstPaise, sgstPaise: inv.sgstPaise, igstPaise: inv.igstPaise }] : [], stateTax: stateTaxName(inv.placeOfSupply),
     subtotalPaise: inv.subtotalPaise, discountPaise: 0, totalPaise: inv.totalPaise, taxPaise: inv.gstPaise,
-    payments: [], refundedPaise: 0, duePaise: inv.status === "DUE" ? inv.totalPaise : 0, status: inv.status,
+    payments: [], credits: [], refundedPaise: 0, duePaise: inv.status === "DUE" ? inv.totalPaise : 0, status: inv.status,
     notes: [inv.status === "PAID" ? `Paid${inv.paidAt ? ` on ${day(inv.paidAt)}` : ""}${inv.paymentRef ? `, reference ${inv.paymentRef}` : ""}.` : "", !tax && inv.gstPaise ? "This older invoice was made before the seller's GSTIN was recorded. Ask for a tax invoice before claiming credit." : ""].filter(Boolean),
     pharmacy: false, scheduled: false,
   }, await barcodePng(inv.invoiceNo, { height: 8, scale: 2 }));

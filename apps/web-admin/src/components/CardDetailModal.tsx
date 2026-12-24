@@ -1,10 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
 import { useState } from 'react'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import { useMoney } from '../lib/money'
 import type { CardDetail } from '../lib/types'
+import { Hold, MoneyNotice } from './Money'
 import Select from './Select'
 import { Button, Modal } from './ui'
 
@@ -13,8 +15,8 @@ export default function CardDetailModal({ cardId, initial, onClose }: { cardId: 
   const { can } = useAuth()
   const [method, setMethod] = useState<'CASH' | 'UPI' | 'CARD'>('CASH')
   const { data } = useQuery({ queryKey: ['card', cardId], queryFn: () => api<CardDetail>(`/cards/${cardId}`), initialData: initial })
-  const renew = useMutation({
-    mutationFn: () => api<CardDetail>(`/cards/${cardId}/renew`, { method: 'POST', body: JSON.stringify({ paymentMethod: method }) }),
+  const renew = useMoney<CardDetail>({
+    scope: `card-renew:${cardId}`, label: `Renewal of card ${data?.cardNo ?? ''}`, path: `/cards/${cardId}/renew`, body: () => ({ paymentMethod: method }),
     onSuccess: (d) => { qc.setQueryData(['card', cardId], d); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
   if (!data) return null
@@ -46,12 +48,12 @@ export default function CardDetailModal({ cardId, initial, onClose }: { cardId: 
           </li>
         ))}
       </ul>
-      {can('cards:write') && <><div className="mt-5 flex items-center gap-3">
+      {can('cards:write') && <><Hold m={renew} className="mt-5 flex items-center gap-3">
         <div className="w-32 shrink-0"><Select value={method} onChange={setMethod} options={[{ value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }]} /></div>
-        <Button className="flex-1" disabled={renew.isPending} onClick={() => renew.mutate()}>Renew plan · {rupees(data.plan.planPricePaise)}</Button>
-      </div>
-      <p className="mt-2 text-xs text-muted">Renewing charges only the plan price. The card fee is paid once.</p></>}
-      {renew.error && <p className="mt-2 text-sm text-red-600">{(renew.error as Error).message}</p>}
+        <Button className="flex-1" onClick={() => renew.send()}>{renew.isPending ? 'Saving…' : `Renew plan · ${rupees(data.plan.planPricePaise)}`}</Button>
+      </Hold>
+      <p className="mt-2 text-xs text-muted">Renewing charges only the plan price. The card fee is paid once.</p>
+      <div className="mt-2"><MoneyNotice m={renew} /></div></>}
     </Modal>
   )
 }

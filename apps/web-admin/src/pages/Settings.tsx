@@ -9,6 +9,7 @@ import { Button } from '../components/ui'
 import { api, openFile } from '../lib/api'
 import Branches from './settings/Branches'
 import Doctors from './settings/Doctors'
+import MoneyLimits from './settings/MoneyLimits'
 import Policies from './settings/Policies'
 import PriceList from './settings/PriceList'
 import Profile from './settings/Profile'
@@ -116,6 +117,7 @@ const TABS = [
   { k: 'prices', label: 'Price list', perm: 'billing:close' },
   { k: 'safety', label: 'Medicine safety', perm: 'clinical:safety' },
   { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
+  { k: 'money', label: 'Money limits', perm: 'billing:close' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
   { k: 'records', label: 'Download records', perm: 'patients:export' },
   { k: 'profile', label: 'Hospital profile', perm: 'settings:write' },
@@ -137,7 +139,7 @@ export default function Settings() {
           ))}
         </div>
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'prices' ? <PriceList /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
+      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'prices' ? <PriceList /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'money' ? <MoneyLimits /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }

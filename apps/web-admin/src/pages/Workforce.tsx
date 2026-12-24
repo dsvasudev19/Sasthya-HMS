@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { LogIn, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { useAsk } from '../components/Ask'
+import { ConfirmModal } from '../components/States'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
 import Select from '../components/Select'
@@ -10,6 +11,8 @@ import TeamDirectory from '../components/TeamDirectory'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import { useMoney } from '../lib/money'
+import { Hold, MoneyNotice } from '../components/Money'
 import Policies from './settings/Policies'
 import Roles from './settings/Roles'
 
@@ -396,8 +399,23 @@ function LeaveTab() {
   )
 }
 
+/** The money leaves outside the app; this records that it did, with the bank's or cheque's reference. */
+function PayDoctor({ p, onClose }: { p: { id: string; doctor: string; sharePaise: number }; onClose: () => void }) {
+  const qc = useQueryClient()
+  const [reference, setReference] = useState('')
+  const pay = useMoney({ scope: `payout:${p.id}`, label: `Payout to ${p.doctor}`, path: `/payouts/${p.id}/pay`, body: () => ({ reference: reference.trim() }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['payouts'] }); onClose() } })
+  return (
+    <Modal title={`Mark ${p.doctor} as paid`} onClose={onClose}>
+      <Hold m={pay} className="space-y-4">
+        <Field label="Payment reference (UTR or cheque number)"><input className={inputCls} maxLength={80} autoFocus value={reference} onChange={(e) => setReference(e.target.value)} /></Field>
+        <Button className="w-full" disabled={!reference.trim()} onClick={() => pay.send()}>{pay.isPending ? 'Saving…' : 'Mark as paid'}</Button>
+      </Hold>
+      <div className="mt-3 empty:hidden"><MoneyNotice m={pay} /></div>
+    </Modal>
+  )
+}
+
 function Payouts() {
-  const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
   const [period, setPeriod] = useState(iso(new Date()).slice(0, 7))
@@ -421,15 +439,10 @@ function Payouts() {
 
   const approve = useMutation({
     mutationFn: (doctorId: string) => api('/payouts/approve', { method: 'POST', body: JSON.stringify({ period, doctorId }) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['payouts'] }),
-    onError: (e) => void ask({ title: 'That did not work', body: (e as Error).message, yes: 'All right' }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['payouts'] }),
   })
-
-  const pay = useMutation({
-    mutationFn: (v: { id: string; reference: string }) => api(`/payouts/${v.id}/pay`, { method: 'POST', body: JSON.stringify({ reference: v.reference }) }),
-    onError: (e) => void ask({ title: 'That did not work', body: (e as Error).message, yes: 'All right' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['payouts'] }),
-  })
+  const [paying, setPaying] = useState<{ id: string; doctor: string; sharePaise: number } | null>(null)
+  const [approving, setApproving] = useState<{ doctorId: string; doctor: string; sharePaise: number } | null>(null)
 
   return (
     <div className="space-y-6">
@@ -468,14 +481,12 @@ function Payouts() {
                     (!d.payout ? (
                       <Button
                         variant="ghost"
-                        onClick={() =>
-                          void ask({ title: `Approve ${rupees(d.sharePaise)} for ${d.doctor}?`, body: 'This is final for the month.', yes: 'Approve' }).then((v) => v !== null && approve.mutate(d.doctorId))
-                        }
+                        onClick={() => setApproving({ doctorId: d.doctorId, doctor: d.doctor ?? 'this doctor', sharePaise: d.sharePaise })}
                       >
                         Approve
                       </Button>
                     ) : d.payout.status === 'APPROVED' ? (
-                      <Button variant="ghost" onClick={() => void ask({ title: `Mark ${d.doctor}'s share as paid?`, body: `${rupees(d.sharePaise)} for this month.`, yes: 'Mark paid', input: { label: 'Payment reference', placeholder: 'UTR or cheque number', min: 2 } }).then((reference) => reference && pay.mutate({ id: d.payout!.id, reference }))}>
+                      <Button variant="ghost" onClick={() => setPaying({ id: d.payout!.id, doctor: d.doctor ?? 'this doctor', sharePaise: d.sharePaise })}>
                         Mark paid
                       </Button>
                     ) : null)}
@@ -486,6 +497,8 @@ function Payouts() {
         </table>
         {s?.doctors.length === 0 && <p className="py-10 text-center text-sm text-muted">No earnings in this month.</p>}
       </div>
+      {approving && <ConfirmModal title={`Approve the share of ${approving.doctor}?`} action="Approve" onConfirm={() => approve.mutateAsync(approving.doctorId)} onClose={() => setApproving(null)}><b className="text-ink">{rupees(approving.sharePaise)}</b> for this month. This is final for the month.</ConfirmModal>}
+      {paying && <PayDoctor p={paying} onClose={() => setPaying(null)} />}
 
       {can('payouts:manage') && (
         <section className="space-y-3 rounded-2xl p-4 ring-1 ring-line">

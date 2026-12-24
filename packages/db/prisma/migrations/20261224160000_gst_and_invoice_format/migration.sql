@@ -224,7 +224,7 @@ ALTER TABLE "hms"."goods_receipt_lines" ADD CONSTRAINT "goods_receipt_lines_gst_
 -- The GST reports can be scheduled like the others.
 ALTER TABLE "hms"."report_schedules" DROP CONSTRAINT "report_schedules_chk";
 ALTER TABLE "hms"."report_schedules" ADD CONSTRAINT "report_schedules_chk" CHECK ("frequency" IN ('DAILY', 'WEEKLY', 'MONTHLY') AND "report" IN (
-  'COLLECTIONS', 'GST_REGISTER', 'DOCTOR_SHARE', 'RECEIVABLES', 'CLAIMS', 'GST_B2B', 'GST_B2C', 'GST_HSN', 'GST_EXEMPT', 'GST_CREDIT_NOTES', 'GST_DOCUMENTS', 'GST_PURCHASES'));
+  'COLLECTIONS', 'DISCOUNTS', 'GST_REGISTER', 'DOCTOR_SHARE', 'RECEIVABLES', 'CLAIMS', 'GST_B2B', 'GST_B2C', 'GST_HSN', 'GST_EXEMPT', 'GST_CREDIT_NOTES', 'GST_DOCUMENTS', 'GST_PURCHASES'));
 
 -- ═════════ The operator's own invoices to hospitals ═════════
 CREATE TABLE "platform"."operator_profile" (

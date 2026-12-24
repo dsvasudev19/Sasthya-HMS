@@ -35,7 +35,7 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
       const [money] = await tx.$queryRaw<{ billed: bigint; pharmacy: bigint; bills: bigint }[]>`
         SELECT COALESCE(sum(total_paise), 0) AS billed, COALESCE(sum(total_paise) FILTER (WHERE source = 'PHARMACY'), 0) AS pharmacy, count(*) AS bills
         FROM hms.invoices WHERE status <> 'VOID' AND created_at >= ${since}`;
-      const [coll] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(amount_paise), 0) AS v FROM hms.payments WHERE received_at >= ${since}`;
+      const [coll] = await tx.$queryRaw<{ v: bigint }[]>`SELECT (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments WHERE kind = 'RECEIVED' AND received_at >= ${since}) + (SELECT COALESCE(sum(amount_paise), 0) FROM hms.patient_advances WHERE created_at >= ${since}) AS v`;
       const visitsDay = await tx.$queryRaw<{ day: string; n: bigint }[]>`SELECT to_char((scheduled_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, count(*) AS n FROM hms.appointments WHERE scheduled_at >= ${since} AND status <> 'CANCELLED' GROUP BY 1`;
       const billedDay = await tx.$queryRaw<{ day: string; v: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS v FROM hms.invoices WHERE status <> 'VOID' AND created_at >= ${since} GROUP BY 1`;
       const patientsDay = await tx.$queryRaw<{ day: string; n: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, count(*) AS n FROM hms.patients WHERE created_at >= ${since} GROUP BY 1`;

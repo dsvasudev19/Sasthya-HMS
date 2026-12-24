@@ -10,8 +10,11 @@ import { httpError } from "../util";
 import { checkIn } from "../appointments";
 import { assertBookable, nextToken } from "../booking";
 import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permissionsFor } from "../authz";
-import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
+import { consultationInvoice, createInvoice, dueOn, voidIfUnpaid } from "../billing";
+import { once } from "../idempotency";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
+import { companyDue } from "../credits";
+import { releaseUses } from "../packages";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { bookTele } from "../charges";
 import { listDoctors } from "../doctorList";
@@ -26,7 +29,7 @@ const appointmentInclude = {
   branch: { select: { id: true, code: true, name: true } },
   patient: { select: patientBrief },
   doctor: { select: { id: true, fullName: true } },
-  invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } },
+  invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } },
 } as const;
 
 const TRANSITIONS: Record<string, string[]> = {
@@ -91,11 +94,12 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       const [coverage, appointments, invoices] = await Promise.all([
         hasPermission(req, "cards:read") ? coverageFor(tx, tenantId, id) : null,
         seesVisits ? tx.appointment.findMany({ where: { patientId: id, ...inAnyBranch(req) }, include: appointmentInclude, orderBy: { scheduledAt: "desc" }, take: 30 }) : [],
-        seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true } }) : [],
+        seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true } }) : [],
       ]);
-      const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + i.totalPaise - i.paidPaise, 0);
+      const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + dueOn(i), 0);
+      const company = [...(await companyDue(tx, invoices.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
       await noteView(tx, req, "patient.view", "patient", id);
-      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? owed : null, sees: { visits: seesVisits, bills: seesBills } };
+      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? Math.max(0, owed - company) : null, companyDuePaise: company, sees: { visits: seesVisits, bills: seesBills } };
     });
   });
 
@@ -200,15 +204,18 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       const appt = await tx.appointment.findFirst({ where: { id, ...inScope(req) } });
       if (!appt) throw httpError(404, "Appointment not found");
       if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
-      let feeWaived = appt.feeWaived;
+      let feeWaived = appt.feeWaived, moneyHeld = false;
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
       if (status === "CANCELLED" || status === "NO_SHOW") {
         await releaseCoverage(tx, appt.id);
+        await releaseUses(tx, { appointmentId: appt.id }, staff(req).sub, "The visit did not happen");
         feeWaived = false;
         // An invoice with money already taken stays open for a manual refund; an unpaid one is voided.
-        await voidIfUnpaid(tx, { appointmentId: appt.id });
+        moneyHeld = !(await voidIfUnpaid(tx, { appointmentId: appt.id, by: staff(req).sub, reason: status === "NO_SHOW" ? "Patient did not come" : "Visit cancelled" }));
       }
-      return tx.appointment.update({ where: { id }, data: { status, feeWaived }, include: appointmentInclude });
+      const done = await tx.appointment.update({ where: { id }, data: { status, feeWaived }, include: appointmentInclude });
+      // Money already taken for a visit that will not happen: whoever cancels it should know there is a refund to make.
+      return moneyHeld ? { ...done, refundDue: true } : done;
     });
   });
 
@@ -267,7 +274,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const memberIds = [...new Set([input.ownerPatientId, ...input.memberPatientIds])];
-    const view = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       const plan = await tx.healthCardPlan.findFirst({ where: { id: input.planId, active: true } });
       if (!plan) throw httpError(404, "Plan not found");
       if (memberIds.length > plan.maxMembers) throw httpError(400, `This plan covers at most ${plan.maxMembers} member(s)`);
@@ -295,7 +302,6 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       });
       return { ...(await cardView(tx, tenantId, card.id)), amountDuePaise: plan.issueFeePaise + plan.planPricePaise, invoiceId: invoice.id };
     });
-    return reply.code(201).send(view);
   });
 
   // Renewal: no card fee again, only the plan price. The new period starts when the current one ends.
@@ -303,7 +309,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { paymentMethod } = renewCardInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const view = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM hms.health_cards WHERE id = ${id}::uuid FOR NO KEY UPDATE`; // two renewals follow each other instead of covering the same months
       const card = await tx.healthCard.findUnique({ where: { id }, include: { plan: true, subscriptions: { orderBy: { endsAt: "desc" }, take: 1 } } });
       if (!card) throw httpError(404, "Card not found");
       if (card.status !== "ACTIVE") throw httpError(409, "Card is blocked");
@@ -321,7 +328,6 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       });
       return { ...(await cardView(tx, tenantId, id)), amountDuePaise: card.plan.planPricePaise, invoiceId: invoice.id };
     });
-    return reply.code(201).send(view);
   });
 
   app.post("/cards/:id/members", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {

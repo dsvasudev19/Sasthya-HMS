@@ -9,13 +9,14 @@ import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
 import { noteView } from "../patients";
 import { requireAnswers, runCheck, snapshot } from "../safety";
+import { once } from "../idempotency";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
 const consultInclude = { items: true, overrides: { where: { stage: "PRESCRIBE" as const }, orderBy: { createdAt: "asc" as const } }, labOrders: { include: { items: { orderBy: { testName: "asc" as const } }, versions: { orderBy: { version: "asc" as const } }, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
 
 async function loadAppointment(tx: TenantTx, id: string, branchIds: string[]) {
-  const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } } } });
+  const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } } } });
   if (!a) throw httpError(404, "Appointment not found");
   return a;
 }
@@ -131,13 +132,12 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const { testIds, sampleBarcode, clinicalNotes } = labOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
-    const order = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
       const c = await ensureConsultation(tx, tenantId, appt, staff(req).sub);
       assertEditable(appt.status, c.completedAt);
       return createLabOrder(tx, { tenantId, prefix, branch: { id: appt.branchId, code: req.access!.allowed.find((b) => b.id === appt.branchId)!.code }, patientId: appt.patientId, consultationId: c.id, testIds, sampleBarcode, clinicalNotes, orderedBy: staff(req).sub });
     });
-    return reply.code(201).send(order);
   });
 
   app.get("/patients/:id/consultations", { preHandler: staffGuard("clinical:read") }, async (req) => {

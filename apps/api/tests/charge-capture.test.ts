@@ -142,7 +142,7 @@ describe("a stay's running charges", () => {
   });
   it("left over after the patient went home are still billed, once", async () => {
     const p = await reg(), a = await admit(p); await call(nurse, "POST", `/ipd/admissions/${a}/charges`, { items: [{ feeItemId: fee.DRESSING }] });
-    await inTenant((tx) => tx.admission.update({ where: { id: a }, data: { status: "DISCHARGED", dischargedAt: new Date(), dischargeType: "RECOVERED" } }));
+    await inTenant((tx) => tx.admission.update({ where: { id: a }, data: { status: "DISCHARGED", dischargedAt: new Date(), dischargeType: "RECOVERED", billStatus: "NOTHING_TO_BILL" } }));
     assert.equal((await call(nurse, "POST", `/ipd/admissions/${a}/charges`, { items: [{ feeItemId: fee.DRESSING }] })).status, 409); assert.ok((await waiting("IPD")).includes(a));
     const r = await Promise.all([1, 2].map(() => call(rec, "POST", `/billing/unbilled/IPD/${a}/bill`, {}))); assert.deepEqual(r.map((x) => x.status).sort(), [201, 409]); assert.equal((await bills("IPD", p)).length, 1);
   });

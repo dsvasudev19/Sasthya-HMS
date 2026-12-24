@@ -1,6 +1,7 @@
 import { housekeeping, purgeLogs, runDueSchedules } from "@hms/api/jobs";
 import { monthOf } from "@hms/billing-core";
 import { escalateLabAlerts } from "@hms/db/lab";
+import { purgeIdempotencyKeys } from "@hms/db/money";
 import { enforceBilling, generateInvoices } from "@hms/db/platform-billing";
 import { checkReceipts, deliverDue, deliverPush, scheduleReminders, type MessageProvider, type PushProvider } from "@hms/notifications";
 import { notifyCaches, type Job } from "@hms/ops";
@@ -56,6 +57,10 @@ export function workerJobs(o: { provider: MessageProvider; push: PushProvider | 
         if (last === monthOf(new Date()).label) return;
         const { created } = await generateInvoices(db, last, new Date(), [scope]); if (created) log.info({ month: last }, "subscription invoice created");
       },
+    },
+    {
+      name: "kept-answers", tenants: [...LIVE, "SUSPENDED"], everyMs: 6 * HOUR, budgetMs: MINUTE,
+      async run({ db, scope }) { await purgeIdempotencyKeys(db, new Date(), [scope]); },
     },
     { name: "housekeeping", everyMs: HOUR, budgetMs: 10 * MINUTE, async run({ db }) { await purgeLogs(db); await housekeeping(db); } },
   ];

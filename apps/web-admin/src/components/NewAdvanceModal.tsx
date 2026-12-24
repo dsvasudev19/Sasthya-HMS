@@ -1,19 +1,13 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { api, openFile } from '../lib/api'
+import { openFile } from '../lib/api'
 import { rupees } from '../lib/format'
+import { onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
 import type { PatientAdvance, PatientRow } from '../lib/types'
+import { Hold, MoneyNotice } from './Money'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
 import { Button, Field, inputCls, Modal } from './ui'
-
-const METHODS = [
-  { value: 'CASH', label: 'Cash' },
-  { value: 'UPI', label: 'UPI' },
-  { value: 'CARD', label: 'Debit / Credit Card' },
-  { value: 'BANK_TRANSFER', label: 'Bank Transfer (NEFT / RTGS / IMPS)' },
-  { value: 'CHEQUE', label: 'Cheque' },
-]
 
 export default function NewAdvanceModal({
   initialPatient = null,
@@ -27,28 +21,18 @@ export default function NewAdvanceModal({
   const qc = useQueryClient()
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
   const [amount, setAmount] = useState('')
-  const [method, setMethod] = useState<'CASH' | 'UPI' | 'CARD' | 'BANK_TRANSFER' | 'CHEQUE'>('CASH')
+  const [method, setMethod] = useState<Tender>('CASH')
   const [reference, setReference] = useState('')
   const [notes, setNotes] = useState('')
 
-  const amountPaise = Math.round(Number(amount || 0) * 100)
+  const amountPaise = paiseOf(amount)
 
-  const create = useMutation({
-    mutationFn: () =>
-      api<PatientAdvance>(`/patients/${patient!.id}/advances`, {
-        method: 'POST',
-        body: JSON.stringify({
-          amountPaise,
-          method,
-          reference: reference.trim() || undefined,
-          notes: notes.trim() || undefined,
-        }),
-      }),
+  const create = useMoney<PatientAdvance>({
+    scope: 'deposit', label: `Deposit of ${rupees(amountPaise)} from ${patient?.fullName ?? 'a patient'}`, path: () => `/patients/${patient!.id}/advances`,
+    body: () => ({ amountPaise, method, reference: reference.trim() || undefined, notes: notes.trim() || undefined }),
     onSuccess: (adv) => {
-      qc.invalidateQueries({ queryKey: ['advances'] })
-      qc.invalidateQueries({ queryKey: ['patient-advances', patient?.id] })
-      qc.invalidateQueries({ queryKey: ['collections'] })
-      if (onCreated) onCreated(adv)
+      for (const k of ['advances', 'patient-advances', 'collections', 'ipd']) void qc.invalidateQueries({ queryKey: [k] })
+      onCreated?.(adv)
       void openFile(`/advances/${adv.id}/receipt.pdf`)
       onClose()
     },
@@ -56,15 +40,14 @@ export default function NewAdvanceModal({
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (patient && amountPaise > 0) create.mutate()
+    if (patient && amountPaise > 0) create.send()
   }
 
   return (
-    <Modal title="Record patient advance deposit" onClose={onClose}>
+    <Modal title="Take a deposit" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4 text-sm">
-        <p className="text-xs text-muted">
-          Collect advance deposit for inpatient admission, surgeries, or credit wallet. The patient can adjust this balance against future hospital bills.
-        </p>
+        <Hold m={create} className="space-y-4">
+        <p className="text-xs text-muted">Money taken before there is a bill, for a stay or an operation. It is used on this patient's bills later, and what is left can be given back.</p>
 
         <Field label="Patient">
           <PatientSearch value={patient} onChange={setPatient} autoFocus={!initialPatient} />
@@ -75,9 +58,9 @@ export default function NewAdvanceModal({
             <input
               className={inputCls}
               inputMode="decimal"
-              placeholder="e.g. 5000"
+              placeholder="5000"
               value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))}
+              onChange={(e) => setAmount(onlyAmount(e.target.value))}
               required
             />
           </Field>
@@ -85,49 +68,36 @@ export default function NewAdvanceModal({
           <Field label="Payment method">
             <Select
               value={method}
-              onChange={(v) => setMethod(v as typeof method)}
-              options={METHODS}
+              onChange={setMethod}
+              options={TENDERS}
+              ariaLabel="Payment method"
             />
           </Field>
         </div>
 
         {method !== 'CASH' && (
-          <Field label={method === 'CHEQUE' ? 'Cheque number & bank' : 'Transaction reference / UTR'}>
+          <Field label={method === 'CHEQUE' ? 'Cheque number and bank' : 'Payment reference'}>
             <input
               className={inputCls}
-              placeholder={method === 'CHEQUE' ? 'Cheque #123456 - HDFC' : 'UPI UTR / Card Auth code'}
+              placeholder={method === 'CHEQUE' ? '123456, State Bank' : 'UPI reference or slip number'}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
             />
           </Field>
         )}
 
-        <Field label="Notes / Purpose (optional)">
+        <Field label="What it is for (optional)">
           <input
             className={inputCls}
-            placeholder="e.g. Advance towards laparoscopic cholecystectomy"
+            placeholder="Operation next week"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
           />
         </Field>
 
-        {create.error && (
-          <p className="text-xs text-red-600">{(create.error as Error).message}</p>
-        )}
-
-        <div className="pt-2">
-          <Button
-            type="submit"
-            className="w-full"
-            disabled={!patient || amountPaise < 100 || create.isPending}
-          >
-            {create.isPending
-              ? 'Recording…'
-              : amountPaise > 0
-                ? `Collect ${rupees(amountPaise)} & Print Receipt`
-                : 'Collect deposit'}
-          </Button>
-        </div>
+        <Button type="submit" className="w-full" disabled={!patient || amountPaise < 100}>{create.isPending ? 'Saving…' : amountPaise > 0 ? `Take ${rupees(amountPaise)} and open the receipt` : 'Take deposit'}</Button>
+        </Hold>
+        <MoneyNotice m={create} />
       </form>
     </Modal>
   )

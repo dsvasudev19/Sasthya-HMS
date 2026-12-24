@@ -32,6 +32,7 @@ import clinicalRoutes from "./routes/clinical";
 import doctorRoutes from "./routes/doctors";
 import labRoutes from "./routes/lab";
 import labAlertRoutes from "./routes/labAlerts";
+import moneyControlRoutes from "./routes/moneyControls";
 import messagesRoutes from "./routes/messages";
 import pharmacyAdminRoutes from "./routes/pharmacyAdmin";
 import pharmacyRoutes from "./routes/pharmacy";
@@ -41,6 +42,8 @@ import purchasingRoutes from "./routes/purchasing";
 import platformRoutes from "./routes/platform";
 import executiveRoutes from "./routes/executive";
 import insuranceRoutes from "./routes/insurance";
+import companyRoutes from "./routes/companies";
+import packageRoutes from "./routes/packages";
 import otRoutes from "./routes/ot";
 import erRoutes from "./routes/er";
 import workforceRoutes from "./routes/workforce";
@@ -102,7 +105,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   });
 
   await app.register(helmet);
-  await app.register(cors, { origin: opts.corsOrigins ?? false, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"], credentials: true, allowedHeaders: ["content-type", "authorization", "x-requested-with", "x-branch-id"] });
+  await app.register(cors, { origin: opts.corsOrigins ?? false, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"], credentials: true, allowedHeaders: ["content-type", "authorization", "x-requested-with", "x-branch-id", "idempotency-key"] });
   await app.register(cookie);
   // Brute force and runaway clients: generous for a busy desk behind one address, strict on sign-in and one-time codes.
   await app.register(jwt, { secret: opts.jwtSecret, sign: { expiresIn: "15m" } });
@@ -153,6 +156,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(erRoutes, { db });
   await app.register(otRoutes, { db });
   await app.register(insuranceRoutes, { db });
+  await app.register(companyRoutes, { db });
+  await app.register(packageRoutes, { db });
   await app.register(executiveRoutes, { db });
   await app.register(platformOpsRoutes, account);
   await app.register(platformAnalyticsRoutes, { db });
@@ -163,6 +168,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(pushTokenRoutes, { db });
   await app.register(billingRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(chargeRoutes, { db });
+  await app.register(moneyControlRoutes, { db });
   await app.register(webhookRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(clinicalRoutes, { db });
   await app.register(pharmacyRoutes, { db });

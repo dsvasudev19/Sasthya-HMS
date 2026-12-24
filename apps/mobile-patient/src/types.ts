@@ -39,6 +39,8 @@ export interface Bill {
   status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'VOID'
   totalPaise: number
   paidPaise: number
+  /** Value of returned medicines taken off the bill. */
+  creditedPaise: number
   discountPaise: number
   note: string | null
   createdAt: string

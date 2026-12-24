@@ -190,7 +190,7 @@ CREATE TABLE "hms"."search_keys" (
     "ref_id" UUID NOT NULL,
 
     CONSTRAINT "search_keys_pkey" PRIMARY KEY ("tenant_id", "kind", "key", "ref_id"),
-    CONSTRAINT "search_keys_kind_chk" CHECK ("kind" IN ('patient', 'invoice', 'lab_order'))
+    CONSTRAINT "search_keys_kind_chk" CHECK ("kind" IN ('patient', 'invoice', 'customer', 'lab_order'))
 );
 CREATE INDEX "search_keys_tenant_id_ref_id_idx" ON "hms"."search_keys"("tenant_id", "ref_id");
 ALTER TABLE "hms"."search_keys" ADD CONSTRAINT "search_keys_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "platform"."tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -231,6 +231,20 @@ END $$;
 CREATE TRIGGER "keep_number_key" AFTER INSERT ON "hms"."invoices" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_number_key"('invoice', 'invoice_no');
 CREATE TRIGGER "keep_number_key" AFTER INSERT ON "hms"."lab_orders" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_number_key"('lab_order', 'order_no');
 
+-- A bill made out to someone who is not registered is found by the name on it, and every bill by the number of a credit note against it.
+CREATE FUNCTION "hms"."keep_customer_key"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, hms AS $$
+BEGIN
+  INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id) SELECT NEW.tenant_id, 'customer', w, NEW.id FROM hms.search_words(NEW.customer_name) w ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER "keep_customer_key" AFTER INSERT ON "hms"."invoices" FOR EACH ROW WHEN (NEW.customer_name IS NOT NULL) EXECUTE FUNCTION "hms"."keep_customer_key"();
+CREATE FUNCTION "hms"."keep_credit_note_key"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, hms AS $$
+BEGIN
+  INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id) SELECT NEW.tenant_id, 'invoice', w, NEW.invoice_id FROM hms.search_number(NEW.note_no) w ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER "keep_credit_note_key" AFTER INSERT ON "hms"."credit_notes" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_credit_note_key"();
+
 -- What is there already, hospital by hospital under its own row-level security.
 DO $$ DECLARE t uuid;
 BEGIN
@@ -241,6 +255,8 @@ BEGIN
       UNION SELECT p.tenant_id, 'patient', w, p.id FROM hms.patients p, hms.search_words(p.full_name) w WHERE p.tenant_id = t AND p.merged_into_id IS NULL
       UNION SELECT p.tenant_id, 'patient', w, p.id FROM hms.patients p, hms.search_phone(p.phone) w WHERE p.tenant_id = t AND p.merged_into_id IS NULL AND p.phone IS NOT NULL
       UNION SELECT i.tenant_id, 'invoice', w, i.id FROM hms.invoices i, hms.search_number(i.invoice_no) w WHERE i.tenant_id = t
+      UNION SELECT i.tenant_id, 'customer', w, i.id FROM hms.invoices i, hms.search_words(i.customer_name) w WHERE i.tenant_id = t AND i.customer_name IS NOT NULL
+      UNION SELECT c.tenant_id, 'invoice', w, c.invoice_id FROM hms.credit_notes c, hms.search_number(c.note_no) w WHERE c.tenant_id = t
       UNION SELECT o.tenant_id, 'lab_order', w, o.id FROM hms.lab_orders o, hms.search_number(o.order_no) w WHERE o.tenant_id = t ON CONFLICT DO NOTHING;
   END LOOP;
   PERFORM set_config('app.tenant_id', '', true);
@@ -276,6 +292,7 @@ CREATE INDEX "consultations_appointment_id_idx" ON "hms"."consultations"("appoin
 CREATE INDEX "lab_order_items_order_id_idx" ON "hms"."lab_order_items"("order_id");
 CREATE INDEX "invoice_lines_invoice_id_idx" ON "hms"."invoice_lines"("invoice_id");
 CREATE INDEX "payments_invoice_id_idx" ON "hms"."payments"("invoice_id");
+CREATE INDEX "advance_allocations_invoice_id_idx" ON "hms"."advance_allocations"("invoice_id");
 CREATE INDEX "refunds_invoice_id_idx" ON "hms"."refunds"("invoice_id");
 CREATE INDEX "credit_notes_invoice_id_idx" ON "hms"."credit_notes"("invoice_id");
 CREATE INDEX "dispense_lines_dispense_id_idx" ON "hms"."dispense_lines"("dispense_id");

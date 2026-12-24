@@ -7,10 +7,10 @@ const from = (s: string) => Prisma.sql`k.key >= ${s} AND k.key < ${`${s}\u{10FFF
  * The newest records found by what was typed, through hms.search_keys (the migration says why a plain "contains" is not possible). Every word must begin
  * some part of the name; a number may also be the whole or the last part of a record's number, or the beginning or end of a phone number.
  */
-export async function findByKey(tx: TenantTx, tenantId: string, kind: "patient" | "invoice" | "lab_order", q: string, limit: number, before?: string): Promise<string[]> {
+export async function findByKey(tx: TenantTx, tenantId: string, kind: "patient" | "invoice" | "customer" | "lab_order", q: string, limit: number, before?: string): Promise<string[]> {
   const text = q.trim().toLowerCase().slice(0, 60), digits = text.replace(/\D/g, "");
   // Every bill begins with the same letters, so a bill or an order is looked for once there are two digits to go by.
-  if (!text || (kind !== "patient" && digits.length < 2)) return [];
+  if (!text || ((kind === "invoice" || kind === "lab_order") && digits.length < 2)) return [];
   const asPhone = kind === "patient" && digits.length >= 3 && /^[+\d\s-]+$/.test(text) ? digits.slice(-10) : null;
   // The longest word first: it leaves the fewest records for the others to be compared with.
   const words = asPhone ? [text.replace(/\s/g, "")] : [...new Set(text.split(/[\s,;:()'"]+/).filter(Boolean))].sort((a, b) => b.length - a.length).slice(0, 5);
@@ -20,9 +20,17 @@ export async function findByKey(tx: TenantTx, tenantId: string, kind: "patient" 
   const plain = /^0+[1-9]\d*$/.test(first) ? Prisma.sql` OR k.key = ${first.replace(/^0+/, "")}` : Prisma.empty;
   const match = asPhone ? Prisma.sql`((${from(first)}) OR (${from(`#${asPhone}`)}) OR (${from(`~${[...asPhone].reverse().join("")}`)})${plain})` : Prisma.sql`((${from(first)})${plain})`;
   const others = rest.map((w) => Prisma.sql`AND EXISTS (SELECT 1 FROM hms.search_keys k WHERE k.tenant_id = ${tenantId}::uuid AND k.kind = ${kind} AND k.ref_id = r.id AND ${from(w)})`);
-  const table = { patient: Prisma.sql`hms.patients`, invoice: Prisma.sql`hms.invoices`, lab_order: Prisma.sql`hms.lab_orders` }[kind];
+  const table = { patient: Prisma.sql`hms.patients`, invoice: Prisma.sql`hms.invoices`, customer: Prisma.sql`hms.invoices`, lab_order: Prisma.sql`hms.lab_orders` }[kind];
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT r.id FROM (SELECT DISTINCT k.ref_id FROM hms.search_keys k WHERE k.tenant_id = ${tenantId}::uuid AND k.kind = ${kind} AND ${match}) f
     JOIN ${table} r ON r.tenant_id = ${tenantId}::uuid AND r.id = f.ref_id WHERE ${before ? Prisma.sql`r.created_at < ${new Date(before)}` : Prisma.sql`true`} ${others.length ? Prisma.join(others, " ") : Prisma.empty} ORDER BY r.created_at DESC LIMIT ${limit}`;
   return rows.map((r) => r.id);
+}
+
+/** The newest bills found by their number, a credit note's number, the name on them, or the patient. `where` is what else the list is limited to. */
+export async function findBills(tx: TenantTx, tenantId: string, q: string, where: Prisma.InvoiceWhereInput, limit: number): Promise<string[]> {
+  const keyed = [...(await findByKey(tx, tenantId, "invoice", q, 500)), ...(await findByKey(tx, tenantId, "customer", q, 500))], patients = await findByKey(tx, tenantId, "patient", q, 500);
+  const newest = (w: Prisma.InvoiceWhereInput) => tx.invoice.findMany({ where: { AND: [where, w] }, select: { id: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: limit });
+  const rows = [...(keyed.length ? await newest({ id: { in: keyed } }) : []), ...(patients.length ? await newest({ patientId: { in: patients } }) : [])];
+  return [...new Set(rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map((r) => r.id))].slice(0, limit);
 }

@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { ArrowLeft, KeyRound, LogOut } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { Button, ConfirmModal, CopyBox, Field, inputCls, Modal, Problem, Select } from '@hms/ui-web'
+import { Button, ConfirmModal, CopyBox, Field, inputCls, Modal, Problem, Select, useAsk } from '@hms/ui-web'
 import { api } from '../lib/api'
 import OrgAnalytics from '../components/OrgAnalytics'
 import { fmtDate, rupees } from '../lib/format'
@@ -248,6 +248,7 @@ function OrgTab({ id }: { id: string }) {
 }
 
 function AgreementsTab({ id }: { id: string }) {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['tenant-profile', id], queryFn: () => api<Prof>(`/platform/tenants/${id}/profile`) })
   const [open, setOpen] = useState(false)
@@ -274,7 +275,7 @@ function AgreementsTab({ id }: { id: string }) {
           <Field label="Effective from"><input type="date" className={inputCls} value={f.effectiveFrom} onChange={(e) => setF({ ...f, effectiveFrom: e.target.value })} /></Field>
           <Field label="Term (months)"><input className={inputCls} inputMode="numeric" value={f.termMonths} onChange={(e) => setF({ ...f, termMonths: e.target.value.replace(/\D/g, '') })} /></Field>
           {add.error && <p className="text-red-600 sm:col-span-2">{(add.error as Error).message}</p>}
-          <div className="sm:col-span-2"><Button disabled={add.isPending || !f.version || !f.signedByName || !f.signedByTitle || !f.signedByEmail} onClick={() => confirm('This record cannot be edited or deleted. Save it?') && add.mutate()}>Save agreement</Button></div>
+          <div className="sm:col-span-2"><Button disabled={add.isPending || !f.version || !f.signedByName || !f.signedByTitle || !f.signedByEmail} onClick={() => void ask({ title: 'Save this agreement?', body: 'This record cannot be edited or deleted afterwards.', yes: 'Save it', run: () => add.mutateAsync() })}>Save agreement</Button></div>
         </div>
       )}
       <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">

@@ -34,7 +34,7 @@ async function main() {
       await tx.consultation.create({ data: { tenantId, appointmentId: a.id, patientId: p.id, doctorId, complaints: "Made-up complaint", diagnosis: pick(["Viral fever", "Common cold", "Healthy"], i), advice: "Rest and fluids", vitals: { bpSystolic: 118 + (i % 12), bpDiastolic: 76, pulse: 72 }, completedAt: new Date(when.getTime() + 15 * 60_000) } });
       const paid = i % 5 !== 0;
       const inv = await tx.invoice.create({ data: { tenantId, branchId, invoiceNo: `DEMO-${String(i + 1).padStart(5, "0")}`, patientId: p.id, appointmentId: a.id, status: paid ? "PAID" : "UNPAID", subtotalPaise: 50_000, totalPaise: 50_000, paidPaise: paid ? 50_000 : 0, createdBy: desk, createdAt: when, lines: { create: [{ kind: "CONSULTATION", description: "Consultation", unitPaise: 50_000, amountPaise: 50_000 }] } } });
-      if (paid) await tx.payment.create({ data: { tenantId, invoiceId: inv.id, amountPaise: 50_000, method: pick(["CASH", "UPI", "CARD"] as const, i), receivedBy: desk, receivedAt: when } });
+      if (paid) await tx.payment.create({ data: { tenantId, branchId: inv.branchId, invoiceId: inv.id, amountPaise: 50_000, businessDate: new Date(new Date(when.getTime() + 19_800_000).toISOString().slice(0, 10)), method: pick(["CASH", "UPI", "CARD"] as const, i), receivedBy: desk, receivedAt: when } });
     }
     await tx.counter.createMany({ data: [{ tenantId, key: "patient", value: names.length }, { tenantId, key: `token:${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)}`, value: 30 }] });
   });

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthCard, Button, PasswordForm, TwoStep } from '@hms/ui-web'
+import { AskProvider, AuthCard, Button, PasswordForm, TwoStep } from '@hms/ui-web'
 import { AuthProvider, useAuth, type Operator } from './auth'
 import { api } from './lib/api'
 import Layout from './components/Layout'
@@ -35,7 +35,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
+        <AskProvider><BrowserRouter>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route element={<Protected />}>
@@ -54,7 +54,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
-        </BrowserRouter>
+        </BrowserRouter></AskProvider>
       </AuthProvider>
     </QueryClientProvider>
   )

@@ -12,5 +12,5 @@ export async function checkIn(tx: TenantTx, appt: { id: string; tenantId: string
   const billed = await tx.invoice.count({ where: { appointmentId: appt.id } });
   const feeWaived = billed ? appt.feeWaived : await applyCoverage(tx, appt as never);
   await consultationInvoice(tx, appt as never, { tenantPrefix: o.tenantPrefix, branch: o.branch, feeWaived, createdBy: o.createdBy });
-  return tx.appointment.update({ where: { id: appt.id }, data: { status: "CHECKED_IN", feeWaived }, include: { invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } }, patient: { select: patientBrief }, doctor: { select: { id: true, fullName: true } } } });
+  return tx.appointment.update({ where: { id: appt.id }, data: { status: "CHECKED_IN", feeWaived }, include: { invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } }, patient: { select: patientBrief }, doctor: { select: { id: true, fullName: true } } } });
 }

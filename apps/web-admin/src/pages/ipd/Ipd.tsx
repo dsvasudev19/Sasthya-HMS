@@ -2,11 +2,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { BedDouble, Plus, Settings2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Kpi } from '../../components/charts'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
+import { Load } from '../../components/States'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
@@ -90,18 +91,26 @@ export default function Ipd() {
   const planned = canStart('ipd')
   const qc = useQueryClient()
   const nav = useNavigate()
-  const [tab, setTab] = useState<'board' | 'in' | 'out'>('board')
+  const [params, setParams] = useSearchParams()
+  const seesBills = can('billing:read')
+  const view = params.get('view')
+  const tab: 'board' | 'in' | 'out' = view === 'in' || view === 'out' ? view : 'board'
+  const setTab = (t: typeof tab) => setParams(t === 'board' ? {} : { view: t })
   const [admit, setAdmit] = useState<{ bed?: Bed } | null>(null)
   const [ward, setWard] = useState<{ ward?: Ward } | null>(null)
   const [q, setQ] = useState('')
-  const { data: o } = useQuery({ queryKey: ['ipd', 'overview', branchId], queryFn: () => api<Overview>('/ipd/overview'), refetchInterval: 20000 })
-  const { data: list = [] } = useQuery({ queryKey: ['ipd', 'list', tab, q, branchId], queryFn: () => api<Row[]>(`/ipd/admissions?${new URLSearchParams({ status: tab === 'out' ? 'DISCHARGED' : 'ADMITTED', ...(q ? { q } : {}) })}`), enabled: tab !== 'board' })
+  const unbilled = useQuery({ queryKey: ['unbilled', '30', branchId], queryFn: () => api<{ items: { finalBill?: boolean }[] }>('/billing/unbilled?days=30'), enabled: seesBills })
+  const toBill = unbilled.data?.items.filter((i) => i.finalBill).length ?? 0
+  const overview = useQuery({ queryKey: ['ipd', 'overview', branchId], queryFn: () => api<Overview>('/ipd/overview'), refetchInterval: 20000 })
+  const stays = useQuery({ queryKey: ['ipd', 'list', tab, q, branchId], queryFn: () => api<Row[]>(`/ipd/admissions?${new URLSearchParams({ status: tab === 'out' ? 'DISCHARGED' : 'ADMITTED', ...(q ? { q } : {}) })}`), enabled: tab === 'in' || tab === 'out' })
+  const o = overview.data, list = stays.data ?? []
   const free = useMutation({ mutationFn: (id: string) => api(`/ipd/beds/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'AVAILABLE' }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['ipd'] }) })
-  if (!o) return <p className="py-16 text-center text-sm text-muted">Loading…</p>
+  if (!o) return <Load q={overview} what="The bed board" />
   return (
     <div className="space-y-5 pb-6">
       <div className="flex flex-wrap items-center gap-3">
         <div className="mr-auto"><h1 className="text-2xl font-bold tracking-tight">Inpatients</h1><p className="text-sm text-muted">Beds, admissions and discharges.</p></div>
+        {toBill > 0 && <Link to="/billing?tab=unbilled" className="rounded-xl bg-amber-50 px-3.5 py-2.5 text-sm font-semibold text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">{toBill} final {toBill === 1 ? 'bill' : 'bills'} to raise</Link>}
         {can('ipd:manage') && planned && <Button variant="ghost" onClick={() => setWard({})}><Settings2 size={15} /> New ward</Button>}
         {can('ipd:write') && planned && <Button onClick={() => setAdmit({})} disabled={o.totals.available === 0}><Plus size={16} /> Admit patient</Button>}
       </div>
@@ -149,7 +158,8 @@ export default function Ipd() {
                   <td className="px-4 py-3">{tab === 'in' ? `Day ${days(r.admittedAt)}` : fmtDate(r.dischargedAt)}</td><td className="max-w-56 truncate px-4 py-3 text-muted">{r.reason}</td>
                 </tr>))}</tbody>
             </table>
-            {list.length === 0 && <p className="py-10 text-center text-sm text-muted">{tab === 'in' ? 'Nobody is admitted.' : 'No discharges found.'}</p>}
+            <Load q={stays} what="The list" />
+            {stays.data && list.length === 0 && <p className="py-10 text-center text-sm text-muted">{tab === 'in' ? 'Nobody is admitted.' : 'No discharges found.'}</p>}
           </div>
         </div>
       )}

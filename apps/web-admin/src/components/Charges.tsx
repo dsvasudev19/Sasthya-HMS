@@ -6,7 +6,9 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
+import { onlyAmount, useMoney } from '../lib/money'
 import { useAsk } from './Ask'
+import { Hold, MoneyNotice } from './Money'
 import Select from './Select'
 import { LoadError, Loading, Problem } from './States'
 import { Button, inputCls, Modal } from './ui'
@@ -47,6 +49,8 @@ export function ChargePicker({ lines, onChange, taken = [], first = [] }: { line
   const free = list.filter((i) => !used.has(i.id) && i.pricePaise > 0).sort((a, b) => rank(a.category) - rank(b.category) || a.name.localeCompare(b.name))
   const unpriced = list.filter((i) => i.pricePaise === 0)
   const priceOf = (l: Line) => l.unitPaise ?? list.find((i) => i.id === l.feeItemId)?.pricePaise ?? 0
+  // The same words as an item on the list would be billed at a price of their own.
+  const onList = !!own && list.some((i) => i.name.trim().toLowerCase() === own.description.trim().toLowerCase())
   const total = lines.reduce((a, l) => a + l.quantity * priceOf(l), 0)
   return (
     <div className="space-y-3 text-sm">
@@ -70,9 +74,10 @@ export function ChargePicker({ lines, onChange, taken = [], first = [] }: { line
       {can('billing:write') && (own ? (
         <div className="flex flex-wrap items-center gap-2">
           <input className={`${inputCls} min-w-40 flex-1`} autoFocus aria-label="What is charged" placeholder="What is charged" maxLength={160} value={own.description} onChange={(e) => setOwn({ ...own, description: e.target.value })} />
-          <input className={`${inputCls} !w-28`} inputMode="decimal" aria-label="Price in rupees" placeholder="₹" value={own.rupees} onChange={(e) => setOwn({ ...own, rupees: e.target.value.replace(/[^\d.]/g, '') })} />
-          <Button type="button" variant="ghost" disabled={own.description.trim().length < 2 || !(paise(own.rupees) > 0)} onClick={() => { onChange([...lines, { description: own.description.trim(), unitPaise: paise(own.rupees), quantity: 1 }]); setOwn(null) }}>Add</Button>
+          <input className={`${inputCls} !w-28`} inputMode="decimal" aria-label="Price in rupees" placeholder="₹" value={own.rupees} onChange={(e) => setOwn({ ...own, rupees: onlyAmount(e.target.value) })} />
+          <Button type="button" variant="ghost" disabled={onList || own.description.trim().length < 2 || !(paise(own.rupees) > 0)} onClick={() => { onChange([...lines, { description: own.description.trim(), unitPaise: paise(own.rupees), quantity: 1 }]); setOwn(null) }}>Add</Button>
           <button type="button" className="rounded-full p-1.5 text-muted hover:text-ink" aria-label="Do not add" onClick={() => setOwn(null)}><X size={15} /></button>
+          {onList && <p className="w-full text-xs text-amber-700">This is on the price list. Pick it from the list above, so that it has the hospital's price.</p>}
         </div>
       ) : <button type="button" className="rounded-md text-xs font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => setOwn({ description: '', rupees: '' })}>+ Something that is not on the price list</button>)}
       {free.length === 0 && lines.length === 0 && !own && <p className="rounded-xl bg-surface px-3 py-2 text-muted">{taken.length ? 'Everything on the price list is already noted.' : 'No item on the price list has a price yet.'}{!taken.length && (can('billing:close') ? <> <Link to="/settings?tab=prices" className="font-semibold text-brand-700 hover:underline">Set the prices</Link></> : ' Ask your administrator to set them in Settings, under Price list.')}</p>}
@@ -144,54 +149,59 @@ export function CareChargesModal({ base, title, first, onClose }: { base: string
   )
 }
 
-interface StayCharge { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; status: 'PENDING' | 'BILLED' | 'WAIVED'; reason: string | null; sourceType: string; createdAt: string; byName: string | null; invoice: { invoiceNo: string } | null }
-interface Running { charges: StayCharge[]; beds: { ward: string; bed: string; days: number; unitPaise: number; amountPaise: number }[]; bedPaise: number; pendingPaise: number; totalSoFarPaise: number }
+interface StayCharge { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number; status: 'PENDING' | 'BILLED' | 'WAIVED'; reason: string | null; sourceType: string; createdAt: string; byName: string | null; inPackage: number; invoice: { invoiceNo: string } | null; /** Noted in the emergency department or the theatre, and changed there until the final bill. */ waiting: boolean }
+interface Running { charges: StayCharge[]; beds: { ward: string; bed: string; days: number; unitPaise: number; amountPaise: number; inPackage: number }[]; bedPaise: number; pendingPaise: number; totalSoFarPaise: number; billStatus: 'OPEN' | 'PENDING' | 'BILLED' | 'NOTHING_TO_BILL' }
 
-function AddToStay({ admissionId, onClose }: { admissionId: string; onClose: () => void }) {
+/** Adds to the bill of a stay, or to one operation of it. */
+export function AddToStay({ admissionId, surgery, onClose }: { admissionId: string; surgery?: { id: string; procedure: string }; onClose: () => void }) {
   const qc = useQueryClient()
   const [lines, setLines] = useState<Line[]>([])
-  // Stays the same while this list is open, so pressing Save again after a lost connection does not charge twice.
-  const [requestId] = useState(() => crypto.randomUUID())
-  const add = useMutation({ mutationFn: () => api(`/ipd/admissions/${admissionId}/charges`, { method: 'POST', body: JSON.stringify({ items: lines, requestId }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['ipd'] }); onClose() } })
+  const add = useMoney({
+    scope: `stay-charge:${admissionId}:${surgery?.id ?? ''}`, label: 'Charges for a stay', path: `/ipd/admissions/${admissionId}/charges`, body: () => ({ items: lines, surgeryId: surgery?.id }),
+    onSuccess: () => { for (const k of ['ipd', 'unbilled']) void qc.invalidateQueries({ queryKey: [k] }); onClose() },
+  })
   return (
-    <Modal title="Add charges to this stay" onClose={onClose} size="lg">
-      <div className="space-y-4"><ChargePicker lines={lines} onChange={setLines} first={['WARD', 'PROCEDURE', 'CONSUMABLE']} /><Problem error={add.error} />
-        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Go back</Button><Button disabled={lines.length === 0 || add.isPending} onClick={() => add.mutate()}>{add.isPending ? 'Saving…' : 'Add to the bill'}</Button></div></div>
+    <Modal title={surgery ? `Charges for ${surgery.procedure}` : 'Add charges to this stay'} onClose={onClose} size="lg">
+      <div className="space-y-4"><Hold m={add} className="block"><ChargePicker lines={lines} onChange={setLines} first={surgery ? ['THEATRE', 'CONSUMABLE'] : ['WARD', 'PROCEDURE', 'CONSUMABLE']} /></Hold><MoneyNotice m={add} />
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Go back</Button><Button disabled={lines.length === 0 || add.isPending || add.unsure} onClick={() => add.send()}>{add.isPending ? 'Saving…' : 'Add to the bill'}</Button></div></div>
     </Modal>
   )
+}
+
+/** Gives up a charge of a stay, with a reason that stays on the list. */
+export function useGiveUp(admissionId: string) {
+  const ask = useAsk()
+  const qc = useQueryClient()
+  return (c: { id: string; description: string; amountPaise: number }) => void ask({
+    title: `Do not charge for ${c.description}?`, body: `${rupees(c.amountPaise)} comes off the bill. The line stays on the list with your reason.`, yes: 'Do not charge', danger: true, input: { label: 'Why?', placeholder: 'Entered twice' },
+    run: async (reason) => { await api(`/ipd/admissions/${admissionId}/charges/${c.id}/waive`, { method: 'POST', body: JSON.stringify({ reason }) }); for (const k of ['ipd', 'unbilled']) void qc.invalidateQueries({ queryKey: [k] }) },
+  })
 }
 
 /** What an inpatient will be billed, as it builds up: the bed for each day and everything done for them. */
 export function RunningCharges({ admissionId, open }: { admissionId: string; open: boolean }) {
   const { can } = useAuth()
-  const ask = useAsk()
-  const qc = useQueryClient()
+  const giveUp = useGiveUp(admissionId)
   const [adding, setAdding] = useState(false)
   const q = useQuery({ queryKey: ['ipd', 'charges', admissionId], queryFn: () => api<Running>(`/ipd/admissions/${admissionId}/charges`) })
-  const waive = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/ipd/admissions/${admissionId}/charges/${v.id}/waive`, { method: 'POST', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['ipd'] }) })
   if (q.isLoading) return <section className="rounded-2xl p-4 ring-1 ring-line"><Loading>Loading the charges…</Loading></section>
   if (q.error || !q.data) return <LoadError error={q.error} retry={() => void q.refetch()} what="The charges" />
-  const d = q.data
-  const giveUp = async (c: StayCharge) => {
-    const reason = await ask({ title: `Do not charge for ${c.description}?`, body: `${rupees(c.amountPaise)} comes off the bill. The line stays on the list with your reason.`, yes: 'Do not charge', danger: true, input: { label: 'Why?', placeholder: 'Entered twice' } })
-    if (reason) waive.mutate({ id: c.id, reason })
-  }
+  const d = q.data, billed = d.billStatus === 'BILLED' || d.billStatus === 'NOTHING_TO_BILL'
   return (
     <section className="rounded-2xl p-4 text-sm ring-1 ring-line" aria-label="Charges">
-      <div className="mb-2 flex items-center gap-2"><h2 className="mr-auto font-semibold">Charges {open ? 'so far' : ''}</h2>{open && can('ipd:write', 'billing:write') && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setAdding(true)}><Plus size={13} /> Add</Button>}</div>
+      <div className="mb-2 flex items-center gap-2"><h2 className="mr-auto font-semibold">Charges {open ? 'so far' : ''}</h2>{!billed && can('ipd:write', 'billing:write') && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setAdding(true)}><Plus size={13} /> Add</Button>}</div>
       <ul className="space-y-2">
-        {d.beds.map((b, i) => <li key={i}><p className="flex justify-between gap-3"><span className="font-medium">{b.ward}, bed {b.bed}</span><span>{rupees(b.amountPaise)}</span></p><p className="text-xs text-muted">{b.days} day{b.days > 1 ? 's' : ''} × {rupees(b.unitPaise)}</p></li>)}
+        {d.beds.map((b, i) => <li key={i}><p className="flex justify-between gap-3"><span className="font-medium">{b.ward}, bed {b.bed}</span><span>{rupees(b.amountPaise)}</span></p><p className="text-xs text-muted">{b.days} day{b.days > 1 ? 's' : ''} × {rupees(b.unitPaise)}{b.inPackage > 0 && `, ${b.inPackage} in the package`}</p></li>)}
         {d.charges.map((c) => (
           <li key={c.id}>
             <p className="flex justify-between gap-3"><span className="font-medium">{c.description}{c.quantity > 1 ? ` × ${c.quantity}` : ''}</span><span className={clsx(c.status === 'WAIVED' && 'text-muted line-through')}>{rupees(c.amountPaise)}</span></p>
-            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><span>{new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{c.byName ? ` · ${c.byName}` : ''}{c.status === 'BILLED' ? ` · on bill ${c.invoice?.invoiceNo ?? ''}` : c.status === 'WAIVED' ? ` · not charged: ${c.reason}` : ''}</span>
-              {c.status === 'PENDING' && can('billing:close') && <button className="rounded font-semibold text-red-600 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => void giveUp(c)}>Do not charge</button>}</p>
+            <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><span>{new Date(c.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}{c.byName ? ` · ${c.byName}` : ''}{c.inPackage > 0 ? ` · ${c.inPackage === c.quantity ? '' : `${c.inPackage} `}in the package` : ''}{c.status === 'BILLED' ? ` · on bill ${c.invoice?.invoiceNo ?? ''}` : c.status === 'WAIVED' ? ` · not charged: ${c.reason}` : ''}</span>
+              {c.status === 'PENDING' && !c.waiting && can('billing:close') && <button className="rounded font-semibold text-red-600 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => giveUp(c)}>Do not charge</button>}</p>
           </li>
         ))}
       </ul>
       {d.charges.length === 0 && <p className="mt-2 text-xs text-muted">Nothing besides the bed yet. Lab tests, theatre and emergency charges for this patient arrive here by themselves.</p>}
       <p className="mt-3 flex justify-between border-t border-line pt-2 font-bold"><span>{open ? 'To be billed so far' : 'Still to be billed'}</span><span>{rupees(d.totalSoFarPaise)}</span></p>
-      <Problem error={waive.error} />
       {adding && <AddToStay admissionId={admissionId} onClose={() => setAdding(false)} />}
     </section>
   )

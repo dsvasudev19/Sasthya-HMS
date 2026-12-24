@@ -5,7 +5,9 @@ import { need } from "./authz";
 import { SAC } from "@hms/billing-core";
 import { consultationInvoice, createInvoice, feeTax, type BranchRef } from "./billing";
 import { applyCoverage } from "./cards";
+import { allowDiscount, belowList } from "./discounts";
 import { staff } from "./guards";
+import { type Covered, cover, recordUse } from "./packages";
 import { httpError } from "./util";
 
 // ───────────── settings ─────────────
@@ -33,9 +35,10 @@ export async function bookTele(tx: TenantTx, a: { id: string; tenantId: string; 
 export interface PricedLine { feeItemId: string | null; description: string; quantity: number; unitPaise: number }
 /**
  * Reads the lines someone entered. The price comes from the price list; a price of one's own, or something not on the list, is a billing decision.
- * An item the hospital has not priced is refused rather than recorded at nothing.
+ * An item the hospital has not priced is refused rather than recorded at nothing. A price below the list is a discount without the name, so the same
+ * limits hold for it as on a bill: a reason, and above the person's ceiling someone else's approval.
  */
-export async function priceLines(tx: TenantTx, req: FastifyRequest, items: ChargeLine[]): Promise<PricedLine[]> {
+export async function priceLines(tx: TenantTx, req: FastifyRequest, items: ChargeLine[], under: { discountReason?: string; discountApprovalId?: string } = {}): Promise<PricedLine[]> {
   const ids = [...new Set(items.map((i) => i.feeItemId).filter((x): x is string => !!x))];
   const list = ids.length ? await tx.feeItem.findMany({ where: { id: { in: ids }, active: true } }) : [];
   if (list.length !== ids.length) throw httpError(404, "That item is no longer on the price list");
@@ -47,6 +50,15 @@ export async function priceLines(tx: TenantTx, req: FastifyRequest, items: Charg
     const unitPaise = own ? i.unitPaise! : fee!.pricePaise;
     if (fee && !own && unitPaise === 0) throw httpError(409, `“${fee.name}” has no price yet. Set it in Settings, under Price list.`, { code: "NO_PRICE", feeItemId: fee.id });
     out.push({ feeItemId: fee?.id ?? null, description: i.description ?? fee!.name, quantity: i.quantity, unitPaise });
+  }
+  const own = items.filter((i) => i.unitPaise !== undefined);
+  if (own.length) {
+    const typed = own.map((i) => ({ feeItemId: i.feeItemId, description: i.description ?? "", quantity: i.quantity, unitPaise: i.unitPaise! }));
+    const off = await belowList(tx, typed);
+    if (off.underPricePaise > 0 || off.freeLine) {
+      const r = await allowDiscount(req, tx, { context: "BILL", permission: "billing:write", subtotalPaise: typed.reduce((a, l) => a + l.quantity * l.unitPaise, 0), discountPaise: 0, ...off, reason: under.discountReason, approvalId: under.discountApprovalId });
+      await tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "charge.below_list", entity: "charge", meta: { items: typed, reason: r.reason, approvedBy: r.approvedBy ?? null } } });
+    }
   }
   return out;
 }
@@ -74,17 +86,34 @@ async function lockPending(tx: TenantTx, source: CareSource): Promise<PendingCha
 const by = (req: FastifyRequest) => ({ decidedBy: staff(req).sub, decidedAt: new Date() });
 
 export interface BillTo { patientId: string | null; label: string; branch: BranchRef; tenantPrefix: string; note: string }
-/** Puts whatever is pending on one bill. Null when there is nothing to bill. The bill may stay unpaid. */
+/**
+ * Puts whatever is pending on one bill, which may stay unpaid. What a running package of the patient includes is used up and left off; if that was
+ * everything, there is no bill and `included` says so. Null when there was nothing to bill.
+ */
 export async function billPending(tx: TenantTx, req: FastifyRequest, source: CareSource, to: BillTo, payment?: { method: PaymentMethod; amountPaise?: number; reference?: string }) {
   const rows = await lockPending(tx, source);
   if (rows.length === 0) return null;
+  const { tid: tenantId, sub } = staff(req), used: Covered[] = [];
+  const left: { row: PendingCharge; quantity: number; saleNo?: string }[] = [];
+  for (const row of rows) {
+    const c = to.patientId && row.feeItemId && row.unitPaise > 0 ? await cover(tx, { patientId: to.patientId, branchId: to.branch.id, kind: "FEE", ref: row.feeItemId, quantity: row.quantity }) : [];
+    used.push(...c);
+    left.push({ row, quantity: row.quantity - c.reduce((a, x) => a + x.quantity, 0), saleNo: c[0]?.saleNo });
+  }
+  const bill = left.filter((l) => l.quantity > 0);
+  if (bill.length === 0) {
+    await recordUse(tx, tenantId, sub, used, { note: to.note });
+    await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "WAIVED", reason: "Included in the patient's package", ...by(req) } });
+    return { invoice: null, included: [...new Set(used.map((u) => u.saleNo))] };
+  }
   const invoice = await createInvoice(tx, {
-    tenantId: staff(req).tid, tenantPrefix: to.tenantPrefix, branch: to.branch, source: source.kind, createdBy: staff(req).sub, note: to.note, payment,
+    tenantId, tenantPrefix: to.tenantPrefix, branch: to.branch, source: source.kind, createdBy: sub, note: to.note, payment,
     ...(to.patientId ? { patientId: to.patientId } : { customerName: to.label }),
-    lines: rows.map((r) => ({ kind: "SERVICE" as const, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, ...careTax(r) })),
+    lines: bill.map(({ row: r, quantity, saleNo }) => ({ kind: "SERVICE" as const, description: saleNo ? `${r.description} (${r.quantity - quantity} more in package ${saleNo})` : r.description, quantity, unitPaise: r.unitPaise, ...careTax(r) })),
   });
+  await recordUse(tx, tenantId, sub, used, { invoiceId: invoice.id, note: to.note });
   await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "BILLED", invoiceId: invoice.id, ...by(req) } });
-  return invoice;
+  return { invoice, included: [...new Set(used.map((u) => u.saleNo))] };
 }
 
 /** Hands the pending rows to the patient's running inpatient charges. */
@@ -139,3 +168,5 @@ export const chargesOf = async (tx: TenantTx, source: CareSource) => {
 
 /** The admission a patient is in right now, if any: what is done for them goes on its running charges. */
 export const activeAdmission = (tx: TenantTx, patientId: string) => tx.admission.findFirst({ where: { patientId, status: "ADMITTED" }, select: { id: true } });
+/** The stay whose bill is still open: the patient is in, or has gone home and the final bill is not raised yet. */
+export const openStay = (tx: TenantTx, patientId: string) => tx.admission.findFirst({ where: { patientId, billStatus: { in: ["OPEN", "PENDING"] } }, select: { id: true }, orderBy: { admittedAt: "desc" } });

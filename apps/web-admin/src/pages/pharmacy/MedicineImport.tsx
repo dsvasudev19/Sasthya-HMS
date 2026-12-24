@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Download, FileUp } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Button, Modal } from '../../components/ui'
-import { api } from '../../lib/api'
+import { api, ApiError } from '../../lib/api'
 import { parseCsv } from '../../lib/csv'
 import { Notice } from '../../components/States'
 import { csv } from './shared'
@@ -78,22 +78,24 @@ export default function MedicineImport({ onClose }: { onClose: () => void }) {
   const [preview, setPreview] = useState<Outcome | null>(null)
   const [done, setDone] = useState<Outcome | null>(null)
 
+  // One key for each part of this file: parts that already went in are answered from the first time, not added to stock again.
+  const runId = useRef('')
   // The rows come as an argument: right after a file is chosen, the state still holds the previous one.
   const send = async (rows: Row[], dryRun: boolean): Promise<Outcome> => {
     const total: Outcome = { created: 0, updated: 0, stockAdded: 0, withoutRate: 0, errors: [] }
     for (let i = 0; i < rows.length; i += 200) {
-      const r = await api<Outcome>('/medicines/import', { method: 'POST', body: JSON.stringify({ rows: rows.slice(i, i + 200), dryRun }) })
+      const r = await api<Outcome>('/medicines/import', { method: 'POST', body: JSON.stringify({ rows: rows.slice(i, i + 200), dryRun }), ...(dryRun ? {} : { headers: { 'idempotency-key': `${runId.current}-${i}` } }) })
       total.created += r.created; total.updated += r.updated; total.stockAdded += r.stockAdded; total.withoutRate += r.withoutRate
       total.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + i })))
     }
     return total
   }
   const check = useMutation({ mutationFn: (r: Row[]) => send(r, true), onSuccess: setPreview })
-  const run = useMutation({ mutationFn: () => send(rows!, false), onSuccess: (r) => { setDone(r); for (const k of ['medicines', 'pharmacy-alerts', 'pharmacy-dashboard', 'tax-check']) qc.invalidateQueries({ queryKey: [k] }) } })
+  const run = useMutation({ networkMode: 'always', mutationFn: () => send(rows!, false), onSuccess: (r) => { setDone(r); for (const k of ['medicines', 'pharmacy-alerts', 'pharmacy-dashboard', 'tax-check']) qc.invalidateQueries({ queryKey: [k] }) } })
 
   const load = async (f: File | undefined) => {
     if (!f) return
-    setParseError(null); setPreview(null); setFileName(f.name)
+    setParseError(null); setPreview(null); setFileName(f.name); run.reset(); runId.current = crypto.randomUUID()
     try {
       const table = parseCsv(await f.text())
       if (table.length < 2) throw new Error('The file has no rows under the header.')
@@ -133,7 +135,7 @@ export default function MedicineImport({ onClose }: { onClose: () => void }) {
             <div className="grid grid-cols-3 gap-3 text-center"><div className="rounded-xl bg-surface p-3 ring-1 ring-line"><p className="text-xl font-bold">{preview.created}</p><p className="text-xs text-muted">to add</p></div><div className="rounded-xl bg-surface p-3 ring-1 ring-line"><p className="text-xl font-bold">{preview.updated}</p><p className="text-xs text-muted">to update</p></div><div className={`rounded-xl p-3 ring-1 ${preview.errors.length ? 'bg-amber-50 ring-amber-200' : 'bg-surface ring-line'}`}><p className="text-xl font-bold">{preview.errors.length}</p><p className="text-xs text-muted">problems</p></div></div>
             {preview.withoutRate > 0 && <Notice>{preview.withoutRate} new {preview.withoutRate === 1 ? 'row has' : 'rows have'} no GST rate and will wait in the tax check.</Notice>}
             {preview.errors.length > 0 && <ul className="max-h-40 space-y-1 overflow-y-auto rounded-xl bg-amber-50 p-3 text-xs text-amber-900">{preview.errors.slice(0, 50).map((e, i) => <li key={i}><b>Row {e.row + 1}{e.name ? ` (${e.name})` : ''}:</b> {e.message}</li>)}</ul>}
-            {run.error && <p className="text-red-600">{(run.error as Error).message}</p>}
+            {run.error && <p role="alert" className="text-red-600">{run.error instanceof ApiError && run.error.status < 500 ? run.error.message : 'The connection dropped. Some rows may already be in. Press Import again: rows that went in are not added twice.'}</p>}
             <Button className="w-full" disabled={run.isPending || preview.created + preview.updated === 0} onClick={() => run.mutate()}>{run.isPending ? 'Importing…' : `Import ${preview.created + preview.updated} medicines${preview.errors.length ? ' and skip the problem rows' : ''}`}</Button>
           </div>
         )}

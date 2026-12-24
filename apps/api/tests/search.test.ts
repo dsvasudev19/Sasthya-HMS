@@ -51,6 +51,24 @@ describe("finding a patient by what is typed", () => {
   });
 });
 
+describe("finding a bill", () => {
+  it("by its number, the patient, the name on a counter bill and a credit note's number, within the other filters", async () => {
+    const p = await reg(rec, { fullName: "Billable Bharti" }), line = [{ description: "Dressing", qty: 1, unitPaise: 20_000 }];
+    const mine = await call(rec, "POST", "/invoices", { patientId: p.id, lines: line }); assert.equal(mine.status, 201, JSON.stringify(mine.body));
+    const walkIn = await inTenant(A, async (tx) => {
+      const branchId = (await tx.branch.findFirstOrThrow()).id, i = await tx.invoice.create({ data: { tenantId: A.tenantId, branchId, invoiceNo: "T-9-00771", customerName: "Counter Chandran", subtotalPaise: 100, totalPaise: 100 } });
+      await tx.$executeRaw`INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id) SELECT ${A.tenantId}::uuid, 'invoice', w, ${i.id}::uuid FROM hms.search_number('CN-9-00042') w`; return i;
+    });
+    const bills = async (qs: string, token = rec) => ((await call(token, "GET", `/invoices?${qs}`)).body as { id: string }[]).map((i) => i.id);
+    assert.deepEqual(await bills("q=bharti"), [mine.body.id]); assert.deepEqual(await bills(`q=${mine.body.invoiceNo}`), [mine.body.id]);
+    assert.deepEqual(await bills("q=chandran"), [walkIn.id]); assert.deepEqual(await bills("q=00771"), [walkIn.id]); assert.deepEqual(await bills("q=cn-9-00042"), [walkIn.id]);
+    assert.deepEqual(await bills("q=chandran&status=PAID"), []); assert.deepEqual(await bills("q=nobody"), []);
+    assert.deepEqual(await bills("q=chandran", other), []);
+    const newest = (await call(rec, "GET", "/invoices")).body as { id: string; createdAt: string }[]; assert.equal(newest.length, 2);
+    assert.deepEqual(await bills(`before=${encodeURIComponent(newest[0]!.createdAt)}`), [newest[1]!.id]);
+  });
+});
+
 describe("older rows and other numbers", () => {
   it("gives the next older patients and lab orders from where the last list ended", async () => {
     for (let i = 0; i < 52; i++) await reg(rec, { fullName: `Page ${String(i).padStart(2, "0")}` });
