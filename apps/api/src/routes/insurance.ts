@@ -12,7 +12,12 @@ import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { claimPdf } from "../payerPdf";
 import { headOf } from "../tax";
+import { beneficiaryId } from "@hms/contracts";
+import { schemeRoom } from "../schemes";
+import { seal } from "../sealed";
+import type { FileStore } from "../storage";
 import { httpError } from "../util";
+import schemeRoutes from "./schemes";
 
 const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
@@ -20,9 +25,10 @@ const paise = z.number().int().min(0).max(1_000_000_000);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).transform((s) => new Date(`${s}T00:00:00Z`)).refine((d) => !isNaN(d.getTime()), "Enter a real date");
 const text = (max: number) => z.string().trim().max(max);
 const reference = text(60).min(3, "Enter the UTR, cheque or advice number");
+const hours = z.number().int().min(0).max(720), submitDays = z.number().int().min(0).max(365);
 const reasons = z.array(z.object({ amountPaise: paise.min(1), reason: text(200).min(3) })).max(20);
 
-const payerInput = z.object({ name: text(100).min(2), kind: z.enum(["INSURER", "TPA", "GOVERNMENT", "CORPORATE"]), contactEmail: z.string().email().optional(), contactPhone: text(20).optional(), creditDays: z.number().int().min(0).max(365).default(30), queryDays: z.number().int().min(0).max(90).optional() });
+const payerInput = z.object({ name: text(100).min(2), kind: z.enum(["INSURER", "TPA", "GOVERNMENT", "CORPORATE"]), contactEmail: z.string().email().optional(), contactPhone: text(20).optional(), creditDays: z.number().int().min(0).max(365).default(30), preauthHours: hours.optional(), submitDays: submitDays.optional(), queryDays: z.number().int().min(0).max(90).optional() });
 const checklistInput = z.array(z.object({ key: z.string().regex(/^[a-z0-9-]{1,40}$/).optional(), label: text(100).min(2), stage: z.enum(["PREAUTH", "CLAIM"]), required: z.boolean().default(true) })).max(40);
 const policyFields = {
   policyNo: text(60).min(2), memberId: text(60).optional(), insurerName: text(100).optional(), holderName: text(120).optional(), relationship: z.enum(["SELF", "SPOUSE", "CHILD", "PARENT", "OTHER"]).optional(),
@@ -42,7 +48,7 @@ const actInput = z.object({
 const remittanceLines = z.array(z.object({ claimId: z.string().uuid(), amountPaise: paise, tdsPaise: paise.default(0), final: z.boolean().default(false), reason: text(200).optional() })).max(200);
 
 /** Claims against insurers and TPAs, from the policy to the money arriving. Gated as the "insurance" feature. */
-export default async function insuranceRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
+export default async function insuranceRoutes(app: FastifyInstance, { db, store, secret }: { db: PrismaClient; store: FileStore; secret: string }) {
   const gate = featureGate(db, "insurance");
   const read = { preHandler: [gate, staffGuard("insurance:read")] };
   const write = { preHandler: [gate, staffGuard("insurance:write")] };
@@ -65,7 +71,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
   });
   app.patch("/insurance/payers/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ name: text(100).min(2).optional(), creditDays: z.number().int().min(0).max(365).optional(), queryDays: z.number().int().min(0).max(90).nullable().optional(), active: z.boolean().optional(), contactEmail: z.string().email().nullable().optional(), contactPhone: text(20).nullable().optional(), checklist: checklistInput.optional() }).parse(req.body);
+    const i = z.object({ name: text(100).min(2).optional(), creditDays: z.number().int().min(0).max(365).optional(), preauthHours: hours.nullable().optional(), submitDays: submitDays.nullable().optional(), queryDays: z.number().int().min(0).max(90).nullable().optional(), active: z.boolean().optional(), contactEmail: z.string().email().nullable().optional(), contactPhone: text(20).nullable().optional(), checklist: checklistInput.optional() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
       const p = await tx.payer.findUnique({ where: { id } });
       if (!p) throw httpError(404, "Payer not found");
@@ -85,13 +91,22 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
 
   // ── a patient's policies ──
   const ownCard = async (tx: TenantTx, patientId: string, documentId?: string | null) => { if (documentId && !(await tx.patientDocument.findFirst({ where: { id: documentId, patientId, removedAt: null } }))) throw httpError(404, "That scan is not in this patient's documents"); };
+  const shown = <T extends { beneficiarySealed: string | null }>({ beneficiarySealed: _b, ...p }: T) => p;
+  /** The number of a beneficiary of a government scheme is an identity number: kept sealed, and only its end is shown. What comes back unchanged from a screen ("••••1234") is left alone. */
+  const sealedMember = (kind: string, memberId: string | null | undefined): { memberId?: string | null; beneficiarySealed?: string | null } => {
+    if (kind !== "GOVERNMENT") return { memberId };
+    if (memberId === undefined || memberId?.startsWith("••••")) return {};
+    if (!memberId) return { memberId: null, beneficiarySealed: null };
+    const id = beneficiaryId.parse(memberId);
+    return { memberId: `••••${id.slice(-4)}`, beneficiarySealed: seal(secret, "scheme-beneficiary", id) };
+  };
   const policyInclude = { payer: { select: { id: true, name: true, kind: true, active: true } }, cardDocument: { select: { id: true, title: true, removedAt: true } }, checks: { orderBy: { createdAt: "desc" as const }, take: 5 } };
 
   app.get("/patients/:id/policies", read, async (req) => {
     const { id } = idParam.parse(req.params);
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       const ps = await tx.patientPolicy.findMany({ where: { patientId: id }, include: policyInclude, orderBy: [{ active: "desc" }, { createdAt: "desc" }] });
-      return Promise.all(ps.map(async (p) => ({ ...p, state: policyState(p, today()), room: await policyRoom(tx, p) })));
+      return Promise.all(ps.map(async (p) => ({ ...shown(p), state: policyState(p, today()), room: await policyRoom(tx, p) })));
     });
     const who = await names(rows.flatMap((r) => r.checks.map((c) => c.byId)));
     return rows.map((r) => ({ ...r, cardDocument: r.cardDocument && !r.cardDocument.removedAt ? r.cardDocument : null, checks: r.checks.map((c) => ({ ...c, by: who(c.byId) })) }));
@@ -107,23 +122,25 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
       if (payer.kind === "CORPORATE") throw httpError(400, "A company's staff are added on the company's page, not as a policy");
       if (i.validFrom && i.validUntil && i.validUntil < i.validFrom) throw httpError(400, "The policy ends before it starts");
       await ownCard(tx, id, i.cardDocumentId);
-      const p = await tx.patientPolicy.create({ data: { tenantId, patientId: id, ...i, subLimits: i.subLimits as never } }).catch((e) => dup(e, "This policy is already on file"));
+      const { memberId, ...rest } = i;
+      const p = await tx.patientPolicy.create({ data: { tenantId, patientId: id, ...rest, ...sealedMember(payer.kind, memberId), subLimits: i.subLimits as never } }).catch((e) => dup(e, "This policy is already on file"));
       await audit(tx, req, "policy.create", "policy", p.id, { patientId: id, policyNo: p.policyNo });
-      return p;
+      return shown(p);
     }));
   });
   app.patch("/insurance/policies/:id", { ...write, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = policyPatch.parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const p = await tx.patientPolicy.findUnique({ where: { id } });
+      const p = await tx.patientPolicy.findUnique({ where: { id }, include: { payer: { select: { kind: true } } } });
       if (!p) throw httpError(404, "Policy not found");
-      const m = { ...p, ...i };
+      const { memberId, ...rest } = i, member = sealedMember(p.payer.kind, memberId);
+      const m = { ...p, ...rest };
       if (m.validFrom && m.validUntil && m.validUntil < m.validFrom) throw httpError(400, "The policy ends before it starts");
       await ownCard(tx, p.patientId, i.cardDocumentId);
-      const after = await tx.patientPolicy.update({ where: { id }, data: { ...i, subLimits: i.subLimits as never } }).catch((e) => dup(e, "This policy is already on file"));
-      await audit(tx, req, "policy.update", "policy", id, { before: Object.fromEntries(Object.keys(i).map((k) => [k, (p as Record<string, unknown>)[k] ?? null])), after: i });
-      return after;
+      const after = await tx.patientPolicy.update({ where: { id }, data: { ...rest, ...member, subLimits: i.subLimits as never } }).catch((e) => dup(e, "This policy is already on file"));
+      await audit(tx, req, "policy.update", "policy", id, { before: Object.fromEntries(Object.keys(i).map((k) => [k, (p as Record<string, unknown>)[k] ?? null])), after: { ...rest, ...("memberId" in member ? { memberId: member.memberId } : {}) } });
+      return shown(after);
     });
   });
   // What the desk found out by looking it up. There is no live connection to any insurer or TPA.
@@ -260,7 +277,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     return {
       ...view({ ...row, admission, deductions, queries: queries.filter((q) => !q.answeredAt) } as Row), patient, payer: { ...payer, checklist: checklistOf(payer) }, branch, createdByName: who(c.createdBy), overrideByName: who(c.overrideBy),
       admission: admission ? { id: admission.id, admissionNo: admission.admissionNo, status: admission.status, admittedAt: admission.admittedAt, dischargedAt: admission.dischargedAt, doctor: who(admission.doctorId), reason: admission.reason, room: admission.stays.map((s) => `${s.wardName}, bed ${s.bedCode}`).join(" → "), roomRatePaise: roomRate } : null,
-      policy: policy ? { ...policy, state: policyState(policy, c.serviceDate), room: r.allRoom } : null, invoice: r.finalBill, contestablePaise: r.contestablePaise,
+      policy: policy ? { ...shown(policy), state: policyState(policy, c.serviceDate), room: r.allRoom } : null, invoice: r.finalBill, contestablePaise: r.contestablePaise,
       estimate: policy ? estimate(policy, (r.finalBill?.totalPaise ?? 0) || c.preauthRequestedPaise, r.room?.leftPaise ?? null) : null,
       roomOverLimit: !!policy?.roomRentLimitPaise && roomRate > policy.roomRentLimitPaise ? { ratePaise: roomRate, limitPaise: policy.roomRentLimitPaise } : null,
       checklist: checklistOf(payer).map((i) => ({ ...i, done: have.has(i.key) })),
@@ -273,6 +290,8 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     };
   };
   app.get("/insurance/claims/:id", read, async (req) => detail(req, idParam.parse(req.params).id));
+
+  await app.register(schemeRoutes, { db, store, secret, claimDetail: (req, id) => detail(req, id) });
 
   // Printable papers in a plain format of our own. They are not an insurer's, a TPA's or the regulator's form.
   for (const kind of ["summary", "preauth"] as const) app.get(`/insurance/claims/:id/${kind}.pdf`, read, async (req, reply: FastifyReply) => {
@@ -468,6 +487,12 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     await allowed?.(i.amountPaise ?? 0);
     return once(db, req, reply, 200, async (tx) => {
       const c = await lockClaim(tx, p.id, req.access!.branchIds);
+      // What a scheme did not pay is not the patient's, unless it was allowed on the claim.
+      if (i.bearer === "PATIENT" && c.payer.kind === "GOVERNMENT" && (c.admissionId || c.invoiceId)) {
+        const r = await schemeRoom(tx, c.admissionId ? { admissionId: c.admissionId } : { invoiceId: c.invoiceId! }), all = await tx.claimDeduction.findMany({ where: { claimId: c.id } });
+        const d = all.find((x) => x.id === p.deductionId), put = all.reduce((a, x) => a + x.patientPaise, 0);
+        if (r && put + (i.amountPaise ?? (d ? undecided(d) : 0)) > r.allowedPaise) throw httpError(409, `${c.payer.name} covers this treatment as a package, so what it did not pay is not put on the patient. Write it off, or allow the amount on the claim with the reason.`, { code: "SCHEME_COVERED", leftPaise: Math.max(0, r.allowedPaise - put) });
+      }
       await decideDeduction(tx, c, { deductionId: p.deductionId, ...i, by: staff(req).sub, allowed });
       if (i.bearer === "WRITE_OFF") await audit(tx, req, "claim.write_off", "claim", c.id, { claimNo: c.claimNo, amountPaise: i.amountPaise ?? null, reason: i.reason });
       return { decided: true };

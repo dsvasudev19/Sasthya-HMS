@@ -14,7 +14,7 @@ export interface RxData {
   /** A note corrected after signing says so on paper; an earlier version printed for the record says that it is no longer in force. */
   correction?: { version: number; replacedBy?: number; at?: Date; by?: string | null; reason?: string; changed?: string[] };
   date: Date; rxNo: string | null; signed: boolean; channel: "IN_PERSON" | "TELE";
-  vitals: Record<string, number> | null; complaints?: string | null; findings?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null;
+  vitals: Record<string, number> | null; complaints?: string | null; findings?: string | null; /** Fields the hospital added for a speciality: "Fundal height: 24 cm". */ extra?: string[]; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null;
   items: { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity: number }[];
   qrPng?: Buffer; verifyCode?: string | null;
 }
@@ -59,7 +59,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
       if (bits.length) { pdf.fillColor(mute).font("Helvetica").fontSize(9).text(`Vitals: ${bits.join("   ")}`, 44, y); y = pdf.y + 6; }
     }
     const block = (label: string, text?: string | null) => { if (!text?.trim()) return; pdf.fillColor(green).font("Helvetica-Bold").fontSize(9).text(label.toUpperCase(), 44, y); pdf.fillColor("#111").font("Helvetica").fontSize(10).text(text, 44, pdf.y + 1, { width: 507 }); y = pdf.y + 8; };
-    block("Complaints", d.complaints); block("Findings", d.findings); block("Diagnosis", d.diagnosis);
+    block("Complaints", d.complaints); block("Findings", d.findings); block("Speciality findings", d.extra?.join("\n")); block("Diagnosis", d.diagnosis);
 
     pdf.fillColor(green).font("Helvetica-BoldOblique").fontSize(20).text("Rx", 44, y - 2, { continued: false });
     y = pdf.y + 4;

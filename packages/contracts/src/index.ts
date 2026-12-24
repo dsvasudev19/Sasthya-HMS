@@ -257,6 +257,8 @@ const noteFields = {
   vitals: vitalsEdit.optional(),
   diagnosis: z.string().trim().max(1000).optional(),
   advice: z.string().trim().max(2000).optional(),
+  /** Fields the hospital added, by id. Null takes one out again; what is not sent stays. */
+  extra: z.record(z.string().uuid(), z.union([z.string().trim().min(1).max(500), z.number(), z.null()])).refine((x) => Object.keys(x).length <= 60, "Too many fields").optional(),
   items: z.array(prescriptionItemInput).max(30).optional(),
 };
 const followUpSoon = (d: string) => d <= addDaysTo(istDate(), 730);
@@ -907,3 +909,4 @@ export const operatorProfileInput = z.object({
   if (v.gstin && !v.sacCode) ctx.addIssue({ code: "custom", path: ["sacCode"], message: "Enter the service code (SAC)" });
 });
 export * from "./plant";
+export * from "./quality";

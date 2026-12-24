@@ -8,10 +8,12 @@ import { staff, staffGuard } from "../guards";
 import { IN_ORDER } from "../safety";
 import { headOf } from "../tax";
 import { httpError } from "../util";
+import { extraText } from "@hms/contracts";
+import { extraOf } from "../visitFields";
 import { FIELD_WORDS, type NoteField } from "../visitNote";
 
 const idParam = z.object({ id: z.string().uuid() });
-type Before = { complaints: string | null; findings: string | null; diagnosis: string | null; advice: string | null; followUpOn: string | null; vitals: Record<string, number> | null; safetyCheck: unknown; items: { name: string; dose: string | null; frequency: string | null; durationDays: number | null; instructions: string | null; quantity: number }[] };
+type Before = { complaints: string | null; findings: string | null; extra?: unknown; diagnosis: string | null; advice: string | null; followUpOn: string | null; vitals: Record<string, number> | null; safetyCheck: unknown; items: { name: string; dose: string | null; frequency: string | null; durationDays: number | null; instructions: string | null; quantity: number }[] };
 const publicUrl = () => (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173").replace(/\/$/, "");
 
 /** Builds the prescription PDF for a consultation. Shared by staff and by the patient's own app. */
@@ -45,7 +47,7 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
     patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: then, allergyStatus: at?.allergyStatus ?? c.patient.allergyStatus, since, bloodGroup: c.patient.bloodGroup },
     safetyNotes: (old ? [] : c.overrides.filter((o) => o.rxVersion === c.rxVersion)).map((o) => ({ title: o.title, reason: o.reason })),
     date: c.completedAt ?? c.appointment.scheduledAt, rxNo: c.rxNo, signed, channel: c.appointment.channel, vitals: (note.vitals as Record<string, number> | null) ?? null,
-    complaints: note.complaints, findings: note.findings, diagnosis: [note.diagnosis, codes.length ? `Codes: ${codes.join("; ")}` : null].filter(Boolean).join("\n") || null, advice: note.advice, followUpOn: note.followUpOn, items: note.items, qrPng, verifyCode: c.rxCode,
+    complaints: note.complaints, findings: note.findings, extra: extraOf(note.extra).map((e) => `${e.label}: ${extraText(e)}`), diagnosis: [note.diagnosis, codes.length ? `Codes: ${codes.join("; ")}` : null].filter(Boolean).join("\n") || null, advice: note.advice, followUpOn: note.followUpOn, items: note.items, qrPng, verifyCode: c.rxCode,
     correction: old ? { version: wanted, replacedBy: c.noteVersion } : made ? { version: wanted, at: made.amendedAt, by: by?.fullName ?? null, reason: made.reason, changed: made.changed.map((k) => FIELD_WORDS[k as NoteField] ?? k) } : undefined,
   });
   return { bytes, name: `${c.rxNo ?? `draft-${c.id.slice(0, 8)}`}${c.noteVersion > 1 ? `-v${wanted}` : ""}` };

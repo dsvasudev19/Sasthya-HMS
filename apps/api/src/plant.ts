@@ -15,7 +15,7 @@ export const idParam = z.object({ id: z.string().uuid() });
 export const HOUR = 3_600_000, DAY = 24 * HOUR;
 
 /** The next number of its kind in this hospital: EQ-00042. The row is locked until the transaction ends, so two people never get the same one. */
-export async function nextNo(tx: TenantTx, tenantId: string, prefix: "EQ" | "WO" | "DE" | "SS" | "SC" | "BW" | "WH" | "WA"): Promise<string> {
+export async function nextNo(tx: TenantTx, tenantId: string, prefix: "EQ" | "WO" | "DE" | "SS" | "SC" | "BW" | "WH" | "WA" | "IR"): Promise<string> {
   const c = await tx.counter.upsert({ where: { tenantId_key: { tenantId, key: `plant:${prefix}` } }, create: { tenantId, key: `plant:${prefix}`, value: 1 }, update: { value: { increment: 1 } } });
   return `${prefix}-${String(c.value).padStart(5, "0")}`;
 }

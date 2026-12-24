@@ -13,6 +13,7 @@ import { lockPatientMoney } from "./money";
 import { billedAtDischarge, packageLine, packagesOnStay, recordUse } from "./packages";
 import { gstRules } from "./tax";
 import { httpError } from "./util";
+import { schemeRoom } from "./schemes";
 
 const HOUR = 3_600_000;
 /** Days to charge for one stay: 24-hour blocks, a two-hour grace so a quick bed change is not billed twice, and at least one day. */
@@ -137,14 +138,17 @@ export async function raiseFinalBill(tx: TenantTx, req: FastifyRequest, a: Stay 
   const bills = [...(invoiceId ? [invoiceId] : []), ...acc.otherBills.filter((b) => b.duringStay).map((b) => b.id)];
   const settled: { invoiceId: string; invoiceNo: string; fromDepositPaise: number; paidPaise: number }[] = [];
   let deposits = input.useDeposits ? acc.depositPaise : 0, money = input.payment?.amountPaise;
+  // Under a government scheme the patient pays only what was allowed on the claim, whatever the bill comes to beyond the package.
+  let may = (await schemeRoom(tx, { admissionId: a.id }))?.allowedPaise ?? Infinity;
   for (const id of bills) {
     const i = await tx.invoice.findUniqueOrThrow({ where: { id } }), who = await whoPays(tx, i);
-    const due = Math.max(0, who.patientDuePaise - (id === invoiceId ? acc.insurer?.expectedPaise ?? 0 : 0));
+    const due = Math.min(may, Math.max(0, who.patientDuePaise - (id === invoiceId ? acc.insurer?.expectedPaise ?? 0 : 0)));
     const fromDeposit = Math.min(deposits, due);
     if (fromDeposit > 0) { await adjustPatientAdvance(tx, tenantId, id, a.patientId, fromDeposit, by); deposits -= fromDeposit; }
     // Without an amount the payment covers what is left on the final bill, and only that.
     const pay = input.payment ? Math.min(money ?? (id === invoiceId ? Infinity : 0), due - fromDeposit) : 0;
     if (pay > 0) { await recordPayment(tx, tenantId, id, { method: input.payment!.method, amountPaise: pay, reference: input.payment!.reference, receivedBy: by }); if (money !== undefined) money -= pay; }
+    may -= fromDeposit + pay;
     if (fromDeposit || pay) settled.push({ invoiceId: id, invoiceNo: i.invoiceNo, fromDepositPaise: fromDeposit, paidPaise: pay });
   }
   if (money) throw httpError(400, `That is ${(money / 100).toFixed(2)} more than is due for this stay. Take the extra as a deposit instead.`);

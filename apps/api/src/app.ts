@@ -109,6 +109,8 @@ import deviceEventRoutes from "./routes/deviceEvents";
 import equipmentRoutes from "./routes/equipment";
 import surgerySupplyRoutes from "./routes/surgerySupplies";
 import wasteRoutes from "./routes/waste";
+import qualityRoutes from "./routes/quality";
+import visitFieldRoutes from "./routes/visitFields";
 
 declare module "fastify" { interface FastifyInstance { /** Null when this installation has no ABDM connection. */ abdm: Abdm | null } }
 
@@ -203,7 +205,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(workforceRoutes, { db });
   await app.register(erRoutes, { db });
   await app.register(otRoutes, { db });
-  await app.register(insuranceRoutes, { db });
+  const store = opts.store ?? createFileStore();
+  await app.register(insuranceRoutes, { db, store, secret: opts.jwtSecret });
   await app.register(companyRoutes, { db });
   await app.register(packageRoutes, { db });
   await app.register(executiveRoutes, { db });
@@ -234,7 +237,6 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(labMachineRoutes, { db });
   await app.register(offlineRoutes, { db, secret: opts.jwtSecret });
   await app.register(patientAppRoutes, { db, gateway: opts.gateway ?? null });
-  const store = opts.store ?? createFileStore();
   registerProbes(app, { metrics, ready: readiness(db, store, opts.closing ?? { closing: false }), metricsToken: opts.metricsToken });
   await app.register(documentRoutes, { db, store });
   await app.register(equipmentRoutes, { db, store });
@@ -242,6 +244,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(cssdRoutes, { db });
   await app.register(surgerySupplyRoutes, { db });
   await app.register(wasteRoutes, { db });
+  await app.register(qualityRoutes, { db, store });
+  await app.register(visitFieldRoutes, { db });
   await app.register(historyRoutes, { db });
   await app.register(radiologyRoutes, { db, secret: opts.jwtSecret });
   await app.register(imagingFileRoutes, { db, store, secret: opts.jwtSecret });

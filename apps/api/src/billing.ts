@@ -6,6 +6,7 @@ import { checkCash, lockPatientMoney } from "./money";
 import { cover, recordUse, releaseUses } from "./packages";
 import { issueCreditNote, paperNumber, taxDocument } from "./tax";
 import { httpError } from "./util";
+import { assertPatientMayPay } from "./schemes";
 
 export type LineInput = { kind: "CONSULTATION" | "CARD_ISSUE" | "CARD_PLAN" | "SERVICE" | "MEDICINE" | "LAB" | "OTHER"; description: string; quantity: number; unitPaise: number;
   /** The tax treatment, when the caller knows it. See usualTax in tax.ts for what happens otherwise. */
@@ -122,6 +123,8 @@ export async function recordPayment(tx: TenantTx, tenantId: string, invoiceId: s
   const at = await tx.invoice.findUnique({ where: { id: invoiceId }, select: { branchId: true, patientId: true, customerPhone: true } });
   if (!at) throw httpError(404, "Invoice not found");
   await lockPatientMoney(tx, tenantId, at.patientId);
+  // Money that is already here (online, or from a payer) is written down whatever a scheme covers; the desk then gives it back.
+  if (!p.fromPayer && !p.externalId) await assertPatientMayPay(tx, { invoiceId }, p.amountPaise);
   if (p.method === "CASH" && !p.fromAdvance) await checkCash(tx, { tenantId, patientId: at.patientId, phone: at.customerPhone, invoiceId, amountPaise: p.amountPaise });
   const updated = await tx.$executeRaw`
     UPDATE hms.invoices
@@ -324,6 +327,7 @@ export async function createPatientAdvance(
   await lockPatientMoney(tx, adv.tenantId, adv.patientId);
   if (adv.method === "CASH") await checkCash(tx, { tenantId: adv.tenantId, patientId: adv.patientId, amountPaise: adv.amountPaise });
   const stay = await tx.admission.findFirst({ where: { patientId: adv.patientId, status: "ADMITTED" }, select: { id: true } });
+  if (stay && !adv.externalId) await assertPatientMayPay(tx, { admissionId: stay.id }, adv.amountPaise);
   // A receipt voucher (CGST Rules, rule 50) is numbered by financial year, like a bill.
   const receiptNo = await paperNumber(tx, adv.tenantId, "ADV");
 
