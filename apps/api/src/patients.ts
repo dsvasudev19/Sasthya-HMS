@@ -2,6 +2,7 @@ import type { FastifyRequest } from "fastify";
 import type { Patient, TenantTx } from "@hms/db";
 import { hasPermission } from "./authz";
 import { staff } from "./guards";
+import { findByKey } from "./search";
 
 /** Leaves out records that were joined with another one. */
 export const inUse = { mergedIntoId: null } as const;
@@ -24,16 +25,7 @@ export function patientFor(req: FastifyRequest, p: Patient) {
 }
 
 /** Text search over patients, by name, number or phone. The number of a joined record finds the record that is in use. */
-export const patientSearch = (q: string) => {
-  const digits = q.replace(/\D/g, "");
-  return {
-    ...inUse,
-    OR: [
-      { fullName: { contains: q, mode: "insensitive" as const } }, { patientNo: { contains: q, mode: "insensitive" as const } }, { formerRecords: { some: { patientNo: { contains: q, mode: "insensitive" as const } } } },
-      ...(digits.length >= 3 && /^[+\d\s-]+$/.test(q) ? [{ phone: { contains: digits.length > 10 ? digits.slice(-10) : digits } }] : []),
-    ],
-  };
-};
+export const patientSearch = async (tx: TenantTx, tenantId: string, q: string, limit = 50, before?: string) => ({ ...inUse, id: { in: await findByKey(tx, tenantId, "patient", q, limit, before) } });
 
 /**
  * Notes that someone opened a record. Opening the same one again within a quarter of an hour is one visit to it, so that a screen which refreshes

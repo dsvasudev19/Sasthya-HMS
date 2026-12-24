@@ -9,6 +9,7 @@ import { listDoctors } from "../doctorList";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { collectSample, lockOrder } from "../lab";
 import { inUse, patientBrief as patientFields, patientSearch } from "../patients";
+import { findByKey } from "../search";
 import { readableDocuments } from "./documents";
 import { httpError } from "../util";
 
@@ -208,15 +209,15 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     return withTenant(db, staff(req).tid, async (tx) => {
       const out: Record<string, unknown[]> = { patients: [], invoices: [], lab: [], medicines: [], documents: [], appointments: [] };
       out["patients"] = await tx.patient.findMany({
-        where: patientSearch(q),
+        where: await patientSearch(tx, staff(req).tid, q, 6),
         select: { id: true, fullName: true, patientNo: true, phone: true, gender: true, dateOfBirth: true, dobEstimated: true }, orderBy: { createdAt: "desc" }, take: 6,
       });
       if (hasPermission(req, "appointments:read")) {
         const { from, to } = dayRange(todayIst());
         out["appointments"] = await tx.appointment.findMany({ where: { ...inScope(req), scheduledAt: { gte: from, lt: to }, patient: { fullName: { contains: q, mode: "insensitive" } } }, select: { id: true, tokenNo: true, status: true, scheduledAt: true, patient: { select: { fullName: true } } }, orderBy: { scheduledAt: "asc" }, take: 4 });
       }
-      if (hasPermission(req, "billing:read")) out["invoices"] = await tx.invoice.findMany({ where: { ...inScope(req), invoiceNo: { contains: q, mode: "insensitive" } }, select: { id: true, invoiceNo: true, totalPaise: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
-      if (hasPermission(req, "lab:read")) out["lab"] = await tx.labOrder.findMany({ where: { ...inScope(req), orderNo: { contains: q, mode: "insensitive" } }, select: { id: true, orderNo: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
+      if (hasPermission(req, "billing:read")) out["invoices"] = await tx.invoice.findMany({ where: { ...inScope(req), id: { in: await findByKey(tx, staff(req).tid, "invoice", q, 50) } }, select: { id: true, invoiceNo: true, totalPaise: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
+      if (hasPermission(req, "lab:read")) out["lab"] = await tx.labOrder.findMany({ where: { ...inScope(req), id: { in: await findByKey(tx, staff(req).tid, "lab_order", q, 50) } }, select: { id: true, orderNo: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
       if (hasPermission(req, "pharmacy:read")) out["medicines"] = await tx.medicine.findMany({ where: { active: true, OR: [{ name: { contains: q, mode: "insensitive" } }, { genericName: { contains: q, mode: "insensitive" } }, { barcode: q }] }, select: { id: true, name: true, strength: true, pricePaise: true }, take: 5 });
       if (hasPermission(req, "documents:read")) out["documents"] = await tx.patientDocument.findMany({ where: { removedAt: null, AND: [readableDocuments(req)], OR: [{ title: { contains: q, mode: "insensitive" } }, { fileName: { contains: q, mode: "insensitive" } }] }, select: { id: true, title: true, kind: true, patient: { select: { id: true, fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
       return out;

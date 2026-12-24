@@ -67,8 +67,8 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
 
       const attention: Record<string, number> = {};
       if (lab) {
-        attention["labAwaitingResult"] = await tx.labOrder.count({ where: { ...inScope(req), status: { in: ["ORDERED", "COLLECTED"] } } });
-        attention["labToRelease"] = await tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } });
+        const [l] = await tx.$queryRaw<{ waiting: number; release: number }[]>`SELECT (count(*) FILTER (WHERE status <> 'RESULTED'))::int AS waiting, (count(*) FILTER (WHERE status = 'RESULTED'))::int AS release FROM hms.lab_orders WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('ORDERED', 'COLLECTED', 'RESULTED')`;
+        attention["labAwaitingResult"] = l?.waiting ?? 0; attention["labToRelease"] = l?.release ?? 0;
         if (seesResults(req)) attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
       }
       if (pharmacy) {

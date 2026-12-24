@@ -93,6 +93,7 @@ model Tenant {
   labResultAlerts        LabResultAlert[]
   messages               Message[]
   pushMessages           PushMessage[]
+  searchKeys             SearchKey[]
   tenantSettings         TenantSetting[]
   platformInvoices       PlatformInvoice[]
   refunds                Refund[]
@@ -363,6 +364,7 @@ model Appointment {
   @@unique([tenantId, id])
   @@index([tenantId, branchId, scheduledAt])
   @@index([tenantId, doctorId, scheduledAt])
+  @@index([tenantId, patientId, scheduledAt])
   @@map("appointments")
   @@schema("hms")
 }
@@ -780,6 +782,8 @@ model Consultation {
   @@unique([tenantId, appointmentId])
   @@unique([tenantId, rxNo])
   @@index([tenantId, patientId, createdAt])
+  @@index([tenantId, completedAt])
+  @@index([tenantId, followUpOn])
   @@map("consultations")
   @@schema("hms")
 }
@@ -982,6 +986,7 @@ model StockBatch {
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, medicineId, batchNo])
   @@index([tenantId, branchId, medicineId, expiryDate])
+  @@index([tenantId, medicineId])
   @@map("stock_batches")
   @@schema("hms")
 }
@@ -1007,6 +1012,8 @@ model StockMovement {
   batch    StockBatch @relation(fields: [tenantId, batchId], references: [tenantId, id])
 
   @@index([tenantId, branchId, medicineId, createdAt])
+  @@index([tenantId, medicineId, createdAt])
+  @@index([tenantId, batchId])
   @@map("stock_movements")
   @@schema("hms")
 }
@@ -1043,6 +1050,8 @@ model Dispense {
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, createdAt])
+  @@index([tenantId, patientId])
+  @@index([tenantId, consultationId])
   @@map("dispenses")
   @@schema("hms")
 }
@@ -1066,6 +1075,7 @@ model DispenseLine {
 
   @@index([tenantId, dispenseId])
   @@index([tenantId, scheduleClass])
+  @@index([tenantId, medicineId])
   @@map("dispense_lines")
   @@schema("hms")
 }
@@ -1172,6 +1182,8 @@ model LabOrder {
   @@unique([tenantId, invoiceId])
   @@index([tenantId, branchId, status, createdAt])
   @@index([tenantId, patientId])
+  @@index([tenantId, consultationId])
+  @@index([tenantId, branchId, createdAt, status])
   @@map("lab_orders")
   @@schema("hms")
 }
@@ -1415,6 +1427,7 @@ model Message {
   @@unique([tenantId, dedupeKey])
   @@index([status, nextAttemptAt])
   @@index([tenantId, createdAt])
+  @@index([tenantId, patientId])
   @@map("messages")
   @@schema("hms")
 }
@@ -2119,6 +2132,8 @@ model PatientDocument {
   @@unique([tenantId, id])
   @@index([tenantId, patientId, createdAt])
   @@index([tenantId, kind, createdAt])
+  @@index([tenantId, appointmentId])
+  @@index([tenantId, createdAt])
   @@map("documents")
   @@schema("hms")
 }
@@ -2227,6 +2242,7 @@ model Task {
   @@unique([tenantId, id])
   @@index([tenantId, status, dueAt])
   @@index([tenantId, assignedTo, status])
+  @@index([tenantId, patientId])
   @@map("tasks")
   @@schema("hms")
 }
@@ -2647,6 +2663,7 @@ model Claim {
   @@unique([tenantId, claimNo])
   @@index([tenantId, status, createdAt(sort: Desc)])
   @@index([tenantId, payerId, status])
+  @@index([tenantId, patientId])
   @@map("claims")
   @@schema("hms")
 }
@@ -2719,6 +2736,7 @@ model Surgery {
   @@unique([tenantId, id])
   @@index([tenantId, theatreId, scheduledStart])
   @@index([tenantId, surgeonId, scheduledStart])
+  @@index([tenantId, patientId])
   @@map("surgeries")
   @@schema("hms")
 }
@@ -2753,6 +2771,7 @@ model ErVisit {
   @@unique([tenantId, id])
   @@unique([tenantId, arrivalNo])
   @@index([tenantId, status, triage, arrivedAt])
+  @@index([tenantId, patientId])
   @@map("er_visits")
   @@schema("hms")
 }
@@ -2872,6 +2891,7 @@ model Feedback {
   patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
 
   @@index([tenantId, answeredAt])
+  @@index([tenantId, patientId])
   @@map("feedback")
   @@schema("hms")
 }
@@ -3368,5 +3388,20 @@ model PushMessage {
   @@unique([tenantId, dedupeKey])
   @@index([tenantId, status, nextAttemptAt])
   @@map("push_messages")
+  @@schema("hms")
+}
+
+// The words and numbers people search by, kept by triggers on patients, invoices and lab_orders. Never written by hand.
+model SearchKey {
+  tenantId String @map("tenant_id") @db.Uuid
+  kind     String // patient, invoice, lab_order
+  key      String
+  refId    String @map("ref_id") @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@id([tenantId, kind, key, refId])
+  @@index([tenantId, refId])
+  @@map("search_keys")
   @@schema("hms")
 }

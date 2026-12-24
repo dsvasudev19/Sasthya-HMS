@@ -69,9 +69,10 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   // ── patients ──
   const idParam = z.object({ id: z.string().uuid() });
   app.get("/patients", { preHandler: staffGuard("patients:read") }, async (req) => {
-    const { q } = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
-    const rows = await withTenant(db, staff(req).tid, (tx) =>
-      tx.patient.findMany({ where: q ? patientSearch(q) : inUse, include: { formerRecords: { select: { patientNo: true } } }, orderBy: { createdAt: "desc" }, take: 50 }),
+    // `before` is when the last patient on screen was registered: the next fifty older ones.
+    const { q, before } = z.object({ q: z.string().trim().max(60).optional(), before: z.string().datetime().optional() }).parse(req.query);
+    const rows = await withTenant(db, staff(req).tid, async (tx) =>
+      tx.patient.findMany({ where: q ? await patientSearch(tx, staff(req).tid, q, 50, before) : { ...inUse, ...(before ? { createdAt: { lt: new Date(before) } } : {}) }, include: { formerRecords: { select: { patientNo: true } } }, orderBy: { createdAt: "desc" }, take: 50 }),
     );
     return rows.map((p) => ({ ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo) }));
   });

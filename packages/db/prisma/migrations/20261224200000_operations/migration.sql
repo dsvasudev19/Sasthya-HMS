@@ -68,6 +68,12 @@ CREATE TABLE "platform"."backup_runs" (
 );
 CREATE INDEX "backup_runs_kind_finished_at_idx" ON "platform"."backup_runs"("kind", "finished_at" DESC);
 REVOKE INSERT, UPDATE, DELETE ON "platform"."backup_runs" FROM "hms_app";
+-- The backup job writes its own line. Where its role is made later (infra/postgres/bootstrap.sql), the same grant is given by hand; docs/OPERATIONS.md has it.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'hms_backup') THEN GRANT INSERT ON "platform"."backup_runs" TO "hms_backup"; END IF;
+  -- /ready compares what has been applied with what this version needs. A database built without Prisma has no such table.
+  IF to_regclass('platform._prisma_migrations') IS NOT NULL THEN GRANT SELECT ON "platform"."_prisma_migrations" TO "hms_app"; END IF;
+END $$;
 
 -- ═════════ Messages ═════════
 ALTER TYPE "hms"."MessageStatus" ADD VALUE 'DELIVERED' AFTER 'SENT';
@@ -172,3 +178,100 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION "platform"."message_queue"() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION "platform"."message_queue"() TO "hms_app";
+
+-- ═════════ Finding patients, bills and orders by what people type ═════════
+-- With row-level security, "contains" searches cannot use an index at all: PostgreSQL will not show a row to such a comparison before it has checked the
+-- hospital, so every keystroke read every patient. Here the words and numbers people search by are kept on their own, sorted, and a search is a range of
+-- them. A patient is found by the beginning of any part of the name, by the number, and by the beginning or the end of the phone number.
+CREATE TABLE "hms"."search_keys" (
+    "tenant_id" UUID NOT NULL,
+    "kind" TEXT NOT NULL,
+    "key" TEXT COLLATE "C" NOT NULL,
+    "ref_id" UUID NOT NULL,
+
+    CONSTRAINT "search_keys_pkey" PRIMARY KEY ("tenant_id", "kind", "key", "ref_id"),
+    CONSTRAINT "search_keys_kind_chk" CHECK ("kind" IN ('patient', 'invoice', 'lab_order'))
+);
+CREATE INDEX "search_keys_tenant_id_ref_id_idx" ON "hms"."search_keys"("tenant_id", "ref_id");
+ALTER TABLE "hms"."search_keys" ADD CONSTRAINT "search_keys_tenant_id_fkey" FOREIGN KEY ("tenant_id") REFERENCES "platform"."tenants"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- A name is cut at spaces and punctuation only: vowel signs of Hindi and other scripts belong to their word.
+CREATE FUNCTION "hms"."search_words"(t text) RETURNS SETOF text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
+  SELECT DISTINCT left(w, 60) FROM (SELECT lower(btrim(t)) AS w UNION ALL SELECT regexp_split_to_table(lower(t), '[\s\-_/.,;:()''"]+')) x WHERE w <> '' $$;
+-- SUN-2026-00012 is found as sun-2026-00012, 00012 and 12.
+CREATE FUNCTION "hms"."search_number"(t text) RETURNS SETOF text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
+  SELECT DISTINCT left(w, 60) FROM (SELECT lower(btrim(t)) AS w UNION ALL SELECT substring(lower(t) from '[^\s\-/]+$') UNION ALL SELECT ltrim(substring(t from '\d+$'), '0')) x WHERE w <> '' $$;
+-- The end of a phone number is kept back to front, so that "ends with" is a range as well.
+CREATE FUNCTION "hms"."search_phone"(t text) RETURNS SETOF text LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = pg_catalog AS $$
+  SELECT w FROM (SELECT right(regexp_replace(t, '\D', '', 'g'), 10) AS d) x, LATERAL (VALUES ('#' || d), ('~' || reverse(d))) v(w) WHERE d <> '' $$;
+
+CREATE FUNCTION "hms"."keep_patient_keys"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, hms AS $$
+DECLARE target uuid := coalesce(NEW.merged_into_id, NEW.id);
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    DELETE FROM hms.search_keys k WHERE k.tenant_id = NEW.tenant_id AND k.ref_id = NEW.id AND k.kind = 'patient'
+      -- The numbers of records that were joined with this one stay: an old card must still find the patient.
+      AND NOT k.key IN (SELECT hms.search_number(p.patient_no) FROM hms.patients p WHERE p.tenant_id = NEW.tenant_id AND p.merged_into_id = NEW.id);
+  END IF;
+  INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id)
+    SELECT NEW.tenant_id, 'patient', w, target FROM (
+      SELECT hms.search_number(NEW.patient_no) AS w
+      UNION SELECT w FROM hms.search_words(NEW.full_name) w WHERE NEW.merged_into_id IS NULL
+      UNION SELECT w FROM hms.search_phone(NEW.phone) w WHERE NEW.merged_into_id IS NULL AND NEW.phone IS NOT NULL) x ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER "keep_patient_keys" AFTER INSERT OR UPDATE OF "full_name", "patient_no", "phone", "merged_into_id" ON "hms"."patients" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_patient_keys"();
+
+-- Numbers of bills and orders never change, so they are written once.
+CREATE FUNCTION "hms"."keep_number_key"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, hms AS $$
+BEGIN
+  INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id) SELECT NEW.tenant_id, TG_ARGV[0], w, NEW.id FROM hms.search_number(to_jsonb(NEW) ->> TG_ARGV[1]) w ON CONFLICT DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER "keep_number_key" AFTER INSERT ON "hms"."invoices" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_number_key"('invoice', 'invoice_no');
+CREATE TRIGGER "keep_number_key" AFTER INSERT ON "hms"."lab_orders" FOR EACH ROW EXECUTE FUNCTION "hms"."keep_number_key"('lab_order', 'order_no');
+
+-- What is there already, hospital by hospital under its own row-level security.
+DO $$ DECLARE t uuid;
+BEGIN
+  FOR t IN SELECT id FROM platform.tenants LOOP
+    PERFORM set_config('app.tenant_id', t::text, true);
+    INSERT INTO hms.search_keys (tenant_id, kind, key, ref_id)
+      SELECT p.tenant_id, 'patient', w, coalesce(p.merged_into_id, p.id) FROM hms.patients p, hms.search_number(p.patient_no) w WHERE p.tenant_id = t
+      UNION SELECT p.tenant_id, 'patient', w, p.id FROM hms.patients p, hms.search_words(p.full_name) w WHERE p.tenant_id = t AND p.merged_into_id IS NULL
+      UNION SELECT p.tenant_id, 'patient', w, p.id FROM hms.patients p, hms.search_phone(p.phone) w WHERE p.tenant_id = t AND p.merged_into_id IS NULL AND p.phone IS NOT NULL
+      UNION SELECT i.tenant_id, 'invoice', w, i.id FROM hms.invoices i, hms.search_number(i.invoice_no) w WHERE i.tenant_id = t
+      UNION SELECT o.tenant_id, 'lab_order', w, o.id FROM hms.lab_orders o, hms.search_number(o.order_no) w WHERE o.tenant_id = t ON CONFLICT DO NOTHING;
+  END LOOP;
+  PERFORM set_config('app.tenant_id', '', true);
+END $$;
+ALTER TABLE "hms"."search_keys" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "hms"."search_keys" FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON "hms"."search_keys" USING ("tenant_id" = "hms"."current_tenant_id"()) WITH CHECK ("tenant_id" = "hms"."current_tenant_id"());
+
+-- ═════════ Indexes for lists that grow with the hospital ═════════
+-- A patient's own visits, stays, papers and messages; without these each record opened read whole tables.
+CREATE INDEX "appointments_tenant_id_patient_id_scheduled_at_idx" ON "hms"."appointments"("tenant_id", "patient_id", "scheduled_at");
+CREATE INDEX "messages_tenant_id_patient_id_idx" ON "hms"."messages"("tenant_id", "patient_id");
+CREATE INDEX "dispenses_tenant_id_patient_id_idx" ON "hms"."dispenses"("tenant_id", "patient_id");
+CREATE INDEX "dispenses_tenant_id_consultation_id_idx" ON "hms"."dispenses"("tenant_id", "consultation_id");
+CREATE INDEX "er_visits_tenant_id_patient_id_idx" ON "hms"."er_visits"("tenant_id", "patient_id");
+CREATE INDEX "surgeries_tenant_id_patient_id_idx" ON "hms"."surgeries"("tenant_id", "patient_id");
+CREATE INDEX "claims_tenant_id_patient_id_idx" ON "hms"."claims"("tenant_id", "patient_id");
+CREATE INDEX "tasks_tenant_id_patient_id_idx" ON "hms"."tasks"("tenant_id", "patient_id");
+CREATE INDEX "feedback_tenant_id_patient_id_idx" ON "hms"."feedback"("tenant_id", "patient_id");
+CREATE INDEX "documents_tenant_id_appointment_id_idx" ON "hms"."documents"("tenant_id", "appointment_id");
+CREATE INDEX "documents_tenant_id_created_at_idx" ON "hms"."documents"("tenant_id", "created_at");
+CREATE INDEX "lab_orders_tenant_id_consultation_id_idx" ON "hms"."lab_orders"("tenant_id", "consultation_id");
+CREATE INDEX "stock_batches_tenant_id_medicine_id_idx" ON "hms"."stock_batches"("tenant_id", "medicine_id");
+CREATE INDEX "stock_movements_tenant_id_medicine_id_created_at_idx" ON "hms"."stock_movements"("tenant_id", "medicine_id", "created_at");
+CREATE INDEX "stock_movements_tenant_id_batch_id_idx" ON "hms"."stock_movements"("tenant_id", "batch_id");
+CREATE INDEX "dispense_lines_tenant_id_medicine_id_idx" ON "hms"."dispense_lines"("tenant_id", "medicine_id");
+CREATE INDEX "consultations_tenant_id_completed_at_idx" ON "hms"."consultations"("tenant_id", "completed_at");
+CREATE INDEX "consultations_tenant_id_follow_up_on_idx" ON "hms"."consultations"("tenant_id", "follow_up_on");
+-- The status sits in the index so that counting reads the index alone. It cannot narrow the search by itself: comparing a status is one more thing
+-- PostgreSQL will not do before the hospital has been checked.
+CREATE INDEX "lab_orders_tenant_id_branch_id_created_at_status_idx" ON "hms"."lab_orders"("tenant_id", "branch_id", "created_at", "status");
+-- What is still open is a small part of what there is, and is what the desks ask for all day.
+CREATE INDEX "lab_orders_open_idx" ON "hms"."lab_orders"("tenant_id", "branch_id", "created_at") INCLUDE ("status") WHERE "status" IN ('ORDERED', 'COLLECTED', 'RESULTED');
+CREATE INDEX "invoices_open_idx" ON "hms"."invoices"("tenant_id", "branch_id", "created_at") INCLUDE ("total_paise", "paid_paise") WHERE "status" IN ('UNPAID', 'PARTIAL');
