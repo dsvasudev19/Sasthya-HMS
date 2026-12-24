@@ -13,12 +13,12 @@ export function interimBillPdf(d: { hospital: { name: string; address?: string |
     pdf.on("end", () => resolve(Buffer.concat(chunks)));
     pdf.on("error", reject);
     const L = 44, W = 507;
-    pdf.fillColor("#14532d").font("Helvetica-Bold").fontSize(17).text(d.hospital.name, L, 44, { width: 300 });
+    pdf.fillColor("#0f5a5b").font("Helvetica-Bold").fontSize(17).text(d.hospital.name, L, 44, { width: 300 });
     pdf.fillColor("#444").font("Helvetica").fontSize(9);
     if (d.hospital.address) pdf.text(d.hospital.address, { width: 300 });
     if (d.hospital.phone) pdf.text(d.hospital.phone);
     const below = pdf.y;
-    pdf.fillColor("#14532d").font("Helvetica-Bold").fontSize(16).text("INTERIM BILL", 351, 44, { width: 200, align: "right" });
+    pdf.fillColor("#0f5a5b").font("Helvetica-Bold").fontSize(16).text("INTERIM BILL", 351, 44, { width: 200, align: "right" });
     pdf.fillColor("#444").font("Helvetica").fontSize(9).text(`As on ${date(d.at)}`, 351, 66, { width: 200, align: "right" }).text("Not a tax invoice", 351, 79, { width: 200, align: "right" });
     let y = Math.max(below, 95) + 12;
     const rule = () => { pdf.moveTo(L, y).lineTo(L + W, y).strokeColor("#d1d5db").stroke(); y += 8; };
@@ -27,7 +27,7 @@ export function interimBillPdf(d: { hospital: { name: string; address?: string |
     pdf.fillColor("#111").font("Helvetica-Bold").fontSize(10).text(`${d.patient.name}  (${d.patient.patientNo})`, L, y);
     pdf.font("Helvetica").fontSize(9).fillColor("#333").text(`${d.admissionNo}   Admitted ${date(d.admittedAt)}   ${d.ward}${d.doctor ? `   Under ${d.doctor}` : ""}`, L, y + 14, { width: W });
     y = pdf.y + 12;
-    const head = (t: string) => { room(40); pdf.rect(L, y, W, 18).fill("#ecfccb"); pdf.fillColor("#14532d").font("Helvetica-Bold").fontSize(9).text(t, L + 6, y + 5); y += 24; };
+    const head = (t: string) => { room(40); pdf.rect(L, y, W, 18).fill("#e6f4f3"); pdf.fillColor("#0f5a5b").font("Helvetica-Bold").fontSize(9).text(t, L + 6, y + 5); y += 24; };
     const row = (t: string, amount: string, bold = false) => {
       pdf.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(bold ? 10 : 9);
       const h = pdf.heightOfString(t, { width: 370 });

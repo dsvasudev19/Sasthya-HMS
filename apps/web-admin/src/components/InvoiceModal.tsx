@@ -146,7 +146,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
           </tbody>
         </table>
         <div className="space-y-1 border-t border-line pt-3">
-          {inv.discountPaise > 0 && <div className="flex justify-between gap-3 text-muted"><span>Discount{inv.discountReason ? `: ${inv.discountReason}` : ''}</span><span>−{rupees(inv.discountPaise)}</span></div>}
+          {inv.discountPaise > 0 && <div className="flex justify-between gap-3 text-muted"><span>Discount{inv.discountReason ? `: ${inv.discountReason}` : ''}</span><span className="shrink-0 whitespace-nowrap">−{rupees(inv.discountPaise)}</span></div>}
           {inv.note && <p className="text-xs text-muted">{inv.note}</p>}
           <div className="flex justify-between text-base font-bold"><span>Total</span><span>{rupees(inv.totalPaise)}</span></div>
           {inv.taxBreakup.length > 0 && (
@@ -156,9 +156,9 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
             </div>
           )}
           <div className="flex justify-between text-muted"><span>Paid</span><span>{rupees(inv.paidPaise)}</span></div>
-          {credits.map((c) => <div key={c.id} className="flex justify-between text-muted"><span>{c.kind === 'TDS' ? 'Tax deducted by the payer' : c.kind === 'RETURN' ? 'Medicines returned, taken off the bill' : 'Written off'}{c.reference ? `, ${c.reference}` : ''}</span><span>−{rupees(c.amountPaise)}</span></div>)}
+          {credits.map((c) => <div key={c.id} className="flex justify-between gap-3 text-muted"><span>{c.kind === 'TDS' ? 'Tax deducted by the payer' : c.kind === 'RETURN' ? 'Medicines returned, taken off the bill' : 'Written off'}{c.reference ? `, ${c.reference}` : ''}</span><span className="shrink-0 whitespace-nowrap">−{rupees(c.amountPaise)}</span></div>)}
           {inv.refundedPaise > 0 && <div className="flex justify-between text-muted"><span>Refunded</span><span>−{rupees(inv.refundedPaise)}</span></div>}
-          {company && company.duePaise > 0 && <div className="flex justify-between text-muted"><span>{company.name} to pay{company.statement ? `, on ${company.statement.no}` : ''}</span><span>{rupees(company.duePaise)}</span></div>}
+          {company && company.duePaise > 0 && <div className="flex justify-between text-muted"><span>{company.name} to pay{company.statement ? `, on ${company.statement.no}` : ''}</span><span className="shrink-0 whitespace-nowrap">{rupees(company.duePaise)}</span></div>}
           {open && <div className="flex justify-between font-semibold text-red-600"><span>{company ? 'Patient to pay' : 'Balance due'}</span><span>{rupees(balance)}</span></div>}
         </div>
         {inv.status === 'VOID' && <p className="rounded-xl bg-stone-100 px-3 py-2 text-xs text-stone-700">Voided{inv.voidedAt ? ` on ${at(inv.voidedAt)}` : ''}{inv.voidReason ? `: ${inv.voidReason}` : '.'}</p>}
@@ -173,7 +173,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
           <div className="rounded-xl bg-surface p-3">
             <p className="mb-1 text-xs font-semibold">Credit notes</p>
             {inv.creditNotes.map((n) => (
-              <div key={n.id} className="flex items-center gap-2 text-xs"><span className="mr-auto"><b>{n.noteNo}</b> · {fmtDate(n.createdAt)} · {n.reason}{!n.withinTime && <span className="block text-amber-700">After 30 November: the GST can no longer be reduced.</span>}</span><span>−{rupees(n.totalPaise)}</span>
+              <div key={n.id} className="flex items-center gap-2 text-xs"><span className="mr-auto"><b>{n.noteNo}</b> · {fmtDate(n.createdAt)} · {n.reason}{!n.withinTime && <span className="block text-amber-700">After 30 November: the GST can no longer be reduced.</span>}</span><span className="shrink-0 whitespace-nowrap">−{rupees(n.totalPaise)}</span>
                 <button className="rounded-full p-2 text-brand-700 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`Open credit note ${n.noteNo}`} onClick={() => paper.mutate(() => openFile(`/credit-notes/${n.id}/pdf`))}><FileDown size={15} /></button></div>
             ))}
           </div>

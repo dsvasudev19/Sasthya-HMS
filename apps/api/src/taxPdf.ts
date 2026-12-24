@@ -28,7 +28,7 @@ const num = (paise: number) => (paise / 100).toLocaleString("en-IN", { minimumFr
 const rs = (paise: number) => (paise < 0 ? `- ₹${num(-paise)}` : `₹${num(paise)}`);
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 const clock = (d: Date) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-const METHOD: Record<string, string> = { CASH: "cash", UPI: "UPI", CARD: "card", INSURANCE: "insurance", CHEQUE: "cheque", BANK_TRANSFER: "bank transfer", ADVANCE: "advance" };
+const METHOD: Record<string, string> = { CASH: "cash", UPI: "UPI", CARD: "card", INSURANCE: "insurance", CHEQUE: "cheque", BANK_TRANSFER: "bank transfer", ADVANCE: "deposit" };
 const paidBy = (m: string) => `Paid by ${METHOD[m] ?? m.toLowerCase()}`;
 /** What the GST column says for a line without tax. */
 const rateText = (l: BillLine) => (l.gstPercent ? `${l.gstPercent}%` : l.category === "NIL" ? "Nil" : l.category === "EXEMPT" ? "Exempt" : "-");
