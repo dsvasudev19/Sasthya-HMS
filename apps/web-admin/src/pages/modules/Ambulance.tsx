@@ -216,7 +216,7 @@ function ChargesForm({ c }: { c: Setup['charges'] }) {
 interface Coming { id: string; tripNo: string; patientLabel: string; triage: number; note: string; expectedAt: string | null; status: string; vehicle: string | null }
 /** Who is on the way, above the patients who are already here. Nothing is drawn when the module is off or nobody is coming. */
 export function OnTheWay() {
-  const { can, hasFeature } = useAuth(), on = hasFeature('ambulance')
+  const { can, hasFeature, isReadOnly } = useAuth(), on = hasFeature('ambulance') || isReadOnly('ambulance')
   const q = useQuery({ queryKey: ['ambulance', 'incoming'], queryFn: () => api<Coming[]>('/ambulance/incoming'), enabled: on, refetchInterval: 15_000 })
   const arrive = useSave<string>({ path: (id) => `/ambulance/trips/${id}/arrival`, body: () => ({}), keys: ['ambulance', 'er', 'inbox'], said: 'Registered. The patient is on the board' })
   if (!on || (!q.data?.length && !q.error)) return null
