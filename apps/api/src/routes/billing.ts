@@ -9,11 +9,10 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
 import { depositCare } from "../care";
-import { advanceReceiptPdf } from "../pdf";
 import { loadBill, loadCreditNote, loadPharmBill } from "../pharmBill";
 import { checkRate, getProfile, gstRules, issueCreditNote, issuerOf, taxBreakup } from "../tax";
 import { barcodePng } from "../codes";
-import { a4BillPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
+import { a4BillPdf, advanceReceiptPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
 import { staff, staffGuard, todayIst } from "../guards";
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
@@ -244,32 +243,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const { adv, profile } = await withTenant(db, tenantId, async (tx) => ({
-      profile: await getProfile(tx, tenantId, tenant.name),
+    const { adv, seller } = await withTenant(db, tenantId, async (tx) => ({
       adv: await tx.patientAdvance.findUnique({ where: { id }, include: { patient: { select: { fullName: true, patientNo: true, phone: true } } } }),
+      seller: (await issuerOf(tx, tenantId, req.access!.branchId)).seller,
     }));
     if (!adv) throw httpError(404, "Advance receipt not found");
-
     const pdf = await advanceReceiptPdf({
-      hospital: {
-        name: profile.legalName || tenant.name,
-        address: profile.address,
-        phone: profile.phone,
-        gstin: profile.gstin,
-      },
-      receiptNo: adv.receiptNo,
-      createdAt: adv.createdAt,
-      patient: {
-        name: adv.patient.fullName,
-        patientNo: adv.patient.patientNo,
-        phone: adv.patient.phone,
-      },
-      amountPaise: adv.amountPaise,
-      balancePaise: adv.balancePaise,
-      method: adv.method,
-      reference: adv.reference,
-      notes: adv.notes,
-    });
+      seller, receiptNo: adv.receiptNo, createdAt: adv.createdAt, patient: { name: adv.patient.fullName, patientNo: adv.patient.patientNo, phone: adv.patient.phone },
+      amountPaise: adv.amountPaise, balancePaise: adv.balancePaise, method: adv.method, reference: adv.reference, notes: adv.notes,
+    }, await barcodePng(adv.receiptNo, { height: 8, scale: 2 }));
 
     return reply
       .header("content-type", "application/pdf")

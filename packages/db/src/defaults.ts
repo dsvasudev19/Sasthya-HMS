@@ -14,10 +14,12 @@ export async function ensureDefaultCardPlans(tx: TenantTx, tenantId: string): Pr
 /** Default price list. Hospitals edit these amounts (paise) from the dashboard. */
 export async function ensureDefaultFeeItems(tx: TenantTx, tenantId: string): Promise<void> {
   if ((await tx.feeItem.count()) > 0) return;
+  // Health care by a clinical establishment: serial 74 of Notification 12/2017-Central Tax (Rate), classification 999312.
+  const exempt = { taxCategory: "EXEMPT", sacCode: "999312" };
   await tx.feeItem.createMany({
     data: [
-      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", pricePaise: 20_000 },
-      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", pricePaise: 15_000 },
+      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", pricePaise: 20_000, ...exempt },
+      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", pricePaise: 15_000, ...exempt },
     ],
   });
 }

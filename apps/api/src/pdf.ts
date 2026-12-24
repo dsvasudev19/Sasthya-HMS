@@ -1,6 +1,5 @@
 import PDFDocument from "pdfkit";
 
-const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 export interface RxData {
@@ -368,62 +367,6 @@ export function labReportPdf(d: LabReportData): Promise<Buffer> {
     pdf.moveTo(44, 785).lineTo(551, 785).strokeColor("#e2e8f0").stroke();
     pdf.fillColor("#94a3b8").fontSize(7.5).text(`${d.issued ? "" : "PROVISIONAL. "}Printed from the hospital's laboratory record. Please do not reproduce this report in part.`, 44, 789, { width: 507, align: "center", lineBreak: false });
 
-    pdf.end();
-  });
-}
-
-/** Official Patient Advance Deposit / Wallet Receipt PDF */
-export function advanceReceiptPdf(d: {
-  hospital: { name: string; address?: string | null; phone?: string | null; gstin?: string | null };
-  receiptNo: string;
-  createdAt: Date;
-  patient: { name: string; patientNo: string; phone?: string | null };
-  amountPaise: number;
-  balancePaise: number;
-  method: string;
-  reference?: string | null;
-  notes?: string | null;
-  receivedBy?: string | null;
-}): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A5", margin: 30, info: { Title: `Advance Receipt ${d.receiptNo}`, Producer: "Swasthya HMS" } });
-    const chunks: Buffer[] = [];
-    pdf.on("data", (c: Buffer) => chunks.push(c));
-    pdf.on("end", () => resolve(Buffer.concat(chunks)));
-    pdf.on("error", reject);
-
-    const green = "#15803d";
-    pdf.fillColor(green).font("Helvetica-Bold").fontSize(15).text(d.hospital.name, 30, 30);
-    pdf.fillColor("#555").font("Helvetica").fontSize(8);
-    if (d.hospital.address) pdf.text(d.hospital.address);
-    if (d.hospital.phone) pdf.text(`Phone: ${d.hospital.phone}`);
-
-    pdf.fillColor(green).font("Helvetica-Bold").fontSize(13).text("ADVANCE RECEIPT", 260, 30, { width: 130, align: "right" });
-    pdf.fillColor("#555").font("Helvetica").fontSize(8).text(`No: ${d.receiptNo}`, 260, 48, { width: 130, align: "right" });
-    pdf.text(`Date: ${date(d.createdAt)}`, 260, 60, { width: 130, align: "right" });
-
-    pdf.moveTo(30, 80).lineTo(390, 80).strokeColor("#cbd5e1").stroke();
-
-    pdf.fillColor("#334155").font("Helvetica-Bold").fontSize(9).text("Patient Information:", 30, 90);
-    pdf.font("Helvetica").fontSize(8.5).text(`Name: ${d.patient.name}   |   Patient UHID: ${d.patient.patientNo}${d.patient.phone ? `   |   Mobile: ${d.patient.phone}` : ""}`, 30, 104);
-
-    pdf.rect(30, 125, 360, 50).fill("#f8fafc").strokeColor("#e2e8f0").stroke();
-    pdf.fillColor("#475569").font("Helvetica").fontSize(8).text("DEPOSIT AMOUNT RECEIVED", 40, 133);
-    pdf.fillColor(green).font("Helvetica-Bold").fontSize(16).text(rupees(d.amountPaise), 40, 146);
-
-    pdf.fillColor("#475569").font("Helvetica").fontSize(8).text("AVAILABLE ADVANCE BALANCE", 220, 133);
-    pdf.fillColor("#0f172a").font("Helvetica-Bold").fontSize(16).text(rupees(d.balancePaise), 220, 146);
-
-    let y = 190;
-    pdf.fillColor("#334155").font("Helvetica-Bold").fontSize(8.5).text("Payment Details:", 30, y);
-    pdf.font("Helvetica").fontSize(8).text(`Payment Mode: ${d.method}${d.reference ? `   (Ref: ${d.reference})` : ""}`, 30, y + 14);
-    if (d.notes) pdf.text(`Notes / Purpose: ${d.notes}`, 30, y + 26);
-
-    y += 50;
-    pdf.moveTo(270, y + 30).lineTo(380, y + 30).strokeColor("#94a3b8").stroke();
-    pdf.fillColor("#64748b").fontSize(7.5).text("Authorized Cashier", 270, y + 34, { width: 110, align: "center" });
-
-    pdf.fillColor("#94a3b8").fontSize(7).text("This receipt acknowledges deposit towards hospital expenses. Please retain for billing settlement.", 30, 385, { width: 360, align: "center" });
     pdf.end();
   });
 }

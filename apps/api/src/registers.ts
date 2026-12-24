@@ -39,7 +39,7 @@ export async function registerPdf(rows: RegisterRow[], o: { title: string; from:
   const top = () => {
     y = 26;
     y += p.text(o.title, L, y, { width: W, size: 13, bold: true, color: "#0f5a5b" });
-    y += p.text([o.seller.name, o.seller.address, o.seller.drugLicence ? `Drug licence ${o.seller.drugLicence}` : ""].filter(Boolean).join("   ·   "), L, y, { width: W, size: 8.5 });
+    y += p.text([o.seller.name, o.seller.address, o.seller.drugLicence ? `Drug licence ${o.seller.drugLicence}` : ""].filter(Boolean).join(" · "), L, y, { width: W, size: 8.5 });
     y += p.text(`Supplies from ${o.from} to ${o.to}`, L, y, { width: W, size: 8.5 }) + 6;
     p.box(L, y, W, 18, "#e6f4f3");
     cols.forEach((c, i) => p.text(c[0], at[i]! + 3, y + 4, { size: 8, bold: true, color: "#0f5a5b" }));
@@ -54,6 +54,6 @@ export async function registerPdf(rows: RegisterRow[], o: { title: string; from:
   });
   if (rows.length === 0) p.text("No supplies in this period.", L, y + 6, { size: 9 });
   const { count } = p.pdf.bufferedPageRange();
-  for (let i = 0; i < count; i++) { p.pdf.switchToPage(i); p.text(`${p.pdf.info.Title}   Page ${i + 1} of ${count}`, L, 572, { width: W, align: "center", size: 7.5, color: "#5b6470" }); }
+  for (let i = 0; i < count; i++) { p.pdf.switchToPage(i); p.text(`${p.pdf.info.Title} · Page ${i + 1} of ${count}`, L, 572, { width: W, align: "center", size: 7.5, color: "#5b6470" }); }
   return p.finish();
 }

@@ -63,7 +63,7 @@ function letterhead(p: Paper, o: { title: string; number: string; date: Date; se
   y += p.text(s.name, L, y, { width: 310, size: 15, bold: true, color: GREEN });
   const about = [
     s.branch && s.branch !== s.name ? s.branch : "", s.address, s.phone ? `Phone ${s.phone}` : "",
-    o.gst && s.gstin ? `GSTIN ${s.gstin}${s.stateCode && GST_STATES[s.stateCode] ? `   State ${GST_STATES[s.stateCode]} (${s.stateCode})` : ""}` : "",
+    o.gst && s.gstin ? `GSTIN ${s.gstin}${s.stateCode && GST_STATES[s.stateCode] ? ` · State ${GST_STATES[s.stateCode]} (${s.stateCode})` : ""}` : "",
     o.pharmacy && s.drugLicence ? `Drug licence ${s.drugLicence}` : "",
   ].filter(Boolean);
   for (const a of about) y += p.text(a, L, y, { width: 310, size: 8.5, color: MUTE });
@@ -91,7 +91,7 @@ function table(p: Paper, y: number, lines: BillLine[], cols: Col[], newPage: () 
   head();
   lines.forEach((l, n) => {
     const nameCol = cols.findIndex((c) => c.k === "Description");
-    const detail = l.details.join("\n");
+    const detail = l.details.join(" · ");
     const h = Math.max(...cols.map((c, i) => p.height(c.of(l, n), wide(i), 8.5))) + (detail ? p.height(detail, wide(nameCol), 7.5) : 0);
     if (y + h > BOTTOM - 40) { y = newPage(); head(); }
     const top = y;
@@ -134,7 +134,7 @@ function closing(p: Paper, y: number, o: { inWords: string; notes: string[]; sig
     p.text([s.under, s.name].filter(Boolean).join("\n"), x, y + 45, { width: wide, align: "center", size: 7.5, color: MUTE });
   });
   const { count } = p.pdf.bufferedPageRange();
-  for (let i = 0; i < count; i++) { p.pdf.switchToPage(i); p.text(`${o.footer}${count > 1 ? `   Page ${i + 1} of ${count}` : ""}`, L, 818, { width: W, align: "center", size: 7.5, color: MUTE }); }
+  for (let i = 0; i < count; i++) { p.pdf.switchToPage(i); p.text(`${o.footer}${count > 1 ? ` · Page ${i + 1} of ${count}` : ""}`, L, 818, { width: W, align: "center", size: 7.5, color: MUTE }); }
 }
 
 const NAME_COL = (w: number): Col => ({ k: "Description", w, of: (l) => l.name });
@@ -149,15 +149,15 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
   let y = letterhead(p, { title: b.title, number: b.number, date: b.date, seller: b.seller, gst: b.gst, pharmacy: b.pharmacy, extra: b.meta.map(([k, v]) => `${k}: ${v}`), copy: b.title === "Tax invoice" || b.title === "Invoice-cum-bill of supply" ? "Original for recipient" : undefined });
   y += p.text("Billed to", L, y, { size: 8, bold: true, color: GREEN });
   y += p.text(b.buyer.name, L, y, { width: W, size: 10, bold: true });
-  if (b.buyer.lines.length) y += p.text(b.buyer.lines.join("   ·   "), L, y, { width: W, size: 8.5, color: MUTE });
+  if (b.buyer.lines.length) y += p.text(b.buyer.lines.join(" · "), L, y, { width: W, size: 8.5, color: MUTE });
   if (b.prescriber) y += p.text(`Prescribed by ${b.prescriber}`, L, y, { width: W, size: 8.5, color: MUTE });
   y += 8;
 
   const discounted = b.discountPaise > 0;
-  const rate: Col = { k: b.pharmacy ? "Price (MRP)" : "Rate", w: 54, right: true, of: (l) => num(l.ratePaise) };
+  const rate: Col = { k: b.taxed && !b.pricesBeforeTax ? "Price incl. GST" : "Price", w: 54, right: true, of: (l) => num(l.ratePaise) };
   const disc: Col[] = discounted ? [{ k: "Discount", w: 48, right: true, of: (l) => (l.discountPaise ? num(l.discountPaise) : "-") }] : [];
   const showHsn = b.gst && b.lines.some((l) => l.hsn);
-  y = table(p, y, b.lines, [NO_COL, NAME_COL(b.taxed ? 138 : 230), ...(showHsn ? [HSN_COL] : []), QTY_COL, rate, ...disc, ...(b.taxed && !b.pricesBeforeTax ? TAX_COLS : []), { k: "Amount", w: 62, right: true, of: (l) => num(l.amountPaise) }], newPage);
+  y = table(p, y, b.lines, [NO_COL, NAME_COL(b.taxed ? 156 : 230), ...(showHsn ? [HSN_COL] : []), QTY_COL, rate, ...disc, ...(b.taxed && !b.pricesBeforeTax ? TAX_COLS : []), { k: "Amount", w: 62, right: true, of: (l) => num(l.amountPaise) }], newPage);
 
   const totals: [string, string, boolean?][] = [];
   const untaxed = b.lines.filter((l) => !l.gstPercent).reduce((a, l) => a + l.valuePaise, 0);
@@ -191,7 +191,7 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
       ...(b.pharmacy ? [{ under: "Registered pharmacist", name: b.seller.pharmacistName ? `${b.seller.pharmacistName}${b.seller.pharmacistRegNo ? `, reg. no. ${b.seller.pharmacistRegNo}` : ""}` : undefined }] : []),
       { over: `For ${b.seller.name}`, under: "Authorised signatory" },
     ],
-    barcode, newPage, footer: `Printed from Swasthya HMS.${b.status === "PAID" ? "   PAID IN FULL" : ""}`,
+    barcode, newPage, footer: `Printed from Swasthya HMS.${b.status === "PAID" ? " · PAID IN FULL" : ""}`,
   });
   return p.finish();
 }
@@ -224,6 +224,40 @@ export async function creditNotePdf(n: CreditNotePaper, barcode: Buffer): Promis
   return p.finish();
 }
 
+export interface AdvanceReceipt {
+  seller: Seller; receiptNo: string; createdAt: Date; patient: { name: string; patientNo: string; phone?: string | null };
+  amountPaise: number; balancePaise: number; method: string; reference?: string | null; notes?: string | null;
+}
+/** Money taken before the bill: a receipt voucher (CGST Act, section 31(3)(d); rule 50) for a registered hospital, a plain receipt for any other. A5, the size of a receipt book. */
+export async function advanceReceiptPdf(d: AdvanceReceipt, barcode: Buffer): Promise<Buffer> {
+  const p = new Paper("A5", `Advance receipt ${d.receiptNo}`), X = 30, IW = 360, s = d.seller, gst = s.status === "REGISTERED" || s.status === "COMPOSITION";
+  let y = 28;
+  y += p.text(s.name, X, y, { width: 220, size: 13, bold: true, color: GREEN });
+  for (const t of [s.address, s.phone ? `Phone ${s.phone}` : "", gst ? `GSTIN ${s.gstin}` : ""].filter(Boolean)) y += p.text(t, X, y, { width: 220, size: 8, color: MUTE });
+  let r = 28;
+  r += p.text(gst ? "RECEIPT VOUCHER" : "ADVANCE RECEIPT", 256, r, { width: 134, align: "right", size: 12, bold: true, color: GREEN }) + 2;
+  r += p.text(`No. ${d.receiptNo}`, 256, r, { width: 134, align: "right", size: 9, bold: true });
+  r += p.text(`Date ${day(d.createdAt)}`, 256, r, { width: 134, align: "right", size: 8, color: MUTE });
+  y = Math.max(y, r) + 6;
+  p.line(X, y, X + IW, GREEN, 1); y += 10;
+  y += p.text("Received from", X, y, { size: 8, bold: true, color: GREEN });
+  y += p.text(d.patient.name, X, y, { width: IW, size: 10, bold: true });
+  y += p.text([`Patient no. ${d.patient.patientNo}`, d.patient.phone].filter(Boolean).join(" · "), X, y, { width: IW, size: 8.5, color: MUTE }) + 8;
+  p.box(X, y, IW, 52, TINT);
+  p.text("Advance received", X + 10, y + 8, { size: 8, color: MUTE }); p.text(rs(d.amountPaise), X + 10, y + 21, { size: 15, bold: true });
+  p.text("Left to use today", X + 200, y + 8, { size: 8, color: MUTE }); p.text(rs(d.balancePaise), X + 200, y + 21, { size: 15, bold: true });
+  y += 62;
+  y += p.text(rupeesInWords(d.amountPaise), X, y, { width: IW, size: 9, bold: true }) + 4;
+  for (const t of [`${paidBy(d.method)}${d.reference ? `, reference ${d.reference}` : ""}`, "Advance towards treatment and hospital services", d.notes ?? "", gst ? "No tax is charged on this receipt. Any GST is on the final bill." : ""].filter(Boolean)) y += p.text(t, X, y, { width: IW, size: 8.5, color: MUTE }) + 1;
+  y += 14;
+  p.pdf.image(barcode, X, y + 6, { width: 120, height: 24 });
+  p.text(`For ${s.name}`, X + 200, y, { width: 160, align: "center", size: 8 });
+  p.line(X + 210, y + 44, X + 350, "#6b7280");
+  p.text("Authorised signatory", X + 200, y + 47, { width: 160, align: "center", size: 7.5, color: MUTE });
+  p.text("Keep this receipt. It is needed to settle the final bill or to get the balance back.", X, 565, { width: IW, align: "center", size: 7.5, color: MUTE });
+  return p.finish();
+}
+
 // ───────────── 80 mm roll ─────────────
 /** The same bill on an 80 mm thermal roll, exactly as long as it needs to be. It is laid out twice: once to find the length, once for real. */
 export async function rollReceiptPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
@@ -249,7 +283,7 @@ export async function rollReceiptPdf(b: Bill, barcode: Buffer): Promise<Buffer> 
     for (const l of b.lines) {
       two(l.name, "", true, 8);
       two(`${l.qty}${l.unit ? ` ${l.unit}` : ""} x ${num(l.ratePaise)}${l.discountPaise ? `, less ${num(l.discountPaise)}` : ""}`, num(l.amountPaise));
-      const about = [...l.details, b.gst ? [l.hsn ? `HSN ${l.hsn}` : "", l.gstPercent ? `GST ${l.gstPercent}%` : b.taxed ? rateText(l).replace("-", "") : ""].filter(Boolean).join("  ") : ""].filter(Boolean).join("\n");
+      const about = [...l.details, b.gst ? [l.hsn ? `${l.hsn.startsWith("99") ? "SAC" : "HSN"} ${l.hsn}` : "", l.gstPercent ? `GST ${l.gstPercent}%` : b.taxed ? rateText(l).replace("-", "") : ""].filter(Boolean).join("  ") : ""].filter(Boolean).join("\n");
       if (about) y += p.text(about, M, y, { width: IW, size: 6.8, color: "#000" });
       y += 2;
     }
