@@ -114,7 +114,9 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
-      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId } }))) throw httpError(404, "Appointment not found");
+      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId, ...inScope(req) } }))) throw httpError(404, "Appointment not found");
+      // A visit has one bill of its own, and this takes its place: without the fee on it, the visit would never be charged.
+      if (input.appointmentId && !input.lines.some((l) => l.kind === "CONSULTATION")) throw httpError(400, "Put the consultation on the bill of a visit, or make this bill without the visit");
       const subtotal = input.lines.reduce((a, l) => a + l.quantity * l.unitPaise, 0);
       if (input.discountPaise > subtotal) throw httpError(400, "Discount cannot be more than the bill");
       const fees = await tx.feeItem.findMany({ where: { id: { in: input.lines.flatMap((l) => l.feeItemId ?? []) } } });

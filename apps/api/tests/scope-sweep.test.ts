@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
 import type { TenantTx } from "@hms/db";
@@ -159,6 +160,13 @@ before(async () => {
   foreign.plan = (await call(away, "GET", "/card-plans")).body[0].id;
   const w = (await call(away, "POST", "/ipd/wards", { name: "Foreign ward", kind: "GENERAL", dailyRatePaise: 1, bedCount: 1 })).body;
   foreign.bed = (await inTenant(O, (tx) => tx.bed.findFirstOrThrow({ where: { wardId: w.id } }))).id;
+  foreign.grn = (await call(away, "POST", "/goods-receipts", { supplierId: foreign.supplier, lines: [{ medicineId: foreign.medicine, qty: 5, costPaise: 1, batchNo: "F0", expiryDate: day(300) }] })).body.id;
+  foreign.batch = (await inTenant(O, (tx) => tx.stockBatch.findFirstOrThrow())).id;
+  foreign.policy = (await call(away, "POST", `/patients/${foreign.patient}/policies`, { payerId: foreign.payer, policyNo: "F-0" })).body.id;
+  foreign.invoice = (await call(away, "POST", "/invoices", { patientId: foreign.patient, lines: [{ description: "Theirs", unitPaise: 100 }] })).body.id;
+  foreign.appointment = (await call(away, "POST", "/appointments", { patientId: foreign.patient, scheduledAt: new Date(Date.now() + 60_000).toISOString() })).body.id;
+  const theirs = await app.inject({ method: "POST", url: `/patients/${foreign.patient}/documents`, headers: { ...auth(away), "content-type": `multipart/form-data; boundary=${b}` }, payload: pdf }); assert.equal(theirs.statusCode, 201, theirs.body);
+  foreign.document = theirs.json().id;
   for (const [k, v] of Object.entries({ ...id, ...foreign })) assert.ok(v, `${k} was made`);
 });
 after(async () => {
@@ -303,6 +311,18 @@ describe("a record is found only where it belongs", () => {
       ["POST", "/er/visits", { patientId: foreign.patient, complaint: "Fall", triage: 3 }], ["PATCH", `/er/visits/${id.er}`, { patientId: foreign.patient }], ["PATCH", `/er/visits/${id.er}`, { doctorId: foreign.doctor }], ["POST", `/er/visits/${id.er}/act`, { action: "see", doctorId: foreign.doctor }], ["POST", `/er/visits/${id.er}/charges`, { items: [{ feeItemId: foreign.fee }] }],
       ["POST", "/ot/surgeries", { ...theatre, theatreId: foreign.theatre }], ["POST", "/ot/surgeries", { ...theatre, patientId: foreign.patient }], ["POST", "/ot/surgeries", { ...theatre, surgeonId: foreign.doctor }], ["POST", "/ot/surgeries", { ...theatre, anaesthetistId: foreign.doctor }],
       ["POST", "/purchase-orders", { supplierId: foreign.supplier, lines: [line] }], ["POST", "/purchase-orders", { supplierId: id.supplier, lines: [{ ...line, medicineId: foreign.medicine }] }], ["POST", "/goods-receipts", { supplierId: foreign.supplier, lines: [{ ...line, batchNo: "F", expiryDate: day(300) }] }],
+      ["POST", `/suppliers/${id.supplier}/payments`, { amountPaise: 1, method: "CASH", grnId: foreign.grn }], ["POST", "/pharmacy/adjustments", { batchId: foreign.batch, qtyDelta: -1, reason: "DAMAGE" }], ["POST", "/pharmacy/transfers", { toBranchId: mainBranch, items: [{ batchId: foreign.batch, qty: 1 }] }],
+      ["POST", "/insurance/claims", { patientId: id.patient, payerId: id.payer, policyId: foreign.policy, kind: "REIMBURSEMENT" }], ["POST", "/insurance/claims", { patientId: id.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT", invoiceId: foreign.invoice }],
+      ["POST", `/billing/unmatched/${id.unmatched}/resolve`, { action: "APPLY", invoiceId: foreign.invoice, note: "Theirs" }], ["POST", `/billing/unmatched/${id.unmatched}/resolve`, { action: "DEPOSIT", patientId: foreign.patient, note: "Theirs" }],
+      ["POST", "/invoices", { patientId: id.patient, appointmentId: foreign.appointment, lines: [{ kind: "CONSULTATION", description: "x", unitPaise: 1 }] }], ["POST", "/scan", { code: "xx", appointmentId: foreign.appointment }], ["POST", "/billing/discount-approvals", { context: "BILL", patientId: foreign.patient, subtotalPaise: 100, discountPaise: 50, reason: "Staff family" }],
+      // A paper, a prescription or a package of someone else, here or elsewhere.
+      ...[id.document, foreign.document].flatMap((paper): [string, string, object][] => [
+        ["POST", `/patients/${id.patient2}/policies`, { payerId: id.payer, policyNo: "F-2", cardDocumentId: paper }], ["POST", `/companies/${id.company}/bills`, { patientId: id.patient2, memberId: id.member, lines: [{ description: "x", unitPaise: 100 }], letterDocumentId: paper }],
+      ]),
+      ["POST", `/insurance/claims/${id.claim}/documents`, { documentIds: [foreign.document] }], ["POST", "/pos/sales", { patientId: id.patient2, consultationId: id.consultation, items: [{ medicineId: id.medicine, qty: 1 }] }], ["POST", "/pos/sales", { patientId: id.patient, packageSaleId: id.packageSale, items: [{ medicineId: id.medicine, qty: 1 }] }],
+      ["POST", "/cards", { planId: foreign.plan, ownerPatientId: id.patient2, memberPatientIds: [foreign.patient], paymentMethod: "CASH" }], ["POST", `/companies/${id.company}/members`, { members: [{ employeeNo: "D1", fullName: "Dependant", relationship: "SPOUSE", employeeId: foreign.patient }] }],
+      ["POST", `/insurance/claims/${id.claim}/act`, { action: "query", note: "Send the bill", assignTo: foreign.doctor }],
+      ["POST", "/pos/safety-check", { patientId: foreign.patient, items: [] }],
       ["POST", "/pharmacy/receipts", { medicineId: foreign.medicine, batchNo: "F", expiryDate: day(300), qty: 1 }], ["POST", "/pharmacy/transfers", { toBranchId: foreign.branch, items: [{ batchId: id.batch, qty: 1 }] }], ["POST", "/pharmacy/dispense", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }],
       ["POST", "/pos/sales", { patientId: foreign.patient, items: [{ medicineId: id.medicine, qty: 1 }] }], ["POST", "/pos/sales", { items: [{ medicineId: foreign.medicine, qty: 1 }] }],
       ["POST", `/patients/${id.patient}/policies`, { payerId: foreign.payer, policyNo: "F-1" }], ["POST", "/insurance/claims", { patientId: foreign.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }], ["POST", "/insurance/claims", { patientId: id.patient, payerId: foreign.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT" }],
@@ -318,6 +338,45 @@ describe("a record is found only where it belongs", () => {
     ];
     const wrong: string[] = [];
     for (const [method, url, body] of forms) { const r = await call(boss, method, url, body, branchB); if (![400, 404, 409].includes(r.status)) wrong.push(`${method} ${url} ${JSON.stringify(body)}: ${r.status}`); }
+    assert.deepEqual(wrong, []);
+  });
+
+  it("knows every id that a form can carry", () => {
+    const NOT_TRIED: Record<string, string> = { companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only",
+      actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above" };
+    const src = new URL("../src/", import.meta.url), files = [...readdirSync(new URL("routes/", src)).map((n) => new URL(`routes/${n}`, src)), new URL("companies.ts", src), new URL("../../../packages/contracts/src/index.ts", import.meta.url)];
+    const carried = new Set(files.flatMap((u) => [...readFileSync(u, "utf8").matchAll(/(\w+): (?:z\.array\()?z\.string\(\)\.uuid\(\)/g)].map((m) => m[1]!)));
+    const here = readFileSync(new URL(import.meta.url), "utf8");
+    assert.deepEqual([...carried].filter((n) => !NOT_TRIED[n] && !new RegExp(`\\b${n}[:,]`).test(here)), [], "try a wrong one in the forms here, or say where that is done");
+  });
+
+  it("refuses ids of another branch inside a form", async () => {
+    const mine = async (url: string, body: object) => { const r = await call(here, "POST", url, body); assert.ok(r.status < 300, `${url}: ${r.status} ${JSON.stringify(r.body)}`); return r.body; };
+    const at = new Date(Date.now() + 2 * DAY).toISOString(), until = new Date(Date.now() + 2 * DAY + 3_600_000).toISOString(), today = day(0);
+    // Left out on purpose: suppliers' bills are paid for the whole hospital, and a patient in one branch may be operated on in another.
+    // What the person of the other branch has of their own, to put the wrong id beside.
+    const erA = (await mine("/er/visits", { patientId: id.patient2, complaint: "Fall", triage: 3 })).id, theatreA = (await mine("/ot/theatres", { name: "OT A" })).id;
+    const wardA = (await mine("/ipd/wards", { name: "Ward A", kind: "GENERAL", dailyRatePaise: 1, bedCount: 1 })).id, bedA = (await inTenant(T, (tx) => tx.bed.findFirstOrThrow({ where: { wardId: wardA } }))).id;
+    const other = (await noKnownAllergies(T, (await mine("/patients", { fullName: "Branch A Patient" })) as { id: string })).id;
+    const admA = (await mine("/ipd/admissions", { patientId: other, bedId: bedA, doctorId: T.doctor.id, reason: "Fever" })).id;
+    const visitB = (await make("/appointments", { patientId: id.patient3, scheduledAt: new Date(Date.now() + 60_000).toISOString() })).id;
+    const policyA = (await mine(`/patients/${id.patient2}/policies`, { payerId: id.payer, policyNo: "SW-A" })).id;
+    const unmatchedA = await inTenant(T, async (tx) => (await tx.unmatchedPayment.create({ data: { tenantId: T.tenantId, branchId: mainBranch, gatewayPaymentId: "pay_near", amountPaise: 500, cause: "LINK_NOT_FOUND" } })).id);
+    const line = { medicineId: id.medicine, qty: 1, costPaise: 1, batchNo: "N1", expiryDate: day(300) }, one = [{ description: "x", unitPaise: 100 }];
+    const surgery = { theatreId: theatreA, patientId: id.patient2, procedure: "Suturing", surgeonId: T.doctor.id, start: at, end: until };
+    const forms: [string, string, object][] = [
+      ["POST", "/pharmacy/adjustments", { batchId: id.batch, qtyDelta: -1, reason: "DAMAGE" }], ["POST", "/pharmacy/transfers", { toBranchId: branchB, items: [{ batchId: id.batch, qty: 1 }] }],
+      ["POST", "/pos/returns", { dispenseId: id.sale, items: [{ dispenseLineId: id.saleLine, qty: 1 }], reason: "Not needed", refundMethod: "CASH" }], ["POST", "/goods-receipts", { supplierId: id.supplier, poId: id.po, lines: [line] }],
+      ["POST", "/invoices", { patientId: id.patient3, appointmentId: visitB, lines: [{ kind: "CONSULTATION", description: "x", unitPaise: 100 }] }], ["POST", "/invoices", { patientId: id.patient, lines: one, discountPaise: 50, discountReason: "Staff family", discountApprovalId: id.discountAsk }],
+      ["POST", "/insurance/claims", { patientId: id.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT", invoiceId: id.invoice }], ["POST", "/insurance/claims", { patientId: id.patient2, payerId: id.payer, policyId: policyA, kind: "REIMBURSEMENT", admissionId: id.admission }],
+      ["POST", "/insurance/remittances", { payerId: id.payer, reference: "UTR-NEAR", amountPaise: 10, receivedOn: today, lines: [{ claimId: id.claim, amountPaise: 1 }] }], ["POST", `/billing/unmatched/${unmatchedA}/resolve`, { action: "APPLY", invoiceId: id.invoice, note: "Theirs" }],
+      ["POST", `/companies/${id.company}/receipts`, { method: "UPI", reference: "UPI-NEAR", receivedOn: today, amountPaise: 1, statementId: id.statement }],
+      ["POST", "/ot/surgeries", { ...surgery, theatreId: id.theatre }], ["POST", "/ipd/admissions", { patientId: id.patient3, bedId: id.bed3, doctorId: T.doctor.id, reason: "Fever" }], ["POST", `/ipd/admissions/${admA}/transfer`, { bedId: id.bed3, reason: "Move" }],
+      ["POST", `/ipd/admissions/${admA}/charges`, { items: [{ feeItemId: id.fee }], surgeryId: id.surgery }], ["POST", `/er/visits/${erA}/act`, { action: "admit", admissionId: id.admission }], ["POST", "/patients", { fullName: "Unknown Man", erVisitId: id.er }],
+      ["POST", "/scan", { code: "xx", appointmentId: id.appointment }], ["PUT", `/team/${id.staff}/branches`, { branchIds: [branchB] }], ["PUT", `/doctor-profiles/${T.doctor.id}/schedule`, { branchId: branchB, slots: [] }],
+    ];
+    const wrong: string[] = [];
+    for (const [method, url, body] of forms) { const r = await call(here, method, url, body); if (![400, 403, 404, 409].includes(r.status)) wrong.push(`${method} ${url} ${JSON.stringify(body)}: ${r.status}`); else if (r.status === 400 && r.body.issues) wrong.push(`the form itself is wrong: ${url} ${JSON.stringify(r.body.issues)}`); }
     assert.deepEqual(wrong, []);
   });
 
