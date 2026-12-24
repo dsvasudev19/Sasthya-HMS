@@ -7,6 +7,7 @@ const step = (name, cmd, args, env = {}) => { console.log(`\n── ${name} ─�
 let db; try { db = urls(await template()); } catch (e) { console.error(`migrations: ${e.message}`); process.exit(1); }
 step("migrations build what schema.prisma says", "pnpm", ["db:check"], db);
 step("every setting is described", process.execPath, ["scripts/check-env.mjs"]);
+step("licences of others", process.execPath, ["scripts/notices.mjs", "--check"]);
 step("types", "pnpm", ["typecheck"]);
 step("lint", "pnpm", ["lint"]);
 step("tests", process.execPath, ["scripts/test.mjs"]);
