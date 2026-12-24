@@ -3,6 +3,7 @@ import { IdleWarning, LockScreen, tabChannel, toast, useIdle, type LockReason } 
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
 import { forgetDrafts } from './lib/drafts'
 import { moneyUser } from './lib/money'
+import { offlineNow, signedOut } from './offline/engine'
 import { draftUser, flushDrafts, resumeDrafts } from './lib/visitDraft'
 
 export interface Tenant {
@@ -72,7 +73,8 @@ const write = (v: string) => { try { localStorage.setItem(KEY, v) } catch { /* p
 /** Leaves nothing of this person behind for the next one at the same computer: kept drafts go, and loading the app afresh empties everything it had in memory. */
 function leave(to = '/login') {
   forgetDrafts(); draftUser(null)
-  window.location.assign(to)
+  // What was stored for an internet cut goes too, before the page does.
+  void Promise.race([signedOut(), new Promise((r) => setTimeout(r, 1500))]).finally(() => window.location.assign(to))
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -123,6 +125,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.onLost((idle) => cover(idle ? 'idle' : 'ended', false, false))
     refreshSession<Me & { token: string }>().then((r) => { if (r) apply(r) }).finally(() => setLoading(false))
   }, [apply, cover])
+
+  // A computer kept ready that finds its connection again carries on with the session it had, so that what waits is sent without anybody pressing anything.
+  useEffect(() => {
+    const back = () => { if (!meRef.current) void refreshSession<Me & { token: string }>().then((r) => { if (r) apply(r) }) }
+    window.addEventListener('hms:online', back)
+    return () => window.removeEventListener('hms:online', back)
+  }, [apply])
+  // The cover needs the server to take it off. In a cut, a computer kept ready goes to its own PIN instead.
+  useEffect(() => { if (locked && offlineNow().ready && offlineNow().reach === 'offline') window.location.assign('/offline') }, [locked])
 
   // Tabs share one sign-in: locking, signing out or signing in on one of them applies to all.
   useEffect(() => tabs.listen((m) => {

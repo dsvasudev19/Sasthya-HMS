@@ -1,4 +1,4 @@
-import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, WifiOff, Wrench } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
@@ -6,7 +6,7 @@ import { viewsFor } from './workspace'
 
 export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean; /** In no plan (OPTIONAL_FEATURES): never offered where it is off. */ optional?: boolean }
 /** What a pharmacy on its own uses outside its own workspace. */
-export const PHARMACY_PAGES = ['/staff', '/settings', '/security']
+export const PHARMACY_PAGES = ['/staff', '/settings', '/security', '/offline-records']
 /** Every page of the app, once. The menu and the search box are both made from this list, so a page cannot be in one and missing from the other. */
 const GROUPS: { title: string; items: Page[] }[] = [
   { title: 'Front office', items: [
@@ -57,6 +57,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/audit', label: 'Audit trail', icon: <Shield size={18} />, words: 'log history who' },
     { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, words: 'hospital profile logo doctors hours price list gst branches licence safety plan subscription' },
     { to: '/payslips', label: 'My payslips', icon: <ReceiptIndianRupee size={18} />, feature: 'payroll', optional: true, words: 'salary slip', aside: true },
+    { to: '/offline-records', label: 'Records from an internet cut', icon: <WifiOff size={18} />, words: 'offline provisional off- sync settle conflicts', aside: true },
     { to: '/security', label: 'My sign-in', icon: <Lock size={18} />, words: 'password security two-step devices sessions', aside: true },
   ] },
 ]

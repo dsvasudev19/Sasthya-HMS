@@ -13,6 +13,7 @@ import { UnconfirmedSends } from './Money'
 import NewAppointmentModal from './NewAppointmentModal'
 import NewInvoiceModal from './NewInvoiceModal'
 import NewPatientModal from './NewPatientModal'
+import { OfflineBar } from './OfflineBar'
 import NotificationBell from './NotificationBell'
 import { ScanButton } from '../lib/scan'
 import { useLargeText, ThemeItem } from './ThemeToggle'
@@ -176,6 +177,7 @@ export default function Layout() {
           <AccountBanner />
           <Announcements />
           <UnconfirmedSends />
+          <OfflineBar />
           <Topbar onSearch={() => setPalette(true)} onMenu={() => setMenu(true)} />
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pl-px pr-1 pt-6 outline-none">
             <BranchSwitcher className="mb-4 md:hidden" />

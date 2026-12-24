@@ -1,6 +1,8 @@
 import { Toaster } from '@hms/ui-web'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { OfflineLink } from './components/OfflineBar'
+import { useOffline } from './offline/engine'
 import { AuthProvider, useAuth } from './auth'
 import { page, Waiting } from './lib/page'
 import { ScanProvider } from './lib/scan'
@@ -67,6 +69,8 @@ const AssetPage = page(() => import('./pages/plant/AssetPage'))
 const Equipment = page(() => import('./pages/plant/Equipment'))
 const SterileSupply = page(() => import('./pages/plant/Cssd'))
 const Waste = page(() => import('./pages/plant/Waste'))
+const OfflineDesk = page(() => import('./pages/OfflineDesk'))
+const OfflineRecords = page(() => import('./pages/OfflineRecords'))
 const Radiology = page(() => import('./pages/Radiology'))
 const Records = page(() => import('./pages/Records'))
 const WaitingScreens = page(() => import('./pages/WaitingScreens'))
@@ -75,8 +79,10 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false,
 
 function Protected() {
   const { me, loading } = useAuth()
-  if (loading) return <div className="grid min-h-screen place-items-center text-sm text-muted">Loading…</div>
-  if (!me) return <Navigate to="/login" replace />
+  const off = useOffline()
+  if (loading || (!me && off.ready !== false && off.reach === 'looking')) return <div className="grid min-h-screen place-items-center text-sm text-muted">Loading…</div>
+  // A computer that is kept ready opens what it holds instead of a sign-in that cannot work.
+  if (!me) return <Navigate to={off.ready && off.reach === 'offline' ? '/offline' : '/login'} replace />
   return me.mustChangePassword ? <Waiting><ChangePassword /></Waiting> : <AskProvider><ScanProvider><Waiting><Outlet /></Waiting></ScanProvider></AskProvider>
 }
 
@@ -93,9 +99,11 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Toaster />
+        <OfflineLink />
         <BrowserRouter>
           <Waiting>
           <Routes>
+            <Route path="/offline" element={<OfflineDesk />} />
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
             <Route path="/forgot" element={<ForgotPassword />} />
@@ -155,6 +163,7 @@ export default function App() {
               <Route path="audit" element={<Audit />} />
               <Route path="consultations" element={<Tele />} />
               <Route path="messages" element={<Messages />} />
+              <Route path="offline-records" element={<OfflineRecords />} />
               <Route path="settings" element={<Settings />} />
               <Route path="*" element={<NotFound />} />
               </Route>

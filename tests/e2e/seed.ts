@@ -5,7 +5,7 @@ import { hashPassword } from "../../packages/auth/src";
 import { createAdminDb } from "../../packages/db/src";
 import { hospitalWithStaff, inTenant } from "../../packages/db/scripts/seed-people";
 
-const db = createAdminDb(), DAY = 86_400_000, HOSPITALS = ["desk", "doctor", "pharmacy", "lab", "emergency", "insurance", "money", "staff", "radiology", "payroll", "icu"] as const;
+const db = createAdminDb(), DAY = 86_400_000, HOSPITALS = ["desk", "doctor", "pharmacy", "lab", "emergency", "insurance", "money", "staff", "radiology", "payroll", "icu", "offline"] as const;
 /** The modules that are in no plan: who works there, and what the operator has to switch on. */
 const ADDED: Partial<Record<(typeof HOSPITALS)[number], { feature: string; people: [key: string, role: string, name: string][] }>> = {
   radiology: { feature: "radiology", people: [["RADIOLOGIST", "RADIOLOGIST", "Dr Rohan Sample"], ["RADIOLOGIST_2", "RADIOLOGIST", "Dr Tara Sample"], ["RADIOGRAPHER", "RADIOGRAPHER", "Vijay Sample"]] },
