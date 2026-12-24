@@ -6,19 +6,21 @@ export const REPORTS = ["COLLECTIONS", "GST_REGISTER", "DOCTOR_SHARE", "RECEIVAB
 export type ReportName = (typeof REPORTS)[number];
 export const REPORT_LABEL: Record<ReportName, string> = { COLLECTIONS: "Collections", GST_REGISTER: "GST sales register", DOCTOR_SHARE: "Doctor revenue share", RECEIVABLES: "Unpaid bills", CLAIMS: "Insurance claims" };
 
-type Cell = string | number | null;
+export type Cell = string | number | null;
 const DAY = 86_400_000;
 const rs = (p: number) => (p / 100).toFixed(2);
 const d = (x: Date | null) => (x ? new Date(x.getTime() + 19_800_000).toISOString().slice(0, 10) : "");
 export const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
 
 /** Quotes a cell so a name with a comma, or one that starts like a formula, cannot break or hijack a spreadsheet. */
-const cell = (v: Cell) => {
+export const cell = (v: Cell) => {
   let s = v === null ? "" : String(v);
   if (/^[=+\-@\t\r]/.test(s) && typeof v === "string") s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-export const toCsv = (header: string[], rows: Cell[][]) => `﻿${[header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`;
+/** Tells a spreadsheet program that the file is UTF-8, so names in Hindi or Kannada open correctly. */
+export const CSV_BOM = "\uFEFF";
+export const toCsv = (header: string[], rows: Cell[][]) => `${CSV_BOM}${[header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`;
 
 /** Builds one report for a range of days, limited to the branches the caller may see. */
 export async function buildReport(db: PrismaClient, tenantId: string, report: ReportName, from: string, to: string, branchIds?: string[]): Promise<{ header: string[]; rows: Cell[][] }> {

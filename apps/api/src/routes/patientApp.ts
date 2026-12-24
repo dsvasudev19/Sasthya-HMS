@@ -122,6 +122,8 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     if (!link) throw httpError(403, "Register with this hospital first");
     if (input.doctorId && !(await listDoctors(db, input.tenantId)).some((d) => d.id === input.doctorId && d.active)) throw httpError(404, "Doctor not found");
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: input.tenantId } });
+    // A hospital that cannot check a new patient in must not promise them a time.
+    if (!bookable.some((s) => s === tenant.status)) throw httpError(409, "This hospital is not taking online bookings right now. Please call them.");
     const created = await withTenant(db, input.tenantId, async (tx) => {
       const branch = input.branchId ? await tx.branch.findFirst({ where: { id: input.branchId, active: true } }) : await tx.branch.findFirst({ where: { isMain: true } });
       if (!branch) throw httpError(404, "Branch not found");

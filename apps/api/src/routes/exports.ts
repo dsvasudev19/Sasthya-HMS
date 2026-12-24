@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { buildReport, REPORTS, REPORT_LABEL, runDueSchedules, toCsv, windowFor, type ReportName } from "../exports";
 import { featureGate } from "../gates";
+import { PATIENT_TABLES, patientTableCounts, patientTableCsv, type PatientTable } from "../patientExport";
 import { staff, staffGuard, todayIst } from "../guards";
 import { addDays } from "../exports";
 import { httpError } from "../util";
@@ -15,6 +16,17 @@ const report = z.enum(REPORTS);
 export default async function exportRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const pre = { preHandler: [featureGate(db, "reports"), staffGuard("exports:read")] };
   const csv = (reply: import("fastify").FastifyReply, name: string, body: string) => reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`).send(body);
+
+  // ── the hospital's own patient records ──
+  // Not a paid report: the records belong to the hospital, so this works on every plan, while suspended, and after closing until the hand-over date.
+  const whole = { preHandler: staffGuard("patients:export"), config: { rateLimit: { max: 60, timeWindow: "1 minute" } } };
+  app.get("/exports/patient-data", whole, async (req) => ({ sets: await patientTableCounts(db, staff(req).tid) }));
+  app.get("/exports/patient-data/:set", whole, async (req, reply) => {
+    const { set } = z.object({ set: z.enum(Object.keys(PATIENT_TABLES) as [PatientTable, ...PatientTable[]]) }).parse(req.params);
+    const { tid: tenantId, sub } = staff(req);
+    await withTenant(db, tenantId, (tx) => tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: "export.patient_data", entity: "export", entityId: set } }));
+    return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${set}.csv"`).header("cache-control", "private, no-store").send(patientTableCsv(db, tenantId, set));
+  });
 
   app.get("/exports/reports", { ...pre, config: { care: "commercial" } }, async () => REPORTS.map((r) => ({ key: r, label: REPORT_LABEL[r] })));
 

@@ -4,7 +4,7 @@ import {
   addMemberInput, createAppointmentInput, createPatientInput, issueCardInput, renewCardInput, updateAppointmentStatusInput,
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { registrationCare, visitStatusCare } from "../care";
+import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
@@ -14,7 +14,7 @@ import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { confirmAppointment } from "../notify";
-import { featuresOf, tenantInfo } from "../gates";
+import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
 import { patientPatchInput } from "@hms/contracts";
 
@@ -53,7 +53,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return {
       user: { id: identity.id, name: identity.fullName, role: staff(req).role, roles: staff(req).roles },
-      tenant: tenantView(featuresOf(await tenantInfo(db, tenant.id)), tenant),
+      tenant: tenantView(await moduleAccess(db, tenant.id), tenant),
       permissions: await permissionsFor(tenant.id, staff(req).roles, staff(req).sub),
       branches: await branchesFor(staff(req)),
       mustChangePassword: identity.mustChangePassword,
@@ -97,13 +97,20 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {
-    const input = createPatientInput.parse(req.body);
+    const { erVisitId, ...input } = createPatientInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const prefix = tenant.slug.slice(0, 3).toUpperCase();
     const patient = await withTenant(db, tenantId, async (tx) => {
       const n = await nextSeq(tx, tenantId, "patient");
-      return tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input } });
+      const p = await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input } });
+      if (erVisitId) {
+        // Someone who arrived unidentified: the visit gets its patient in the same step, and only once.
+        if (!hasPermission(req, "er:write")) throw httpError(403, "Forbidden");
+        const linked = await tx.erVisit.updateMany({ where: { id: erVisitId, patientId: null, status: { in: OPEN_ER }, ...inScope(req) }, data: { patientId: p.id, patientLabel: p.fullName } });
+        if (linked.count !== 1) throw httpError(409, "That emergency visit is closed or already has a patient record");
+      }
+      return p;
     });
     return reply.code(201).send(patient);
   });

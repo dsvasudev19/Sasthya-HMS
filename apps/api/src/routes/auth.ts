@@ -3,8 +3,8 @@ import { z } from "zod";
 import { generateOtp, hashOtp, hashPassword, passwordProblem, primaryRole, safeEqualHex, verifyPassword, type Role } from "@hms/auth";
 import { loginInput, otpRequestInput, otpVerifyInput, signupInput } from "@hms/contracts";
 import { TRIAL_DAYS } from "@hms/billing-core";
-import { featuresOf, tenantInfo } from "../gates";
 import { platformFlags } from "../flags";
+import { moduleAccess } from "../moduleUse";
 import { accountHint, logEvent } from "../syslog";
 import { provisionTenant } from "../provision";
 import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
@@ -19,23 +19,26 @@ import { httpError } from "../util";
 
 const clientOf = (b: unknown): "web" | "mobile" => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");
 
-export const tenantView = (features: string[], t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }) => ({
-  id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, features,
+export const tenantView = (m: { features: string[]; readOnlyFeatures: string[] }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
+  id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, handoverUntil: t.handoverUntil, ...m,
 });
+
+/** After an account closes, only its organization admin can still get in, only to read and download, and only until the hand-over date. */
+const handoverOpen = (t: { status: string; handoverUntil: Date | null }, roles: string[]) => roles.includes("OWNER") && !!t.handoverUntil && t.handoverUntil > new Date();
 
 export default async function authRoutes(app: FastifyInstance, { db, secret, provider }: { db: PrismaClient; secret: string; provider: MessageProvider }) {
   const staffSession = async (reply: FastifyReply, identityId: string, tenantId: string, client: "web" | "mobile", familyId?: string) => {
     const identity = await db.identity.findUniqueOrThrow({ where: { id: identityId } });
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const roles = (await db.tenantMembership.findMany({ where: { identityId, tenantId } })).map((m) => m.role as Role);
-    if (roles.length === 0 || tenant.status === "CLOSED") throw httpError(403, "No active hospital for this account");
+    if (roles.length === 0 || (tenant.status === "CLOSED" && !handoverOpen(tenant, roles))) throw httpError(403, "No active hospital for this account");
     const role = primaryRole(roles);
     const s = await startSession(app, db, reply, { identityId, kind: "staff", tenantId, roles, client, familyId, claims: { kind: "staff", sub: identityId, tid: tenantId, role, roles } });
     const claims = { kind: "staff" as const, sub: identityId, tid: tenantId, role, roles };
     return {
       ...s,
       user: { id: identity.id, name: identity.fullName, role, roles },
-      tenant: tenantView(featuresOf(await tenantInfo(db, tenantId)), tenant),
+      tenant: tenantView(await moduleAccess(db, tenantId), tenant),
       permissions: await permissionsFor(tenantId, roles, identityId),
       branches: await branchesFor(claims),
       mustChangePassword: identity.mustChangePassword,
@@ -58,8 +61,8 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     }
 
     const byTenant = new Map<string, { tenantId: string; name: string; roles: Role[] }>();
-    for (const m of identity.memberships.filter((x) => x.tenant.status !== "CLOSED")) {
-      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.name, roles: [] };
+    for (const m of identity.memberships.filter((x) => x.tenant.status !== "CLOSED" || handoverOpen(x.tenant, [x.role]))) {
+      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.status === "CLOSED" ? `${m.tenant.name} (closed, records only)` : m.tenant.name, roles: [] };
       e.roles.push(m.role as Role);
       byTenant.set(m.tenantId, e);
     }

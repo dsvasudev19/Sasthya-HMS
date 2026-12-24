@@ -1,0 +1,55 @@
+import { FEATURE_CATALOG, resolveFeatures, type Feature, type PlanCode } from "@hms/billing-core";
+import { withTenant, type PrismaClient } from "@hms/db";
+import { featuresOf, tenantInfo } from "./gates";
+
+export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
+
+const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging"];
+
+/** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
+export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
+  const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Record<string, boolean | number>[]>`SELECT
+    EXISTS (SELECT 1 FROM hms.admissions) OR EXISTS (SELECT 1 FROM hms.wards) AS ipd,
+    (SELECT count(*)::int FROM hms.admissions WHERE status = 'ADMITTED') AS ipd_n,
+    EXISTS (SELECT 1 FROM hms.er_visits) AS emergency,
+    (SELECT count(*)::int FROM hms.er_visits WHERE status IN ('WAITING', 'IN_TREATMENT', 'OBSERVATION')) AS emergency_n,
+    EXISTS (SELECT 1 FROM hms.surgeries) OR EXISTS (SELECT 1 FROM hms.theatres) AS ot,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.surgeries WHERE status IN ('SCHEDULED', 'POSTPONED', 'IN_PROGRESS')) AS ot_n,
+    EXISTS (SELECT 1 FROM hms.lab_orders) AS lab,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED')) AS lab_n,
+    EXISTS (SELECT 1 FROM hms.dispenses) OR EXISTS (SELECT 1 FROM hms.stock_batches) AS pharmacy,
+    (SELECT count(DISTINCT c.patient_id)::int FROM hms.consultations c WHERE c.completed_at > now() - interval '3 days'
+      AND EXISTS (SELECT 1 FROM hms.prescription_items i WHERE i.consultation_id = c.id) AND NOT EXISTS (SELECT 1 FROM hms.dispenses d WHERE d.consultation_id = c.id)) AS pharmacy_n,
+    EXISTS (SELECT 1 FROM hms.appointments WHERE channel = 'TELE') AS tele,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.appointments WHERE channel = 'TELE' AND status IN ('SCHEDULED', 'CHECKED_IN', 'IN_PROGRESS') AND scheduled_at > now() - interval '3 hours') AS tele_n,
+    EXISTS (SELECT 1 FROM hms.claims) AS insurance,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.claims WHERE status NOT IN ('SETTLED', 'CLOSED', 'REJECTED', 'PREAUTH_REJECTED')) AS insurance_n,
+    EXISTS (SELECT 1 FROM hms.tasks) AS tasks,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
+    EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
+    EXISTS (SELECT 1 FROM hms.messages) AS messaging`);
+  return RECORD_MODULES.map((feature) => ({
+    feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
+  }));
+}
+
+/** What this hospital can use now, and what it can no longer add to but must still be able to open. */
+export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[] }> {
+  const features = featuresOf(await tenantInfo(db, tenantId));
+  const use = RECORD_MODULES.every((f) => features.includes(f)) ? [] : await moduleUse(db, tenantId);
+  return { features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
+}
+
+/** Modules in use that a plan would lock, with the patients in the middle of something there: what an owner must know before a trial ends or a plan changes. */
+export async function lostOnPlan(db: PrismaClient, tenantId: string, plan: PlanCode, use?: ModuleUse[]): Promise<ModuleUse[]> {
+  const t = await tenantInfo(db, tenantId);
+  const kept = resolveFeatures(plan, t.overrides, t.kind === "PHARMACY" ? ["pharmacy"] : []);
+  return (use ?? (await moduleUse(db, tenantId))).filter((u) => u.holdsRecords && !kept.includes(u.feature));
+}
+
+/** Patients whose care a hospital is in the middle of: in a bed, or in the emergency department. */
+export async function patientsInCare(db: PrismaClient, tenantId: string): Promise<{ admitted: number; emergency: number }> {
+  const use = await moduleUse(db, tenantId);
+  const n = (f: Feature) => use.find((u) => u.feature === f)!.activePatients;
+  return { admitted: n("ipd"), emergency: n("emergency") };
+}

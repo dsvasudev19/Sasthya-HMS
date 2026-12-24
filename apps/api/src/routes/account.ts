@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import type { PaymentGateway } from "@hms/billing-core";
-import { PLANS, computePlatformInvoice, effectivePlan, monthOf, readOnlyReason, seatLimit } from "@hms/billing-core";
+import { PLANS, TRIAL_WARNING_DAYS, computePlatformInvoice, effectivePlan, lockDate, monthOf, readOnlyReason, seatLimit, type PlanCode } from "@hms/billing-core";
 import { subscriptionPlanInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { tenantUsage } from "@hms/db/platform-billing";
 import { clearTenantCache, featuresOf, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { lostOnPlan, moduleUse } from "../moduleUse";
 import { platformInvoicePdf } from "../pdf";
 import { httpError } from "../util";
 import { z } from "zod";
@@ -22,6 +23,7 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
     const seatsUsed = new Set((await db.tenantMembership.findMany({ where: { tenantId } })).map((m) => m.identityId)).size;
     const invoices = await db.platformInvoice.findMany({ where: { tenantId }, orderBy: { periodStart: "desc" }, take: 12 });
     const plan = PLANS[t.planCode];
+    const use = await moduleUse(db, tenantId);
     return {
       plan: { code: plan.code, label: plan.label, monthlyPaise: plan.monthlyPaise, perPatientPaise: plan.perPatientPaise, seats: plan.seats, messageQuota: plan.messageQuota },
       status: t.status,
@@ -34,7 +36,23 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
       usage: { month, ...usage, estimate: computePlatformInvoice({ plan: t.planCode, ...usage }) },
       invoices,
       onlinePayments: !!gateway,
-      plans: Object.values(PLANS),
+      // For each plan: the modules this hospital uses today that it would lock, so nobody finds out afterwards.
+      plans: await Promise.all(Object.values(PLANS).map(async (p) => ({ ...p, wouldLock: await lostOnPlan(db, tenantId, p.code, use) }))),
+    };
+  });
+
+  // What the people who run the hospital need to be told in good time: a trial about to end, an invoice past its date, a module that no longer takes new work.
+  app.get("/subscription/notices", { preHandler: staffGuard("team:manage") }, async (req) => {
+    const tenantId = staff(req).tid;
+    const t = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+    const use = await moduleUse(db, tenantId);
+    const lost = (plan: PlanCode) => lostOnPlan(db, tenantId, plan, use);
+    const daysLeft = t.status === "TRIAL" && t.trialEndsAt ? Math.max(0, Math.ceil((t.trialEndsAt.getTime() - Date.now()) / 86_400_000)) : null;
+    const due = await db.platformInvoice.findMany({ where: { tenantId, status: "DUE", dueDate: { lt: new Date() } }, orderBy: { dueDate: "asc" }, select: { dueDate: true, totalPaise: true } });
+    return {
+      trial: daysLeft !== null && daysLeft <= TRIAL_WARNING_DAYS ? { endsAt: t.trialEndsAt, daysLeft, plan: PLANS[t.planCode].label, wouldLock: await lost(t.planCode) } : null,
+      overdue: due[0] ? { count: due.length, paise: due.reduce((a, i) => a + i.totalPaise, 0), since: due[0].dueDate, locksOn: t.status === "SUSPENDED" ? null : lockDate(due[0].dueDate, t.billingGraceUntil) } : null,
+      locked: daysLeft === null || daysLeft === 0 ? await lost(t.planCode) : [],
     };
   });
 

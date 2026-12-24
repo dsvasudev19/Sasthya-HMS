@@ -1,21 +1,28 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { PLANS, monthOf } from "@hms/billing-core";
+import { GRACE_DAYS, HANDOVER_DAYS, MAX_GRACE_DAYS, MAX_HANDOVER_DAYS, PLANS, lockDate, monthOf } from "@hms/billing-core";
 import { enforceInput, generateInvoicesInput, payPlatformInvoiceInput, platformTenantPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { enforceBilling, generateInvoices, tenantUsage } from "@hms/db/platform-billing";
 import { clearTenantCache } from "../gates";
-import { platformGuard } from "../guards";
+import { platformGuard, startOfDay } from "../guards";
+import { patientsInCare } from "../moduleUse";
 import { platformInvoicePdf } from "../pdf";
 import { settlePlatformInvoice } from "../platformPay";
 import { httpError } from "../util";
 import { operatorAudit } from "./platformOps";
 
 const idParam = z.object({ id: z.string().uuid() });
+const DAY = 86_400_000;
+const endOfDay = (ymd: string) => new Date(startOfDay(ymd).getTime() + DAY - 1);
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Operator screens: every call is limited to Swasthya's own staff (platform tokens). */
 export default async function platformRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.addHook("preHandler", platformGuard);
+
+  /** Swasthya invoices past their due date, oldest first. */
+  const overdueOf = (tenantId: string) => db.platformInvoice.findMany({ where: { tenantId, status: "DUE", dueDate: { lt: new Date() } }, orderBy: { dueDate: "asc" }, select: { invoiceNo: true, dueDate: true, totalPaise: true } });
 
   const patientCount = (tenantId: string) => withTenant(db, tenantId, (tx) => tx.patient.count());
 
@@ -53,7 +60,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
       take: 200,
     });
     return Promise.all(tenants.map(async (t) => ({
-      id: t.id, name: t.name, slug: t.slug, kind: t.kind, status: t.status, planCode: t.planCode, trialEndsAt: t.trialEndsAt, createdAt: t.createdAt, suspendedReason: t.suspendedReason,
+      id: t.id, name: t.name, slug: t.slug, kind: t.kind, status: t.status, planCode: t.planCode, trialEndsAt: t.trialEndsAt, createdAt: t.createdAt, suspendedReason: t.suspendedReason, billingGraceUntil: t.billingGraceUntil, handoverUntil: t.handoverUntil,
       staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(t.id), lastInvoice: t.platformInvoices[0] ? { status: t.platformInvoices[0].status, totalPaise: t.platformInvoices[0].totalPaise, dueDate: t.platformInvoices[0].dueDate } : null,
     })));
   });
@@ -63,12 +70,13 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     const t = await db.tenant.findUnique({ where: { id }, include: { platformInvoices: { orderBy: { periodStart: "desc" }, take: 24 }, memberships: { include: { identity: true } } } });
     if (!t) throw httpError(404, "Hospital not found");
     const month = monthOf(new Date()).label;
-    return { ...t, patients: await patientCount(id), usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
+    const overdue = await overdueOf(id);
+    return { ...t, patients: await patientCount(id), inCare: await patientsInCare(db, id), overdue: overdue[0] ? { count: overdue.length, paise: overdue.reduce((a, i) => a + i.totalPaise, 0), since: overdue[0].dueDate, locksOn: lockDate(overdue[0].dueDate, t.billingGraceUntil) } : null, usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
   });
 
   app.patch("/platform/tenants/:id", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { extendTrialDays, suspendedReason, ...rest } = platformTenantPatch.parse(req.body);
+    const { extendTrialDays, suspendedReason, graceUntil, graceReason, handoverUntil, closeWithPatients, ...rest } = platformTenantPatch.parse(req.body);
     const t = await db.tenant.findUnique({ where: { id } });
     if (!t) throw httpError(404, "Hospital not found");
     const data: Record<string, unknown> = { ...rest };
@@ -79,9 +87,39 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     }
     if (rest.status === "SUSPENDED") data["suspendedReason"] = suspendedReason ?? "operator";
     if (rest.status && rest.status !== "SUSPENDED") data["suspendedReason"] = null;
+    const status = (data["status"] as string | undefined) ?? t.status;
+
+    // Switching a hospital back on while it still owes would be undone within the hour, so it always comes with a date and a reason.
+    const overdue = await overdueOf(id);
+    const reactivating = t.status === "SUSPENDED" || t.status === "CLOSED" ? status === "ACTIVE" || status === "TRIAL" : false;
+    if (reactivating && overdue[0] && (!graceUntil || !graceReason)) throw httpError(409, `${plural(overdue.length, "invoice")} still overdue since ${overdue[0].dueDate.toISOString().slice(0, 10)}. Give a date to pay by and a reason, or record the payment.`, { code: "GRACE_REQUIRED" });
+    if (graceUntil || graceReason) {
+      if (!graceUntil || !graceReason) throw httpError(400, "Extra time to pay needs both a date and a reason");
+      if (!overdue[0]) throw httpError(409, "This hospital has no overdue invoice to give more time for");
+      if (status === "SUSPENDED" || status === "CLOSED") throw httpError(409, "Reactivate the hospital to give it more time to pay");
+      const until = endOfDay(graceUntil);
+      if (until.getTime() <= Date.now() || until.getTime() > Date.now() + (MAX_GRACE_DAYS + 1) * DAY) throw httpError(400, `Choose a date from today up to ${MAX_GRACE_DAYS} days ahead`);
+      if (until.getTime() <= overdue[0].dueDate.getTime() + GRACE_DAYS * DAY) throw httpError(400, "The account would stay open past that date anyway. Choose a later one");
+      Object.assign(data, { billingGraceUntil: until, billingGraceReason: graceReason });
+    } else if (status === "SUSPENDED" || status === "CLOSED") Object.assign(data, { billingGraceUntil: null, billingGraceReason: null });
+
+    // Closing ends care records for good on the hospital's side: never by surprise while someone is in a bed, and always with time to take the records away.
+    let inCare: Awaited<ReturnType<typeof patientsInCare>> | null = null;
+    if (status === "CLOSED" && t.status !== "CLOSED") {
+      inCare = await patientsInCare(db, id);
+      if (inCare.admitted + inCare.emergency > 0 && !closeWithPatients) throw httpError(409, `${plural(inCare.admitted, "patient is", "patients are")} admitted and ${inCare.emergency} in the emergency department. Suspend the account instead, so staff can finish their care, or confirm that this hospital has moved them to other records.`, { code: "PATIENTS_IN_CARE", ...inCare });
+    }
+    if (handoverUntil) {
+      if (status !== "CLOSED") throw httpError(400, "A hand-over date is only for a closed account");
+      const until = endOfDay(handoverUntil);
+      if (until.getTime() <= Date.now() || until.getTime() > Date.now() + (MAX_HANDOVER_DAYS + 1) * DAY) throw httpError(400, `Choose a hand-over date from today up to ${MAX_HANDOVER_DAYS} days ahead`);
+      data["handoverUntil"] = until;
+    } else if (status === "CLOSED" && t.status !== "CLOSED") data["handoverUntil"] = new Date(Date.now() + HANDOVER_DAYS * DAY);
+    else if (status !== "CLOSED") data["handoverUntil"] = null;
+
     const updated = await db.tenant.update({ where: { id }, data });
     clearTenantCache(id);
-    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason: suspendedReason ?? null } });
+    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason: suspendedReason ?? graceReason ?? null, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}) } });
     return updated;
   });
 
