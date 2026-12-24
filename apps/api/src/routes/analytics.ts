@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { hasPermission, inScope, seesResults } from "../authz";
+import { hasPermission, inScope, need, seesResults } from "../authz";
 import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
@@ -18,9 +18,23 @@ const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 export default async function analyticsRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   // ── the dashboard: today at a glance ──
   app.get("/analytics/overview", { preHandler: staffGuard() }, async (req) => {
+    const { part } = z.object({ part: z.enum(["queue"]).optional() }).parse(req.query);
     const ids = req.access!.branchIds;
     const today = todayIst();
     const t = dayRange(today), y = dayRange(addDays(today, -1));
+    // A waiting-room screen asks every few seconds, all day, and shows only who is next: it gets that and nothing else, those with the doctor and those waiting first.
+    if (part === "queue") {
+      await need(req, "appointments:read");
+      return withTenant(db, staff(req).tid, async (tx) => {
+        const now = (status: ("SCHEDULED" | "CHECKED_IN" | "IN_PROGRESS")[], take: number) => tx.appointment.findMany({
+          where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to }, status: { in: status } }, orderBy: [{ scheduledAt: "asc" }], take,
+          select: { id: true, tokenNo: true, status: true, channel: true, scheduledAt: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { id: true, fullName: true } } },
+        });
+        const n = await tx.appointment.groupBy({ by: ["status"], where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to } }, _count: { _all: true } });
+        const of = (...st: string[]) => n.filter((r) => !st.length || st.includes(r.status)).reduce((a, r) => a + r._count._all, 0);
+        return { date: today, visits: { total: of(), waiting: of("CHECKED_IN"), inConsultation: of("IN_PROGRESS"), completed: of("COMPLETED") }, queue: [...(await now(["IN_PROGRESS", "CHECKED_IN"], 200)), ...(await now(["SCHEDULED"], 60))] };
+      });
+    }
     const money = hasPermission(req, "billing:read");
     const clinical = hasPermission(req, "appointments:read");
     const pharmacy = hasPermission(req, "pharmacy:read");

@@ -42,6 +42,9 @@ describe("analytics", () => {
     assert.equal(r.money.collectedPaise, 10_000);
     assert.equal(r.money.outstandingPaise, 35_000);
     assert.equal(r.queue.length, 2);
+    const board = (await call(rec, "GET", "/analytics/overview?part=queue")).body;
+    assert.deepEqual(Object.keys(board).sort(), ["date", "queue", "visits"], "a waiting-room screen gets the queue and nothing about money");
+    assert.deepEqual(board.queue.map((q: { status: string }) => q.status), ["CHECKED_IN", "SCHEDULED"]); assert.deepEqual([board.visits.total, board.visits.waiting], [2, 1]);
     const d = (await call(doc, "GET", "/analytics/overview")).body;
     assert.equal(d.money, undefined, "a doctor does not see takings");
     assert.equal(d.collectionsWeek, undefined);
