@@ -126,6 +126,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "abdm:read", group: "Compliance", label: "View ABHA details and ABDM records" },
   { key: "abdm:write", group: "Compliance", label: "Create ABHA, link care contexts, and export FHIR bundles" },
   { key: "exports:read", group: "Administration", label: "Download exports and manage scheduled reports" },
+  { key: "patients:export", group: "Administration", label: "Download the hospital's complete patient records" },
   { key: "security:manage", group: "Administration", label: "Sign-in security for the organization" },
   { key: "executive:read", group: "Administration", label: "View the executive dashboard" },
   { key: "audit:read", group: "Administration", label: "Read the audit trail" },
@@ -136,7 +137,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
 
 export type Permission = string;
 export const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
-const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage"];
+const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export"];
 
 export interface RoleDef { key: string; name: string; description: string; permissions: string[] }
 

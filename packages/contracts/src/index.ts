@@ -10,6 +10,8 @@ export const createPatientInput = z.object({
     .string()
     .regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number")
     .optional(),
+  /** Registering someone who arrived unidentified in the emergency department: links the new record to that visit. */
+  erVisitId: z.string().uuid().optional(),
 });
 export type CreatePatientInput = z.infer<typeof createPatientInput>;
 
@@ -297,11 +299,18 @@ export const teamUpdateInput = z.object({
 });
 export const teamRolesInput = z.object({ roles: z.array(roleKey).min(1).max(4) });
 export const subscriptionPlanInput = z.object({ planCode: planCodeSchema });
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const platformTenantPatch = z.object({
   planCode: planCodeSchema.optional(),
   status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional(),
   suspendedReason: z.string().trim().max(200).optional(),
   extendTrialDays: z.number().int().min(1).max(365).optional(),
+  // More time for an overdue invoice: required when a hospital that still owes is switched back on. The day is included.
+  graceUntil: ymd.optional(),
+  graceReason: z.string().trim().min(3).max(200).optional(),
+  // Closing: how long the organization admin can still download the records, and a deliberate yes when patients are still in the hospital's care.
+  handoverUntil: ymd.optional(),
+  closeWithPatients: z.boolean().optional(),
 });
 export const generateInvoicesInput = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/), tenantIds: z.array(z.string().uuid()).max(500).optional() });
 export const enforceInput = z.object({ tenantIds: z.array(z.string().uuid()).max(500).optional() });
