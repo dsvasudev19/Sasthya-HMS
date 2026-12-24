@@ -2,17 +2,62 @@ import { z } from "zod";
 
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);
 
+// ── dates ──
+const DAY_MS = 86_400_000;
+/** The calendar date in India, where every hospital here works, whatever zone the machine is in. */
+export const istDate = (at: Date | number = Date.now()): string => new Date(Number(at) + 5.5 * 3_600_000).toISOString().slice(0, 10);
+export const addDaysTo = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
+/** A day on the calendar that exists: 2026-02-30 is refused, not moved to March. */
+export const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-04-30").refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d, "That date does not exist");
+/** Two dates a person typed, in order. */
+export const datesInOrder = <T extends { fromDate: string; toDate: string }>(v: T) => v.toDate >= v.fromDate;
+
+export const OLDEST_AGE = 130;
+/** Why a date of birth cannot be right, or null. */
+export function birthDateProblem(ymd: string, today = istDate()): string | null {
+  if (ymd > today) return "The date of birth is in the future";
+  if (Number(today.slice(0, 4)) - Number(ymd.slice(0, 4)) > OLDEST_AGE) return `The date of birth is more than ${OLDEST_AGE} years ago`;
+  return null;
+}
+const birthDate = z.union([z.string(), z.date()]).transform((v) => (typeof v === "string" ? v.slice(0, 10) : v.toISOString().slice(0, 10))).pipe(ymdSchema)
+  .superRefine((d, ctx) => { const problem = birthDateProblem(d); if (problem) ctx.addIssue({ code: "custom", message: problem }); })
+  .transform((d) => new Date(`${d}T00:00:00Z`));
+/** How old someone is, when they do not know their birthday: an age, or just the year they were born. */
+const birthFields = {
+  dateOfBirth: birthDate.optional(),
+  ageYears: z.number().int().min(0).max(OLDEST_AGE, `An age can be at most ${OLDEST_AGE}`).optional(),
+  ageMonths: z.number().int().min(0).max(11).optional(),
+  birthYear: z.number().int().min(1850).max(2200).optional(),
+};
+const oneBirth = (v: { dateOfBirth?: Date; ageYears?: number; ageMonths?: number; birthYear?: number }) => [v.dateOfBirth, v.ageYears ?? v.ageMonths, v.birthYear].filter((x) => x !== undefined).length <= 1;
+const ONE_BIRTH = { message: "Give the date of birth, the age or the year of birth, only one of them", path: ["dateOfBirth"] };
+/**
+ * Turns whichever of those was given into a date and says whether it is an estimate. An age gives the date that makes the person exactly that old
+ * today; a year gives the middle of it. Nothing given: nothing to store.
+ */
+export function readBirth(v: { dateOfBirth?: Date; ageYears?: number; ageMonths?: number; birthYear?: number }, today = istDate()): { dateOfBirth: Date; dobEstimated: boolean } | Record<string, never> {
+  if (v.dateOfBirth) return { dateOfBirth: v.dateOfBirth, dobEstimated: false };
+  if (v.birthYear !== undefined) { const d = `${v.birthYear}-07-01`; return { dateOfBirth: new Date(`${d > today ? `${v.birthYear}-01-01` : d}T00:00:00Z`), dobEstimated: true }; }
+  if (v.ageYears === undefined && v.ageMonths === undefined) return {};
+  const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+  const month = m - 1 - (v.ageMonths ?? 0), last = new Date(Date.UTC(y - (v.ageYears ?? 0), month + 1, 0)).getUTCDate(); // 31 March less a month is the end of February
+  return { dateOfBirth: new Date(Date.UTC(y - (v.ageYears ?? 0), month, Math.min(d, last))), dobEstimated: true };
+}
+const yearIsPossible = (v: { birthYear?: number }) => v.birthYear === undefined || (v.birthYear <= Number(istDate().slice(0, 4)) && Number(istDate().slice(0, 4)) - v.birthYear <= OLDEST_AGE);
+const BIRTH_YEAR = { message: `The year of birth must be within the last ${OLDEST_AGE} years`, path: ["birthYear"] };
+const mobile = z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
+
 export const createPatientInput = z.object({
   fullName: z.string().trim().min(2).max(120),
   gender: genderSchema.optional(),
-  dateOfBirth: z.coerce.date().optional(),
-  phone: z
-    .string()
-    .regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number")
-    .optional(),
+  ...birthFields,
+  /** Not everyone has a phone. */
+  phone: mobile.optional(),
+  /** The person at the desk has looked at the similar records and this is someone else. */
+  notDuplicate: z.boolean().default(false),
   /** Registering someone who arrived unidentified in the emergency department: links the new record to that visit. */
   erVisitId: z.string().uuid().optional(),
-});
+}).refine(oneBirth, ONE_BIRTH).refine(yearIsPossible, BIRTH_YEAR);
 export type CreatePatientInput = z.infer<typeof createPatientInput>;
 
 export const patientDto = z.object({
@@ -21,6 +66,7 @@ export const patientDto = z.object({
   fullName: z.string(),
   gender: genderSchema.nullable(),
   dateOfBirth: z.coerce.date().nullable(),
+  dobEstimated: z.boolean().default(false),
   phone: z.string().nullable(),
   createdAt: z.coerce.date(),
 });
@@ -37,12 +83,23 @@ export type LoginInput = z.infer<typeof loginInput>;
 export const appointmentStatusSchema = z.enum(["SCHEDULED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "NO_SHOW"]);
 export type AppointmentStatus = z.infer<typeof appointmentStatusSchema>;
 
+/** Late by a few minutes is a patient being entered as they stand at the desk, not a visit in the past. */
+export const BOOKING_LATE_MINUTES = 15;
+export const BOOKING_MAX_DAYS = 365;
+/** What is wrong with the time of a new appointment, or null. PAST can be allowed for a visit that has already happened; nothing else can. */
+export function bookingTimeProblem(at: Date, now = new Date()): { code: "PAST" | "TOO_FAR"; message: string } | null {
+  if (at.getTime() < now.getTime() - BOOKING_LATE_MINUTES * 60_000) return { code: "PAST", message: "That time has already passed. Choose a time from now on." };
+  if (at.getTime() > now.getTime() + BOOKING_MAX_DAYS * DAY_MS) return { code: "TOO_FAR", message: "Appointments can be booked up to a year ahead." };
+  return null;
+}
 export const createAppointmentInput = z.object({
   patientId: z.string().uuid(),
   doctorId: z.string().uuid().optional(),
   scheduledAt: z.coerce.date(),
   channel: z.enum(["IN_PERSON", "TELE"]).default("IN_PERSON"),
   reason: z.string().trim().max(300).optional(),
+  /** Entering a visit that has already happened: why. Needs its own permission. */
+  backdateReason: z.string().trim().min(3, "Say why the visit is entered late").max(200).optional(),
 });
 export type CreateAppointmentInput = z.infer<typeof createAppointmentInput>;
 
@@ -67,8 +124,8 @@ export const addMemberInput = z.object({ patientId: z.string().uuid() });
 export const joinHospitalInput = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
   gender: genderSchema.optional(),
-  dateOfBirth: z.coerce.date().optional(),
-});
+  ...birthFields,
+}).refine(oneBirth, ONE_BIRTH).refine(yearIsPossible, BIRTH_YEAR);
 export const patientBookingInput = z.object({
   tenantId: z.string().uuid(),
   branchId: z.string().uuid().optional(),
@@ -131,7 +188,7 @@ export const consultationInput = z.object({
   vitals: vitalsSchema.optional(),
   diagnosis: z.string().trim().max(1000).optional(),
   advice: z.string().trim().max(2000).optional(),
-  followUpOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  followUpOn: ymdSchema.refine((d) => d >= istDate(), "The follow-up date has already passed").refine((d) => d <= addDaysTo(istDate(), 730), "The follow-up date is more than two years away").optional().nullable(),
   items: z.array(prescriptionItemInput).max(30).optional(),
 });
 
@@ -220,6 +277,8 @@ export const taskPatch = z.object({
   assignedTo: z.string().uuid().nullable().optional(),
   status: z.enum(["OPEN", "DONE", "CANCELLED"]).optional(),
 });
+/** A batch in hand has a date in the future, and no medicine is made to last twenty years: a longer date is a typing mistake. */
+const expiryDate = ymdSchema.refine((d) => d > istDate(), "This batch is already expired").refine((d) => d <= addDaysTo(istDate(), 20 * 366), "Check the expiry date: it is more than 20 years away");
 export const medicineImportRow = z.object({
   name: z.string().trim().min(2).max(120),
   strength: z.string().trim().max(40).optional(),
@@ -237,7 +296,7 @@ export const medicineImportRow = z.object({
   scheduleDrug: z.boolean().optional(),
   // Opening stock, all three or none.
   batchNo: z.string().trim().min(1).max(40).optional(),
-  expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  expiryDate: expiryDate.optional(),
   qty: z.number().int().min(1).max(1_000_000).optional(),
   costPaise: z.number().int().min(0).max(10_000_000).optional(),
 });
@@ -247,7 +306,7 @@ export const medicinePatch = medicineInput.partial().extend({ active: z.boolean(
 export const receiptInput = z.object({
   medicineId: z.string().uuid(),
   batchNo: z.string().trim().min(1).max(40),
-  expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  expiryDate,
   qty: z.number().int().min(1).max(1_000_000),
   costPaise: z.number().int().min(0).max(10_000_000).optional(),
 });
@@ -350,7 +409,15 @@ export const messagingSettingsInput = z.object({
 });
 export const manualMessageInput = z.object({ patientId: z.string().uuid(), text: z.string().trim().min(2).max(500) });
 export const languageSchema = z.enum(["en", "hi"]);
-export const patientPatchInput = z.object({ language: languageSchema.optional(), reminderOptOut: z.boolean().optional() });
+export const patientPatchInput = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  gender: genderSchema.nullable().optional(),
+  ...birthFields,
+  phone: mobile.nullable().optional(),
+  language: languageSchema.optional(),
+  reminderOptOut: z.boolean().optional(),
+}).refine(oneBirth, ONE_BIRTH).refine(yearIsPossible, BIRTH_YEAR);
+export const mergeInput = z.object({ retiredId: z.string().uuid(), reason: z.string().trim().min(5, "Say how you know this is the same person").max(300) });
 
 // ── accounts, team, subscription ──
 export const roleSchema = z.enum(["OWNER", "ADMIN", "DOCTOR", "NURSE", "RECEPTIONIST", "PHARMACIST", "LAB_TECH"]);
@@ -436,7 +503,14 @@ export const doctorScheduleInput = z.object({
   branchId: z.string().uuid(),
   slots: z.array(z.object({ weekday: z.number().int().min(0).max(6), startMinute: z.number().int().min(0).max(1439), endMinute: z.number().int().min(1).max(1440) }).refine((s) => s.startMinute < s.endMinute, "Start must be before end")).max(60),
 });
-export const doctorLeaveInput = z.object({ fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), reason: z.string().trim().max(200).optional() });
+const LEAVE_ORDER = { message: "The last day cannot be before the first", path: ["toDate"] };
+const leaveIsBounded = (v: { fromDate: string; toDate: string }) => v.toDate <= addDaysTo(v.fromDate, 366) && v.fromDate <= addDaysTo(istDate(), 366);
+const LEAVE_BOUNDS = { message: "Leave can start within the next year and last up to a year", path: ["toDate"] };
+export const doctorLeaveInput = z.object({ fromDate: ymdSchema, toDate: ymdSchema, reason: z.string().trim().max(200).optional() })
+  .refine(datesInOrder, LEAVE_ORDER).refine(leaveIsBounded, LEAVE_BOUNDS).refine((v) => v.toDate >= istDate(), { message: "Those days have already passed", path: ["toDate"] });
+/** Sick leave is often entered after the fact, so a month back is accepted. */
+export const leaveInput = z.object({ fromDate: ymdSchema, toDate: ymdSchema, kind: z.enum(["CASUAL", "SICK", "EARNED", "OTHER"]), reason: z.string().trim().max(300).optional() })
+  .refine(datesInOrder, LEAVE_ORDER).refine(leaveIsBounded, LEAVE_BOUNDS).refine((v) => v.fromDate >= addDaysTo(istDate(), -31), { message: "Leave can be entered up to a month late", path: ["fromDate"] });
 
 export const roleInput = z.object({
   key: z.string().trim().toUpperCase().regex(/^[A-Z][A-Z0-9_]{1,30}$/, "Letters, digits and underscores"),
@@ -446,7 +520,7 @@ export const roleInput = z.object({
 });
 export const rolePatch = z.object({ name: z.string().trim().min(2).max(60).optional(), description: z.string().trim().max(200).optional(), permissions: z.array(z.string().min(1).max(60)).max(100).optional() });
 export const conditionSchema = z.object({
-  attr: z.enum(["amountPaise", "discountPercent", "quantity", "hour", "weekday", "roles", "branchCode"]),
+  attr: z.enum(["amountPaise", "discountPercent", "quantity", "hour", "weekday", "roles", "branchCode", "userId", "date"]),
   op: z.enum(["eq", "ne", "gt", "gte", "lt", "lte", "in", "notIn", "containsAny", "notContainsAny"]),
   value: z.union([z.number(), z.string(), z.array(z.union([z.string(), z.number()]))]),
 });
@@ -509,14 +583,44 @@ export const purchaseOrderInput = z.object({
   notes: z.string().trim().max(300).optional(),
   lines: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(1_000_000), costPaise: money })).min(1).max(100),
   placeOrder: z.boolean().default(false),
-});
+}).refine((o) => new Set(o.lines.map((l) => l.medicineId)).size === o.lines.length, { message: "The same medicine is on the order twice. Put the whole quantity on one line.", path: ["lines"] });
+export const purchaseCloseInput = z.object({ reason: z.string().trim().min(3, "Say why the rest is not coming").max(200) });
 export const goodsReceiptInput = z.object({
   supplierId: z.string().uuid(),
   poId: z.string().uuid().optional(),
   billNo: z.string().trim().max(40).optional(),
-  billDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), qty: z.number().int().min(1).max(1_000_000), costPaise: money })).min(1).max(100),
+  billDate: ymdSchema.refine((d) => d <= istDate(), "The supplier's bill cannot be dated in the future").refine((d) => d >= addDaysTo(istDate(), -366), "The supplier's bill is more than a year old. Check the date.").optional(),
+  /** More than was ordered has arrived, within the allowed margin, and the person receiving it has seen that. */
+  acceptExtra: z.boolean().default(false),
+  lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money })).min(1).max(100),
   payment: z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() }).optional(),
 });
 export const supplierPaymentInput = z.object({ amountPaise: money.min(1), method: paymentMethodSchema, reference: z.string().trim().max(80).optional(), grnId: z.string().uuid().optional() });
 export const transferInput = z.object({ toBranchId: z.string().uuid(), items: z.array(z.object({ batchId: z.string().uuid(), qty: z.number().int().min(1).max(1_000_000) })).min(1).max(60), note: z.string().trim().max(200).optional() });
+
+// ── price list and charges for care ──
+export const FEE_CATEGORIES = { CONSULTATION: "Consultation", EMERGENCY: "Emergency", THEATRE: "Operation theatre", WARD: "Ward and nursing", PROCEDURE: "Procedure", CONSUMABLE: "Consumable", OTHER: "Other" } as const;
+export type FeeCategory = keyof typeof FEE_CATEGORIES;
+const feeCategory = z.enum(Object.keys(FEE_CATEGORIES) as [FeeCategory, ...FeeCategory[]]);
+export const feeItemInput = z.object({ name: z.string().trim().min(2).max(120), category: feeCategory.default("OTHER"), pricePaise: paise });
+export const feeItemPatch = z.object({ name: z.string().trim().min(2).max(120).optional(), category: feeCategory.optional(), pricePaise: paise.optional(), active: z.boolean().optional() });
+/** One thing done: from the price list, or in words with its own price (which needs the billing permission). */
+const chargeLine = z.object({
+  feeItemId: z.string().uuid().optional(),
+  description: z.string().trim().min(2).max(160).optional(),
+  quantity: z.number().int().min(1).max(1000).default(1),
+  unitPaise: paise.optional(),
+}).refine((l) => !!l.feeItemId || (!!l.description && l.unitPaise !== undefined), "Choose something from the price list, or give a description and a price");
+export type ChargeLine = z.infer<typeof chargeLine>;
+export const chargesInput = z.object({
+  items: z.array(chargeLine).min(1).max(30),
+  /** Made up by the screen for each press of Save, so that a retry on a bad connection is not a second charge. */
+  requestId: z.string().uuid().optional(),
+});
+export const optionalCharges = z.array(chargeLine).max(30).default([]);
+const noChargeReason = z.string().trim().min(3, "Say why there is no charge").max(200);
+export const noChargeInput = z.object({ reason: noChargeReason });
+export const noChargeField = noChargeReason.optional();
+export const chargeQuantityInput = z.object({ quantity: z.number().int().min(1).max(1000) });
+export const billCareInput = z.object({ items: optionalCharges, payment: z.object({ method: paymentMethodSchema, amountPaise: paise.min(1).optional(), reference: z.string().trim().max(80).optional() }).optional() });
+export const chargeSettingsInput = z.object({ teleBillAt: z.enum(["BOOKING", "START"]) });
