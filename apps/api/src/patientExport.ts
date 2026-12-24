@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { cell, CSV_BOM, type Cell } from "./exports";
 
-/** Every table that is part of a patient's record or bill, under the name a hospital would give it. Each becomes one spreadsheet with every column. */
+/** Every table that is part of a patient's record or bill, and the hospital's own books, under the name a hospital would give it. Each becomes one spreadsheet with every column. */
 export const PATIENT_TABLES = {
   patients: "Patients", appointments: "Appointments", consultations: "Consultations", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
   patient_allergies: "Allergies and how they changed", safety_overrides: "Medicine safety alerts answered",
@@ -16,6 +16,9 @@ export const PATIENT_TABLES = {
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
   audit_logs: "Audit trail",
+  // The hospital's own books: its prices, stock, purchases and closed days, so that nothing has to stay behind.
+  fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
+  stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts",
   // What the ids in the sheets above stand for.
   staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list",
 } as const;

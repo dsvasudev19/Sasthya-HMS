@@ -570,7 +570,7 @@ export default function Workforce() {
     queryFn: () =>
       api<{
         totalStaff: number
-        seatsLimit: number
+        seatsLimit: number | null
         onDutyNow: number
         shiftsToday: number
         onLeaveToday: number
@@ -607,7 +607,7 @@ export default function Workforce() {
             <p className="text-2xl font-bold text-ink">
               {stats.totalStaff}{' '}
               <span className="text-xs font-normal text-muted">
-                of {stats.seatsLimit.toLocaleString('en-IN')} allowed
+                {stats.seatsLimit === null ? 'no limit' : `of ${stats.seatsLimit.toLocaleString('en-IN')} allowed`}
               </span>
             </p>
           </div>

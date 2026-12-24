@@ -130,7 +130,7 @@ describe("inbox", () => {
 describe("organization overview for the admin", () => {
   it("shows people, roles and branches to whoever manages staff, and nobody else", async () => {
     const o = (await call(adminTok, "GET", "/analytics/organization")).body;
-    assert.ok(o.people.total >= 3 && o.seats.used >= 3 && o.seats.limit >= o.seats.used);
+    assert.ok(o.people.total >= 3 && o.seats.used >= 3 && (o.seats.limit === null || o.seats.limit >= o.seats.used));
     assert.ok(o.access.roles.some((r: { key: string }) => r.key === "OWNER"));
     assert.ok(Array.isArray(o.branches) && o.branches.length >= 1 && Array.isArray(o.modules));
     assert.ok(!JSON.stringify(o).includes(T.receptionist.phone), "full phone numbers are not exposed");

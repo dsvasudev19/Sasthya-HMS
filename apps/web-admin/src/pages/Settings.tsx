@@ -26,17 +26,17 @@ function Team() {
 }
 
 interface Subscription {
-  plan: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number }
+  plan: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number | null; messageQuota: number }
   status: string
   trialDaysLeft: number | null
   effectivePlan: string
-  seats: { used: number; limit: number }
+  seats: { used: number; limit: number | null }
   usage: { month: string; patientsAdded: number; messagesSent: number; estimate: { subtotalPaise: number; gstPaise: number; totalPaise: number } }
   onlinePayments: boolean
   /** GST on the subscription, or null when Swasthya's operator is not registered. */
   gstPercent: number | null
   invoices: { id: string; invoiceNo: string; periodStart: string; totalPaise: number; status: 'DUE' | 'PAID' | 'VOID'; dueDate: string }[]
-  plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[]; wouldLock: ModuleUse[] }[]
+  plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number | null; messageQuota: number; features: string[]; wouldLock: ModuleUse[] }[]
 }
 
 /** What a plan adds, in the words of the menu. What every plan has is said in one line below the list. */
@@ -58,7 +58,7 @@ function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
               <p className="font-semibold">{p.label}</p>
               <p className="mt-2 text-2xl font-bold tracking-tight">{p.monthlyPaise ? `${rupees(p.monthlyPaise)}` : rupees(p.perPatientPaise)}<span className="text-sm font-medium text-muted">{p.monthlyPaise ? ' / month' : ' / new patient'}</span></p>
               <ul className="mt-3 space-y-1 text-xs text-muted">
-                <li>{p.seats >= 1000 ? 'Up to 1,000 staff' : `Up to ${p.seats} staff`}</li>
+                <li>{p.seats === null ? 'No limit on staff' : `Up to ${p.seats} staff`}</li>
                 {p.features.flatMap((f) => MODULE[f] ?? []).map((m) => <li key={m}>{m === MODULE['messaging'] ? `${m}, ${p.messageQuota} a month included` : m}</li>)}
                 <li>Appointments, consultations, billing, health cards</li>
               </ul>
@@ -84,7 +84,7 @@ function Subscription() {
     <div className="space-y-6">
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Status</p><p className="mt-1 text-xl font-bold">{s.status === 'TRIAL' ? `Free trial, ${s.trialDaysLeft} days left` : s.status === 'ACTIVE' ? 'Active' : s.status.charAt(0) + s.status.slice(1).toLowerCase()}</p><p className="mt-1 text-xs text-muted">{s.plan.label} plan{s.status === 'TRIAL' ? ' after the trial' : ''}</p></div>
-        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">of {s.seats.limit.toLocaleString('en-IN')}</span></p></div>
+        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">{s.seats.limit === null ? 'no limit' : `of ${s.seats.limit.toLocaleString('en-IN')}`}</span></p></div>
         <div className="rounded-2xl bg-brand-100 p-5 ring-1 ring-brand-200"><p className="text-xs text-brand-800">This month so far ({s.usage.month}){s.gstPercent ? ', with GST' : ''}</p><p className="mt-1 text-xl font-bold">{rupees(s.usage.estimate.totalPaise)}</p><p className="mt-1 text-xs text-brand-800">{s.usage.patientsAdded} new patients · {s.usage.messagesSent}{quota ? ` of ${quota}` : ''} messages</p></div>
       </div>
       <PlanCards s={s} canChange={can('subscription:manage')} />

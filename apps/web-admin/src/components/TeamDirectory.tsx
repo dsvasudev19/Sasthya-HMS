@@ -37,7 +37,7 @@ export interface Member {
 interface Invite { id: string; name: string; email: string | null; phone: string | null; roles: string[]; invitedAt: string; expiresAt: string; expired: boolean }
 interface Delivery { sent: boolean; to: string[] }
 interface Invited { invite: Invite; link: string; temporaryPassword?: string; delivery: Delivery }
-interface Team { members: Member[]; invites: Invite[]; seats: { members: number; invited: number; used: number; limit: number }; messaging: boolean }
+interface Team { members: Member[]; invites: Invite[]; seats: { members: number; invited: number; used: number; limit: number | null }; messaging: boolean }
 
 const delivered = (d: Delivery) => (d.sent ? `Sent to ${d.to.join(' and ')}. You can also pass the link on yourself.` : 'Messages are not connected, so pass the link on yourself, for example on WhatsApp.')
 
@@ -199,7 +199,7 @@ export default function TeamDirectory() {
             />
           </div>
           <span className="text-xs text-muted">
-            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({`${seats.used} of ${seats.limit} in use`})
+            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({seats.limit === null ? 'no limit' : `${seats.used} of ${seats.limit} in use`})
           </span>
         </div>
 

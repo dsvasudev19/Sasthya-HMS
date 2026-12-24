@@ -5,7 +5,7 @@ import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 
 interface Org {
-  seats: { used: number; limit: number }
+  seats: { used: number; limit: number | null }
   people: { total: number; activeLast7d: number; neverSignedIn: number; idle30d: number; idleList: { id: string; name: string | null; phone: string; lastSignIn: string | null; roles: string[] }[] }
   access: { roles: { key: string; name: string; system: boolean; permissions: number | 'all'; people: number }[]; customRoles: number; policies: number; policiesOn: number }
   security: { eventsLast7d: number }
@@ -19,12 +19,12 @@ const ACTION: Record<string, string> = { 'access.role.create': 'Created a role',
 export default function Organization() {
   const { data: o } = useQuery({ queryKey: ['organization'], queryFn: () => api<Org>('/analytics/organization') })
   if (!o) return <p className="py-16 text-center text-sm text-muted">Loading…</p>
-  const seatPct = Math.round((o.seats.used / Math.max(1, o.seats.limit)) * 100)
+  const seatPct = o.seats.limit === null ? 0 : Math.round((o.seats.used / Math.max(1, o.seats.limit)) * 100)
   return (
     <div className="space-y-5 pb-6">
       <div><h1 className="text-2xl font-bold tracking-tight">Organization</h1><p className="text-sm text-muted">People, access and branches. Change roles, policies and branches in <Link className="font-semibold text-brand-700 hover:underline" to="/settings">Settings</Link>.</p></div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Staff accounts" value={`${o.seats.used} of ${o.seats.limit.toLocaleString('en-IN')}`} sub={`${seatPct}% of plan used`} tone={seatPct >= 90 ? 'warn' : 'plain'} />
+        <Kpi label="Staff accounts" value={o.seats.limit === null ? String(o.seats.used) : `${o.seats.used} of ${o.seats.limit.toLocaleString('en-IN')}`} sub={o.seats.limit === null ? 'No limit in your plan' : `${seatPct}% of plan used`} tone={seatPct >= 90 ? 'warn' : 'plain'} />
         <Kpi label="Active this week" value={o.people.activeLast7d} sub={`of ${o.people.total} people`} />
         <Kpi label="Not signed in for 30 days" value={o.people.idle30d} sub={`${o.people.neverSignedIn} never signed in`} tone={o.people.idle30d ? 'warn' : 'plain'} />
         <Kpi label="Security events, 7 days" value={o.security.eventsLast7d} sub="failed or blocked sign-ins" tone={o.security.eventsLast7d > 10 ? 'alert' : 'plain'} />

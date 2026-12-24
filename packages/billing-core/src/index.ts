@@ -30,7 +30,7 @@ export interface Plan {
   monthlyPaise: number;
   /** Fee per newly registered patient, once for life, in paise (before GST). */
   perPatientPaise: number;
-  /** Staff accounts allowed. */
+  /** Staff accounts allowed. Infinity is no limit, and reaches a screen as null. */
   seats: number;
   /** Text messages included per month, once an SMS service is connected; each message above this is billed at MESSAGE_OVERAGE_PAISE. */
   messageQuota: number;
@@ -40,7 +40,7 @@ export interface Plan {
 export const PLANS: Record<PlanCode, Plan> = {
   PAY_PER_PATIENT: { code: "PAY_PER_PATIENT", label: "Pay per patient", monthlyPaise: 0, perPatientPaise: 20_000, seats: 3, messageQuota: 0, features: ["cards", ...COMMON] },
   STARTER: { code: "STARTER", label: "Starter", monthlyPaise: 1_000_000, perPatientPaise: 0, seats: 10, messageQuota: 500, features: ["cards", "pharmacy", "lab", "messaging", ...COMMON] },
-  UNLIMITED: { code: "UNLIMITED", label: "Unlimited", monthlyPaise: 2_000_000, perPatientPaise: 0, seats: 1000, messageQuota: 2000, features: ["cards", "pharmacy", "lab", "messaging", "multi_branch", "ipd", "insurance", "ot", "emergency", "workforce", ...COMMON] },
+  UNLIMITED: { code: "UNLIMITED", label: "Unlimited", monthlyPaise: 2_000_000, perPatientPaise: 0, seats: Infinity, messageQuota: 2000, features: ["cards", "pharmacy", "lab", "messaging", "multi_branch", "ipd", "insurance", "ot", "emergency", "workforce", ...COMMON] },
 };
 
 /** Cost passed through for each message beyond the plan quota: Rs 0.25. */
