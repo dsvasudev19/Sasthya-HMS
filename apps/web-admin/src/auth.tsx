@@ -26,7 +26,7 @@ export interface Me {
   user: { id: string; name: string | null; role: string; roles: string[]; /** The number or email this person signs in with. */ signInAs?: string | null }
   tenant: Tenant
   /** What this installation is connected to. Something that needs a missing one says so instead of being offered. */
-  services?: { messages: boolean; email: boolean; push: boolean; payments: boolean; video: boolean; freeText: boolean }
+  services?: { messages: boolean; whatsapp: boolean; email: boolean; push: boolean; payments: boolean; video: boolean; freeText: boolean }
   permissions: string[]
   branches: Branch[]
   mustChangePassword: boolean
@@ -95,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.setToken(r.token)
     moneyUser(r.user.id)
     draftUser(r.user.id)
-    const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
+    const next: Me = { user: r.user, tenant: r.tenant, services: r.services, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
     if (meRef.current && whoKey(meRef.current) !== whoKey(next)) forgetDrafts()
     session.show(whoKey(next))
     session.setLocked(false)

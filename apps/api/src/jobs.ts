@@ -1,6 +1,8 @@
 import type { PrismaClient } from "@hms/db";
 export { runDueSchedules } from "./exports";
 export { purgeLogs } from "./syslog";
+export { paperOf } from "./paperFiles";
+export { sendDaySummaries } from "./daySummary";
 import { purgeAuthRows } from "./session";
 
 /** Work that belongs to the API's own tables and reports but is done by the background worker (apps/worker), so that it runs once however many API servers there are. */

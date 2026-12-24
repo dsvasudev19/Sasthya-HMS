@@ -3,6 +3,7 @@ import { ArrowRight, CalendarPlus, CheckCircle2, PenLine, Printer, Share2 } from
 import { useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import SendToPatient from '../../components/SendToPatient'
 import { Pill, Problem } from '../../components/States'
 import { Button } from '../../components/ui'
 import { api, printPdf } from '../../lib/api'
@@ -45,6 +46,7 @@ export default function Signed({ b, c, fresh, onAmend, onBook, children }: { b: 
           {fresh && can('clinical:write') && <NextPatient focus={fresh} />}
           <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate(undefined)}><Printer size={16} /> {print.isPending ? 'Preparing…' : 'Print prescription'}</Button>
           <Button variant="ghost" disabled={share.isPending} onClick={() => share.mutate()}><Share2 size={16} /> Share</Button>
+          {can('clinical:write') && <SendToPatient path={`/consultations/${c.id}/send`} what="prescription" />}
           {onBook && <Button variant="ghost" onClick={onBook}><CalendarPlus size={16} /> {b.nextVisit ? 'Book another visit' : 'Book the follow-up'}</Button>}
           {mine && <Button variant="ghost" onClick={onAmend}><PenLine size={16} /> Correct this note</Button>}
         </div>

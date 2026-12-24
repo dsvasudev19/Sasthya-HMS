@@ -14,14 +14,20 @@ import type { MessageRow, MessagingSettings, PatientRow } from '../lib/types'
 
 const BADGE = { SENT: 'bg-surface text-ink ring-1 ring-line', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-700', SKIPPED: 'bg-stone-200 text-stone-600' } as const
 const STATE: Record<MessageRow['status'], string> = { QUEUED: 'Waiting to go', SENT: 'Sent', DELIVERED: 'Delivered', FAILED: 'Failed', SKIPPED: 'Not sent' }
-const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Written by hand', OTP: 'Sign-in code', FEEDBACK: 'Feedback request', PAYMENT_LINK: 'Payment link', TELE_READY: 'Video visit is ready' }
-const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText'>; title: string; hint: string }[] = [
+const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Written by hand', OTP: 'Sign-in code', FEEDBACK: 'Feedback request', PAYMENT_LINK: 'Payment link', BILL_COPY: 'Bill', PAYMENT_RECEIVED: 'Receipt', RX_COPY: 'Prescription', REPORT_COPY: 'Lab report', TELE_READY: 'Video visit is ready' }
+const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText' | 'whatsapp' | 'whatsappConnected'>; title: string; hint: string }[] = [
   { key: 'appointmentConfirmed', title: 'Booking confirmation', hint: 'Sent right after an appointment is booked.' },
   { key: 'appointmentReminder', title: 'Appointment reminder', hint: 'One reminder within 24 hours of the visit. Skipped for same-day bookings.' },
   { key: 'followUpReminder', title: 'Follow-up reminder', hint: 'The day before the follow-up date the doctor set.' },
   { key: 'cardExpiry', title: 'Health card expiry', hint: 'One reminder in the last 7 days of a care plan, unless it was renewed.' },
   { key: 'reportReady', title: 'Lab report ready', hint: 'When a report is released to the patient.' },
+  { key: 'receiptAfterPayment', title: 'Receipt after a payment', hint: 'When a patient has paid. Not for money from insurers and companies.' },
 ]
+/** What can go by WhatsApp instead of SMS. Papers go there as the PDF itself, by SMS as a private link. */
+const BY_WHATSAPP = ['APPOINTMENT_CONFIRMED', 'APPOINTMENT_REMINDER', 'FOLLOWUP_REMINDER', 'CARD_EXPIRY', 'REPORT_READY', 'TELE_READY', 'PAYMENT_LINK', 'FEEDBACK', 'BILL_COPY', 'PAYMENT_RECEIVED', 'RX_COPY', 'REPORT_COPY']
+
+/** These carry a private link that runs out, so they are sent again from the bill, the visit or the report. */
+const PAPERS = ['BILL_COPY', 'PAYMENT_RECEIVED', 'RX_COPY', 'REPORT_COPY']
 
 function Toggle({ on, onChange, disabled, label }: { label: string; on: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
@@ -38,7 +44,7 @@ function Settings() {
   const qc = useQueryClient()
   const canEdit = can('settings:write')
   const q = useSettings()
-  const save = useMutation({ mutationFn: ({ freeText: _, ...s }: MessagingSettings) => api<MessagingSettings>('/settings/messaging', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: (s) => { qc.setQueryData(['messaging-settings'], s); toast('Saved') } })
+  const save = useMutation({ mutationFn: ({ freeText: _, whatsappConnected: _w, ...s }: MessagingSettings) => api<MessagingSettings>('/settings/messaging', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: (s) => { qc.setQueryData(['messaging-settings'], s); toast('Saved') } })
   const [quiet, setQuiet] = useState<{ quietFrom: string; quietTo: string } | null>(null)
   const saved = q.data?.quietFrom
   useEffect(() => setQuiet(null), [saved, q.data?.quietTo])
@@ -58,6 +64,12 @@ function Settings() {
         {([['quietFrom', 'From'], ['quietTo', 'Until']] as const).map(([k, l]) => <label key={k} className="grid gap-1 text-sm font-medium">{l}<input type="time" required disabled={!canEdit} className={`${inputCls} !w-36`} value={at[k]} onChange={(e) => setQuiet({ quietFrom: at.quietFrom, quietTo: at.quietTo, [k]: e.target.value })} /></label>)}
         {quiet && canEdit && <Button type="submit" disabled={save.isPending}>Save</Button>}
       </form>
+      <fieldset className="rounded-2xl p-4 ring-1 ring-line" disabled={!canEdit || !data.whatsappConnected || save.isPending}>
+        <legend className="px-1 font-semibold">By WhatsApp</legend>
+        {data.whatsappConnected ? <p className="text-sm text-muted">Tick what goes by WhatsApp to patients who agreed to it. Record the agreement on the patient’s page. Everybody else, and anyone whose number is not on WhatsApp, gets an SMS.</p>
+          : <p className="text-sm text-muted">WhatsApp is not connected on this installation, so everything goes by SMS. It needs a WhatsApp Business account with Meta and approved texts; whoever runs this installation sets it up.</p>}
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">{BY_WHATSAPP.map((k) => <label key={k} className={clsx('flex items-center gap-2 text-sm', !data.whatsappConnected && 'text-muted')}><input type="checkbox" className="size-4 accent-brand-700" checked={data.whatsapp.includes(k)} onChange={(e) => save.mutate({ ...data, whatsapp: e.target.checked ? [...data.whatsapp, k] : data.whatsapp.filter((x) => x !== k) })} /> {LABEL[k]}</label>)}</div>
+      </fieldset>
       {!canEdit && <p className="text-sm text-muted">Your administrator can change these.</p>}
       <Problem error={save.error} />
       <p className="text-xs text-muted">Patients can opt out of reminders (booking confirmations and report alerts are always sent). Messages go out in the patient's language, English or Hindi.</p>
@@ -113,10 +125,10 @@ export default function Messages() {
                 <tr key={m.id} className="[&>td]:!align-top">
                   <td className="whitespace-nowrap text-muted">{fmtDate(m.createdAt)}<span className="block text-xs">{fmtTime(m.createdAt)}</span></td>
                   <td className="font-medium">{m.patient?.fullName ?? '-'}<span className="block text-xs font-normal tabular-nums text-muted">{m.toPhone}</span></td>
-                  <td className="text-muted">{LABEL[m.template] ?? 'Message'}</td>
-                  <td className="max-w-sm text-sm text-muted">{m.body}{m.error && <span className="mt-1 block font-medium text-red-600">{m.error}</span>}</td>
+                  <td className="text-muted">{LABEL[m.template] ?? 'Message'}{m.channel === 'WHATSAPP' && <span className="block text-xs">by WhatsApp</span>}</td>
+                  <td className="max-w-sm text-sm text-muted">{m.body}{m.error && <span className={clsx('mt-1 block font-medium', m.status === 'FAILED' ? 'text-red-600' : 'text-ink')}>{m.error}</span>}</td>
                   <td><Pill className={BADGE[m.status]}>{m.status === 'QUEUED' && m.attempts > 0 ? 'Trying again' : STATE[m.status]}</Pill></td>
-                  <td className="text-right">{m.status === 'FAILED' && can('messages:write') && <Button size="sm" variant="ghost" disabled={retry.isPending} onClick={() => retry.mutate(m.id)} aria-label={`Send again to ${m.patient?.fullName ?? m.toPhone}`}><RotateCw size={14} /> Send again</Button>}</td>
+                  <td className="text-right">{m.status === 'FAILED' && can('messages:write') && !PAPERS.includes(m.template) && <Button size="sm" variant="ghost" disabled={retry.isPending} onClick={() => retry.mutate(m.id)} aria-label={`Send again to ${m.patient?.fullName ?? m.toPhone}`}><RotateCw size={14} /> Send again</Button>}</td>
                 </tr>
               ))}
             </Table>

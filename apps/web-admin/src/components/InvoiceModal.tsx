@@ -1,3 +1,4 @@
+import SendToPatient from './SendToPatient'
 import { stateTaxName } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, FileDown, Link2, MessageCircle, Printer, ReceiptText, Share2 } from 'lucide-react'
@@ -200,6 +201,7 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
                 {phone && /^[6-9]\d{9}$/.test(phone) && !dead && <a className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200" href={`https://wa.me/91${phone}?text=${encodeURIComponent(waText(inv, balance))}`} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp</a>}
                 <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => shareFile(`/invoices/${invoiceId}/pdf`, `${inv.invoiceNo}.pdf`))}><Share2 size={16} /> Share PDF</Button>
                 <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => openFile(`/invoices/${invoiceId}/pdf`))}><FileDown size={16} /> Open PDF</Button>
+                {inv.patient?.phone && !dead && can('billing:write') && <SendToPatient path={`/invoices/${invoiceId}/send`} what={open ? 'bill' : 'receipt'} className="col-span-2" />}
               </div>
               <Problem error={paper.error} />
             </section>

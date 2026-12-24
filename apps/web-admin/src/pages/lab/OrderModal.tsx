@@ -1,3 +1,4 @@
+import SendToPatient from '../../components/SendToPatient'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { AlertCircle, Eye, History, PenLine, Printer, Send, Share2, ShieldCheck, Tag } from 'lucide-react'
@@ -272,6 +273,7 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
           <div className="flex flex-wrap gap-2">
             <Button className="flex-1" disabled={file.isPending} onClick={() => file.mutate('print')}><Printer size={16} /> {file.isPending ? 'Preparing…' : 'Print the report'}</Button>
             <Button variant="ghost" disabled={file.isPending} onClick={() => file.mutate('share')}><Share2 size={16} /> Share</Button>
+            <SendToPatient path={`/lab/orders/${order.id}/send`} what="report" />
             <Button variant="ghost" disabled={file.isPending} onClick={() => file.mutate('preview')}><Eye size={16} /> Open</Button>
             {mayVerify && <Button variant="ghost" onClick={() => turn('amend')}><PenLine size={16} /> Correct the report</Button>}
           </div>

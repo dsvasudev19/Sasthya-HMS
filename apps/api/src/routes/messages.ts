@@ -2,10 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { manualMessageInput, messagingSettingsInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { enqueueManual, getSettings, saveSettings } from "@hms/notifications";
+import { enqueueManual, getSettings, PAPER_TEMPLATES, saveSettings } from "@hms/notifications";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { hideLinks } from "../papers";
 import { inUse } from "../patients";
 import { httpError } from "../util";
 
@@ -13,7 +14,7 @@ export default async function messagesRoutes(app: FastifyInstance, { db, freeTex
   app.addHook("preHandler", featureGate(db, "messaging"));
   app.get("/messages", { preHandler: staffGuard("messages:read") }, async (req) => {
     const { status, q, before } = z.object({ status: z.enum(["QUEUED", "SENT", "DELIVERED", "FAILED", "SKIPPED"]).optional(), q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
-    return withTenant(db, staff(req).tid, (tx) =>
+    const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.message.findMany({
         where: { ...(status ? { status } : {}), ...olderThan(before), ...(q ? { OR: [{ toPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } : {}) },
         omit: { vars: true, sendingAt: true, expiresAt: true },
@@ -22,6 +23,7 @@ export default async function messagesRoutes(app: FastifyInstance, { db, freeTex
         take: 100,
       }),
     );
+    return rows.map((m) => (PAPER_TEMPLATES.includes(m.template) ? { ...m, body: hideLinks(m.body) } : m));
   });
 
   // Messages sent so far this calendar month (IST), by status. Used for plan quotas.
@@ -56,20 +58,22 @@ export default async function messagesRoutes(app: FastifyInstance, { db, freeTex
       const m = await tx.message.findUnique({ where: { id } });
       if (!m) throw httpError(404, "Message not found");
       if (m.status !== "FAILED") throw httpError(409, "Only failed messages can be retried");
+      if (PAPER_TEMPLATES.includes(m.template)) throw httpError(409, "Send it again from the bill, the visit or the report: the link in this message may have expired.");
       return tx.message.update({ where: { id }, data: { status: "QUEUED", attempts: 0, error: null, sendingAt: null, sentAt: null, nextAttemptAt: new Date() } });
     });
   });
 
   app.get("/settings/messaging", { preHandler: staffGuard("messages:read") }, async (req) =>
-    ({ ...(await withTenant(db, staff(req).tid, (tx) => getSettings(tx, staff(req).tid))), freeText }),
+    ({ ...(await withTenant(db, staff(req).tid, (tx) => getSettings(tx, staff(req).tid))), freeText, whatsappConnected: app.services.whatsapp }),
   );
   app.put("/settings/messaging", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = messagingSettingsInput.parse(req.body);
+    if (input.whatsapp?.length && !app.services.whatsapp) throw httpError(409, "WhatsApp is not connected on this installation", { code: "NO_WHATSAPP" });
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
       const saved = await saveSettings(tx, tenantId, input);
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.messaging", entity: "tenant_settings", meta: input } });
-      return { ...saved, freeText };
+      return { ...saved, freeText, whatsappConnected: app.services.whatsapp };
     });
   });
 }

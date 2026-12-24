@@ -18,7 +18,10 @@ import { isBusy, readiness, registerObservability, registerProbes } from "./obse
 import { RATE_MAX, rateKey, SharedRateStore } from "./rateStore";
 import type { Redis } from "ioredis";
 import pushTokenRoutes from "./routes/pushTokens";
-import messageReportRoutes from "./routes/messageReports";
+import messageReportRoutes, { type ReportTokens } from "./routes/messageReports";
+import accountingRoutes from "./routes/accounting";
+import daySummaryRoutes from "./routes/daySummary";
+import paperRoutes, { publicPaperRoutes } from "./routes/papers";
 import platformSystemRoutes from "./routes/platformSystem";
 import { ZodError } from "zod";
 import type { AccessClaims } from "@hms/auth";
@@ -106,7 +109,7 @@ import wasteRoutes from "./routes/waste";
 
 declare module "fastify" { interface FastifyInstance { /** Null when this installation has no ABDM connection. */ abdm: Abdm | null } }
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmPlatform | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmPlatform | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: ReportTokens; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
   if (opts.devCodes && process.env["NODE_ENV"] === "production") throw new Error("AUTH_DEV_CODES must not be set in production: it returns one-time codes to whoever asks");
   configureAuthz(db);
@@ -127,7 +130,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   registerObservability(app, { metrics, db });
 
   app.decorate("operatorSecondStep", opts.operatorSecondStep ?? true);
-  app.decorate("services", { messages: opts.messagingLive ?? false, payments: !!opts.gateway, video: opts.video ?? videoService() !== "NONE", email: (opts.messagingLive ?? false) && !!opts.provider.email, push: opts.push ?? false, freeText: opts.provider.freeText !== false });
+  app.decorate("services", { messages: opts.messagingLive ?? false, whatsapp: (opts.messagingLive ?? false) && !!opts.provider.whatsapp, payments: !!opts.gateway, video: opts.video ?? videoService() !== "NONE", email: (opts.messagingLive ?? false) && !!opts.provider.email, push: opts.push ?? false, freeText: opts.provider.freeText !== false });
 
   // A POST or DELETE with nothing to say (complete a visit, void a bill) is still a valid request, even when the client labels it as JSON.
   const parseJson = app.getDefaultJsonParser("error", "error");
@@ -206,6 +209,10 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(platformSystemRoutes, { db });
   await app.register(announcementRoutes, { db });
   await app.register(messagesRoutes, { db, freeText: opts.provider.freeText !== false });
+  await app.register(accountingRoutes, { db });
+  await app.register(daySummaryRoutes, account);
+  await app.register(paperRoutes, { db });
+  await app.register(publicPaperRoutes, { db });
   await app.register(messageReportRoutes, { db, tokens: opts.reportTokens ?? {} });
   await app.register(pushTokenRoutes, { db });
   await app.register(billingRoutes, { db, gateway: opts.gateway ?? null });

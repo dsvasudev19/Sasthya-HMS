@@ -1,4 +1,4 @@
-import { housekeeping, purgeLogs, runDueSchedules } from "@hms/api/jobs";
+import { housekeeping, paperOf, purgeLogs, runDueSchedules, sendDaySummaries } from "@hms/api/jobs";
 import { monthOf } from "@hms/billing-core";
 import { escalateLabAlerts } from "@hms/db/lab";
 import { remindWardAlerts } from "@hms/db/ward";
@@ -38,7 +38,7 @@ export function workerJobs(o: { provider: MessageProvider; push: PushProvider | 
     },
     {
       name: "messages", tenants: [...LIVE], everyMs: 10_000, budgetMs: 90_000, maxBackoffMs: 10 * MINUTE,
-      async run({ db, scope, signal, log }) { const r = await deliverDue(db, o.provider, new Date(), 40, [scope], signal); if (r.sent || r.retried || r.failed) log.info(r, "messages"); if (r.stopped) throw new Error(r.stopped); return { more: r.more }; },
+      async run({ db, scope, signal, log }) { const r = await deliverDue(db, o.provider, new Date(), 40, [scope], signal, (tenantId, messageId) => paperOf(db, tenantId, messageId)); if (r.sent || r.retried || r.failed) log.info(r, "messages"); if (r.stopped) throw new Error(r.stopped); return { more: r.more }; },
     },
     {
       name: "reports", tenants: [...LIVE], everyMs: 15 * MINUTE, budgetMs: 5 * MINUTE,
@@ -49,6 +49,11 @@ export function workerJobs(o: { provider: MessageProvider; push: PushProvider | 
         });
         if (made) log.info({ made }, "reports");
       },
+    },
+    {
+      // The owner's evening summary, once a day for each person who asked for it.
+      name: "day-summary", tenants: [...LIVE], everyMs: 2 * MINUTE, budgetMs: 2 * MINUTE,
+      async run({ db, scope, log }) { const r = await sendDaySummaries(db, o.provider, scope); if (r.sent || r.failed) log.info(r, "evening summaries"); },
     },
     {
       // Trials that end, hospitals with overdue invoices, and those that have paid.

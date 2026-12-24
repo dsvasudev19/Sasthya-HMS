@@ -150,7 +150,7 @@ describe("a module that is not switched on", () => {
 
 describe("what needs an outside service", () => {
   it("is reported by the server, so that a screen can say it is missing", async () => {
-    assert.deepEqual((await ask("GET", "/me")).body.services, { messages: false, email: false, push: false, payments: false, video: true, freeText: true });
+    assert.deepEqual((await ask("GET", "/me")).body.services, { messages: false, whatsapp: false, email: false, push: false, payments: false, video: true, freeText: true });
     const setup = (await ask("GET", "/setup/status")).body.steps.find((s: { key: string }) => s.key === "messages");
     assert.match(setup.detail, /No SMS service is connected/);
   });
