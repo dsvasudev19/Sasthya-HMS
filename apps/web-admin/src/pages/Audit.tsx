@@ -1,58 +1,56 @@
-import { useInfiniteQuery } from '@tanstack/react-query'
-import clsx from 'clsx'
-import { FileText, Shield, ShieldAlert, UserCog } from 'lucide-react'
-import { useState } from 'react'
+import { istDate } from '@hms/contracts'
+import { Empty, LoadError, Loading, PageHeader, Table, Toolbar } from '@hms/ui-web'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { Link, useSearchParams } from 'react-router-dom'
+import { useAuth } from '../auth'
+import Select from '../components/Select'
+import { Button, inputCls } from '../components/ui'
+import { canOpen } from '../lib/access'
 import { api } from '../lib/api'
-import { inputCls } from '../components/ui'
+import { AUDIT_GROUPS, auditDetail, auditLink, auditWords } from '../lib/auditWords'
+import { fmtDate, fmtTime } from '../lib/format'
 
+interface Catalog { permissions: { key: string; label: string }[] }
 interface Row { id: string; action: string; entity: string; entityId: string | null; actorName: string | null; meta: Record<string, unknown> | null; createdAt: string }
-interface Page { rows: Row[]; next: string | null }
 
-const GROUPS = [{ k: '', label: 'Everything' }, { k: 'access.', label: 'Access changes' }, { k: 'document.', label: 'Documents' }, { k: 'history.', label: 'Record views' }, { k: 'prescription.', label: 'Prescriptions' }, { k: 'safety', label: 'Safety alerts and rules' }, { k: 'plan.', label: 'Plan' }] as const
-const WORDS: Record<string, string> = {
-  'access.role.create': 'Created a role', 'access.role.update': 'Changed a role', 'access.role.delete': 'Deleted a role', 'access.policy.create': 'Created a policy', 'access.policy.update': 'Changed a policy', 'access.policy.delete': 'Deleted a policy',
-  'access.override.create': 'Gave a personal exception', 'access.override.remove': 'Removed a personal exception', 'access.team.roles': 'Changed someone\'s roles', 'access.team.branches': 'Changed someone\'s branches',
-  'document.upload': 'Added a document', 'document.view': 'Opened a document', 'document.update': 'Edited a document', 'document.remove': 'Hid a document', 'document.view.patient': 'Patient opened a document',
-  'history.view': 'Opened a patient record', 'prescription.print': 'Printed a prescription', 'clinical_profile.update': 'Edited conditions and blood group', 'allergies.update': 'Changed recorded allergies', 'safety.prescribe_override': 'Signed despite a safety alert', 'safety.dispense_override': 'Handed over despite a safety alert', 'safety_rule.create': 'Added an interaction rule', 'safety_rule.update': 'Changed an interaction rule', 'safety_rule.review': 'Reviewed an interaction rule', 'abha.record': 'Recorded an ABHA (not verified)', 'abdm.abha_link': 'Recorded an ABHA (not verified)', 'abdm.abha_unlink': 'Removed an ABHA', 'abha.remove': 'Removed an ABHA', 'abdm.settings': 'Changed the ABDM settings', 'abdm.discovery': 'Answered an ABDM request', 'consultation.export_fhir': 'Exported a visit as a FHIR file', 'plan.change': 'Changed the plan', 'fee.update': 'Changed a price', 'payment.unmatched': 'Unmatched online payment',
-}
-const icon = (a: string) => (a.startsWith('access.') ? <UserCog size={15} /> : a.startsWith('document.') || a.startsWith('prescription.') ? <FileText size={15} /> : a.startsWith('payment.') ? <ShieldAlert size={15} /> : <Shield size={15} />)
-const detail = (r: Row) => {
-  const m = r.meta ?? {}
-  const bits = [m['key'] && `role ${m['key']}`, m['name'] && `“${m['name']}”`, m['permission'] && `${m['effect'] ?? ''} ${m['permission']}`.trim(), m['reason'] && `because: ${m['reason']}`, m['expiresAt'] && `until ${new Date(String(m['expiresAt'])).toLocaleDateString('en-IN')}`, Array.isArray(m['after']) && Array.isArray(m['before']) && `${(m['before'] as unknown[]).join(', ') || 'none'} → ${(m['after'] as unknown[]).join(', ') || 'none'}`].filter(Boolean)
-  return bits.join(' · ')
-}
-
-/** Who did what, and when: access changes, record views, files, prescriptions. Read-only. */
+/** Who did what, and when. Read-only: the record itself cannot be changed by anyone. */
 export default function Audit() {
-  const [group, setGroup] = useState<string>('')
-  const [from, setFrom] = useState('')
+  const { can } = useAuth()
+  const [params, setParams] = useSearchParams()
+  const get = (k: string) => params.get(k) ?? '', set = (k: string, v: string) => setParams((o) => { const n = new URLSearchParams(o); if (v) n.set(k, v); else n.delete(k); return n }, { replace: true })
+  const group = get('about'), from = get('from'), to = get('to'), actor = get('by')
+  const people = useQuery({ queryKey: ['team'], queryFn: () => api<{ id: string; fullName: string | null }[]>('/team'), enabled: can('team:manage') })
+  const cat = useQuery({ queryKey: ['permissions'], queryFn: () => api<Catalog>('/permissions'), enabled: can('team:manage') })
+  const permission = (k: string) => cat.data?.permissions.find((p) => p.key === k)?.label ?? k.replace(':', ', ')
   const q = useInfiniteQuery({
-    queryKey: ['audit', group, from],
+    queryKey: ['audit', group, from, to, actor],
     initialPageParam: '' as string,
-    queryFn: ({ pageParam }) => api<Page>(`/audit?${new URLSearchParams({ limit: '50', ...(group ? { action: group } : {}), ...(from ? { from } : {}), ...(pageParam ? { before: pageParam } : {}) })}`),
+    queryFn: ({ pageParam }) => api<{ rows: Row[]; next: string | null }>(`/audit?${new URLSearchParams({ limit: '50', ...(group ? { action: group } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(actor ? { actor } : {}), ...(pageParam ? { before: pageParam } : {}) })}`),
     getNextPageParam: (last) => last.next ?? undefined,
   })
-  const rows = q.data?.pages.flatMap((p) => p.rows) ?? []
+  const rows = q.data?.pages.flatMap((p) => p.rows) ?? [], filtered = !!(group || from || to || actor)
   return (
-    <div className="space-y-5 pb-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="mr-auto"><h1 className="text-2xl font-bold tracking-tight">Audit trail</h1><p className="text-sm text-muted">A permanent record of sensitive actions. It cannot be edited.</p></div>
-        <input type="date" aria-label="From date" className={`${inputCls} !w-40 !py-2`} value={from} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setFrom(e.target.value)} />
-      </div>
-      <div className="flex flex-wrap gap-1.5">{GROUPS.map((g) => <button key={g.k} onClick={() => setGroup(g.k)} className={clsx('rounded-full border px-3.5 py-1.5 text-xs font-semibold', group === g.k ? 'border-brand-700 bg-brand-700 text-white' : 'border-line bg-white hover:border-brand-300')}>{g.label}</button>)}</div>
-      <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-sm">
-        <ul className="divide-y divide-line">
-          {rows.map((r) => (
-            <li key={r.id} className="flex items-start gap-3 px-5 py-3.5">
-              <span className={clsx('mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg', r.action.startsWith('access.') ? 'bg-violet-50 text-violet-700' : r.action.startsWith('payment.') ? 'bg-red-50 text-red-600' : 'bg-slate-100 text-slate-600')}>{icon(r.action)}</span>
-              <div className="min-w-0 flex-1"><p className="text-sm"><b>{r.actorName ?? 'System'}</b> · {WORDS[r.action] ?? r.action}</p>{detail(r) && <p className="mt-0.5 truncate text-xs text-muted">{detail(r)}</p>}</div>
-              <time className="shrink-0 text-xs text-muted" dateTime={r.createdAt}>{new Date(r.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</time>
-            </li>
-          ))}
-          {!q.isLoading && rows.length === 0 && <li className="py-14 text-center text-sm text-muted">No activity matches.</li>}
-        </ul>
-      </div>
-      {q.hasNextPage && <button onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage} className="mx-auto block rounded-xl bg-white px-5 py-2.5 text-sm font-semibold ring-1 ring-line hover:bg-surface">{q.isFetchingNextPage ? 'Loading…' : 'Show older'}</button>}
+    <div className="pb-6">
+      <PageHeader title="Audit trail" sub="Who did what, and when. Nobody can change or delete these entries." />
+      <Toolbar>
+        <div className="w-60"><Select value={group} onChange={(v) => set('about', v)} ariaLabel="About" options={AUDIT_GROUPS} /></div>
+        {Array.isArray(people.data) && <div className="w-56"><Select value={actor} onChange={(v) => set('by', v)} ariaLabel="Person" options={[{ value: '', label: 'Everyone' }, ...people.data.map((p) => ({ value: p.id, label: p.fullName ?? 'No name' }))]} /></div>}
+        <div className="flex items-center gap-2 text-sm"><input type="date" aria-label="From" className={`${inputCls} !w-40`} value={from} max={to || istDate()} onChange={(e) => set('from', e.target.value)} /><span className="text-muted">to</span><input type="date" aria-label="To" className={`${inputCls} !w-40`} value={to} min={from || undefined} max={istDate()} onChange={(e) => set('to', e.target.value)} /></div>
+        {filtered && <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>Clear</Button>}
+      </Toolbar>
+      {q.isLoading ? <Loading>Loading the audit trail…</Loading> : q.error && rows.length === 0 ? <LoadError what="The audit trail" error={q.error} retry={() => void q.refetch()} /> : rows.length === 0 ? <Empty>{filtered ? 'Nothing was recorded that matches. Try other dates or another person.' : 'Nothing has been recorded yet.'}</Empty> : (
+        <Table label="Audit trail" minWidth={680} head={['When', 'Who', 'What', 'Details']}>
+          {rows.map((r) => { const to = auditLink(r.entity, r.entityId), what = auditWords(r.action); return (
+            <tr key={r.id} className="align-top">
+              <td className="whitespace-nowrap px-4 py-3"><time dateTime={r.createdAt}>{fmtDate(r.createdAt)}<span className="block text-xs text-muted">{fmtTime(r.createdAt)}</span></time></td>
+              <td className="px-4 py-3">{r.actorName ?? <span className="text-muted">The system</span>}</td>
+              <td className="px-4 py-3">{to && canOpen(to.split('?')[0]!, can) ? <Link to={to} className="font-medium text-brand-700 hover:underline">{what}</Link> : <span className="font-medium">{what}</span>}</td>
+              <td className="break-words px-4 py-3 text-muted">{auditDetail(r.meta, permission)}</td>
+            </tr>
+          ) })}
+        </Table>
+      )}
+      {q.hasNextPage && <div className="mt-4 text-center"><Button variant="ghost" onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>{q.isFetchingNextPage ? 'Loading…' : 'Show older entries'}</Button></div>}
     </div>
   )
 }

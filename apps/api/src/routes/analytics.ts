@@ -86,7 +86,11 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── the organization admin's own view: people, access and how the organization is doing ──
+  // Figures of a branch are for people who work there: someone kept to some branches is shown those only.
   app.get("/analytics/organization", { preHandler: staffGuard("team:manage") }, async (req) => {
+    const q = z.object({ from: ymd.optional(), to: ymd.optional() }).parse(req.query), to = q.to ?? todayIst(), from = q.from ?? addDays(to, -29);
+    if (from > to || (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / DAY > 400) throw httpError(400, "Choose a range of up to 13 months, ending after it starts");
+    const money = hasPermission(req, "billing:read");
     const tid = staff(req).tid;
     const week = new Date(Date.now() - 7 * DAY), month = new Date(Date.now() - 30 * DAY);
     const members = await db.tenantMembership.findMany({ where: { tenantId: tid }, include: { identity: { select: { id: true, fullName: true, phone: true, email: true } } } });
@@ -99,9 +103,11 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
     const policies = await db.tenantPolicy.findMany({ where: { tenantId: tid }, select: { enabled: true } });
     const out = await withTenant(db, tid, async (tx) => {
       const changes = await tx.auditLog.findMany({ where: { entity: "access", createdAt: { gte: month } }, orderBy: { createdAt: "desc" }, take: 8 });
-      const branchRows = await tx.$queryRaw<{ code: string; name: string; visits: bigint; billed: bigint }[]>`
-        SELECT b.code, b.name, (SELECT count(*) FROM hms.appointments a WHERE a.branch_id = b.id AND a.status <> 'CANCELLED' AND a.scheduled_at >= ${month}) AS visits,
-               (SELECT COALESCE(sum(i.total_paise), 0) FROM hms.invoices i WHERE i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${month}) AS billed FROM hms.branches b ORDER BY b.code`;
+      const branchRows = [];
+      for (const b of req.access!.allowed) {
+        const visits = await periodVisits(tx, [b.id], from, to), m = money ? await periodMoney(tx, [b.id], from, to) : null, owed = money ? await duesNow(tx, [b.id]) : null;
+        branchRows.push({ id: b.id, code: b.code, name: b.name, visits: visits.booked, noShowPercent: visits.noShowPercent, bills: m?.bills ?? null, billedPaise: m?.billedPaise ?? null, collectedPaise: m ? m.receivedPaise - m.refundedPaise : null, duePaise: owed ? owed.patientsPaise + owed.companiesPaise : null });
+      }
       const [active] = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(DISTINCT actor_identity_id) AS n FROM hms.audit_logs WHERE created_at >= ${week} AND actor_identity_id IS NOT NULL`;
       return { changes, branchRows, active: num(active?.n) };
     });
@@ -115,7 +121,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       access: { roles: byRole, customRoles: roles.filter((r) => !r.isSystem).length, policies: policies.length, policiesOn: policies.filter((p) => p.enabled).length },
       security: { eventsLast7d: fails },
       recentAccessChanges: out.changes.map((c) => ({ id: c.id, action: c.action, by: c.actorIdentityId ? who.get(c.actorIdentityId) ?? null : null, at: c.createdAt })),
-      branches: out.branchRows.map((b) => ({ code: b.code, name: b.name, visits30d: num(b.visits), billed30dPaise: hasPermission(req, "billing:read") ? num(b.billed) : null })),
+      branches: out.branchRows, from, to,
       modules: featuresOf(t),
     };
   });

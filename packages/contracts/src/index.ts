@@ -176,7 +176,7 @@ export const hsnSchema = z.string().trim().refine(isHsn, "An HSN or SAC code has
 export const gstinSchema = z.string().trim().toUpperCase().superRefine((v, ctx) => { const problem = gstinProblem(v); if (problem) ctx.addIssue({ code: "custom", message: problem }); });
 const stateCode = z.string().refine((v) => v in GST_STATES, "Choose a State");
 /** An empty box clears the field. */
-const clearable = <T extends z.ZodType>(t: T) => t.or(z.literal("").transform(() => null)).nullable().optional();
+const clearable = <T extends z.ZodType>(t: T) => z.string().trim().length(0).transform(() => null).or(t).nullable().optional();
 const taxChoice = { taxCategory: taxCategorySchema.optional(), gstPercent: gstRate.optional() };
 /** Who the bill is made out to, when it is a business, a large bill, or someone who asks for the details to be printed. */
 const billedTo = { customerGstin: gstinSchema.optional(), customerAddress: z.string().trim().max(300).optional(), customerState: stateCode.optional() };
@@ -638,9 +638,9 @@ export const staffBranchesInput = z.object({ branchIds: z.array(z.string().uuid(
 
 export const doctorProfileInput = z.object({
   displayName: z.string().trim().min(2).max(100),
-  specialty: z.string().trim().max(80).optional(),
-  qualification: z.string().trim().max(120).optional(),
-  registrationNo: z.string().trim().max(40).optional(),
+  specialty: clearable(z.string().trim().max(80)),
+  qualification: clearable(z.string().trim().max(120)),
+  registrationNo: clearable(z.string().trim().max(40)),
   feeInPersonPaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   feeTelePaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   slotMinutes: z.number().int().min(5).max(120).default(15),
@@ -692,7 +692,8 @@ export const overrideInput = z.object({
   expiresAt: z.coerce.date().nullable().optional(),
 });
 export const auditQuery = z.object({
-  action: z.string().trim().max(60).optional(),
+  /** The start of an action, like "access.". Several can be given with commas. */
+  action: z.string().trim().max(200).optional(),
   actor: z.string().uuid().optional(),
   entity: z.string().trim().max(40).optional(),
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),

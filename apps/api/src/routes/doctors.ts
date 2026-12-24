@@ -4,7 +4,7 @@ import { doctorLeaveInput, doctorProfileInput, doctorScheduleInput } from "@hms/
 import { withTenant, type PrismaClient } from "@hms/db";
 import { doctorSlots } from "../booking";
 import { listDoctors } from "../doctorList";
-import { staff, staffGuard } from "../guards";
+import { staff, staffGuard, todayIst } from "../guards";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -30,7 +30,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
   app.get("/doctor-profiles", { preHandler: staffGuard("doctors:manage") }, async (req) => {
     const tenantId = staff(req).tid;
     const list = await doctors(tenantId);
-    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date() } }, orderBy: { fromDate: "asc" } } } }));
+    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date(`${todayIst()}T00:00:00Z`) } }, orderBy: { fromDate: "asc" } } } }));
     return list.map((d) => ({ ...d, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
   });
 
@@ -68,7 +68,10 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     const leave = await withTenant(db, tenantId, async (tx) => {
       const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: id } } });
       if (!profile) throw httpError(404, "Create the doctor's profile first");
-      return tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      const row = await tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      // Leave only closes free times. Visits booked before it stay, so whoever enters it is told how many patients need another time.
+      const booked = await tx.appointment.count({ where: { doctorId: id, status: "SCHEDULED", scheduledAt: { gte: new Date(`${input.fromDate}T00:00:00+05:30`), lt: new Date(new Date(`${input.toDate}T00:00:00+05:30`).getTime() + 86_400_000) } } });
+      return { ...row, booked };
     });
     return reply.code(201).send(leave);
   });
