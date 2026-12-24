@@ -4,6 +4,7 @@ import { taskInput, taskPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { effectivePlan, readOnlyReason } from "@hms/billing-core";
 import { hasPermission, inScope } from "../authz";
+import { companyDue } from "../credits";
 import { featureGate, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
@@ -31,7 +32,8 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
   }
   if (can("billing:read")) {
     const unpaid = await tx.invoice.findMany({ where: { branchId: { in: branchIds }, status: { in: ["UNPAID", "PARTIAL"] }, patientId: { not: null }, createdAt: { lt: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { totalPaise: "desc" }, take: 15 });
-    for (const i of unpaid) out.push({ key: `bill:${i.id}`, kind: "COLLECT", title: `Collect ${rupees(i.totalPaise - i.paidPaise)} from ${i.patient?.fullName ?? "customer"}`, detail: `Bill ${i.invoiceNo} has been open for ${Math.floor((now.getTime() - i.createdAt.getTime()) / DAY)} days.`, href: `/billing`, patientId: i.patientId ?? undefined, priority: i.totalPaise - i.paidPaise >= 500_000 ? "HIGH" : "NORMAL" });
+    const company = await companyDue(tx, unpaid.map((i) => i.id));
+    for (const i of unpaid) if (i.totalPaise - i.paidPaise > (company.get(i.id) ?? 0)) out.push({ key: `bill:${i.id}`, kind: "COLLECT", title: `Collect ${rupees(i.totalPaise - i.paidPaise - (company.get(i.id) ?? 0))} from ${i.patient?.fullName ?? "customer"}`, detail: `Bill ${i.invoiceNo} has been open for ${Math.floor((now.getTime() - i.createdAt.getTime()) / DAY)} days.`, href: `/billing`, patientId: i.patientId ?? undefined, priority: i.totalPaise - i.paidPaise >= 500_000 ? "HIGH" : "NORMAL" });
   }
   if (can("lab:read")) {
     const critical = await findAlerts(tx, { AND: [labAlerts, { status: "OPEN", kind: "CRITICAL" }] }, 30);
@@ -39,6 +41,12 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     for (const a of critical) out.unshift({ key: `lab-critical:${a.id}`, kind: "LAB_CRITICAL", title: `Critical ${a.item.testName} ${valueText(a.result)}: ${a.patient.fullName}`, detail: `On ${a.order.orderNo}. No doctor has acknowledged it yet.`, href: "/lab?tab=alerts", patientId: a.patientId, priority: "URGENT" });
     const slow = await tx.labOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["ORDERED", "COLLECTED"] }, createdAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, take: 15 });
     for (const o of slow) out.push({ key: `lab:${o.id}`, kind: "LAB", title: `Lab result pending: ${o.orderNo}`, detail: `${o.patient.fullName}'s order is over a day old and not resulted.`, href: `/lab`, patientId: o.patientId, priority: "HIGH" });
+  }
+  if (can("insurance:read")) {
+    const today = new Date(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10));
+    // A query already has its own task. This brings back one that is late even if that task was closed or put aside.
+    const late = await tx.claimQuery.findMany({ where: { answeredAt: null, dueOn: { lt: today }, claim: { branchId: { in: branchIds } } }, include: { claim: { select: { id: true, claimNo: true, patientId: true, payer: { select: { name: true } }, patient: { select: { fullName: true } } } } }, orderBy: { dueOn: "asc" }, take: 20 });
+    for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${q.dueOn!.toISOString().slice(0, 10)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
   }
   if (can("cards:read")) {
     const ending = await tx.cardSubscription.findMany({ where: { endsAt: { gt: now, lt: new Date(now.getTime() + 14 * DAY) } }, include: { card: { include: { owner: { select: { id: true, fullName: true, phone: true } } } } }, take: 20 });
@@ -147,6 +155,10 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
                  (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= CURRENT_DATE) AS expired`;
         if (Number(s?.expired)) alerts.push({ key: "stock-expired", severity: "critical", title: `${s!.expired} expired batch${Number(s!.expired) > 1 ? "es" : ""} still on the shelf`, detail: "Remove and write them off.", href: "/pharmacy/inventory?view=alerts", count: Number(s!.expired) });
         if (Number(s?.low)) alerts.push({ key: "stock-low", severity: "warning", title: `${s!.low} medicine${Number(s!.low) > 1 ? "s" : ""} low on stock`, detail: "At or below the reorder level.", href: "/pharmacy/purchases", count: Number(s!.low) });
+      }
+      if (hasPermission(req, "insurance:read")) {
+        const late = await tx.claimQuery.count({ where: { answeredAt: null, dueOn: { lt: new Date(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)) }, claim: { branchId: { in: ids } } } });
+        if (late) alerts.push({ key: "claim-queries", severity: "warning", title: `${late} insurer quer${late > 1 ? "ies are" : "y is"} past the reply date`, detail: "A claim can be closed by the insurer if it is not answered.", href: "/insurance?stage=queries", count: late });
       }
       const overdue = await tx.task.count({ where: { status: "OPEN", assignedTo: me, dueAt: { lt: new Date() } } });
       if (overdue) alerts.push({ key: "tasks-overdue", severity: "warning", title: `${overdue} overdue task${overdue > 1 ? "s" : ""}`, detail: "Assigned to you and past their due time.", href: "/tasks", count: overdue });

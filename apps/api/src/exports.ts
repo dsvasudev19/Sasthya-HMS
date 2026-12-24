@@ -1,5 +1,6 @@
 import { withTenant, type PrismaClient } from "@hms/db";
 import { istDay } from "./billing";
+import { receivable } from "./claims";
 import { doctorStatement } from "./payouts";
 
 export const REPORTS = ["COLLECTIONS", "GST_REGISTER", "DOCTOR_SHARE", "RECEIVABLES", "CLAIMS"] as const;
@@ -42,7 +43,7 @@ export async function buildReport(db: PrismaClient, tenantId: string, report: Re
       }
       case "CLAIMS": {
         const c = await tx.claim.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z } }, include: { patient: { select: { fullName: true } }, payer: { select: { name: true } } }, orderBy: { createdAt: "asc" } });
-        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(Math.max(0, x.approvedPaise - x.settledPaise)), rs(x.disallowedPaise), d(x.submittedAt)]) };
+        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted", "Tax deducted (Rs)", "Claimed (Rs)", "Insurer's claim no", "Paid to"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(receivable(x)), rs(x.disallowedPaise), d(x.submittedAt), rs(x.tdsPaise), rs(x.claimedPaise), x.payerClaimNo ?? "", x.payTo === "PATIENT" ? "Patient" : "Hospital"]) };
       }
       case "DOCTOR_SHARE": {
         const rows: Cell[][] = [];
