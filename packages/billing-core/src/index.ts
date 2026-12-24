@@ -1,5 +1,5 @@
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
-export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback";
+export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "blood_bank" | "diet" | "ambulance" | "payroll";
 
 /** Every switchable feature, for the operator's console. `group` only organises the list. */
 export const FEATURE_CATALOG: { key: Feature; label: string; description: string; group: "Clinical" | "Operations" | "Growth" }[] = [
@@ -21,7 +21,13 @@ export const FEATURE_CATALOG: { key: Feature; label: string; description: string
   { key: "workforce", label: "Staff rosters and payouts", description: "Shifts, attendance, leave, and doctor revenue-share statements", group: "Operations" },
   { key: "feedback", label: "Patient feedback", description: "Satisfaction scores and comments after visits and discharge", group: "Growth" },
   { key: "imports", label: "Spreadsheet import", description: "Bulk import of patients and medicines", group: "Operations" },
+  { key: "blood_bank", label: "Blood bank", description: "Blood stock, cross-match, issue and bedside checks; donors and testing for a licensed centre", group: "Clinical" },
+  { key: "diet", label: "Diet and kitchen", description: "Diet orders for inpatients, meal rounds and the kitchen list", group: "Clinical" },
+  { key: "ambulance", label: "Ambulance", description: "Vehicles, drivers, calls and patients on the way to emergency", group: "Operations" },
+  { key: "payroll", label: "Payroll", description: "Salaries, monthly payroll with two people, payslips and statutory figures", group: "Operations" },
 ];
+/** Not part of any plan or of a trial. Swasthya switches each one on for the hospitals that want it, and nobody else sees it. */
+export const OPTIONAL_FEATURES: readonly Feature[] = ["blood_bank", "diet", "ambulance", "payroll"];
 const COMMON: Feature[] = ["documents", "tele", "tasks", "reports", "scan", "imports", "feedback"];
 
 export interface Plan {
@@ -116,3 +122,4 @@ export function readOnlyReason(t: TenantPlanState, suspendedReason?: string | nu
 }
 export * from "./gst";
 export * from "./gateway";
+export * from "./payroll";

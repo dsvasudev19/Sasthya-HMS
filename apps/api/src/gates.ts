@@ -1,10 +1,11 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { PLANS, effectivePlan, readOnlyReason, resolveFeatures, type Feature } from "@hms/billing-core";
+import { OPTIONAL_FEATURES, PLANS, effectivePlan, readOnlyReason, resolveFeatures, type Feature } from "@hms/billing-core";
 import type { Care } from "./care";
 import { platformFlags } from "./flags";
 import { authenticate } from "./session";
 import type { PrismaClient } from "@hms/db";
 import { SharedCache } from "@hms/ops";
+import { moduleUse } from "./moduleUse";
 
 export interface Info { overrides: Record<string, boolean>; maxSeats: number | null; maxBranches: number | null; kind: "HOSPITAL" | "CLINIC" | "PHARMACY"; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }
 /** The worker drops this too, when it suspends an account or lets it back in. */
@@ -58,7 +59,7 @@ export const readOnlyGate = (db: PrismaClient) => async (req: FastifyRequest, re
   return reply.code(402).send({ error: why, code: "READ_ONLY" });
 };
 
-const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "SMS and WhatsApp messaging", multi_branch: "multiple branches", api: "API access", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback" };
+const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "SMS and WhatsApp messaging", multi_branch: "multiple branches", api: "API access", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback", blood_bank: "the blood bank module", diet: "the diet module", ambulance: "the ambulance module", payroll: "the payroll module" };
 
 /**
  * Blocks new work in a module the hospital's plan does not include, or that Swasthya switched off. A running trial unlocks everything.
@@ -69,10 +70,13 @@ export const featureGate = (db: PrismaClient, feature: Feature) => async (req: F
   if (!tid) return; // the route's own guard answers 401
   const t = await tenantInfo(db, tid);
   if (!featuresOf(t).includes(feature)) {
+    // An optional module that was never used here does not exist for this hospital. If it was, its records can be read and what is under way finished, but nothing new starts.
+    if (OPTIONAL_FEATURES.includes(feature) && (isRead(req) ? !(await moduleUse(db, tid)).find((u) => u.feature === feature)!.holdsRecords : !req.routeOptions.url?.includes(":")))
+      return reply.code(403).send({ error: `${LABEL[feature][0]!.toUpperCase()}${LABEL[feature].slice(1)} is not switched on for your hospital. Contact Swasthya support.`, code: "DISABLED", feature });
     if (isRead(req) ? req.routeOptions.config?.care !== "commercial" : ["always", "continue"].includes(await careOf(req, db, tid))) return;
     const needs = (["STARTER", "UNLIMITED"] as const).find((p) => PLANS[p].features.includes(feature));
     // Included in the plan but switched off by Swasthya for this hospital: say so, rather than asking for an upgrade.
-    if (t.overrides[feature] === false) return reply.code(403).send({ error: `${LABEL[feature][0]!.toUpperCase()}${LABEL[feature].slice(1)} is not enabled for your hospital. Contact Swasthya support.`, code: "DISABLED", feature });
+    if (t.overrides[feature] === false || OPTIONAL_FEATURES.includes(feature)) return reply.code(403).send({ error: `${LABEL[feature][0]!.toUpperCase()}${LABEL[feature].slice(1)} is not enabled for your hospital. Contact Swasthya support.`, code: "DISABLED", feature });
     return reply.code(402).send({ error: `Your plan does not include ${LABEL[feature]}. Upgrade to ${PLANS[needs ?? "UNLIMITED"].label}.`, code: "UPGRADE", feature });
   }
 };

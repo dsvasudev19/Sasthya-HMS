@@ -26,7 +26,7 @@ export const verifyNobody = async (password: string): Promise<false> => { await 
 /** A role key. Built-in keys (OWNER, ADMIN, ...) exist in every hospital; hospitals can define more. */
 export type Role = string;
 
-export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST", "INSURANCE_DESK"];
+export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST", "INSURANCE_DESK", "ACCOUNTANT", "DIETITIAN", "KITCHEN"];
 export const primaryRole = (roles: Role[]): Role => ROLE_ORDER.find((r) => roles.includes(r)) ?? roles[0]!;
 
 /** Hospital staff token: tied to one hospital. A person can hold several roles there (for example owner and doctor). */
@@ -87,7 +87,7 @@ export const hashToken = (t: string) => createHash("sha256").update(t).digest("h
 
 // ───────────── permissions (the catalogue hospitals build their roles from) ─────────────
 
-export interface PermissionDef { key: string; group: string; label: string }
+export interface PermissionDef { key: string; group: string; label: string; /** Belongs to a module that few hospitals have; shown only where it is switched on. */ feature?: string }
 
 export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "patients:read", group: "Patients", label: "View patients" },
@@ -155,6 +155,22 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "roster:manage", group: "Staff", label: "Plan rosters and decide leave" },
   { key: "payouts:read", group: "Staff", label: "View doctor revenue-share statements" },
   { key: "payouts:manage", group: "Staff", label: "Set doctor shares and approve payouts" },
+  { key: "blood:read", group: "Blood bank", feature: "blood_bank", label: "View blood stock, requests and what happened to each bag" },
+  { key: "blood:request", group: "Blood bank", feature: "blood_bank", label: "Ask for blood for a patient; a doctor can also allow an exception in writing" },
+  { key: "blood:bank", group: "Blood bank", feature: "blood_bank", label: "Work in the blood bank: donors, bags, grouping, cross-match and issue" },
+  { key: "blood:results", group: "Blood bank", feature: "blood_bank", label: "Enter and see donors' infection test results" },
+  { key: "blood:release", group: "Blood bank", feature: "blood_bank", label: "Release bags from quarantine and review transfusion reactions" },
+  { key: "blood:transfuse", group: "Blood bank", feature: "blood_bank", label: "Check and give blood at the bedside, and report a reaction" },
+  { key: "blood:manage", group: "Blood bank", feature: "blood_bank", label: "Set up the blood bank: licence, supplier and charges" },
+  { key: "diet:read", group: "Diet", feature: "diet", label: "View diet orders and notes" },
+  { key: "diet:write", group: "Diet", feature: "diet", label: "Order diets and nil by mouth, and write diet notes" },
+  { key: "diet:serve", group: "Diet", feature: "diet", label: "See the kitchen list and record meals given or refused" },
+  { key: "ambulance:read", group: "Ambulance", feature: "ambulance", label: "View ambulance calls and patients on the way" },
+  { key: "ambulance:write", group: "Ambulance", feature: "ambulance", label: "Take ambulance calls, send a vehicle and charge for it" },
+  { key: "ambulance:manage", group: "Ambulance", feature: "ambulance", label: "Set up vehicles, their papers, drivers and charges" },
+  { key: "payroll:read", group: "Payroll", feature: "payroll", label: "View everybody's salary and payslips" },
+  { key: "payroll:write", group: "Payroll", feature: "payroll", label: "Enter salaries and rates, and prepare the payroll" },
+  { key: "payroll:approve", group: "Payroll", feature: "payroll", label: "Approve a payroll that somebody else prepared" },
   { key: "feedback:read", group: "Administration", label: "View patient feedback" },
   { key: "abdm:read", group: "Compliance", label: "View the hospital's ABDM settings" },
   { key: "abdm:write", group: "Compliance", label: "Export a visit as a FHIR file (with clinical access)" },
@@ -172,20 +188,26 @@ export type Permission = string;
 export const ALL_PERMISSIONS = PERMISSION_CATALOG.map((p) => p.key);
 const OWNER_ONLY = ["subscription:manage", "roles:manage", "policies:manage", "security:manage", "patients:export", "lab:policy", "billing:controls"];
 
-export interface RoleDef { key: string; name: string; description: string; permissions: string[] }
+/** What an administrator does not get by default: who earns what, and what a donor tested positive for. The organization admin can give it. */
+const CONFIDENTIAL = ["payroll:read", "payroll:write", "payroll:approve", "blood:results"];
+
+export interface RoleDef { key: string; name: string; description: string; permissions: string[]; /** Only shown where this module is switched on. */ feature?: string }
 
 /** Roles every hospital starts with. A hospital can edit them (except Owner) or add its own. */
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
-  { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
-  { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
-  { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
+  { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p) && !CONFIDENTIAL.includes(p)) },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write", "blood:read", "blood:request", "blood:transfuse", "diet:read", "diet:write", "ambulance:read"] },
+  { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write", "blood:read", "blood:transfuse", "diet:read", "diet:write", "diet:serve", "ambulance:read"] },
+  { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write", "ambulance:read", "ambulance:write"] },
   { key: "INSURANCE_DESK", name: "Insurance desk", description: "Policies, claims, company bills and what payers owe", permissions: ["insurance:read", "insurance:write", "patients:read", "appointments:read", "ipd:read", "billing:read", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
   { key: "CASHIER", name: "Pharmacy cashier", description: "Sells at the counter and takes returns, nothing else", permissions: ["patients:read", "pharmacy:read", "pharmacy:pos", "pharmacy:returns"] },
-  { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "lab:catalogue", "documents:read"] },
-  { key: "LAB_TECH", name: "Lab technician", description: "Collects samples and enters results", permissions: ["patients:read", "lab:read", "lab:write", "documents:read", "documents:write"] },
+  { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "lab:catalogue", "documents:read", "blood:read", "blood:bank", "blood:results", "blood:release"] },
+  { key: "LAB_TECH", name: "Lab technician", description: "Collects samples and enters results", permissions: ["patients:read", "lab:read", "lab:write", "documents:read", "documents:write", "blood:read", "blood:bank"] },
+  { key: "ACCOUNTANT", name: "Accountant", description: "Salaries, rates and the monthly payroll, which somebody else approves", permissions: ["payroll:read", "payroll:write"], feature: "payroll" },
+  { key: "DIETITIAN", name: "Dietitian", description: "Diet orders, notes and the kitchen list", permissions: ["patients:read", "ipd:read", "diet:read", "diet:write", "diet:serve"], feature: "diet" },
+  { key: "KITCHEN", name: "Kitchen", description: "What to cook and what was eaten, nothing else", permissions: ["diet:serve"], feature: "diet" },
 ];
 
 const LABELS = new Map(PERMISSION_CATALOG.map((p) => [p.key, p.label]));

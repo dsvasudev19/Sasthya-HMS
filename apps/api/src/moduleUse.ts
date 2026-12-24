@@ -4,7 +4,7 @@ import { featuresOf, tenantInfo } from "./gates";
 
 export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
 
-const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging"];
+const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "blood_bank", "diet", "ambulance", "payroll"];
 
 /** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
 export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
@@ -27,7 +27,14 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     EXISTS (SELECT 1 FROM hms.tasks) AS tasks,
     (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
     EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
-    EXISTS (SELECT 1 FROM hms.messages) AS messaging`);
+    EXISTS (SELECT 1 FROM hms.messages) AS messaging,
+    EXISTS (SELECT 1 FROM hms.blood_units) OR EXISTS (SELECT 1 FROM hms.blood_donors) OR EXISTS (SELECT 1 FROM hms.blood_requests) AS blood_bank,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.blood_requests r WHERE status = 'OPEN' OR EXISTS (SELECT 1 FROM hms.blood_issues i WHERE i.request_id = r.id AND i.status IN ('ISSUED', 'RUNNING'))) AS blood_bank_n,
+    EXISTS (SELECT 1 FROM hms.diet_orders) AS diet,
+    (SELECT count(DISTINCT o.patient_id)::int FROM hms.diet_orders o JOIN hms.admissions a ON a.id = o.admission_id AND a.status = 'ADMITTED' WHERE o.stopped_at IS NULL OR o.stopped_at > now()) AS diet_n,
+    EXISTS (SELECT 1 FROM hms.ambulance_trips) AS ambulance,
+    (SELECT count(*)::int FROM hms.ambulance_trips WHERE status NOT IN ('CLOSED', 'CANCELLED')) AS ambulance_n,
+    EXISTS (SELECT 1 FROM hms.payroll_runs) AS payroll`);
   return RECORD_MODULES.map((feature) => ({
     feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
   }));

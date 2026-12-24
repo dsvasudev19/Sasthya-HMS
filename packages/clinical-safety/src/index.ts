@@ -1,6 +1,7 @@
 import { BETA_LACTAM_OTHER, CLASSES, COMBINATIONS, COX2, INGREDIENTS, NEGATIVE, NON_DRUG, NSAID_CROSS, REFERENCE_VERSION, RELATIONS, type DrugClass, type Ingredient } from "./reference";
 
 export { REFERENCE_VERSION } from "./reference";
+export * from "./blood";
 
 /**
  * Compares the medicines on a prescription (or in a sale) with what is recorded about the patient. A decision aid: it knows ingredients and
