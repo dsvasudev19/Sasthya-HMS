@@ -1,3 +1,4 @@
+import { extraText } from '@hms/contracts'
 import { ChevronRight } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { fmtDate } from '../../lib/format'
@@ -15,7 +16,7 @@ export function NoteView({ n, only }: { n: NoteVersion; /** Just these parts, to
   return (
     <dl className="@container space-y-2">
       {on('vitals') && (v || only) && <Line label="Vitals">{v || <span className="text-muted">None</span>}</Line>}
-      {said('complaints', 'Complaints')}{said('findings', 'Findings')}{said('diagnosis', 'Diagnosis')}
+      {said('complaints', 'Complaints')}{said('findings', 'Findings')}{on('extra') && (!!n.extra?.length || only) && <Line label="Speciality">{n.extra?.length ? n.extra.map((e) => <span key={e.id} className="mr-4 inline-block"><span className="text-muted">{e.label}</span> {extraText(e)}</span>) : <span className="text-muted">None</span>}</Line>}{said('diagnosis', 'Diagnosis')}
       {on('items') && <Line label="Medicines"><MedicineList items={n.items} /></Line>}
       {said('advice', 'Advice')}
       {on('followUpOn') && (n.followUpOn || only) && <Line label="Follow-up">{n.followUpOn ? fmtDate(n.followUpOn) : <span className="text-muted">None</span>}</Line>}

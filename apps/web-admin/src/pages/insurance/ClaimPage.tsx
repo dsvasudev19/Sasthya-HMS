@@ -11,6 +11,7 @@ import { Hold, MoneyModal, MoneyNotice } from '../../components/Money'
 import { PolicyFacts } from '../../components/Policies'
 import ScanModal from '../../components/ScanModal'
 import Select from '../../components/Select'
+import SchemeCard from './Scheme'
 import { ConfirmModal, Empty, Problem, Loading, LoadError, MoneyInput, Pill, toPaise } from '../../components/States'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, ApiError, openFile } from '../../lib/api'
@@ -164,14 +165,14 @@ function EditModal({ c, onClose }: { c: Detail; onClose: () => void }) {
   const { can } = useAuth()
   const [f, setF] = useState({ payerClaimNo: c.payerClaimNo ?? '', preauthNo: c.preauthNo ?? '', diagnosis: c.diagnosis ?? '', packageCode: c.packageCode ?? '', notes: c.notes ?? '', admissionId: '' })
   const stays = useQuery({ queryKey: ['claim-stays', c.patient.id], queryFn: async () => (await Promise.all(['ADMITTED', 'DISCHARGED'].map((s) => api<{ id: string; admissionNo: string; admittedAt: string }[]>(`/ipd/admissions?status=${s}&patientId=${c.patient.id}`)))).flat(), enabled: !c.admission && can('ipd:read') })
-  const save = useMutation({ mutationFn: () => api(`/insurance/claims/${c.id}`, { method: 'PATCH', body: JSON.stringify({ payerClaimNo: f.payerClaimNo.trim() || null, preauthNo: f.preauthNo.trim() || null, diagnosis: f.diagnosis.trim() || null, notes: f.notes.trim() || null, ...(c.payer.kind === 'GOVERNMENT' ? { packageCode: f.packageCode.trim() || null } : {}), ...(f.admissionId ? { admissionId: f.admissionId } : {}) }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['claim', c.id] }); void qc.invalidateQueries({ queryKey: ['claims'] }); onClose() } })
+  const save = useMutation({ mutationFn: () => api(`/insurance/claims/${c.id}`, { method: 'PATCH', body: JSON.stringify({ payerClaimNo: f.payerClaimNo.trim() || null, preauthNo: f.preauthNo.trim() || null, diagnosis: f.diagnosis.trim() || null, notes: f.notes.trim() || null, ...(c.payer.kind === 'GOVERNMENT' && f.packageCode !== (c.packageCode ?? '') ? { packageCode: f.packageCode.trim() || null } : {}), ...(f.admissionId ? { admissionId: f.admissionId } : {}) }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['claim', c.id] }); void qc.invalidateQueries({ queryKey: ['claims'] }); onClose() } })
   return (
     <Modal title="Claim details" onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
         {!c.admission && <Field label="Admission"><Select ariaLabel="Admission" value={f.admissionId} onChange={(admissionId) => setF({ ...f, admissionId })} placeholder={stays.data?.length === 0 ? 'No admission on this patient' : 'Link the admission'} options={(stays.data ?? []).map((a) => ({ value: a.id, label: `${a.admissionNo} · ${fmtDate(a.admittedAt)}` }))} /></Field>}
         <Field label="Their claim number"><input className={inputCls} value={f.payerClaimNo} onChange={(e) => setF({ ...f, payerClaimNo: e.target.value })} /></Field>
         <Field label="Their pre-auth number"><input className={inputCls} value={f.preauthNo} onChange={(e) => setF({ ...f, preauthNo: e.target.value })} /></Field>
-        {c.payer.kind === 'GOVERNMENT' && <Field label="Scheme package code"><input className={inputCls} value={f.packageCode} onChange={(e) => setF({ ...f, packageCode: e.target.value })} /></Field>}
+        {c.payer.kind === 'GOVERNMENT' && (c.packageCode ?? '').length <= 40 && <Field label="Scheme package code" hint="Packages added from the list write their codes here"><input className={inputCls} value={f.packageCode} onChange={(e) => setF({ ...f, packageCode: e.target.value })} /></Field>}
         <Field label="Diagnosis"><input className={inputCls} value={f.diagnosis} onChange={(e) => setF({ ...f, diagnosis: e.target.value })} /></Field>
         <Field label="Notes"><textarea className={inputCls} rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         <Problem error={save.error} />
@@ -210,6 +211,7 @@ export default function ClaimPage() {
         sub={<><Link className="font-medium text-brand-700 hover:underline" to={`/patients/${c.patient.id}`}>{c.patient.fullName}</Link> · {c.patient.patientNo} · {c.payer.name} · {c.kind === 'CASHLESS' ? 'cashless' : 'reimbursement'}{c.payTo === 'PATIENT' ? ', paid to the patient' : ''}</>}>
         <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate('summary')}><FileDown size={15} /> Claim letter</Button>
         {c.kind === 'CASHLESS' && <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate('preauth')}><FileDown size={15} /> Pre-auth form</Button>}
+        {c.payer.kind === 'GOVERNMENT' && can('documents:read') && <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate('file')}><FileDown size={15} /> Claim file, all papers</Button>}
         {write && c.status !== 'CLOSED' && <Button variant="ghost" onClick={() => setModal('edit')}>Edit details</Button>}
       </PageHeader>
       <Problem error={print.error} />
@@ -228,6 +230,8 @@ export default function ClaimPage() {
             )}
             {c.settlements.length > 0 && <div className="mt-4"><h3 className="mb-1.5 text-sm font-medium">Received</h3><ul className="divide-y divide-line rounded-xl ring-1 ring-line">{c.settlements.map((s) => <li key={s.id} className="flex flex-wrap gap-x-4 gap-y-1 px-3 py-2.5 text-sm"><span className="mr-auto">{s.reference}<span className="block text-xs text-muted">{fmtDay(s.receivedOn)}{s.by ? ` · ${s.by}` : ''}{s.remittance ? ' · part of one payment for many claims' : ''}{s.advancePaise ? ` · ${rupees(s.advancePaise)} went to the patient's deposit` : ''}</span></span><span className="text-right font-semibold">{rupees(s.amountPaise)}{s.tdsPaise > 0 && <span className="block text-xs font-normal text-muted">+ {rupees(s.tdsPaise)} tax</span>}</span></li>)}</ul></div>}
           </Card>
+
+          {c.payer.kind === 'GOVERNMENT' && <SchemeCard claimId={c.id} payerId={c.payer.id} payerName={c.payer.name} policyId={c.policy?.id ?? null} write={write} />}
 
           <Card title="Papers" action={write && c.status !== 'CLOSED' ? <Button variant="ghost" className="!py-1.5" onClick={() => setModal('attach')}><Paperclip size={14} /> Add papers</Button> : undefined}>
             {c.checklist.length > 0 && <ul className="mb-3 space-y-2">{c.checklist.map((i) => <li key={i.key} className="flex flex-wrap items-center gap-2 text-sm">{i.done ? <Check size={16} className="text-brand-700" aria-label="Added" /> : <Circle size={16} className={i.required ? 'text-amber-600' : 'text-slate-400'} aria-label="Missing" />}<span className={clsx(!i.done && i.required && 'font-medium')}>{i.label}</span><span className="text-xs text-muted">{i.stage === 'PREAUTH' ? 'for pre-auth' : ''}{i.required ? '' : i.stage === 'PREAUTH' ? ', if there is one' : 'if there is one'}</span>{c.documents.filter((d) => d.checklistKey === i.key).map(paper)}</li>)}</ul>}

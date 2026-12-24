@@ -1,4 +1,4 @@
-import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, WifiOff, Wrench } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Biohazard, Building, Building2, CalendarCheck, CheckSquare, ClipboardCheck, ClipboardList, Download, Droplet, FileText, FlaskConical, FolderArchive, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Radiation, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, WifiOff, Wrench } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
@@ -48,6 +48,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/executive', label: 'Overview', icon: <Gauge size={18} />, feature: 'reports', words: 'chairman performance month' },
     { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports', words: 'analytics figures' },
     { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports', words: 'download spreadsheet excel gst' },
+    { to: '/quality', label: 'Quality and incidents', icon: <ClipboardCheck size={18} />, feature: 'quality', optional: true, words: 'incident near miss fall error audit committee policy sop indicators safety report' },
     { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, words: 'people team access roles sign-ins roster attendance leave shifts payouts' },
     { to: '/payroll', label: 'Payroll', icon: <WalletCards size={18} />, feature: 'payroll', optional: true, words: 'salary wages pf esi tds' },
     { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging', words: 'sms texts reminders' },

@@ -15,6 +15,7 @@ import { Details, PharmacyDetails, Tax } from './settings/Profile'
 import Records from './settings/Records'
 import SafetyRules from './settings/SafetyRules'
 import SignInRules from './settings/SignInRules'
+import VisitFields from './settings/VisitFields'
 
 interface Page { k: string; label: string; perm: string; sub: string; view: ComponentType; /** Nothing a shop without doctors needs. */ hospital?: boolean; /** Only where Swasthya has switched it on. */ feature?: string }
 const GROUPS: { title: string; pages: Page[] }[] = [
@@ -22,6 +23,7 @@ const GROUPS: { title: string; pages: Page[] }[] = [
     { k: 'profile', label: 'Name and address', perm: 'settings:write', sub: 'Printed at the top of bills, receipts, prescriptions and reports.', view: Details },
     { k: 'branches', label: 'Branches', perm: 'branches:manage', sub: 'Each branch has its own appointments, bills, stock and daily closing.', view: Branches },
     { k: 'doctors', label: 'Doctors and hours', perm: 'doctors:manage', sub: 'Fees, weekly hours and leave. Patients can book only the free times that remain.', view: Doctors, hospital: true },
+    { k: 'fields', label: 'Visit note fields', perm: 'doctors:manage', sub: 'Your own fields in the visit note for each speciality: a number, a choice, words or a date.', view: VisitFields, hospital: true },
   ] },
   { title: 'Money', pages: [
     { k: 'prices', label: 'Price list', perm: 'billing:close', sub: 'What the desk, doctors and nurses pick from, each with its price and its GST.', view: PriceList },

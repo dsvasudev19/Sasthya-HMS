@@ -1,4 +1,4 @@
-import { courseQuantity } from '@hms/contracts'
+import { courseQuantity, type ExtraValue } from '@hms/contracts'
 import { useSyncExternalStore } from 'react'
 import { toast } from '../components/ui'
 import { api, ApiError } from './api'
@@ -11,13 +11,13 @@ import type { Consultation, RxItem, Vitals } from './types'
 
 export interface RxLine extends RxItem { key: string; form?: string | null; /** The person typed the number; it no longer follows the dose. */ byHand?: boolean }
 export type VitalKey = 'bp' | 'pulse' | 'tempC' | 'spo2' | 'weightKg' | 'heightCm'
-export interface Note { complaints: string; findings: string; diagnosis: string; advice: string; followUpOn: string; vitals: Partial<Record<VitalKey, string>>; items: RxLine[] }
+export interface Note { complaints: string; findings: string; diagnosis: string; advice: string; followUpOn: string; vitals: Partial<Record<VitalKey, string>>; items: RxLine[]; /** Fields the hospital added, by id, as typed or chosen. */ extra: Record<string, string> }
 export type NoteField = keyof Note
-export const FIELD_LABEL: Record<NoteField, string> = { complaints: 'Complaints', findings: 'Findings', diagnosis: 'Diagnosis', advice: 'Advice', followUpOn: 'Follow-up date', vitals: 'Vitals', items: 'Medicines' }
+export const FIELD_LABEL: Record<NoteField, string> = { complaints: 'Complaints', findings: 'Findings', diagnosis: 'Diagnosis', advice: 'Advice', followUpOn: 'Follow-up date', vitals: 'Vitals', items: 'Medicines', extra: 'Speciality fields' }
 const FIELDS = Object.keys(FIELD_LABEL) as NoteField[]
 
 export const newKey = () => crypto.randomUUID()
-export const EMPTY: Note = { complaints: '', findings: '', diagnosis: '', advice: '', followUpOn: '', vitals: {}, items: [] }
+export const EMPTY: Note = { complaints: '', findings: '', diagnosis: '', advice: '', followUpOn: '', vitals: {}, items: [], extra: {} }
 
 // ── vitals as typed ──
 
@@ -56,14 +56,40 @@ export function vitalsOut(now: Note['vitals'], had: Note['vitals']): Record<stri
   return out
 }
 
+// ── fields the hospital added ──
+
+/** The fields as the hospital defines them now. The page puts them here, so that a draft knows which answers are numbers and which cannot be right. */
+export interface FieldDef { id: string; specialty: string; label: string; kind: 'NUMBER' | 'CHOICE' | 'TEXT' | 'DATE'; unit: string | null; options: string[]; min: number | null; max: number | null; position: number; active: boolean }
+let defs = new Map<string, FieldDef>()
+export const knowFields = (all: FieldDef[]) => { defs = new Map(all.map((f) => [f.id, f])) }
+export function extraProblem(f: FieldDef, text: string | undefined): string | null {
+  const t = text?.trim()
+  if (!t || f.kind !== 'NUMBER') return null
+  const n = Number(t)
+  if (Number.isNaN(n)) return 'Enter a number'
+  return (f.min !== null && n < f.min) || (f.max !== null && n > f.max) ? (f.min === null ? `At most ${f.max}` : f.max === null ? `At least ${f.min}` : `Between ${f.min} and ${f.max}`) : null
+}
+export const extraIn = (e: ExtraValue[] | null | undefined): Record<string, string> => Object.fromEntries((e ?? []).map((x) => [x.id, String(x.value)]))
+/** What differs, as the server wants it. An answer that cannot be right stays on screen and is not sent. */
+function extraOut(now: Note['extra'], had: Note['extra']): Record<string, string | number | null> {
+  const out: Record<string, string | number | null> = {}
+  for (const id of new Set([...Object.keys(now), ...Object.keys(had)])) {
+    const t = now[id]?.trim() ?? '', f = defs.get(id)
+    if (t === (had[id] ?? '') || (f && extraProblem(f, t))) continue
+    out[id] = t === '' ? null : f?.kind === 'NUMBER' ? Number(t) : t
+  }
+  return out
+}
+const sameExtra = (a: Note['extra'], b: Note['extra']) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every((k) => (a[k]?.trim() ?? '') === (b[k]?.trim() ?? ''))
+
 // ── the note against the server's ──
 
 export const lineOut = (i: RxItem) => ({ medicineId: i.medicineId ?? undefined, name: i.name.trim(), dose: i.dose?.trim() || undefined, frequency: i.frequency?.trim() || undefined, durationDays: i.durationDays || undefined, instructions: i.instructions?.trim() || undefined, quantity: i.quantity || 1 })
-const same = (f: NoteField, a: Note, b: Note) => (f === 'items' ? JSON.stringify(a.items.map(lineOut)) === JSON.stringify(b.items.map(lineOut)) : f === 'vitals' ? VITALS.every(({ key }) => (a.vitals[key]?.trim() ?? '') === (b.vitals[key] ?? '')) : (a[f] as string).trim() === (b[f] as string).trim())
+const same = (f: NoteField, a: Note, b: Note) => (f === 'extra' ? sameExtra(a.extra, b.extra) : f === 'items' ? JSON.stringify(a.items.map(lineOut)) === JSON.stringify(b.items.map(lineOut)) : f === 'vitals' ? VITALS.every(({ key }) => (a.vitals[key]?.trim() ?? '') === (b.vitals[key] ?? '')) : (a[f] as string).trim() === (b[f] as string).trim())
 /** A line from anywhere (the server, a favourite, an earlier visit) as one to edit here. Its number follows the dose as long as it is what the dose gives. */
 export const asLine = (i: RxItem & { form?: string | null }): RxLine => { const q = courseQuantity(i, i.form); return { ...i, key: newKey(), byHand: q === null ? i.quantity > 1 : q !== i.quantity } }
-export const toNote = (c: Pick<Consultation, 'complaints' | 'findings' | 'diagnosis' | 'advice' | 'followUpOn' | 'vitals' | 'items'> | null): Note =>
-  c ? { complaints: c.complaints ?? '', findings: c.findings ?? '', diagnosis: c.diagnosis ?? '', advice: c.advice ?? '', followUpOn: c.followUpOn?.slice(0, 10) ?? '', vitals: vitalsText(c.vitals), items: c.items.map(asLine) } : EMPTY
+export const toNote = (c: Pick<Consultation, 'complaints' | 'findings' | 'diagnosis' | 'advice' | 'followUpOn' | 'vitals' | 'items' | 'extra'> | null): Note =>
+  c ? { complaints: c.complaints ?? '', findings: c.findings ?? '', diagnosis: c.diagnosis ?? '', advice: c.advice ?? '', followUpOn: c.followUpOn?.slice(0, 10) ?? '', vitals: vitalsText(c.vitals), items: c.items.map(asLine), extra: extraIn(c.extra) } : EMPTY
 /** Today in India, where the hospital is. */
 const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10)
 export const followUpProblem = (d: string) => (!d ? null : d < today() ? 'That day has passed' : d > new Date(Date.now() + 730 * 86_400_000).toISOString().slice(0, 10) ? 'That is more than two years away' : null)
@@ -74,6 +100,8 @@ export function changes(note: Note, base: Note): Record<string, unknown> {
   for (const f of ['complaints', 'findings', 'diagnosis', 'advice'] as const) if (!same(f, note, base)) out[f] = note[f]
   const v = vitalsOut(note.vitals, base.vitals)
   if (Object.keys(v).length) out['vitals'] = v
+  const x = extraOut(note.extra, base.extra)
+  if (Object.keys(x).length) out['extra'] = x
   if (!same('followUpOn', note, base) && !followUpProblem(note.followUpOn)) out['followUpOn'] = note.followUpOn || null
   if (!same('items', note, base)) out['items'] = note.items.map(lineOut)
   return out

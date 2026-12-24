@@ -69,6 +69,7 @@ const AssetPage = page(() => import('./pages/plant/AssetPage'))
 const Equipment = page(() => import('./pages/plant/Equipment'))
 const SterileSupply = page(() => import('./pages/plant/Cssd'))
 const Waste = page(() => import('./pages/plant/Waste'))
+const Quality = page(() => import('./pages/quality/Quality'))
 const OfflineDesk = page(() => import('./pages/OfflineDesk'))
 const OfflineRecords = page(() => import('./pages/OfflineRecords'))
 const Radiology = page(() => import('./pages/Radiology'))
@@ -139,6 +140,7 @@ export default function App() {
               <Route path="equipment" element={<Equipment />} />
               <Route path="equipment/:id" element={<AssetPage />} />
               <Route path="waste" element={<Waste />} />
+              <Route path="quality" element={<Quality />} />
               <Route path="emergency" element={<Emergency />} />
               <Route path="staff" element={<Workforce />} />
               <Route path="feedback" element={<Feedback />} />

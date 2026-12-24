@@ -1,3 +1,4 @@
+import type { ExtraValue } from '@hms/contracts'
 import type { DocType, GstStatus, MedicineTaxIssue, TaxCategory } from '@hms/billing-core/gst'
 import type { ScheduleClass } from './tax'
 import type { AllergyInfo, AllergyStatus, PrescriberReason } from './safety'
@@ -305,7 +306,7 @@ export interface LabTest extends LabLimits {
   turnaroundHours?: number | null
   active?: boolean
 }
-export interface NoteVersion { complaints: string | null; findings: string | null; diagnosis: string | null; advice: string | null; followUpOn: string | null; vitals: Vitals | null; items: RxItem[] }
+export interface NoteVersion { complaints: string | null; findings: string | null; diagnosis: string | null; advice: string | null; followUpOn: string | null; vitals: Vitals | null; items: RxItem[]; /** Fields the hospital added for a speciality. */ extra?: ExtraValue[] | null }
 export interface Amendment { version: number; reason: string; changed: string[]; before: NoteVersion & { signedAt: string }; amendedAt: string; amendedByName: string | null }
 export interface Consultation extends NoteVersion {
   id: string
@@ -327,7 +328,7 @@ export interface Consultation extends NoteVersion {
   labOrders: LabOrder[]
 }
 export interface RunningMedicine { name: string; dose: string | null; frequency: string | null; durationDays: number; rxNo: string | null; until: string }
-export interface ConsultationBundle {
+export interface ConsultationBundle { /** Of the person writing, or of the doctor of the visit. */ specialty?: string | null;
   appointment: AppointmentRow
   consultation: Consultation | null
   /** The last five signed visits, newest first. */

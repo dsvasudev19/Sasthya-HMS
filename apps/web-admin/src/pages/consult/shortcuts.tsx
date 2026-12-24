@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import Select from '../../components/Select'
 import { ConfirmModal, Empty, Load, Problem, Tabs } from '../../components/States'
 import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
 import { api } from '../../lib/api'
-import type { NoteTemplate } from '../../lib/clinicalTemplates'
+import { SPECIALITY_TEMPLATES, type NoteTemplate } from '../../lib/clinicalTemplates'
 import type { RxItem } from '../../lib/types'
 import { lineOut, type Note } from '../../lib/visitDraft'
 import { howText } from './Medicines'
@@ -85,6 +86,27 @@ export function ManageShortcuts({ onClose }: { onClose: () => void }) {
       ) : <Empty>{tab === 'NOTE' ? 'No templates of your own yet. Write a note once, then choose Templates, “Save this note as a template”.' : tab === 'SET' ? 'No sets yet. Write the medicines you often give together, then “Save as a set”.' : 'No favourites yet. Use the menu beside a medicine in a prescription.'}</Empty>}</Load>
       {edit && <EditShortcut s={edit} onClose={() => setEdit(null)} />}
       {drop && <ConfirmModal title={`Delete “${drop.name}”?`} action="Delete" danger onConfirm={async () => { await api(`/clinical/shortcuts/${drop.id}`, { method: 'DELETE' }); refresh() }} onClose={() => setDrop(null)}>Notes and prescriptions already written with it do not change.</ConfirmModal>}
+    </Modal>
+  )
+}
+
+/** Ready questions for a speciality. Each is copied into the doctor's own templates, where it can be changed; the copy never changes by itself. */
+export function SpecialityStarters({ mine, first, onClose }: { mine: Shortcut[]; first: string | null; onClose: () => void }) {
+  const refresh = useRefresh()
+  const names = Object.keys(SPECIALITY_TEMPLATES), [pick, setPick] = useState(() => names.find((n) => first && n.toLowerCase().includes(first.toLowerCase().slice(0, 5))) ?? names[0]!)
+  const has = new Set(mine.filter((s) => s.kind === 'NOTE').map((s) => s.name)), list = SPECIALITY_TEMPLATES[pick]!
+  const add = useMutation({ mutationFn: ({ name, ...body }: NoteTemplate) => api('/clinical/shortcuts', { method: 'POST', body: JSON.stringify({ kind: 'NOTE', name, body }) }), onSuccess: (_, t) => { refresh(); toast(`“${t.name}” is now under your templates`) } })
+  return (
+    <Modal title="Ready questions for a speciality" onClose={onClose} size="lg" dirty={false}>
+      <div className="space-y-4">
+        <p className="text-sm text-muted">Headings and blanks to fill in, no findings and no advice. Adding one makes a copy that is yours: change it to the way you ask.</p>
+        <Field label="Speciality"><Select ariaLabel="Speciality" value={pick} onChange={setPick} options={names.map((value) => ({ value, label: value }))} /></Field>
+        <ul className="space-y-3">{list.map((t) => (
+          <li key={t.name} className="rounded-xl p-3 ring-1 ring-line"><div className="mb-1.5 flex flex-wrap items-center gap-2"><b className="mr-auto text-sm font-semibold">{t.name}</b>{has.has(t.name) ? <span className="text-sm text-muted">Yours already</span> : <Button size="sm" variant="ghost" disabled={add.isPending} onClick={() => add.mutate(t)}>Add to my templates</Button>}</div>
+            <p className="whitespace-pre-line text-sm text-muted">{[t.complaints, t.findings].filter(Boolean).join('\n')}</p></li>
+        ))}</ul>
+        <Problem error={add.error} />
+      </div>
     </Modal>
   )
 }
