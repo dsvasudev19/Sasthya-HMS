@@ -99,11 +99,11 @@ export default function Executive() {
             </Panel>
 
             <div className="grid items-start gap-5 xl:grid-cols-2">
-              <div><h2 className="mb-2 text-sm font-semibold">Income by department</h2>
+              <div className="min-w-0"><h2 className="mb-2 text-sm font-semibold">Income by department</h2>
                 <Table label="Income by department" minWidth={380} head={['Department', { label: 'Bills', right: true }, { label: 'Billed', right: true }]} empty={e.revenueBySource.length ? undefined : <p className="py-8 text-center text-sm text-muted">Nothing was billed.</p>}>
                   {e.revenueBySource.map((s) => <tr key={s.source}><td className="w-1/2 font-medium">{BILL_SOURCE[s.source] ?? s.source}<Bar v={s.billedPaise} of={k.billedPaise} /></td><td className={`${numCls} text-muted`}>{s.bills}</td><td className={`${numCls} font-medium`}>{rupees(s.billedPaise)}<span className="block text-xs font-normal text-muted">{share(s.billedPaise, k.billedPaise)}%</span></td></tr>)}
                 </Table></div>
-              <div><h2 className="mb-2 text-sm font-semibold">Income by doctor</h2>
+              <div className="min-w-0"><h2 className="mb-2 text-sm font-semibold">Income by doctor</h2>
                 <Table label="Income by doctor" minWidth={380} head={['Doctor', { label: 'Visits done', right: true }, { label: 'Billed', right: true }]} empty={e.doctors.length ? undefined : <p className="py-8 text-center text-sm text-muted">Nothing was billed.</p>}>
                   {[...e.doctors.filter((d) => d.doctorId).slice(0, 10), ...e.doctors.filter((d) => !d.doctorId)].map((d) => <tr key={d.doctorId ?? 'none'}><td className="w-1/2 font-medium">{d.doctorId ? bills ? <Link className="text-brand-700 hover:underline" to={`/billing?status=BILLED&${dates}&doctorId=${d.doctorId}&doctor=${encodeURIComponent(d.name ?? '')}`}>{d.name}</Link> : d.name : <span className="text-muted">No doctor on the bill</span>}<Bar v={d.billedPaise} of={k.billedPaise} /></td><td className={`${numCls} text-muted`}>{d.doctorId ? d.visits : ''}</td><td className={`${numCls} font-medium`}>{rupees(d.billedPaise)}<span className="block text-xs font-normal text-muted">{n(d.bills, 'bill')}</span></td></tr>)}
                 </Table>

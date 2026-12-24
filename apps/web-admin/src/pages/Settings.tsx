@@ -55,15 +55,15 @@ export default function Settings() {
   if (!page) return <Empty>You do not have access to any settings.</Empty>
   const View = page.view
   return (
-    <div className="gap-8 pb-6 lg:flex">
-      <nav aria-label="Settings" className="hidden w-52 shrink-0 space-y-5 lg:block">
+    <div className="gap-8 pb-6 xl:flex">
+      <nav aria-label="Settings" className="hidden w-52 shrink-0 space-y-5 xl:block">
         {groups.map((g) => (
           <div key={g.title}><p className="mb-1 px-3 text-xs font-semibold text-muted">{g.title}</p>
             <ul className="space-y-0.5">{g.pages.map((p) => <li key={p.k}><Link to={`/settings?tab=${p.k}`} aria-current={p === page ? 'page' : undefined} className={clsx('block rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-4 focus-visible:ring-brand-200', p === page ? 'bg-brand-50 text-brand-800' : 'text-muted hover:bg-surface hover:text-ink')}>{p.label}</Link></li>)}</ul></div>
         ))}
       </nav>
       <div className="min-w-0 flex-1">
-        <div className="mb-4 max-w-xs lg:hidden"><Select ariaLabel="Settings page" value={page.k} onChange={(k) => nav(`/settings?tab=${k}`)} options={pages.map((p) => ({ value: p.k, label: p.label }))} /></div>
+        <div className="mb-4 max-w-xs xl:hidden"><Select ariaLabel="Settings page" value={page.k} onChange={(k) => nav(`/settings?tab=${k}`)} options={pages.map((p) => ({ value: p.k, label: p.label }))} /></div>
         <PageHeader title={page.label} sub={page.sub} />
         <View key={page.k} />
       </div>

@@ -34,7 +34,7 @@ export default function Audit() {
       <Toolbar>
         <div className="w-60"><Select value={group} onChange={(v) => set('about', v)} ariaLabel="About" options={AUDIT_GROUPS} /></div>
         {people.data && <div className="w-56"><Select value={actor} onChange={(v) => set('by', v)} ariaLabel="Person" options={[{ value: '', label: 'Everyone' }, ...people.data.members.map((p) => ({ value: p.identityId, label: p.name ?? 'No name' }))]} /></div>}
-        <div className="flex items-center gap-2 text-sm"><input type="date" aria-label="From" className={`${inputCls} !w-40`} value={from} max={to || istDate()} onChange={(e) => set('from', e.target.value)} /><span className="text-muted">to</span><input type="date" aria-label="To" className={`${inputCls} !w-40`} value={to} min={from || undefined} max={istDate()} onChange={(e) => set('to', e.target.value)} /></div>
+        <div className="flex flex-wrap items-center gap-2 text-sm"><input type="date" aria-label="From" className={`${inputCls} !w-40`} value={from} max={to || istDate()} onChange={(e) => set('from', e.target.value)} /><span className="text-muted">to</span><input type="date" aria-label="To" className={`${inputCls} !w-40`} value={to} min={from || undefined} max={istDate()} onChange={(e) => set('to', e.target.value)} /></div>
         {filtered && <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>Clear</Button>}
       </Toolbar>
       {q.isLoading ? <Loading>Loading the audit trail…</Loading> : q.error && rows.length === 0 ? <LoadError what="The audit trail" error={q.error} retry={() => void q.refetch()} /> : rows.length === 0 ? <Empty>{filtered ? 'Nothing was recorded that matches. Try other dates or another person.' : 'Nothing has been recorded yet.'}</Empty> : (

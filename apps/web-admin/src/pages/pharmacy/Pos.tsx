@@ -291,7 +291,8 @@ export default function Pos() {
   }
 
   return (
-    <div className="grid h-full min-h-[600px] gap-4 xl:grid-cols-[1fr_440px]">
+    <div className="relative grid h-full min-h-[600px] gap-4 xl:grid-cols-[1fr_440px]">
+      <h1 className="sr-only">Pharmacy counter</h1>
       {/* ── pick items ── */}
       <section className="flex min-h-0 flex-col">
         <div className="mb-3 flex flex-wrap items-center gap-2">

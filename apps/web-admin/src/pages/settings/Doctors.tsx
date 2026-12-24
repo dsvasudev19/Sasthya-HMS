@@ -76,7 +76,7 @@ function ScheduleModal({ d, branches, onClose }: { d: Doc; branches: Branch[]; o
   const first = rows[0]
   const copy = () => first && setRows([...rows, ...[1, 2, 3, 4, 5, 6].filter((wd) => !rows.some((r) => r.weekday === wd)).flatMap((weekday) => rows.filter((r) => r.weekday === first.weekday).map((r) => ({ ...r, weekday })))])
   return (
-    <Modal title={`Weekly hours of ${d.name}`} onClose={onClose} dirty={dirty}>
+    <Modal title={`Weekly hours of ${d.name}`} size="lg" onClose={onClose} dirty={dirty}>
       <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!save.isPending && !rows.some(wrong)) save.mutate() }}>
         {branches.length > 1 && <Field label="Branch"><Select value={branchId} onChange={(v) => void pick(v)} ariaLabel="Branch" options={branches.map((b) => ({ value: b.id, label: b.name, hint: b.code }))} /></Field>}
         <div className="divide-y divide-line">
@@ -151,7 +151,7 @@ export default function Doctors() {
     <div>
       <p className="mb-4 max-w-2xl text-sm text-muted">Everyone whose role can write consultations is listed here. To add a doctor, invite them under Staff.</p>
       <Load q={q} what="The doctors">{(list) => list.length === 0 ? <Empty>Nobody has a role that can see patients yet. Invite a doctor under Staff.</Empty> : (
-        <Table label="Doctors" minWidth={760} head={['Doctor', 'Fee', 'Weekly hours', 'Leave', { label: '', sr: 'Actions' }]}>
+        <Table label="Doctors" dense minWidth={680} head={['Doctor', 'Fee', 'Weekly hours', 'Leave', { label: '', sr: 'Actions' }]}>
           {list.map((d) => { const set = (kind: 'profile' | 'schedule' | 'leave') => setModal({ kind, id: d.id }), hours = hoursText(branches.length > 1 ? d.schedules.filter((s, i, a) => a.findIndex((x) => x.weekday === s.weekday && x.startMinute === s.startMinute && x.endMinute === s.endMinute) === i) : d.schedules), next = d.leaves[0]; return (
             <tr key={d.id} className="align-top">
               <td className="px-4 py-3"><button type="button" className="text-left font-semibold text-brand-700 hover:underline" onClick={() => set('profile')}>{d.name ?? 'No name'}</button><span className="block text-xs text-muted">{[d.specialty, d.qualification].filter(Boolean).join(' · ') || (d.hasProfile ? 'No specialty noted' : 'Not set up yet')}</span>{d.hasProfile && !d.active && <Pill className="mt-1 bg-surface text-muted ring-1 ring-line">Takes no appointments</Pill>}</td>

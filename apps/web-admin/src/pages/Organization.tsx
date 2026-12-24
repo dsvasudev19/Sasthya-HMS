@@ -26,7 +26,7 @@ export default function Organization() {
             <Kpi label="Visits" value={sum('visits')} sub={`in ${branches.length} branches`} />
             {money && <><Kpi label="Billed" value={rupees(sum('billedPaise'))} sub="in these dates" /><Kpi label="Collected" value={rupees(sum('collectedPaise'))} sub="less money given back" /><Kpi label="Still owed" value={rupees(sum('duePaise'))} sub="today, on every open bill" /></>}
           </div>
-          <Table label="Branches" minWidth={money ? 760 : 420} head={['Branch', { label: 'Visits', right: true }, { label: 'No-shows', right: true }, ...(money ? [{ label: 'Billed', right: true }, { label: 'Collected', right: true }, { label: 'Owed today', right: true }] : [])]}>
+          <Table label="Branches" minWidth={money ? 660 : 420} dense head={['Branch', { label: 'Visits', right: true }, { label: 'No-shows', right: true }, ...(money ? [{ label: 'Billed', right: true }, { label: 'Collected', right: true }, { label: 'Owed today', right: true }] : [])]}>
             {branches.map((b) => (
               <tr key={b.id}>
                 <td className="px-4 py-3">{can('reports:read') ? <button type="button" className="text-left font-semibold text-brand-700 hover:underline" onClick={() => open(b.id, `/reports?period=custom&from=${from}&to=${to}`)}>{b.name}</button> : <span className="font-semibold">{b.name}</span>}<span className="block text-xs text-muted">{b.code}</span></td>
