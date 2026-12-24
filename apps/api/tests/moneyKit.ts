@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { TenantTx } from "@hms/db";
+import { checkBooks } from "../src/accounting";
 import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 /** A small hospital with a price list, stock and one of each role, for tests about money. */
@@ -23,7 +24,7 @@ export async function hospital(name: string) {
   const rec = await staffToken(app, T.receptionist.phone), doc = await staffToken(app, T.doctor.phone), adm = await staffToken(app, adminUser.phone), owner = await staffToken(app, ownerUser.phone), pharm = await staffToken(app, pharmUser.phone);
   const ok = async (p: Promise<Res>, status = 201) => { const r = await p; assert.equal(r.status, status, JSON.stringify(r.body)); return r.body; };
   const raw = <R>(fn: (tx: TenantTx) => Promise<R>) => admin.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${T.tenantId}, true)`; return fn(tx); });
-  const patient = async (n: string): Promise<{ id: string }> => noKnownAllergies(T, await ok(call(rec, "POST", "/patients", { fullName: n, phone: newPhone() })));
+  const patient = async (n: string): Promise<{ id: string; phone: string }> => noKnownAllergies(T, await ok(call(rec, "POST", "/patients", { fullName: n, phone: newPhone() })));
   const bill = (patientId: string, rupees: number, method?: string, token = rec) => ok(call(token, "POST", "/invoices", { patientId, lines: [{ description: "Procedure", unitPaise: rupees * 100 }], payment: method ? { method } : undefined }));
   const deposit = (patientId: string, rupees: number, method = "CASH", token = rec) => ok(call(token, "POST", `/patients/${patientId}/advances`, { amountPaise: rupees * 100, method }));
   const medicine = async (n: string, pricePaise: number, qty: number, batches = 1): Promise<{ id: string }> => {
@@ -54,3 +55,18 @@ export const offBooks = async (tx: TenantTx, tenantId: string) => ({
   stock: await tx.$queryRaw`SELECT b.batch_no, b.qty_on_hand, COALESCE(sum(m.qty), 0)::int AS moved FROM hms.stock_batches b LEFT JOIN hms.stock_movements m ON m.batch_id = b.id WHERE b.tenant_id = ${tenantId}::uuid GROUP BY b.id HAVING b.qty_on_hand <> COALESCE(sum(m.qty), 0)`,
 });
 export const IN_ORDER = { bills: [], deposits: [], links: [], stock: [] };
+
+/** The vouchers for the accountant, day by day and bill by bill: both balance, agree with the GST summary and the day book, and leave exactly what is still open. */
+export async function accountsHold(h: Hospital, when: string) {
+  const today = new Date(Date.now() + 19_800_000).toISOString().slice(0, 10);
+  const own = await h.raw(async (tx) => (await tx.$queryRaw<{ due: bigint; payers: bigint; deposits: bigint }[]>`SELECT (SELECT COALESCE(sum(total_paise - paid_paise - credited_paise) FILTER (WHERE status IN ('UNPAID', 'PARTIAL')), 0) FROM hms.invoices) AS due, (SELECT COALESCE(sum(balance_paise), 0) FROM hms.patient_advances) AS deposits,
+      (SELECT COALESCE(sum(share_paise - received_paise - written_off_paise) FILTER (WHERE status = 'OPEN'), 0) FROM hms.company_charges) + (SELECT COALESCE(sum(approved_paise - settled_paise - tds_paise) FILTER (WHERE status = 'APPROVED' AND pay_to = 'HOSPITAL' AND invoice_id IS NOT NULL), 0) FROM hms.claims) AS payers`)[0]!);
+  for (const detail of ["DAY", "BILL"] as const) for (const ledgers of [{}, { DISCOUNT: "Discounts" }]) {
+    const c = await checkBooks(appDb, h.T.tenantId, { from: today, to: today, detail, names: false, ledgers });
+    assert.ok(c.tallies, `${when}, ${detail}: ${c.lopsided} not balanced, ${JSON.stringify(c.sums.filter((s) => s.books !== s.elsewhere))}`);
+    const left = (k: string) => { const l = c.ledgers.find((x) => x.key === k); return (l?.debitPaise ?? 0) - (l?.creditPaise ?? 0); };
+    assert.equal(left("PATIENTS") + left("PAYERS"), Number(own.due), `${when}, ${detail}: what is still to collect`);
+    assert.equal(left("DEPOSITS") + Number(own.deposits), 0, `${when}, ${detail}: deposits held`);
+    assert.equal(left("PAYERS"), Number(own.payers), `${when}, ${detail}: what payers still owe`);
+  }
+}

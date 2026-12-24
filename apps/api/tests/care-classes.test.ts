@@ -20,7 +20,7 @@ describe("what a plan or an unpaid invoice may block", () => {
 
   it("only business reports can be closed for reading; anyone adding one has to add it here too", () => {
     assert.deepEqual(list((r) => !writes(r) && r.care !== undefined), [
-      "GET /analytics/executive", "GET /analytics/monthly.pdf", "GET /analytics/report", "GET /attendance", "GET /attendance/me", "GET /exports/:report", "GET /exports/gst-summary", "GET /exports/reports", "GET /exports/runs", "GET /exports/runs/:id/download",
+      "GET /accounting/check", "GET /accounting/exports", "GET /accounting/ledgers", "GET /accounting/ledgers.xml", "GET /analytics/day-summary", "GET /analytics/executive", "GET /analytics/monthly.pdf", "GET /analytics/report", "GET /attendance", "GET /attendance/me", "GET /exports/:report", "GET /exports/gst-summary", "GET /exports/reports", "GET /exports/runs", "GET /exports/runs/:id/download",
       "GET /exports/schedules/list", "GET /feedback", "GET /goods-receipts", "GET /insurance/payers", "GET /insurance/summary", "GET /leave", "GET /payouts/shares", "GET /payouts/statement", "GET /payouts/statement.pdf",
       "GET /pharmacy/reorder-suggestions", "GET /pharmacy/reports/sales", "GET /pharmacy/reports/stock-value", "GET /pos/shifts", "GET /purchase-orders", "GET /purchase-orders/:id", "GET /purchase-orders/:id/pdf", "GET /records/statistics", "GET /records/statistics.csv", "GET /roster", "GET /roster/me",
       "GET /suppliers", "GET /suppliers/:id/ledger",

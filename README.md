@@ -102,7 +102,7 @@ In PowerShell: `$env:PLATFORM_ADMIN_EMAIL="you@example.org"; pnpm db:seed`. The 
 | `pnpm db:seed:demo`, `pnpm db:reset:demo` | Loads the made-up hospital; removes it, and only it |
 | `pnpm db:seed` | Makes or changes the first operator |
 | `pnpm test:e2e` | Builds the web screens and walks through them in a browser |
-| `pnpm --filter @hms/notifications templates` | Prints every text message, for DLT registration |
+| `pnpm --filter @hms/notifications templates` | Prints every text message, for DLT registration and for approval by Meta |
 | `pnpm notices` | Writes the list of other people's packages and their licences |
 | `node scripts/audit.mjs` | Known weaknesses in the packages we ship |
 
@@ -190,6 +190,7 @@ Off until you set it up. The screens say so where it matters.
 | | Needs | Without it |
 |---|---|---|
 | Text messages | Gupshup account and DLT registration, or a gateway of your own | No reminders; patients cannot sign in to the app by phone |
+| WhatsApp messages | WhatsApp Business account with Meta, a number, and approved texts | Everything goes by SMS |
 | WhatsApp | A gateway of your own that speaks to WhatsApp | Not available |
 | Email | An SMTP server | Invitations and password links are handed over on the screen |
 | Online payment | Razorpay account | Cash, UPI at the desk by QR code, card machine |
@@ -224,6 +225,8 @@ The files to copy, with an explanation of each line: `apps/api/.env.example`, `a
 | `MESSAGING_WEBHOOK_URL`, `MESSAGING_WEBHOOK_TOKEN`, `MESSAGING_EMAIL` | API, worker | Your own gateway; the last says that it takes email too |
 | `GUPSHUP_USER_ID`, `GUPSHUP_PASSWORD`, `GUPSHUP_URL`, `SMS_SENDER_ID`, `SMS_DLT_ENTITY_ID`, `SMS_DLT_TEMPLATES` | API, worker | SMS through Gupshup with your DLT numbers |
 | `MESSAGE_REPORTS_TOKEN` | API | Secret in the address for delivery reports |
+| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_API_VERSION`, `WHATSAPP_API_URL` | API, worker | WhatsApp through Meta's Cloud API, on top of SMS. Off until the first two are set; the last is only for tests |
+| `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN` | API | Proves that a delivery report is Meta's. Webhook address: `/webhooks/messages/whatsapp` |
 | `SMTP_URL`, `SMTP_FROM` | API, worker | Email |
 | `PUSH_PROVIDER`, `EXPO_ACCESS_TOKEN` | API, worker | `expo` switches phone notifications on |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | API | Online payment; all three or none. Webhook address: `/webhooks/razorpay` |
@@ -254,7 +257,7 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 - **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
 - **Not in this version:** e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. The web screens do not work.
-- **Tried only with stand-ins or on paper:** Razorpay, Gupshup, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
+- **Tried only with stand-ins or on paper:** Razorpay, Gupshup, WhatsApp, the file for Tally, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.
 
 ## Licence

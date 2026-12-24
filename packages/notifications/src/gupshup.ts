@@ -77,7 +77,7 @@ export class GupshupProvider implements MessageProvider {
   }
 }
 
-export interface DeliveryReport { refs: string[]; outcome: "DELIVERED" | "FAILED"; reason?: string; at?: Date }
+export interface DeliveryReport { refs: string[]; outcome: "DELIVERED" | "FAILED"; reason?: string; at?: Date; /** WhatsApp cannot reach this number, so it goes out again as a text message. */ useSms?: boolean }
 const WORDS: Record<string, string> = {
   ABSENT_SUBSCRIBER: "the phone was off or out of reach", CALL_BARRED: "the phone does not accept messages like this", UNKNOWN_SUBSCRIBER: "the number does not exist", SERVICE_DOWN: "the operator's service was down",
   SYSTEM_FAILURE: "the operator had a fault", DND_FAIL: "the number is on Do Not Disturb", BLOCKED: "blocked by the operator", INBOXFULL: "the phone's inbox is full", MSG_DOES_NOT_MATCH_TEMPLATE: "the text does not match the approved template",

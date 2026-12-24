@@ -535,6 +535,9 @@ export const messagingSettingsInput = z.object({
   followUpReminder: z.boolean(),
   cardExpiry: z.boolean(),
   reportReady: z.boolean(),
+  receiptAfterPayment: z.boolean().optional(),
+  /** What goes by WhatsApp to patients who agreed to it; the rest goes by SMS. */
+  whatsapp: z.array(z.enum(["APPOINTMENT_CONFIRMED", "APPOINTMENT_REMINDER", "FOLLOWUP_REMINDER", "CARD_EXPIRY", "REPORT_READY", "TELE_READY", "PAYMENT_LINK", "FEEDBACK", "BILL_COPY", "PAYMENT_RECEIVED", "RX_COPY", "REPORT_COPY"])).max(12).transform((v) => [...new Set(v)]).optional(),
   /** Reminders due between these times wait for the morning. The same time twice means at any hour. */
   quietFrom: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 21:00").optional(),
   quietTo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 08:00").optional(),

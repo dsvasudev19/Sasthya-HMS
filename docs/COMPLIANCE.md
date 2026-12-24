@@ -75,6 +75,10 @@ In the software (`packages/billing-core/src/gst.ts`, `src/tax.ts`, `src/gstRepor
 
 Left to the hospital: the category and rate of every item, with your accountant, before the first bill; filing returns; keeping books for the time section 36 of the CGST Act sets (72 months from the due date of the yearly return). The program does not make e-invoices (IRN) or e-way bills and does not connect to the GST portal. It refuses cash of ₹2 lakh or more from one person in a day (section 269ST of the Income-tax Act 1961; `tests/money-controls.test.ts`).
 
+**Files for accounting software** are bookings made from the bills, credit notes, receipts and purchases here. They hold no patient's name unless someone asks for it. Which ledger is right, how much input tax a hospital may claim beside exempt care, and the opening balances are for the accountant. The file for Tally was made from its published format and **not tried with a real Tally**.
+
+**WhatsApp.** Messages go only to patients whose agreement is recorded, and only in texts Meta has approved. Meta processes the number, the words and any PDF: the hospital's privacy notice has to say so.
+
 ## Security incidents and logs: CERT-In directions 2022
 
 Source: [CERT-In directions of 28 April 2022](https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf) and [its FAQ](https://www.cert-in.org.in/PDF/FAQs_on_CyberSecurityDirections_May2022.pdf).
@@ -150,6 +154,10 @@ For the hospital's own register of data, and for patients who ask.
 | Records from other hospitals (ABDM) | Database, sealed | Emptied when the consent ends | The doctor who asked, and others treating the patient with the permission |
 | Who opened or changed what | Audit trail | Not deleted | People with the audit permission |
 | Text messages: number, words, delivery | Database, and your SMS company | Not deleted here; ask the company | People with the messages permission |
+| WhatsApp messages and the PDFs sent there | Database, and Meta, which keeps an uploaded PDF up to 30 days | Not deleted here; Meta's terms | As above; the patient |
+| WhatsApp agreement: who wrote it down, when, how | Database | Not deleted | People who see the patient |
+| Links to papers sent by SMS | Only a hash of the secret with the paper, and the link in the message until it is deleted | Stop working after 7 days | Whoever holds the link |
+| Files for the accountant | Only a note of days, totals and who made it | Not deleted | People who export for the whole hospital |
 | Phone notifications | Only that something is waiting, through Expo, Apple and Google, if switched on | Their terms | The person's phone |
 | Online payments | Razorpay keeps card and UPI details; here only the amount and reference | Their terms | Desk and accounts |
 | Video | Your own video server; not recorded | Not kept | The two people in the call |

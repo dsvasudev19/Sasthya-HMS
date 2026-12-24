@@ -35,6 +35,8 @@ const Icu = page(() => import('./pages/icu/Icu'))
 const IcuChart = page(() => import('./pages/icu/IcuChart'))
 const Ipd = page(() => import('./pages/ipd/Ipd'))
 const Emergency = page(() => import('./pages/emergency/Emergency'))
+const Accounting = page(() => import('./pages/Accounting'))
+const OpenPaper = page(() => import('./pages/OpenPaper'))
 const Exports = page(() => import('./pages/Exports'))
 const Feedback = page(() => import('./pages/Feedback'))
 const GiveFeedback = page(() => import('./pages/GiveFeedback'))
@@ -101,6 +103,7 @@ export default function App() {
             <Route path="/reset" element={<ResetPassword />} />
             <Route path="/verify/:tenantId/:code" element={<VerifyRx />} />
             <Route path="/f/:tenantId/:token" element={<GiveFeedback />} />
+            <Route path="/d/:tenantId/:token" element={<OpenPaper />} />
             <Route element={<Protected />}>
               <Route path="pharmacy/*" element={<PharmacyApp />} />
               <Route element={<Layout />}>
@@ -132,6 +135,7 @@ export default function App() {
               <Route path="staff" element={<Workforce />} />
               <Route path="feedback" element={<Feedback />} />
               <Route path="exports" element={<Exports />} />
+              <Route path="exports/accounting" element={<Accounting />} />
               <Route path="security" element={<Security />} />
               <Route path="executive" element={<Executive />} />
               <Route path="icu" element={<Icu />} />

@@ -55,6 +55,8 @@ export const MESSAGING_RULES: Rule[] = [
   { name: "SMS_DLT_ENTITY_ID", need: (e) => e["MESSAGING_PROVIDER"] === "gupshup", test: (v) => (/^\d{10,25}$/.test(v) ? null : "must be the entity number from the DLT portal") },
   { name: "SMS_DLT_TEMPLATES", need: (e) => e["MESSAGING_PROVIDER"] === "gupshup", hint: "the file that lists the approved template ids" },
   { name: "MESSAGE_REPORTS_TOKEN", need: (e) => e["MESSAGING_PROVIDER"] === "gupshup" && e["NODE_ENV"] === "production", test: is.secret(24), hint: "a long random value the gateway repeats with each delivery report" },
+  { name: "WHATSAPP_PHONE_NUMBER_ID", need: (e) => !!e["WHATSAPP_ACCESS_TOKEN"], test: (v) => (/^\d{5,20}$/.test(v) ? null : "must be the phone number id from Meta, digits only (not the phone number)") },
+  { name: "WHATSAPP_ACCESS_TOKEN", need: (e) => !!e["WHATSAPP_PHONE_NUMBER_ID"] }, { name: "WHATSAPP_API_VERSION", test: (v) => (/^v\d+\.\d+$/.test(v) ? null : "must look like v24.0") }, { name: "WHATSAPP_API_URL", test: is.webUrl },
   { name: "SMTP_URL", test: is.url("smtp", "smtps") }, { name: "SMTP_FROM", need: (e) => !!e["SMTP_URL"], test: (v) => (/@/.test(v) ? null : "must be an email address") },
   { name: "PUSH_PROVIDER", test: is.oneOf("console", "expo", "off") },
 ];

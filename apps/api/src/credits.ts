@@ -50,7 +50,7 @@ export async function receiveFromPayer(tx: TenantTx, o: { tenantId: string; invo
   if (o.tdsPaise > inv.due) throw httpError(409, `Only ${rupees(inv.due)} is still open on bill ${inv.invoice_no}, less than the tax deducted`);
   if (o.tdsPaise > 0) await addCredit(tx, { tenantId: o.tenantId, invoiceId: o.invoiceId, kind: "TDS", amountPaise: o.tdsPaise, reason: `Tax deducted by ${o.payer}`, reference: o.reference, by: o.by });
   const onBill = Math.min(o.amountPaise, inv.due - o.tdsPaise);
-  const pay = onBill > 0 ? await recordPayment(tx, o.tenantId, o.invoiceId, { amountPaise: onBill, method: o.method, reference: o.reference, receivedBy: o.by }) : null;
+  const pay = onBill > 0 ? await recordPayment(tx, o.tenantId, o.invoiceId, { amountPaise: onBill, method: o.method, reference: o.reference, receivedBy: o.by, fromPayer: true }) : null;
   const over = o.amountPaise - onBill;
   if (over > 0) {
     if (!inv.patient_id) throw httpError(409, `Bill ${inv.invoice_no} has only ${rupees(onBill)} open`);

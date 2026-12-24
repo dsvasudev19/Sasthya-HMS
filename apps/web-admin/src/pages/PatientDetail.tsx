@@ -13,6 +13,7 @@ import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
 import InvoiceModal, { BILL_STATUS } from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
 import Select from '../components/Select'
+import WhatsappAgreement from '../components/WhatsappAgreement'
 import NewInvoiceModal from '../components/NewInvoiceModal'
 import PatientRecord from '../components/PatientRecord'
 import EditPatientModal from '../components/EditPatientModal'
@@ -169,6 +170,7 @@ export default function PatientDetail() {
             <span className="w-36"><Select ariaLabel="Language for messages" value={p.language as 'en' | 'hi'} onChange={(v) => prefs.mutate({ language: v })} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी' }]} className="!py-1.5" /></span>
           </div>
           <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-700" disabled={prefs.isPending} checked={!p.reminderOptOut} onChange={(e) => prefs.mutate({ reminderOptOut: !e.target.checked })} /> Send reminders</label>
+          {hasFeature('messaging') && <WhatsappAgreement patientId={p.id} />}
         </div>
       )}
       {can('patients:write') && <AppAccess patientId={p.id} name={p.fullName} />}

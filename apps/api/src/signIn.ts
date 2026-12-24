@@ -11,7 +11,7 @@ import { httpError } from "./util";
 
 declare module "fastify" {
   /** What this installation is connected to. Without one of these the screens say so, instead of offering something that cannot happen. */
-  interface FastifyInstance { services: { messages: boolean; email: boolean; /** Notifications on phones. */ push: boolean; payments: boolean; video: boolean; /** False with an SMS service that sends only registered texts: a message written by hand cannot go by SMS there. */ freeText: boolean } }
+  interface FastifyInstance { services: { messages: boolean; /** WhatsApp is connected, on top of SMS. */ whatsapp: boolean; email: boolean; /** Notifications on phones. */ push: boolean; payments: boolean; video: boolean; /** False with an SMS service that sends only registered texts: a message written by hand cannot go by SMS there. */ freeText: boolean } }
 }
 
 export const clientOf = (b: unknown): Client => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");

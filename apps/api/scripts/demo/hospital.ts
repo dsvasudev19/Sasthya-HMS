@@ -244,6 +244,8 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
   const dates = () => raw(async (tx) => {
     for (const [table, at, col] of [["payments", "received_at", "business_date"], ["refunds", "created_at", "business_date"], ["patient_advances", "created_at", "business_date"], ["advance_refunds", "created_at", "business_date"], ["admission_charges", "created_at", "charged_on"]] as const)
       await tx.$executeRawUnsafe(`UPDATE hms.${table} SET ${col} = (${at} AT TIME ZONE 'Asia/Kolkata')::date WHERE tenant_id = '${tenantId}'::uuid AND ${col} <> (${at} AT TIME ZONE 'Asia/Kolkata')::date`);
+    // Written by a trigger, so only its own clock is on it: what came in since the last evening belongs to the day being built.
+    await tx.$executeRaw`UPDATE hms.payer_share_moves SET date = ${new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)}::date WHERE tenant_id = ${tenantId}::uuid AND date = (now() AT TIME ZONE 'Asia/Kolkata')::date`;
   });
   for (let d = START + 1; d < 0; d++) { const busy = d >= -30, sunday = weekday(d) === 0; day(d, sunday ? 0 : quiet ? r.int(1, busy ? 3 : 2) : busy ? r.int(5, 7) + Math.floor((d + 30) / 12) : r.int(4, 5), busy && !sunday); }
 

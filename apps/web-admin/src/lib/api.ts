@@ -94,9 +94,9 @@ async function refused(res: Response, fallback: string): Promise<ApiError> {
 }
 
 /** Downloads a protected file (a spreadsheet) with the session token. */
-export async function downloadFile(path: string, name: string, retry = true): Promise<void> {
-  const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
-  if (res.status === 401 && retry && (await renew())) return downloadFile(path, name, false)
+export async function downloadFile(path: string, name: string, retry = true, init: { method?: string; body?: string } = {}): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, { ...init, credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(init.body ? { 'content-type': 'application/json' } : {}), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
+  if (res.status === 401 && retry && (await renew())) return downloadFile(path, name, false, init)
   if (!res.ok) throw await refused(res, 'Could not download the file')
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')

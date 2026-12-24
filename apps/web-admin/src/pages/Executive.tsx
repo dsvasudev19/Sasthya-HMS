@@ -2,10 +2,11 @@ import { Kpi, LineChart, numCls, PageHeader, Panel, Problem, Table } from '@hms/
 import { istDate } from '@hms/contracts'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertTriangle, ChevronRight, Eye, Printer } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { AlertTriangle, BellRing, ChevronRight, Eye, Printer } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
+import EveningSummary from '../components/EveningSummary'
 import Select from '../components/Select'
 import { Load } from '../components/States'
 import { Button } from '../components/ui'
@@ -55,7 +56,7 @@ export default function Executive() {
   const month = params.get('month') ?? istDate().slice(0, 7)
   const q = useQuery({ queryKey: ['executive', month, branchId], queryFn: () => api<Overview>(`/analytics/executive?month=${month}`), refetchInterval: 300_000, placeholderData: (d) => d })
   const print = useMutation({ mutationFn: () => openFile(`/analytics/monthly.pdf?month=${month}`) })
-  const bills = can('billing:read')
+  const bills = can('billing:read'), [evening, setEvening] = useState(false)
   const share = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0)
   const Bar = ({ v, of }: { v: number; of: number }) => <span className="mt-1.5 block h-1 rounded-full bg-surface"><span className="block h-1 rounded-full bg-brand-500" style={{ width: `${share(v, of)}%` }} /></span>
   return (
@@ -63,8 +64,10 @@ export default function Executive() {
       <PageHeader title="Overview" sub={`${branchId === 'all' ? 'All branches' : branch?.name ?? ''}${q.data ? `, ${q.data.running ? `${day(q.data.from)} to today` : monthName(q.data.month)}` : ''}`}>
         <div className="w-48"><Select value={month} onChange={(m) => setParams(m === istDate().slice(0, 7) ? {} : { month: m })} ariaLabel="Month" options={lastMonths().map((m, i) => ({ value: m, label: i === 0 ? 'This month so far' : monthName(m) }))} /></div>
         <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate()}><Printer size={16} /> {print.isPending ? 'Preparing…' : 'Print summary'}</Button>
+        {bills && <Button variant="ghost" onClick={() => setEvening(true)}><BellRing size={16} /> Evening summary</Button>}
       </PageHeader>
       <Problem error={print.error} />
+      {evening && <EveningSummary onClose={() => setEvening(false)} />}
       <Load q={q} what="The overview">{(e) => {
         const k = e.kpis, ip = e.inpatient, dates = `from=${e.from}&to=${e.to}`, before = e.running ? `than ${day(e.comparedWith.from)} to ${day(e.comparedWith.to)}` : `than ${monthName(e.comparedWith.from.slice(0, 7), false)}`
         const received = canOpen('/exports', can) ? `/exports?report=COLLECTIONS&${dates}` : null

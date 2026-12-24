@@ -291,6 +291,12 @@ model Tenant {
   icuDevices             IcuDevice[]
   icuDeviceBeds          IcuDeviceBed[]
   icuDeviceReadings      IcuDeviceReading[]
+  whatsappConsents WhatsappConsent[]
+  documentLinks DocumentLink[]
+  summarySubscribers SummarySubscriber[]
+  summarySends SummarySend[]
+  accountingExports AccountingExport[]
+  payerShareMoves PayerShareMove[]
 
   @@map("tenants")
   @@schema("platform")
@@ -374,6 +380,8 @@ model Patient {
   // Language for automated messages (en, hi). Reminders are skipped when the patient has opted out.
   language           String    @default("en")
   reminderOptOut     Boolean   @default(false) @map("reminder_opt_out")
+  // The number they agreed to be written to on WhatsApp; it counts only while it is still their mobile number. History in WhatsappConsent.
+  whatsappPhone      String?   @map("whatsapp_phone")
   // Ayushman Bharat Digital Mission health ID: 14 digits, and the optional ABHA address (name@abdm).
   abhaNumber         String?   @map("abha_number")
   abhaAddress        String?   @map("abha_address")
@@ -472,6 +480,8 @@ model Patient {
   outsideRecords      AbdmExternalRecord[]
   profileShares       AbdmProfileShare[]
   abhaSessions        AbdmAbhaSession[]
+  whatsappConsents  WhatsappConsent[]
+  documentLinks     DocumentLink[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -878,6 +888,7 @@ model Invoice {
   bloodIssues      BloodIssue[]
   ambulanceTrips   AmbulanceTrip[]
   imagingOrders    ImagingOrder[]
+  payerShareMoves  PayerShareMove[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceNo])
@@ -2237,6 +2248,7 @@ model Branch {
   births              BirthEntry[]
   deaths              DeathEntry[]
   icuDevices          IcuDevice[]
+  payerShareMoves PayerShareMove[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -7870,5 +7882,137 @@ model IcuDeviceReading {
   @@unique([tenantId, deviceId, field, slotAt])
   @@index([tenantId, admissionId, observedAt])
   @@map("icu_device_readings")
+  @@schema("hms")
+}
+
+// ── Messages to phones, the owner's summary, and the accountant's files ──
+/// Each time a patient agreed to WhatsApp messages or took it back: who wrote it down, when and how. Never changed.
+model WhatsappConsent {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  patientId  String   @map("patient_id") @db.Uuid
+  phone      String
+  given      Boolean
+  how        String // COUNTER, PHONE, FORM, or REPLY when the patient answered STOP
+  note       String?
+  recordedBy String?  @map("recorded_by") @db.Uuid
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, patientId, recordedAt])
+  @@map("whatsapp_consents")
+  @@schema("hms")
+}
+
+/// A bill, prescription or lab report sent to the patient's phone, and the link that opens it for a few days.
+model DocumentLink {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  patientId String    @map("patient_id") @db.Uuid
+  messageId String?   @map("message_id") @db.Uuid
+  kind      String // BILL, RX or LAB
+  recordId  String    @map("record_id") @db.Uuid
+  tokenHash String    @map("token_hash")
+  createdBy String?   @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  opened    Int       @default(0)
+  openedAt  DateTime? @map("opened_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, tokenHash])
+  @@index([tenantId, patientId])
+  @@index([tenantId, messageId])
+  @@map("document_links")
+  @@schema("hms")
+}
+
+/// Someone on the staff who asked for the evening summary, on a number or address they confirmed by a code.
+model SummarySubscriber {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  identityId  String   @map("identity_id") @db.Uuid
+  channel     String // SMS, WHATSAPP or EMAIL
+  contact     String
+  confirmedAt DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, identityId])
+  @@map("summary_subscribers")
+  @@schema("hms")
+}
+
+/// The summary of one day for one person: sent once, however many workers run.
+model SummarySend {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  identityId    String    @map("identity_id") @db.Uuid
+  date          DateTime  @db.Date
+  channel       String
+  status        String    @default("QUEUED")
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  error         String?
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, date, identityId])
+  @@map("summary_sends")
+  @@schema("hms")
+}
+
+/// A file made for the accounting software. Never changed.
+model AccountingExport {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  fromDate   DateTime @map("from_date") @db.Date
+  toDate     DateTime @map("to_date") @db.Date
+  format     String // TALLY or CSV
+  detail     String // DAY: one voucher of each kind a day. BILL: one for each paper.
+  withNames  Boolean  @default(false) @map("with_names")
+  vouchers   Int
+  totalPaise BigInt   @map("total_paise")
+  sha256     String
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, toDate])
+  @@map("accounting_exports")
+  @@schema("hms")
+}
+
+/// Written by a trigger on claims and company_charges: how much of a bill a payer took on or gave back, and on which day.
+model PayerShareMove {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  branchId    String   @map("branch_id") @db.Uuid
+  invoiceId   String   @map("invoice_id") @db.Uuid
+  source      String // CLAIM or COMPANY
+  amountPaise Int      @map("amount_paise")
+  date        DateTime @default(dbgenerated("((now() AT TIME ZONE 'Asia/Kolkata'::text))::date")) @db.Date
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  branch  Branch  @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, date])
+  @@index([tenantId, invoiceId])
+  @@map("payer_share_moves")
   @@schema("hms")
 }

@@ -4,3 +4,4 @@ export * from "./outbox";
 export * from "./gupshup";
 export * from "./smtp";
 export * from "./push";
+export * from "./whatsapp";

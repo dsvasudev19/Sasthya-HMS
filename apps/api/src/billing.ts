@@ -1,3 +1,4 @@
+import { sendReceipt } from "./papers";
 import { type TaxCategory } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
 import { releaseForVoid, trimCompanyShare } from "./credits";
@@ -99,6 +100,7 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
 
 export interface NewPayment {
   amountPaise: number; method: Method; reference?: string; receivedBy?: string; externalId?: string; shiftId?: string;
+  /** An insurer or a company paid: the patient gets no receipt for it. */ fromPayer?: boolean;
   /** This money is a deposit being used: it was counted on the day the deposit was received, so it is not money of today. */
   fromAdvance?: { id: string; receiptNo: string };
 }
@@ -122,6 +124,7 @@ export async function recordPayment(tx: TenantTx, tenantId: string, invoiceId: s
     if (inv.status === "VOID" || inv.status === "REFUNDED") throw httpError(409, `Invoice is ${inv.status.toLowerCase()}`);
     throw httpError(409, `Only ${rs(dueOn(inv))} is due on this bill`);
   }
+  if (at.patientId && !p.fromPayer) await sendReceipt(tx, { tenantId, invoiceId, by: p.receivedBy });
   return tx.payment.create({
     data: {
       tenantId, invoiceId, branchId: at.branchId, amountPaise: p.amountPaise, receivedBy: p.receivedBy, externalId: p.externalId, shiftId: p.shiftId,

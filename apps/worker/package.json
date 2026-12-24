@@ -11,6 +11,15 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@fontsource/noto-sans": "5.3.1",
+    "@fontsource/noto-sans-bengali": "5.3.1",
+    "@fontsource/noto-sans-gujarati": "5.3.1",
+    "@fontsource/noto-sans-gurmukhi": "5.3.1",
+    "@fontsource/noto-sans-kannada": "5.3.1",
+    "@fontsource/noto-sans-malayalam": "5.3.1",
+    "@fontsource/noto-sans-oriya": "5.3.1",
+    "@fontsource/noto-sans-tamil": "5.3.1",
+    "@fontsource/noto-sans-telugu": "5.3.1",
     "@hms/api": "workspace:*",
     "@hms/billing-core": "workspace:*",
     "@hms/db": "workspace:*",
@@ -18,9 +27,13 @@
     "@hms/ops": "workspace:*",
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
+    "bwip-js": "^4.11.4",
     "nodemailer": "^11.1.0",
+    "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
-    "pino": "^10.4.0"
+    "pino": "^10.4.0",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

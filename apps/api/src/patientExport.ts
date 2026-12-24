@@ -16,7 +16,7 @@ export const PATIENT_TABLES = {
   company_members: "Company employees and dependants", company_charges: "Bills to companies", company_statement_lines: "Bills on company statements", company_allocations: "Company money by bill",
   patient_packages: "Packages bought", patient_package_items: "What each package included", package_uses: "Package use",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
-  family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", whatsapp_consents: "WhatsApp agreements", document_links: "Papers sent to phones", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
   abdm_consent_requests: "ABDM requests for outside records", abdm_transfers: "ABDM record transfers", abdm_external_records: "Records from other hospitals (list)", abdm_link_tokens: "ABDM linking permissions",
   abdm_link_sessions: "ABDM linking by patients", abdm_abha_sessions: "ABHA created or checked", abdm_profile_shares: "ABHA profiles shared at the desk",
   imaging_orders: "Scan orders", imaging_reports: "Scan reports, every version", imaging_alerts: "Critical finding alerts", imaging_form_f: "Form F particulars", imaging_files: "Scan images (list)",
@@ -27,13 +27,13 @@ export const PATIENT_TABLES = {
   audit_logs: "Audit trail",
   // The hospital's own books: its prices, stock, purchases and closed days, so that nothing has to stay behind.
   icu_bundles: "Intensive care checklists", icu_devices: "Bedside devices", icu_device_beds: "Beds of bedside devices", fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
-  stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts",
+  stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts", accounting_exports: "Files for the accountant", payer_share_moves: "Parts of bills taken on by payers",
   // What the ids in the sheets above stand for.
   staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", imaging_studies: "Scan list", health_card_plans: "Health card plans", theatres: "Theatres", instrument_sets: "Instrument sets", sterile_packs: "Sterile sets, by load", sterile_cycles: "Sterilising loads", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list", blood_units: "Blood bags", diet_types: "Diet list", ambulance_vehicles: "Ambulances", ambulance_drivers: "Ambulance drivers",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
-const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc", "key_hash"]);
+const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "token_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc", "key_hash"]);
 const PAGE = 500;
 
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */

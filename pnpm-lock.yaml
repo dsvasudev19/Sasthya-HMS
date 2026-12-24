@@ -576,6 +576,33 @@ importers:
 
   apps/worker:
     dependencies:
+      '@fontsource/noto-sans':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-bengali':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-gujarati':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-gurmukhi':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-kannada':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-malayalam':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-oriya':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-tamil':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-telugu':
+        specifier: 5.3.1
+        version: 5.3.1
       '@hms/api':
         specifier: workspace:*
         version: link:../api
@@ -597,15 +624,27 @@ importers:
       '@prisma/client':
         specifier: ^7.10.0
         version: 7.10.0(prisma@7.10.0(@types/react@19.2.18)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@7.0.2))(typescript@7.0.2)
+      bwip-js:
+        specifier: ^4.11.4
+        version: 4.11.4
       nodemailer:
         specifier: ^11.1.0
         version: 11.1.0
+      pdfkit:
+        specifier: ^0.20.2
+        version: 0.20.2
       pg:
         specifier: ^8.23.1
         version: 8.23.1
       pino:
         specifier: ^10.4.0
         version: 10.4.0
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
     devDependencies:
       '@types/node':
         specifier: ^20.19.43

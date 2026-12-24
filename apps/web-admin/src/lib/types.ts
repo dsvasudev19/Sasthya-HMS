@@ -366,6 +366,7 @@ export interface PendingRx {
 
 export interface MessageRow {
   id: string
+  channel: 'SMS' | 'WHATSAPP'
   template: string
   status: 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'SKIPPED'
   body: string
@@ -382,6 +383,10 @@ export interface MessagingSettings {
   followUpReminder: boolean
   cardExpiry: boolean
   reportReady: boolean
+  receiptAfterPayment: boolean
+  /** What goes by WhatsApp to patients who agreed to it. */
+  whatsapp: string[]
+  whatsappConnected: boolean
   /** Reminders due between these times wait for the morning. The same time twice means at any hour. */
   quietFrom: string
   quietTo: string

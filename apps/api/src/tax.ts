@@ -191,6 +191,9 @@ export async function inpatientExempt(tx: TenantTx, tenantId: string, patientId?
 const NONE: TaxSplit = { valuePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0 };
 const add = (a: TaxSplit, b: TaxSplit): TaxSplit => ({ valuePaise: a.valuePaise + b.valuePaise, cgstPaise: a.cgstPaise + b.cgstPaise, sgstPaise: a.sgstPaise + b.sgstPaise, igstPaise: a.igstPaise + b.igstPaise });
 
+/** Whether money or goods given back on this bill come with a credit note. A plain receipt, or an old bill without tax, has none. */
+export const notesApply = (inv: { docType: string; taxPaise: number }, sellerStatus: string | undefined) => inv.docType !== "RECEIPT" && ["REGISTERED", "COMPOSITION"].includes(sellerStatus ?? "") && !(inv.docType === "INVOICE" && inv.taxPaise === 0);
+
 /**
  * The credit note that goes with goods returned, money refunded or a bill cancelled after it was issued (CGST Act, section 34; rule 53(1A)). Call it in the
  * same transaction, after the return, refund or void itself. It never moves money. Nothing is issued, and null returned, when the hospital is not
@@ -209,7 +212,7 @@ export async function issueCreditNote(tx: TenantTx, o: {
   if (o.kind === "VOID" && inv.taxPaise === 0 && !inv.lines.some((l) => l.creditLines.length)) return null;
   const issuer = await issuerOf(tx, o.tenantId, inv.branchId);
   const seller = (inv.seller as Seller | null) ?? issuer.seller;
-  if (inv.docType === "RECEIPT" || !["REGISTERED", "COMPOSITION"].includes(seller.status) || (inv.docType === "INVOICE" && inv.taxPaise === 0)) return null;
+  if (!notesApply(inv, seller.status)) return null;
 
   const rows = linesWithTax(inv).map((l) => { const done = l.creditLines.reduce(add, NONE); return { line: l, done, left: l.netPaise - done.valuePaise - taxOf(done) }; });
   const left = rows.reduce((a, r) => a + r.left, 0);

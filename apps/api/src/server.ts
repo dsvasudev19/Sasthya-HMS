@@ -20,6 +20,7 @@ requireEnv("The API", [
   { name: "CORS_ORIGINS", need: "production", test: is.origins, hint: "the addresses staff and operators open, separated by commas" }, { name: "PUBLIC_WEB_URL", need: "production", test: is.webUrl, hint: "where staff open the hospital app; invitations and prescriptions point there" },
   { name: "TRUST_PROXY", need: "production", hint: "1 behind one proxy, or false when nothing stands in front" }, { name: "REDIS_URL", test: is.url("redis", "rediss") },
   { name: "AUTH_DEV_CODES", test: (v) => (env["NODE_ENV"] === "production" && v === "true" ? "must not be true in production: it hands one-time codes to whoever asks" : null) },
+  { name: "WHATSAPP_APP_SECRET", need: () => env["NODE_ENV"] === "production" && given("WHATSAPP_PHONE_NUMBER_ID"), hint: "without it nobody learns that a number is not on WhatsApp, and no SMS goes instead" }, { name: "WHATSAPP_VERIFY_TOKEN", need: () => given("WHATSAPP_APP_SECRET"), test: is.secret(16), hint: "a word of your own, typed into Meta's dashboard too" },
   { name: "SHUTDOWN_DELAY_MS", test: is.whole(0, 120_000) }, { name: "API_BODY_LIMIT", test: is.whole(10_000, 50_000_000) },
   { name: "RAZORPAY_KEY_ID", need: () => given("RAZORPAY_KEY_SECRET") || given("RAZORPAY_WEBHOOK_SECRET") }, { name: "RAZORPAY_KEY_SECRET", need: () => given("RAZORPAY_KEY_ID") }, { name: "RAZORPAY_WEBHOOK_SECRET", need: () => given("RAZORPAY_KEY_ID") },
 ]);
@@ -37,7 +38,7 @@ redis?.on("error", (err) => log.warn({ err }, "redis"));
 
 const app = await buildApp(db, {
   jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), abdm: createAbdm(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
-  push: env["PUSH_PROVIDER"] === "expo", devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"] }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
+  push: env["PUSH_PROVIDER"] === "expo", devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"], ...(env["WHATSAPP_APP_SECRET"] ? { whatsapp: { appSecret: env["WHATSAPP_APP_SECRET"], verifyToken: env["WHATSAPP_VERIFY_TOKEN"], phoneNumberId: env["WHATSAPP_PHONE_NUMBER_ID"] } } : {}) }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
 });
 const inside = env["METRICS_PORT"] ? internalServer({ metrics, ready: readiness(db, store, closing), token: env["METRICS_TOKEN"] }).listen(Number(env["METRICS_PORT"]), env["METRICS_HOST"] ?? "127.0.0.1") : null;
 
