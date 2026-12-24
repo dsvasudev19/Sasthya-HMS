@@ -12,6 +12,8 @@ import { assertBookable, nextToken } from "../booking";
 import { branchesFor, hasPermission, inScope, permissionsFor } from "../authz";
 import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
+import { companyDue } from "../credits";
+import { releaseUses } from "../packages";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { confirmAppointment } from "../notify";
 import { moduleAccess } from "../moduleUse";
@@ -89,7 +91,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
         tx.invoice.findMany({ where: { patientId: id }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true } }),
       ]);
       const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + i.totalPaise - i.paidPaise, 0);
-      return { ...visibleTo(req, p), coverage, appointments, invoices, outstandingPaise: owed };
+      const company = [...(await companyDue(tx, invoices.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
+      return { ...visibleTo(req, p), coverage, appointments, invoices, outstandingPaise: Math.max(0, owed - company), companyDuePaise: company };
     });
   });
 
@@ -154,6 +157,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
       if (status === "CANCELLED" || status === "NO_SHOW") {
         await releaseCoverage(tx, appt.id);
+        await releaseUses(tx, { appointmentId: appt.id }, staff(req).sub, "The visit did not happen");
         feeWaived = false;
         // An invoice with money already taken stays open for a manual refund; an unpaid one is voided.
         await voidIfUnpaid(tx, { appointmentId: appt.id });

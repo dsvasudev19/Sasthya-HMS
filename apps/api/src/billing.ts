@@ -1,5 +1,7 @@
 import { taxInside } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
+import { releaseForVoid } from "./credits";
+import { cover, recordUse } from "./packages";
 
 export type LineInput = { kind: "CONSULTATION" | "CARD_ISSUE" | "CARD_PLAN" | "SERVICE" | "MEDICINE" | "LAB" | "OTHER"; description: string; quantity: number; unitPaise: number; gstPercent?: number };
 type Method = "CASH" | "UPI" | "CARD" | "INSURANCE" | "CHEQUE" | "BANK_TRANSFER";
@@ -24,7 +26,7 @@ export interface NewInvoice {
   customerName?: string;
   customerPhone?: string;
   appointmentId?: string;
-  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD";
+  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "PACKAGE";
   lines: LineInput[];
   discountPaise?: number;
   note?: string;
@@ -102,6 +104,7 @@ export async function voidIfUnpaid(tx: TenantTx, where: { appointmentId: string 
   const inv = await tx.invoice.findFirst({ where: { appointmentId: where.appointmentId } });
   if (!inv || inv.status === "VOID") return true;
   if (inv.paidPaise > 0) return false;
+  await releaseForVoid(tx, { invoiceId: inv.id });
   await tx.invoice.update({ where: { id: inv.id }, data: { status: "VOID", voidedAt: new Date() } });
   return true;
 }
@@ -120,6 +123,9 @@ export async function consultationInvoice(
   const doctor = a.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId: a.tenantId, identityId: a.doctorId } } }) : null;
   const own = a.channel === "TELE" ? doctor?.feeTelePaise : doctor?.feeInPersonPaise;
   const price = own ?? fee?.pricePaise ?? 0;
+  // A package that includes this kind of visit covers it, unless a health card already did.
+  const included = fee && !opts.feeWaived ? await cover(tx, { patientId: a.patientId, branchId: a.branchId, kind: "FEE", ref: fee.id, quantity: 1 }) : [];
+  await recordUse(tx, a.tenantId, opts.createdBy, included, { appointmentId: a.id });
   return createInvoice(tx, {
     tenantId: a.tenantId,
     tenantPrefix: opts.tenantPrefix,
@@ -127,7 +133,7 @@ export async function consultationInvoice(
     patientId: a.patientId,
     appointmentId: a.id,
     source: "CONSULTATION",
-    lines: [{ kind: "CONSULTATION", description: doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation", quantity: 1, unitPaise: price }],
+    lines: [{ kind: "CONSULTATION", description: `${doctor ? `${fee?.name ?? "Consultation"}: ${doctor.displayName}` : fee?.name ?? "Consultation"}${included[0] ? ` (in package ${included[0].saleNo})` : ""}`, quantity: 1, unitPaise: included[0] ? 0 : price }],
     discountPaise: opts.feeWaived ? price : 0,
     note: opts.feeWaived ? "Covered by health card" : undefined,
     createdBy: opts.createdBy,
@@ -142,17 +148,19 @@ export const istDay = (date: string) => {
 
 /**
  * Refunds money on an invoice. Atomic: the cap (never more than was paid and not yet refunded) is part of the update, so two
- * cashiers cannot refund the same money twice. A full refund of everything paid closes the invoice as REFUNDED.
+ * cashiers cannot refund the same money twice. A full refund of everything paid closes the invoice as REFUNDED. Tax a payer deducted and
+ * amounts written off (invoice_credits) were never received, so they cannot be handed back.
  */
 export async function refundInvoice(tx: TenantTx, o: { tenantId: string; invoiceId: string; amountPaise: number; method: Method; reason: string; by?: string }) {
   const rows = await tx.$executeRaw`UPDATE hms.invoices
     SET refunded_paise = refunded_paise + ${o.amountPaise},
-        status = CASE WHEN refunded_paise + ${o.amountPaise} = paid_paise THEN 'REFUNDED'::hms."InvoiceStatus" ELSE status END
-    WHERE id = ${o.invoiceId}::uuid AND status <> 'VOID' AND refunded_paise + ${o.amountPaise} <= paid_paise`;
+        status = CASE WHEN refunded_paise + ${o.amountPaise} = paid_paise - (SELECT COALESCE(sum(c.amount_paise), 0) FROM hms.invoice_credits c WHERE c.invoice_id = invoices.id) THEN 'REFUNDED'::hms."InvoiceStatus" ELSE status END
+    WHERE id = ${o.invoiceId}::uuid AND status <> 'VOID' AND refunded_paise + ${o.amountPaise} <= paid_paise - (SELECT COALESCE(sum(c.amount_paise), 0) FROM hms.invoice_credits c WHERE c.invoice_id = invoices.id)`;
   if (rows === 0) {
     const inv = await tx.invoice.findUnique({ where: { id: o.invoiceId } });
     if (!inv) throw httpError(404, "Invoice not found");
-    throw httpError(409, `You can refund at most ${inv.paidPaise - inv.refundedPaise} paise on this invoice`);
+    const credits = (await tx.invoiceCredit.aggregate({ where: { invoiceId: o.invoiceId }, _sum: { amountPaise: true } }))._sum.amountPaise ?? 0;
+    throw httpError(409, `You can refund at most ${inv.paidPaise - credits - inv.refundedPaise} paise on this invoice`);
   }
   await tx.refund.create({ data: { tenantId: o.tenantId, invoiceId: o.invoiceId, amountPaise: o.amountPaise, method: o.method, reason: o.reason, createdBy: o.by } });
 }

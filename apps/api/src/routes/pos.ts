@@ -11,6 +11,7 @@ import { featureGate } from "../gates";
 import { istDay } from "../billing";
 import { staff, staffGuard, todayIst } from "../guards";
 import { addDays, allocateFefo, restock, startOfToday, stockTotals } from "../stock";
+import { coverMedicines, recordMedicines, releaseUses } from "../packages";
 import { checkSale } from "../safety";
 import { httpError, prefixOf } from "../util";
 
@@ -96,7 +97,10 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       const subtotal = meds.reduce((s, m) => s + m.pricePaise * want.get(m.id)!, 0);
       const discount = Math.min(subtotal, input.discountPaise ?? Math.round((subtotal * (input.discountPercent ?? 0)) / 100));
       authorize(req, "pharmacy:pos", { discountPercent: subtotal ? Math.round((discount / subtotal) * 100) : 0, amountPaise: subtotal - discount });
-      const total = subtotal - discount;
+      // The patient's package pays for medicines up to its limit, when the counter picked it. Not a discount anyone decided, so it comes after that check.
+      const included = input.packageSaleId && input.patientId ? await coverMedicines(tx, { saleId: input.packageSaleId, patientId: input.patientId, branchId, amountPaise: subtotal - discount }) : [];
+      const inPackage = included.reduce((s, x) => s + x.paise, 0);
+      const total = subtotal - discount - inPackage;
       const paid = input.payments.reduce((s, p) => s + p.amountPaise, 0);
       if (paid > total) throw httpError(400, "Payments add up to more than the total");
       if (paid < total && !input.patientId) throw httpError(400, `Collect the full ${(total / 100).toFixed(2)} from a walk-in customer`);
@@ -107,7 +111,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       for (const m of meds) picks.push(...(await allocateFefo(tx, { branchId, medicine: m, qty: want.get(m.id)! })));
       const invoice = await createInvoice(tx, {
         tenantId, tenantPrefix: prefix, branch: { id: branchId, code: branchCode }, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone,
-        source: "PHARMACY", createdBy: staff(req).sub, payments: input.payments, discountPaise: discount, note: input.prescriber ? `Prescriber: ${input.prescriber}` : undefined,
+        source: "PHARMACY", createdBy: staff(req).sub, payments: input.payments, discountPaise: discount + inPackage, note: [input.prescriber ? `Prescriber: ${input.prescriber}` : "", included[0] ? `${(inPackage / 100).toFixed(2)} in package ${included[0].saleNo}` : ""].filter(Boolean).join(". ") || undefined,
         lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, gstPercent: m.gstPercent })),
       });
       const sale = await tx.dispense.create({
@@ -116,6 +120,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: sale.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise })) });
       await tx.stockMovement.createMany({ data: picks.map((p) => ({ tenantId, branchId, medicineId: p.medicineId, batchId: p.batchId, type: "DISPENSE" as const, qty: -p.qty, refType: "dispense", refId: sale.id, createdBy: staff(req).sub })) });
       await safety.keep({ tenantId, dispenseId: sale.id, by: staff(req).sub });
+      if (included.length) await recordMedicines(tx, tenantId, staff(req).sub, included, invoice.id);
       return { saleId: sale.id, invoice, changePaise: 0 };
     });
     return reply.code(201).send(out);
@@ -205,6 +210,8 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
         await restock(tx, { tenantId, branchId: sale.branchId, batchId: line.batchId, medicineId: line.medicineId, qty: l.qty, by: staff(req).sub, refId: ret.id });
       }
       if (refund > 0) await refundInvoice(tx, { tenantId, invoiceId: inv.id, amountPaise: refund, method: input.refundMethod, reason: `Sale return ${ret.returnNo}: ${input.reason}`, by: staff(req).sub });
+      // Medicines a package paid for: once the whole sale is back, its limit is free again.
+      if (sale.lines.every((l) => (already.get(l.id) ?? 0) + (lines.find((x) => x.dispenseLineId === l.id)?.qty ?? 0) >= l.qty)) await releaseUses(tx, { invoiceId: inv.id }, staff(req).sub, `Returned, ${ret.returnNo}`);
       return { ...ret, lines, refundedPaise: refund };
     });
     return reply.code(201).send(out);

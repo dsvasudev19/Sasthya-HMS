@@ -492,6 +492,8 @@ export const posSaleInput = z.object({
   discountPercent: z.number().min(0).max(100).optional(),
   discountPaise: money.optional(),
   acknowledgements: safetyAcknowledgements,
+  /** A package this patient bought that pays for medicines up to a limit. */
+  packageSaleId: z.string().uuid().optional(),
   payments: z.array(z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() })).max(4).default([]),
 });
 export const shiftOpenInput = z.object({ openingCashPaise: money });

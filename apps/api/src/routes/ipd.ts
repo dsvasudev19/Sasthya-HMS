@@ -7,6 +7,7 @@ import { inScope } from "../authz";
 import { createInvoice } from "../billing";
 import { admissionCare } from "../care";
 import { featureGate } from "../gates";
+import { packagesAtDischarge } from "../packages";
 import { staff, staffGuard } from "../guards";
 import { dischargeSummaryPdf } from "../pdf";
 import { httpError } from "../util";
@@ -222,9 +223,12 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       if (a.status !== "ADMITTED") throw httpError(409, "This patient has already been discharged");
       const now = new Date();
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
-      const lines = a.stays.map((s) => ({ s, days: stayDays(s.fromAt, s.toAt ?? now) })).map(({ s, days }) => ({ kind: "SERVICE" as const, description: `${s.wardName}, bed ${s.bedCode}: ${days} day${days > 1 ? "s" : ""}`, quantity: days, unitPaise: s.dailyRatePaise }))
-        .filter((l) => l.unitPaise > 0).concat(input.extraCharges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: 1, unitPaise: c.amountPaise })));
+      // Room days a package includes are left off the bill; a package to be billed at discharge is added to it.
+      const pack = await packagesAtDischarge(tx, { tenantId, admissionId: id, patientId: a.patientId, branchId: a.branchId, stays: a.stays.map((s) => ({ id: s.id, bedId: s.bedId, days: stayDays(s.fromAt, s.toAt ?? now) })), by: staff(req).sub });
+      const lines = a.stays.map((s) => ({ s, days: stayDays(s.fromAt, s.toAt ?? now) - pack.coveredDays(s.id) })).filter((x) => x.days > 0).map(({ s, days }) => ({ kind: "SERVICE" as const, description: `${s.wardName}, bed ${s.bedCode}: ${days} day${days > 1 ? "s" : ""}`, quantity: days, unitPaise: s.dailyRatePaise }))
+        .filter((l) => l.unitPaise > 0).concat(input.extraCharges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: 1, unitPaise: c.amountPaise })), pack.lines);
       const invoice = lines.length ? await createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: a.branch, patientId: a.patientId, source: "IPD", lines, discountPaise: input.discountPaise, note: `Inpatient stay ${a.admissionNo}`, createdBy: staff(req).sub, payment: input.payment }) : null;
+      await pack.done(invoice?.id);
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });
       const done = await tx.admission.update({ where: { id }, data: { status: "DISCHARGED", dischargedAt: now, dischargeType: input.type, dischargedBy: staff(req).sub, summary: input.summary as never, invoiceId: invoice?.id } });
       await audit(tx, tenantId, staff(req).sub, "ipd.discharge", id, { type: input.type, billedPaise: invoice?.totalPaise ?? 0 });

@@ -28,6 +28,8 @@ import purchasingRoutes from "./routes/purchasing";
 import platformRoutes from "./routes/platform";
 import executiveRoutes from "./routes/executive";
 import insuranceRoutes from "./routes/insurance";
+import companyRoutes from "./routes/companies";
+import packageRoutes from "./routes/packages";
 import otRoutes from "./routes/ot";
 import erRoutes from "./routes/er";
 import workforceRoutes from "./routes/workforce";
@@ -118,6 +120,8 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(erRoutes, { db });
   await app.register(otRoutes, { db });
   await app.register(insuranceRoutes, { db });
+  await app.register(companyRoutes, { db });
+  await app.register(packageRoutes, { db });
   await app.register(executiveRoutes, { db });
   await app.register(platformOpsRoutes, { db });
   await app.register(platformAnalyticsRoutes, { db });
