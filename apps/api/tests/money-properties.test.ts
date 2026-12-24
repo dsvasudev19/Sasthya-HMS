@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { hospital, IN_ORDER, offBooks, type Hospital } from "./moneyKit";
+import { accountsHold, hospital, IN_ORDER, offBooks, type Hospital } from "./moneyKit";
 
 let h: Hospital;
 before(async () => { h = await hospital("props"); });
@@ -54,6 +54,7 @@ describe("whatever people do, in whatever order", () => {
       await Promise.all(now.map((n) => steps[n]!()));
       await holds(`seed ${seed}, round ${round}: ${now.join(", ")}`);
     }
+    await accountsHold(h, `seed ${seed}, at the end`);
     const day = await h.today();
     assert.deepEqual(day.byMethod, till, `seed ${seed}: the day's total by tender is what went in and out`);
     assert.equal(day.collectedPaise, Object.values(till).reduce((a, b) => a + b, 0));

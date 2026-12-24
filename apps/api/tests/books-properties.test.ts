@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { gstLedger, gstSummary } from "../src/gstReports";
 import { appDb, auth } from "./helpers";
-import { hospital, inDays, type Hospital, type Res } from "./moneyKit";
+import { accountsHold, hospital, inDays, type Hospital, type Res } from "./moneyKit";
 
 /**
  * A hospital registered for GST, with two branches, companies, insurers, packages, cheques and stock that moves: hundreds of steps in random order, some
@@ -57,6 +57,7 @@ async function sameEverywhere(when: string, people: { id: string }[], expected?:
   const pages = await Promise.all(people.map(async (p) => (await all(`/patients/${p.id}`)) as { outstandingPaise: number }));
   const companies = await h.raw(async (tx) => Number((await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(share_paise - received_paise - written_off_paise), 0) AS v FROM hms.company_charges WHERE status = 'OPEN'`)[0]!.v));
   assert.equal(pages.reduce((a, p) => a + p.outstandingPaise, 0) + companies, own.due, `${when}: what patients and companies owe`);
+  await accountsHold(h, when);
   if (expected) assert.deepEqual(day.byMethod, expected, `${when}: the drawer`);
 }
 

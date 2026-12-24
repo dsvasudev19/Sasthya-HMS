@@ -1,8 +1,8 @@
 import { Empty, numCls, PageHeader, Pill, RowMenu, Table, toast, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Plus } from 'lucide-react'
+import { BookOpenCheck, Download, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { useAsk } from '../components/Ask'
 import GstSummary from '../components/GstSummary'
@@ -41,7 +41,7 @@ export default function Exports() {
   return (
     <div className="space-y-8 pb-6">
       <div>
-        <PageHeader title="Exports" sub="Registers and GST figures for your accountant. The files open in Excel." />
+        <PageHeader title="Exports" sub="Registers and GST figures for your accountant. The files open in Excel.">{everyBranch && can('billing:read') && <Link to="/exports/accounting" className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200"><BookOpenCheck size={16} /> Tally and other accounts</Link>}</PageHeader>
         <Toolbar><Period p={period} /></Toolbar>
         <Problem error={get.error} />
         <Load q={reports} what="The list of reports">{(list) => (
