@@ -28,7 +28,7 @@ Who: **Owner** (or manager), **IT** (runs the server), **Doctor in charge**, **P
 
 ## Setting up the hospital
 
-The list on the start page (Workspace) ticks itself off from your own data.
+The list on the first page, **Today**, ticks itself off from your own data.
 
 | # | Step | Who | Done when |
 |---|---|---|---|
@@ -41,10 +41,14 @@ The list on the start page (Workspace) ticks itself off from your own data.
 | 19 | **Second step at sign-in.** Security page: ask it of everyone. Each needs an authenticator app and keeps the recovery codes | Owner | Nobody is listed without it |
 | 20 | **Laboratory.** Tests, prices, ranges for age and sex, **critical limits**. The values that come with the program are only a start | Pathologist | Signed list |
 | 21 | **Medicine safety.** Read what is and is not checked (`docs/COMPLIANCE.md`, "Limits of the safety checks"). Enter the pairs you want warnings for. There is no built-in interaction list. Read the ready texts on the consultation screen too, and tell the doctors to correct every line of them | Doctor in charge, Pharmacist | Signed list |
+| 21a | **Ward.** Confirm how the early-warning score is used: who may choose oxygen scale 2, how often observations are due, who is called and when the next person (Inpatients, the menu at the top right, **Ward settings**; `docs/COMPLIANCE.md`) | Doctor in charge of the wards | Signed page |
+| 21b | **Emergency.** Agree with the five levels, the minutes for each (0, 10, 30, 60, 120) and how a level is chosen | Doctor in charge of emergency | Signed page |
+| 21c | **Theatre.** Read the safety checklist with the team, and settle the question of its use (`docs/COMPLIANCE.md`) | Surgeon, Owner | |
 | 22 | **Medicines and stock.** Import from a spreadsheet: name, ingredient, schedule, GST, batch, expiry, quantity counted that evening | Pharmacist | Ten medicines checked against the shelf |
 | 23 | **Patients.** Import the register from a spreadsheet (the check runs first and shows bad rows). Allergies are not taken over: ask each patient at their first visit | Desk | Twenty names checked |
 | 24 | **Old dues and deposits.** There is no import for them. Keep the old list and collect against it; take over a deposit as a new deposit on the first day, with the old receipt number in the note | Accountant | List signed and dated |
 | 25 | **Wards, theatres, packages, insurers, companies**, if you use them | Owner, Insurance desk | |
+| 25a | **Waiting room**, if you have a TV there: open `<staff address>/display` on it, and type the short code it shows under Waiting-room screens. Decide whether names are shown; token numbers are enough | Desk | It shows the next token |
 | 26 | **Printers and scanners.** A4 for bills and reports, 80 mm for receipts and tokens, 2 × 1 inch for labels. Any barcode scanner that types like a keyboard. Set the paper size in the browser's print window | IT | One of each printed on your own paper and scanned |
 
 ## Phone apps (optional)
@@ -58,6 +62,7 @@ The apps were built and tested on computers. Nobody has yet used them for a day 
 
 ## The day before, and the day
 
+- The demonstration hospital is marked: a yellow line on every page and "made up" on every paper. If the hospital you are about to use shows them, it is the wrong one.
 - Everyone does their own three commonest tasks from `docs/USER-GUIDE.md` in the demonstration hospital. Not in the real one: nothing entered there can be deleted afterwards, a test patient included.
 - Print the paper routine: what each desk does when the network is down. The staff app keeps some entries until it is back; the web screens need the network.
 - Put a name and a phone number at each desk: **[WHO HELPS, NUMBER, HOURS]**.
@@ -68,7 +73,8 @@ The apps were built and tested on computers. Nobody has yet used them for a day 
 | Every evening | Who |
 |---|---|
 | Billing, Day and closing: count the drawer. A difference is found the same day or never | Desk, Accountant |
-| Billing, Care given, not billed: empty it | Desk |
+| Billing, To bill: empty it | Desk |
+| Inpatients: no alert without an answer, and the worker running (operator console, System) | Ward, IT |
 | Laboratory: no critical result without an answer | Pathologist |
 | Pharmacy: count five medicines against the screen | Pharmacist |
 | Messages: failed ones and why | Desk |

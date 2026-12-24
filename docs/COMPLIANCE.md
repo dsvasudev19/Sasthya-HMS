@@ -58,7 +58,7 @@ Sources: [Press Information Bureau, November 2025](https://pib.gov.in/PressRelea
 
 Source: [Telemedicine Practice Guidelines, 25 March 2020](https://covid19dashboard.mohfw.gov.in/pdf/Telemedicine.pdf).
 
-In the software: the doctor's name, qualification and registration number are printed on the prescription when they are entered in the doctor's profile (`src/pdf.ts`, `src/routes/rx.ts`); the visit, times, notes and prescription are kept like any other (`tests/clinical-records.test.ts`); only the booked patient and doctor can enter the room, and only near the booked time (`src/tele.ts`). Video visits stay off until a video server of your own is named (`tests/modules.test.ts`).
+In the software: the doctor's name, qualification and registration number are printed on the prescription when they are entered in the doctor's profile (`src/pdf.ts`, `src/routes/rx.ts`); the visit, times, notes and prescription are kept like any other (`tests/clinical-records.test.ts`); only the booked patient and doctor can enter the room, and only near the booked time (`src/tele.ts`). New video visits cannot be booked until a video server of your own is named; one that was booked before is done by phone (`tests/modules.test.ts`).
 
 Left to the doctor: confirming who the patient is, and their age; recording explicit consent when the doctor, not the patient, starts the visit; deciding whether video is enough; and **which medicines may be prescribed**. The guidelines forbid Schedule X medicines and narcotic and psychotropic substances by telemedicine and limit others by list (O, A, B). **The program does not check those lists.** Calls are not recorded.
 
@@ -87,7 +87,7 @@ Source: [CERT-In directions of 28 April 2022](https://www.cert-in.org.in/PDF/CER
 
 ## ABDM and ABHA
 
-**Not connected.** Staff can write down a patient's ABHA number and address as the patient gives them; both are marked as not verified, always (`src/abha.ts`, `tests/abdm.test.ts`). One visit can be downloaded as a FHIR file that has not been validated against the ABDM profiles. The code holds the beginning of a gateway connection, but the program has no gateway configured and those addresses do not exist in a running system. Linking needs the hospital's registration with the National Health Authority, their sandbox tests and more work. Do not advertise it.
+**Not connected, and off unless the operator switches the module on for one hospital.** Staff can then write down a patient's ABHA number and address as the patient gives them; both are marked as not verified, always (`src/abha.ts`, `tests/abdm.test.ts`). One visit can be downloaded as a FHIR file that has not been validated against the ABDM profiles. The code holds the beginning of a gateway connection, but the program has no gateway configured and those addresses do not exist in a running system. Linking needs the hospital's registration with the National Health Authority, their sandbox tests and more work. Do not advertise it.
 
 ## Limits of the safety checks
 
@@ -96,9 +96,14 @@ The checks help a careful person. They do not replace one.
 - **Allergies.** Compares the medicine's ingredient with the recorded allergy, with a small list of related medicines (`packages/clinical-safety/src/reference.ts`). It stops penicillins for a penicillin allergy, for instance. An allergy typed in unusual words, or an ingredient the medicine list does not hold, can only be asked about, not checked.
 - **Medicines that do not go together.** **There is no interaction database.** Only pairs that your own clinicians enter under Settings, Medicine safety are checked.
 - **The same ingredient twice** is found within the prescription and those still running here, not in what another hospital prescribed.
+- **Early-warning score on the ward.** NEWS2 is calculated as the Royal College of Physicians published it in 2017, and its levels cannot be changed in the program. It is for adults who are not pregnant. **A senior clinician of the hospital has to confirm in writing** how it is used here: who may choose oxygen scale 2 and for whom (the program accepts it with a reason and counts extra oxygen as the chart does), how often observations are due at each level, who is called and after how many minutes the next person. The times that come filled in are the longest the RCP allows, or shorter.
+- **Alerts of the ward** go on to more people only while the background worker runs. They never replace calling for help.
+- **Emergency levels.** Five levels, to be seen at once and within 10, 30, 60 and 120 minutes. The program does not say how to choose a level, and the minutes are the same for every hospital. **The doctor in charge of emergency has to agree with them in writing**, and with the hospital's own way of choosing the level, before the board is used.
+- **Medicine chart.** It shows what is due, records who gave it, and asks for a second person where the hospital wants one. It does not check the dose.
+- **Theatre checklist.** Based on the WHO Surgical Safety Checklist (© World Health Organization 2009, all rights reserved), adapted, without the WHO logo. WHO encourages hospitals to adapt it. **Whether it may be part of software that is sold has not been asked: write to WHO's permissions office before you sell the theatre module**, or have your surgeons put a list of their own in its place.
 - **Not checked at all:** dose, age, weight, pregnancy, kidneys and liver.
 - **Laboratory.** Ranges and critical limits come ready filled as a start. **Your pathologist must review and set them** before the first report. Critical results alert the doctor and go on alerting until someone says what was done; that needs the background worker running, and does not replace the telephone.
-- **Ready texts for notes** on the consultation screen fill in typical complaints, a diagnosis and advice, with things such as "denies chest pain" that nobody has asked yet. The doctor has to correct every line before completing the visit.
+- **Ready texts for notes** on the consultation screen fill in typical complaints, a diagnosis and advice, with things such as "denies chest pain" that nobody has asked yet. The doctor has to correct every line before signing.
 - Rules, lists and ready texts were written by programmers from public sources. No clinician has approved them on behalf of this project. A qualified person at the hospital has to, and `docs/GO-LIVE.md` has the step.
 
 ## What is stored, where, for how long, and who sees it
@@ -120,7 +125,7 @@ For the hospital's own register of data, and for patients who ask.
 | Ended sign-in sessions | Database | 90 days | The person, and administrators |
 | Backups | Encrypted, where you put them | 14 days, then weekly for 8 weeks, then monthly for 12 months | Whoever holds the key |
 
-**The operator** (whoever runs the server for several hospitals) sees each hospital's name, plan, staff list, counts and audit trail in the console, not patients' records. Whoever has the server's own passwords could read the database. Say so in your contract, and limit who that is.
+**The operator** (whoever runs the server for several hospitals) sees each hospital's name, plan, staff list and counts in the console, and its activity only after giving a reason that the hospital can read; not patients' records. Whoever has the server's own passwords could read the database. Say so in your contract, and limit who that is.
 
 **Taking your data away.** Settings, Download records gives every table about patients, and the hospital's own prices, stock, purchases and closed days, as spreadsheets, and each stored file can be downloaded (`src/patientExport.ts`, `tests/continuity.test.ts`). When an account is closed, the organization's owner can still sign in, read and download until the date the operator set. The program does not delete a closed hospital's data by itself: agree in the contract who does it, when, and how it is confirmed, backups included.
 

@@ -1,4 +1,5 @@
 // The demonstration hospital (scripts/demo): it loads whole, its books balance, it shows every state a salesperson talks about, nothing leaves it, and it can be removed alone.
+import { generateInvoices } from "@hms/db/platform-billing";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { inflateSync } from "node:zlib";
@@ -77,6 +78,11 @@ describe("the demonstration hospital", () => {
     const visits = await raw((tx) => tx.appointment.findMany({ where: { checkedInAt: { not: null } }, select: { scheduledAt: true, checkedInAt: true, calledAt: true, status: true } }));
     assert.ok(visits.length > 80);
     for (const v of visits) { const early = v.scheduledAt.getTime() - v.checkedInAt!.getTime(); assert.ok(early > -10 * 60_000 && early < 3_600_000, `${v.scheduledAt.toISOString()} arrived ${v.checkedInAt!.toISOString()}`); assert.ok(!v.calledAt || v.calledAt >= v.checkedInAt!); }
+  });
+
+  it("is never sent an invoice of ours", async () => {
+    const month = new Date(demo.now + 19_800_000 - 40 * 86_400_000).toISOString().slice(0, 7);
+    assert.deepEqual(await generateInvoices(admin, month, new Date(), [demo.tenantId]), { created: 0 });
   });
 
   it("holds nobody real: invented surnames, numbers no operator has been given, sign-ins that cannot receive mail", async () => {

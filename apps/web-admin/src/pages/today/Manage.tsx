@@ -33,7 +33,7 @@ export default function ManageToday() {
               <Figures>
                 {v && <Kpi label="Patients today" value={booked} icon={<Users size={16} />} sub={`${v.completed} seen, ${v.waiting} waiting`} delta={delta(changePct(booked, v.yesterday))} onClick={() => nav('/appointments')} />}
                 {d.newPatientsToday !== undefined && <Kpi label="New patients today" value={d.newPatientsToday} icon={<UserPlus size={16} />} sub={`${(d.totalPatients ?? 0).toLocaleString('en-IN')} registered`} onClick={() => nav('/patients')} />}
-                {m && <Kpi label="Collected today" value={rupees(m.collectedPaise)} icon={<IndianRupee size={16} />} sub={`${rupees(m.billedPaise)} billed`} delta={delta(changePct(m.collectedPaise, m.collectedYesterdayPaise, 100_000))} onClick={() => nav('/billing')} />}
+                {m && <Kpi label="Collected today" value={rupees(m.collectedPaise)} icon={<IndianRupee size={16} />} sub={`${rupees(m.billedPaise)} billed, ${rupees(m.collectedYesterdayPaise)} came in yesterday`} onClick={() => nav('/billing')} />}
                 {m && <Kpi label="Still to collect" value={rupees(m.outstandingPaise)} icon={<Wallet size={16} />} tone={m.outstandingPaise > 0 ? 'warn' : 'plain'} sub={`${m.unpaidBills} unpaid bill${m.unpaidBills === 1 ? '' : 's'}`} onClick={() => nav('/billing')} />}
               </Figures>
               <div className="grid gap-5 lg:grid-cols-2">

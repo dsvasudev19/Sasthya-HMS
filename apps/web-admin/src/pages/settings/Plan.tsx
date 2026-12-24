@@ -110,7 +110,7 @@ export default function Plan() {
         <div className="grid gap-3 sm:grid-cols-3">
           <Kpi label="Account" value={s.status === 'TRIAL' ? `Free trial, ${s.trialDaysLeft} ${s.trialDaysLeft === 1 ? 'day' : 'days'} left` : STATUS[s.status] ?? s.status} sub={`${s.plan.label} plan${s.status === 'TRIAL' ? ' after the trial' : ''}`} />
           <Kpi label="Staff accounts" value={s.seats.used} sub={s.seats.limit === null ? 'no limit' : `of ${s.seats.limit.toLocaleString('en-IN')}`} />
-          <Kpi label={`${month(s.usage.month)} so far${s.gstPercent ? ', with GST' : ''}`} value={rupees(s.usage.estimate.totalPaise)} sub={s.usage.free ? 'nothing to pay during the free trial' : `${s.usage.patientsAdded} new ${s.usage.patientsAdded === 1 ? 'patient' : 'patients'} · ${s.usage.messagesSent}${s.plan.messageQuota ? ` of ${s.plan.messageQuota}` : ''} messages`} />
+          <Kpi label={`${month(s.usage.month)} so far${s.gstPercent ? ', with GST' : ''}`} value={rupees(s.usage.estimate.totalPaise)} sub={s.usage.free ? 'nothing to pay during the free trial' : `${s.usage.patientsAdded} new ${s.usage.patientsAdded === 1 ? 'patient' : 'patients'} · ${s.usage.messagesSent.toLocaleString('en-IN')}${s.plan.messageQuota ? ` of ${s.plan.messageQuota.toLocaleString('en-IN')}` : ''} messages`} />
         </div>
         {s.price && <PriceNow p={s.price} gst={s.gstPercent} />}
         <Plans s={s} canChange={manages} />

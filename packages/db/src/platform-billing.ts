@@ -94,6 +94,8 @@ export async function generateInvoices(db: PrismaClient, label: string, now = ne
     const known = byTenant.get(was.id) ?? [], t = { ...was, planCode: (known.filter((p) => p.changedAt < monthEnd).at(-1) ?? known[0] ?? was).planCode };
     if (t.trialEndsAt && t.trialEndsAt >= monthEnd) continue; // trial covers the whole month
     if (t.createdAt >= monthEnd) continue;
+    // A demonstration hospital is ours. An invoice nobody pays would make it read-only in front of a customer.
+    if (await withTenant(db, t.id, async (tx) => !!(await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId: t.id, key: "demo" } }, select: { key: true } })))) continue;
     const agreed = agreedIn(planPrices.map(asPrice), month);
     // In the month the price ends, a hospital that pays per patient by then pays for those registered after its last day.
     const usage = await tenantUsage(db, t.id, label, agreed?.endsOn && agreed.endsOn >= start && agreed.endsOn < end ? nextDay(agreed.endsOn) : undefined);

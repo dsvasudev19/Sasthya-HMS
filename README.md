@@ -101,6 +101,7 @@ In PowerShell: `$env:PLATFORM_ADMIN_EMAIL="you@example.org"; pnpm db:seed`. The 
 | `pnpm db:check` | Every hospital table is separated by the database, and the database is what the schema says |
 | `pnpm db:seed:demo`, `pnpm db:reset:demo` | Loads the made-up hospital; removes it, and only it |
 | `pnpm db:seed` | Makes or changes the first operator |
+| `pnpm test:e2e` | Builds the web screens and walks through them in a browser |
 | `pnpm --filter @hms/notifications templates` | Prints every text message, for DLT registration |
 | `pnpm notices` | Writes the list of other people's packages and their licences |
 | `node scripts/audit.mjs` | Known weaknesses in the packages we ship |
@@ -114,7 +115,8 @@ In PowerShell: `$env:PLATFORM_ADMIN_EMAIL="you@example.org"; pnpm db:seed`. The 
 - `apps/mobile-*`, `packages/mobile-core`: what the phone apps do without a network. `pnpm --filter @hms/mobile-staff test` runs one.
 - `infra/backup`: `node --test infra/backup/backup.test.mjs`.
 
-There are no automatic tests that click through the web screens.
+- `apps/web-admin/tests`: calculations of the screens, `pnpm --filter @hms/web-admin test`.
+- `tests/e2e`: ten journeys through the real screens in a browser, from sign-up to an unpaid invoice, with an accessibility check of every screen they pass. `pnpm test:e2e`, or `pnpm test:e2e doctor` for one. It needs a Chromium: `E2E_CHROMIUM=/path/to/chromium` uses the one you have.
 
 ## How it is built
 
@@ -149,18 +151,21 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 
 ## What it does
 
-- **Front desk.** Booking into real free times, walk-ins, check-in by scanning a slip, card or wristband, queue and a screen for the waiting room, patient records with search, joining double records.
-- **Doctor.** History beside the notes, readings over time, prescription with allergy and same-ingredient checks before signing, a PDF with a code that shows it is genuine, laboratory orders.
+- **Front desk.** Booking into real free times, walk-ins, check-in by scanning a slip, card or wristband, queue, patient records with search, joining double records.
+- **Waiting room.** Any TV with a browser joins with the short code that it shows, and can be ended from the page Waiting-room screens. It shows token numbers, and names only if the hospital decides so.
+- **Doctor.** History beside the notes, readings over time, prescription with allergy and same-ingredient checks before signing, a PDF with a code that shows it is genuine, laboratory orders. A signed note is never overwritten: a correction is a new version with a reason, and the earlier one stays readable.
 - **Laboratory.** Samples with labels, results with ranges and critical limits, alerts until someone answers, second person to release, corrected reports with both versions kept.
-- **Pharmacy.** Counter with scanner, first-expiry-first-out, purchases, returns, transfers, credit, shifts, Schedule H1 register, GST bills.
-- **Wards, emergency, theatre.** Beds, chart, rounds, orders, discharge summary; five-level board; theatre list without double bookings.
+- **Pharmacy.** Counter with scanner, first-expiry-first-out, purchases, returns, transfers, credit, shifts, Schedule H1 register, GST bills. A bill put on hold stays on the server for a day and can be finished at any counter of the branch.
+- **Wards.** Beds, observations with the NEWS2 early-warning score, an alert that stays until someone writes what was done and goes on to more people when nobody answers, medicine chart with every dose, fluids, handover between shifts, rounds, discharge checklist and summary.
+- **Emergency.** A board with the sickest first, five levels with a time limit each, a treatment log, patients without a name.
+- **Theatre.** A list without double bookings, and a safety checklist in three parts, signed before the operation can go on.
 - **Money.** Price list, bills, credit notes, deposits, refunds, discounts with approval, packages, day closing, GST summary, insurance claims followed by hand, companies' monthly statements.
-- **Management.** Roles, personal exceptions, rules, branches, audit trail, reports, spreadsheets, attendance, leave, roster, doctors' shares, tasks, feedback.
+- **Management.** Roles, personal exceptions, rules, branches, audit trail, reports, spreadsheets, attendance, leave, roster, doctors' shares, tasks, feedback. **Overview** shows the month on one page and prints it as a summary.
 - **Phone apps.** Staff: queue, check-in, readings, orders. Patient: booking, queue number, prescriptions, released reports, bills, and deleting the app account.
 - **Print.** Names, allergies and instructions in English, Hindi and Marathi, Tamil, Telugu, Kannada, Malayalam, Bengali, Gujarati, Punjabi (Gurmukhi) and Odia. In another script the paper says that it could not be printed. The screens of the staff are in English.
-- **Operator console.** Hospitals, plans and switches, invoices to hospitals, system health, logs, announcements.
+- **Operator console.** Hospitals, plans and switches, offers (a lower price for a time), invoices to hospitals, system health, logs, announcements. An operator gives a reason before looking at a hospital's activity, and the hospital sees it.
 
-**Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
+**Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. The ABDM module is in no plan: it is switched on for one hospital at a time by the operator. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
 
 ## What needs an account or a server of your own
 
@@ -172,7 +177,8 @@ Off until you set it up. The screens say so where it matters.
 | WhatsApp | A gateway of your own that speaks to WhatsApp | Not available |
 | Email | An SMTP server | Invitations and password links are handed over on the screen |
 | Online payment | Razorpay account | Cash, UPI at the desk by QR code, card machine |
-| Video visits | Your own Jitsi server (in development the public one is used) | Not offered |
+| Video visits | Your own Jitsi server, named in `TELE_BASE_URL` | No new video visits. One that is booked already is done by phone, and the note is written as usual |
+| Reminders of ward alerts and critical results | The worker, `pnpm start:worker`, running all the time | The alert stands on the screens, but nobody is reminded and it goes to nobody else |
 | Phone notifications | expo.dev project, `PUSH_PROVIDER=expo` | The apps show news when they are opened |
 
 **GST.** Enter the GSTIN in the hospital profile, and decide the GST category of every item in the price list and of every medicine before the first bill. "Not decided" adds no GST.
@@ -222,7 +228,7 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 ## Known limits
 
 - **Safety checks** cover recorded allergies, the same ingredient twice, and pairs of medicines that your own clinicians enter. There is no interaction database and no check of doses, age, pregnancy or kidneys. Rules, ranges and critical limits need a clinician's review ([docs/COMPLIANCE.md](docs/COMPLIANCE.md)).
-- **ABDM:** ABHA numbers can be written down. There is no connection.
+- **ABDM:** ABHA numbers can be written down where the operator has switched the module on. There is no connection.
 - **Not in this version:** radiology, ICU charts, blood bank, diet kitchen, ambulance, payroll, equipment, medical coding, e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. The web screens do not work.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
