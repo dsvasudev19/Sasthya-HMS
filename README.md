@@ -116,7 +116,7 @@ In PowerShell: `$env:PLATFORM_ADMIN_EMAIL="you@example.org"; pnpm db:seed`. The 
 - `infra/backup`: `node --test infra/backup/backup.test.mjs`.
 
 - `apps/web-admin/tests`: calculations of the screens, `pnpm --filter @hms/web-admin test`.
-- `tests/e2e`: ten journeys through the real screens in a browser, from sign-up to an unpaid invoice, with an accessibility check of every screen they pass. `pnpm test:e2e`, or `pnpm test:e2e doctor` for one. It needs a Chromium: `E2E_CHROMIUM=/path/to/chromium` uses the one you have.
+- `tests/e2e`: twelve journeys through the real screens in a browser, from sign-up to an unpaid invoice, with an accessibility check of every screen they pass. `pnpm test:e2e`, or `pnpm test:e2e doctor` for one. It needs a Chromium: `E2E_CHROMIUM=/path/to/chromium` uses the one you have.
 
 ## How it is built
 
@@ -165,7 +165,22 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 - **Print.** Names, allergies and instructions in English, Hindi and Marathi, Tamil, Telugu, Kannada, Malayalam, Bengali, Gujarati, Punjabi (Gurmukhi) and Odia. In another script the paper says that it could not be printed. The screens of the staff are in English.
 - **Operator console.** Hospitals, plans and switches, offers (a lower price for a time), invoices to hospitals, system health, logs, announcements. An operator gives a reason before looking at a hospital's activity, and the hospital sees it.
 
-**Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. The ABDM module is in no plan: it is switched on for one hospital at a time by the operator. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
+**Optional modules.** In no plan and off for every hospital until the operator switches one on for it; a hospital without them sees nothing of them. Switched off again, what was recorded stays readable. The daily use is in [docs/USER-GUIDE.md](docs/USER-GUIDE.md#optional-modules), the limits in [docs/COMPLIANCE.md](docs/COMPLIANCE.md#optional-modules).
+
+| Module | What it does | Before anyone uses it |
+|---|---|---|
+| Blood bank | Donors, testing, quarantine, cross-match, issue, two-person bedside check, reactions, registers | The blood bank's own medical officer approves the rules |
+| Diet | Diet orders, nothing by mouth, the kitchen's round | Your dietitian enters diets and meal times |
+| Ambulance | Calls, vehicles, drivers, papers, telling the emergency board ahead, charges | Your vehicles and prices |
+| Payroll | Salaries, days from attendance and nights, provident fund, ESI, tax, a second person's approval, payslips, bank sheet | An accountant confirms every rate |
+| Equipment | Register, papers, faults and downtime, maintenance and calibration dates, device incidents, condemning | Your list of machines |
+| Sterile supply | Sets, steriliser loads, indicators, recall, implants with their lot | Your infection control team sets the shelf lives |
+| Biomedical waste | Daily register by colour, hand-over, accidents, figures for the yearly report | Your authorisation and facility |
+| Radiology | Orders, slots, reports in versions, critical findings, Form F particulars, images and an archive (PACS) | Price list, rooms, and the ultrasound registration |
+| Medical records | Coded diagnoses, case files after discharge, medico-legal cases, births, deaths, copies, statistics | A code list, and who may see what |
+| ABDM link | ABHA, sharing records with consent, records from other hospitals | Registration with the National Health Authority. **Never run against the real gateway** |
+
+**Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
 
 ## What needs an account or a server of your own
 
@@ -230,8 +245,11 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 ## Known limits
 
 - **Safety checks** cover recorded allergies, the same ingredient twice, and pairs of medicines that your own clinicians enter. There is no interaction database and no check of doses, age, pregnancy or kidneys. Rules, ranges and critical limits need a clinician's review ([docs/COMPLIANCE.md](docs/COMPLIANCE.md)).
-- **ABDM:** ABHA numbers can be written down where the operator has switched the module on. There is no connection.
-- **Not in this version:** radiology, ICU charts, blood bank, diet kitchen, ambulance, payroll, equipment, medical coding, e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
+- **ABDM:** the link is written from the published specification and tested against a stand-in. It has never spoken to the real gateway, sandbox included. It stays off until a hospital's own credentials have answered. Open points: `apps/api/src/abdm/SPEC.md`.
+- **Radiology:** the picture viewer is for a look, not for a diagnosis, and shows no JPEG 2000, JPEG-LS or lossless JPEG pictures. The worklist is JSON: a bridge has to turn it into what the machines ask for. No archive or machine of a real maker was connected.
+- **Diagnosis codes:** a short list of common ICD-10-CM diagnoses comes with it. A full list has to be loaded by the hospital under its own licence.
+- **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
+- **Not in this version:** ICU charts, e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. The web screens do not work.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.

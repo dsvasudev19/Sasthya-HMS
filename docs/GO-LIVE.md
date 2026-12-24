@@ -90,4 +90,6 @@ Said plainly, so that you can plan for it.
 - Real printers, scanners, Razorpay, Gupshup, phone notifications and Jitsi: written from their documentation and tested with stand-ins, not with your accounts and devices.
 - Speed was measured with made-up data (`docs/OPERATIONS.md`), not on your network.
 - No outside security test, no test with screen-reader users, no clinical approval.
-- Not in this version: radiology, ICU charts, blood bank, diet kitchen, ambulance, payroll, equipment, medical coding, a connection to ABDM, e-invoices, claims sent to insurers electronically, single sign-on.
+- The optional modules (blood bank, diet, ambulance, payroll, equipment, sterile supply, biomedical waste, radiology, medical records, ABDM) are the newest part. No hospital has used one. Each is off until the operator switches it on, and each has something that a qualified person has to settle first: `docs/COMPLIANCE.md`, "Optional modules". Switch on one at a time.
+- ABDM was never tried against the real gateway, and no real archive, X-ray, CT or ultrasound machine was connected.
+- Not in this version: ICU charts, e-invoices, claims sent to insurers electronically, single sign-on.

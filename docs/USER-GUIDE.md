@@ -9,7 +9,7 @@ One part for each desk. Words in **bold** are on the screen. You see only what y
 - If a line at the top says that saving is not possible, stop and tell the person who helps you. Write on paper until it is gone.
 - A mistake is corrected, not deleted. The first entry stays in the record.
 
-[Front desk](#front-desk) · [Nurse](#nurse) · [Doctor](#doctor) · [Laboratory](#laboratory) · [Pharmacy](#pharmacy) · [Cashier](#cashier) · [Ward](#ward) · [Operation theatre](#operation-theatre) · [Insurance desk](#insurance-desk) · [Administrator](#administrator)
+[Front desk](#front-desk) · [Nurse](#nurse) · [Doctor](#doctor) · [Laboratory](#laboratory) · [Pharmacy](#pharmacy) · [Cashier](#cashier) · [Ward](#ward) · [Operation theatre](#operation-theatre) · [Insurance desk](#insurance-desk) · [Administrator](#administrator) · [Optional modules](#optional-modules)
 
 ## Front desk
 
@@ -171,3 +171,73 @@ After that the note is locked. **Correct this note** makes a new version with a 
 **The month on one page.** Overview; **Print summary** gives it on paper.
 
 **Look every morning at** Today, Needs attention. **Every month:** who has access; the GST summary with your accountant; Settings, Download records, once, to see that it works.
+
+## Optional modules
+
+These are only there if your hospital has them.
+
+### Radiology
+
+**Order.** From the consultation, the stay, or Radiology, **New scan order**. Say what the doctor wants to know. Before X-rays a woman is asked whether she could be pregnant. For contrast, earlier reactions and kidneys are asked about.
+
+**Book and do it.** **Schedule**: give the scan a slot in a room. When the patient is here, open the scan, **Do the scan**, then **The scan is done**.
+
+**Report.** The radiologist writes findings and impression, then **Send for verification**. A second person reads it: **Verify and release**. Only then does the patient see it. Tick a critical finding at once: the doctor is alerted before the release, and the alert stays until someone writes what was done.
+
+**Correct it.** A released report is never overwritten. Issue an amended report with the reason; both versions stay.
+
+**Ultrasound of a pregnancy.** It is neither booked nor done without the registration, Form F and the woman's declaration. Never write anything about the sex of the child.
+
+**The pictures** are for a look on this screen, not for a diagnosis.
+
+### Medical records
+
+**Diagnosis codes.** In the consultation and at discharge the doctor picks the code beside the words. Medical records adds a missing one after the note is signed.
+
+**Case files.** A file opens at discharge. The list shows what is missing; **Asked of doctors** is what they still owe. A complete file is locked. After that only a late entry can be added.
+
+**Medico-legal** cases, **Births** and **Deaths** have their own registers. **Copies given out**: who asked, with what right, and what they got.
+
+### Blood bank
+
+**Ask for blood** on the stay or under Requests. Label the sample at the bedside. The laboratory groups it, then **Cross-match**. Blood that has to go before that needs a doctor and a reason.
+
+**At the bedside** two people check, each signed in as themselves: they scan the wristband and the bag. Only when both match can the transfusion start. Something wrong: **Report a reaction**. That stops it.
+
+**Donors.** Questions first, then the donation. Bags wait in quarantine until all five tests are clear and somebody else releases them.
+
+### Diet
+
+**Order a diet** on the stay, or nothing by mouth from a time, with the reason. The kitchen works from **Meal round**: what to cook, for which bed. Tick each tray: given, refused or not given.
+
+### Ambulance
+
+**New ambulance call**, then the vehicle and driver. Press each step as it happens: left, reached the patient, left with the patient, arrived. **Tell emergency** puts the patient on the emergency board before they are here. A paper that ran out is shown in red and does not stop an emergency.
+
+### Payroll
+
+**First** the accountant checks and confirms the rates, then the salaries are entered.
+
+**Every month:** **Start a month**, look at "For your accountant to check", correct days with a reason, **Send for approval**. Someone who did not work on it approves. Pay at the bank with the bank sheet, then **Mark as paid**. After that nothing changes: a raise for earlier months comes as arrears in the next one.
+
+**Your own payslips:** your menu at the top right, **My payslips**. Nobody else sees them there.
+
+### Equipment
+
+**Something is broken.** Anyone: scan its label or open it, **Report a fault**. If it cannot be used, say so: an operation that needs it does not start without a reason.
+
+**Due** shows maintenance and calibration, the late ones first. A machine that fails its calibration is taken out of use.
+
+**Device incidents:** when a device harmed someone, or nearly did. The hospital sends the form itself.
+
+### Sterile supply
+
+Put the sets in a load and start it. When it is done, read the indicators, then **Release the load**. An unreleased, expired or recalled set is stopped at the theatre. **Recall this load** finds every operation where a set of it was used. **Trace an implant** goes from the lot number to the patient.
+
+### Biomedical waste
+
+Weigh each bag and enter it on the same day by colour. **Store and hand-over**: what is waiting, what has waited more than 48 hours, and what the vehicle took. A needle-stick injury goes under **Accidents**, the same hour.
+
+### Other hospitals' records (ABDM)
+
+Only when the hospital is connected. In the patient's record, **Other hospitals**: ask, and the patient agrees on their own phone. You see what they allowed, until the day they allowed.

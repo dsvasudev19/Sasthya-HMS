@@ -9,6 +9,7 @@ Written from the code on 24 December 2026. It is not legal advice, and it is not
 - [GST and accounts](#gst-and-accounts)
 - [Security incidents and logs: CERT-In directions 2022](#security-incidents-and-logs-cert-in-directions-2022)
 - [ABDM and ABHA](#abdm-and-abha)
+- [Optional modules](#optional-modules)
 - [Limits of the safety checks](#limits-of-the-safety-checks)
 - [What is stored, where, for how long, and who sees it](#what-is-stored-where-for-how-long-and-who-sees-it)
 - [What nobody should claim](#what-nobody-should-claim)
@@ -87,7 +88,32 @@ Source: [CERT-In directions of 28 April 2022](https://www.cert-in.org.in/PDF/CER
 
 ## ABDM and ABHA
 
-**Not connected, and off unless the operator switches the module on for one hospital.** Staff can then write down a patient's ABHA number and address as the patient gives them; both are marked as not verified, always (`src/abha.ts`, `tests/abdm.test.ts`). One visit can be downloaded as a FHIR file that has not been validated against the ABDM profiles. The code holds the beginning of a gateway connection, but the program has no gateway configured and those addresses do not exist in a running system. Linking needs the hospital's registration with the National Health Authority, their sandbox tests and more work. Do not advertise it.
+**Written, never tried against the real gateway, and off.** The operator switches the module on for one hospital. It then stays "off" there until the hospital's own client ID and secret, entered in Settings, have been answered by the gateway, first in the sandbox. Until that day nothing goes out and nothing comes in. **Do not advertise it.**
+
+In the software (`src/abdm`, `src/routes/abdm*.ts`, `tests/abdm*.test.ts`), tested against a stand-in written from the published documents:
+
+- Making or checking an ABHA with the patient's own code. Aadhaar numbers and codes are not kept or logged. An ABHA that was only typed in is marked "not verified".
+- Records go out only against a consent whose signature, dates and kinds of record were checked: visits, prescriptions, laboratory and scan reports, discharge summaries. Scan pictures do not travel, only the report.
+- Records from another hospital come in only after the patient agreed, are kept sealed, and are emptied when the consent ends or is withdrawn. Every opening is in the audit trail.
+- Every document is checked against the profiles of the guide `ndhm.in` 6.5.0 before it is sent. The official FHIR validator was not run.
+
+Left to the hospital and the operator: registration in the facility registry, the sandbox, the National Health Authority's functional and security tests, and the keys that show a message comes from the gateway. What the public documents leave open, with the choice made for each point, is in `apps/api/src/abdm/SPEC.md`.
+
+## Optional modules
+
+Off until the operator switches one on. None has been used by a hospital or looked at by an authority.
+
+| Module | What it does not do or decide | Who has to settle it |
+|---|---|---|
+| Blood bank | Group and component rules, 72 hours for a sample, shelf lives and donor intervals were written from public sources. It does not test blood, and it does not replace the licence, the registers' prescribed form or e-RaktKosh reporting | The blood bank's medical officer, in writing, before the first bag |
+| Diet | It shows the recorded allergies beside the tray, compares no dish with them, and calculates no nutrients | The dietitian |
+| Ambulance | It follows no vehicle on a map and checks no paper with the transport office | The person in charge of vehicles |
+| Payroll | The rates that can be filled in are suggestions with their source and date. No payroll is made before somebody confirms them. Only Karnataka and Maharashtra have profession tax filled in. It files no return, pays nobody and does not make Form 16 or work out gratuity or bonus | **An accountant**, for every rate and for the first two months beside the old way |
+| Equipment | Risk classes, intervals and the form for device incidents are aids. Nothing is sent to the regulator or to the Pharmacovigilance Programme | The biomedical engineer |
+| Sterile supply | It records the indicators and refuses what is expired or recalled. It does not read a steriliser | Infection control: shelf lives, when a biological indicator is needed, who may release early |
+| Biomedical waste | The colours follow the Bio-Medical Waste Management Rules, 2016. It adds up items 4 and 8 of Form IV; **the form is filled in and sent by the hospital**. It does not send barcodes to the Central Pollution Control Board | The person named in your authorisation |
+| Radiology | The viewer is **not for primary diagnosis**: use a medical display and a proper workstation. Contrast and pregnancy questions help and decide nothing. The Form F paper lists the particulars for copying; **it is not the statutory form, and its wording has to be confirmed** with your Appropriate Authority. The program never asks for, and refuses to store words about, the sex of a foetus. Those words are found by a list, so read every report yourself | The radiologist in charge; the person named in the PC-PNDT registration |
+| Medical records | The list that comes with it is short and is the United States' ICD-10-CM. WHO's ICD-10 and SNOMED CT need the hospital's own licence. Extracts of births and deaths are not certificates and are not sent to the registrar. The periods for keeping files are what you enter | The medical records officer and your lawyer |
 
 ## Limits of the safety checks
 
@@ -116,6 +142,11 @@ For the hospital's own register of data, and for patients who ask.
 | Visits, notes, prescriptions, readings, results, ward and theatre notes | Database | Not deleted; corrected by new entries | Doctors, nurses, and others only the part their role opens |
 | Scans, reports and photos | Encrypted files on the server's disk or in your bucket | Not deleted; can be hidden | By kind of paper and role |
 | Bills, payments, insurance, stock | Database | Not deleted | Desk, accounts, pharmacy, insurance desk, management |
+| Scan pictures and reports | Encrypted files, and your archive (PACS) if you connect one | Not deleted; one put in by mistake is taken out and its row stays | Imaging staff and doctors; the patient once released |
+| Blood donors and their test results | Database | Not deleted | Blood bank; test results only the people named for them |
+| Salaries, bank account and PAN of staff | Database, account and PAN sealed | Not deleted | Payroll; each person their own payslips. Not administrators, unless given |
+| Medico-legal cases, deaths, copies given out | Database | Not deleted | Medical records and the people given that permission |
+| Records from other hospitals (ABDM) | Database, sealed | Emptied when the consent ends | The doctor who asked, and others treating the patient with the permission |
 | Who opened or changed what | Audit trail | Not deleted | People with the audit permission |
 | Text messages: number, words, delivery | Database, and your SMS company | Not deleted here; ask the company | People with the messages permission |
 | Phone notifications | Only that something is waiting, through Expo, Apple and Google, if switched on | Their terms | The person's phone |
