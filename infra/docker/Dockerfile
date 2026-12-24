@@ -8,7 +8,7 @@ ARG NGINX_IMAGE=nginxinc/nginx-unprivileged:1.28-alpine
 
 FROM ${NODE_IMAGE} AS tools
 ENV PNPM_HOME=/pnpm CI=true TURBO_TELEMETRY_DISABLED=1
-RUN npm install --global --no-fund --no-audit pnpm@12.0.0
+RUN npm install --global --no-fund --no-audit pnpm@12.10.0
 WORKDIR /src
 
 # The packages are fetched from the lock file alone, so changing our own code does not fetch them again.

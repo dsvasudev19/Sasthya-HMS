@@ -7,11 +7,12 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\" --ignore-path .gitignore",
-    "db:bootstrap": "./infra/postgres/bootstrap.sh",
+    "db:bootstrap": "node infra/postgres/bootstrap.mjs",
     "db:generate": "pnpm --filter @hms/db generate",
     "db:migrate:new": "pnpm --filter @hms/db migrate:new",
     "db:migrate:dev": "pnpm --filter @hms/db migrate:dev",
     "db:migrate:deploy": "pnpm --filter @hms/db migrate:deploy",
+    "check:env": "node scripts/check-env.mjs",
     "db:check": "pnpm --filter @hms/db check:policy && pnpm --filter @hms/db check:schema",
     "mobile:staff": "pnpm --filter @hms/mobile-staff start",
     "mobile:patient": "pnpm --filter @hms/mobile-patient start",
@@ -28,7 +29,7 @@
     "turbo": "^2.11.8",
     "typescript": "~6.0.3"
   },
-  "packageManager": "pnpm@12.0.0",
+  "packageManager": "pnpm@12.10.0",
   "engines": {
     "node": ">=20"
   }
