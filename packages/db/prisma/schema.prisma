@@ -147,6 +147,10 @@ model Tenant {
   patientAllergies       PatientAllergy[]
   safetyOverrides        SafetyOverride[]
   interactionRules       InteractionRule[]
+  patientMerges          PatientMerge[]
+  careCharges            CareCharge[]
+  admissionCharges       AdmissionCharge[]
+  chargeDecisions        ChargeDecision[]
 
   @@map("tenants")
   @@schema("platform")
@@ -206,35 +210,40 @@ enum Gender {
 }
 
 model Patient {
-  id                String    @id @default(uuid(7)) @db.Uuid
-  tenantId          String    @map("tenant_id") @db.Uuid
-  patientNo         String    @map("patient_no")
-  identityId        String?   @map("identity_id") @db.Uuid
-  fullName          String    @map("full_name")
-  gender            Gender?
-  dateOfBirth       DateTime? @map("date_of_birth") @db.Date
-  phone             String?
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  patientNo          String    @map("patient_no")
+  identityId         String?   @map("identity_id") @db.Uuid
+  fullName           String    @map("full_name")
+  gender             Gender?
+  dateOfBirth        DateTime? @map("date_of_birth") @db.Date
+  // True when only the age was known: the date above is then worked out from it.
+  dobEstimated       Boolean   @default(false) @map("dob_estimated")
+  phone              String?
   // Language for automated messages (en, hi). Reminders are skipped when the patient has opted out.
-  language          String    @default("en")
-  reminderOptOut    Boolean   @default(false) @map("reminder_opt_out")
+  language           String    @default("en")
+  reminderOptOut     Boolean   @default(false) @map("reminder_opt_out")
   // Ayushman Bharat Digital Mission health ID: 14 digits, and the optional ABHA address (name@abdm).
-  abhaNumber        String?   @map("abha_number")
-  abhaAddress       String?   @map("abha_address")
+  abhaNumber         String?   @map("abha_number")
+  abhaAddress        String?   @map("abha_address")
   // UNVERIFIED (typed or scanned here) or VERIFIED (confirmed by the national gateway, which nothing here can do yet). Written only by src/abha.ts in the API.
-  abhaStatus        String?   @map("abha_status")
-  abhaCapturedBy    String?   @map("abha_captured_by") @db.Uuid
-  abhaCapturedAt    DateTime? @map("abha_captured_at") @db.Timestamptz(3)
+  abhaStatus         String?   @map("abha_status")
+  abhaCapturedBy     String?   @map("abha_captured_by") @db.Uuid
+  abhaCapturedAt     DateTime? @map("abha_captured_at") @db.Timestamptz(3)
   // Standing clinical facts shown on every consultation: allergies and long-term conditions matter more than any single visit.
-  bloodGroup        String?   @map("blood_group")
-  allergies         String[]  @default([])
+  bloodGroup         String?   @map("blood_group")
+  allergies          String[]  @default([])
   // NOT_RECORDED (nobody asked), NONE_KNOWN (asked, and who confirmed it) or RECORDED (the list above). Details are in PatientAllergy.
   allergyStatus      String    @default("NOT_RECORDED") @map("allergy_status")
   allergyConfirmedBy String?   @map("allergy_confirmed_by") @db.Uuid
   allergyConfirmedAt DateTime? @map("allergy_confirmed_at") @db.Timestamptz(3)
-  chronicConditions String[]  @default([]) @map("chronic_conditions")
-  clinicalNotes     String?   @map("clinical_notes")
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  chronicConditions  String[]  @default([]) @map("chronic_conditions")
+  clinicalNotes      String?   @map("clinical_notes")
+  // Set when this turned out to be a second record of someone: the one in use. Written only by src/merge.ts in the API.
+  mergedIntoId       String?   @map("merged_into_id") @db.Uuid
+  mergedAt           DateTime? @map("merged_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant                @relation(fields: [tenantId], references: [id])
   documents      PatientDocument[]
@@ -260,10 +269,15 @@ model Patient {
   advances       PatientAdvance[]
   allergyRecords PatientAllergy[]
   overrides      SafetyOverride[]
+  mergedInto     Patient?              @relation("MergedPatient", fields: [tenantId, mergedIntoId], references: [tenantId, id])
+  formerRecords  Patient[]             @relation("MergedPatient")
+  mergesKept     PatientMerge[]        @relation("MergeKept")
+  mergesRetired  PatientMerge[]        @relation("MergeRetired")
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
   @@index([tenantId, phone])
+  @@index([tenantId, mergedIntoId])
   @@map("patients")
   @@schema("hms")
 }
@@ -305,20 +319,22 @@ enum VisitChannel {
 }
 
 model Appointment {
-  id          String            @id @default(uuid(7)) @db.Uuid
-  tenantId    String            @map("tenant_id") @db.Uuid
-  branchId    String            @map("branch_id") @db.Uuid
-  patientId   String            @map("patient_id") @db.Uuid
-  doctorId    String?           @map("doctor_id") @db.Uuid
-  scheduledAt DateTime          @map("scheduled_at") @db.Timestamptz(3)
-  tokenNo     Int?              @map("token_no")
-  channel     VisitChannel      @default(IN_PERSON)
-  status      AppointmentStatus @default(SCHEDULED)
-  reason      String?
+  id             String            @id @default(uuid(7)) @db.Uuid
+  tenantId       String            @map("tenant_id") @db.Uuid
+  branchId       String            @map("branch_id") @db.Uuid
+  patientId      String            @map("patient_id") @db.Uuid
+  doctorId       String?           @map("doctor_id") @db.Uuid
+  scheduledAt    DateTime          @map("scheduled_at") @db.Timestamptz(3)
+  tokenNo        Int?              @map("token_no")
+  channel        VisitChannel      @default(IN_PERSON)
+  status         AppointmentStatus @default(SCHEDULED)
+  reason         String?
   // True when a health card covered this visit (consultation fee is waived).
-  feeWaived   Boolean           @default(false) @map("fee_waived")
-  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  feeWaived      Boolean           @default(false) @map("fee_waived")
+  // Why it was entered for a time that had already passed.
+  backdateReason String?           @map("backdate_reason")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant       Tenant            @relation(fields: [tenantId], references: [id])
   usage        BenefitUsage?
@@ -524,6 +540,8 @@ enum InvoiceSource {
   HEALTH_CARD
   PHARMACY
   LAB
+  ER
+  OT
 
   @@schema("hms")
 }
@@ -547,12 +565,17 @@ model FeeItem {
   code       String
   name       String
   kind       LineKind
+  // CONSULTATION, EMERGENCY, THEATRE, WARD, PROCEDURE, CONSUMABLE, OTHER
+  category   String   @default("OTHER")
+  // 0 means the hospital has not set a price: nothing is charged for it by itself.
   pricePaise Int      @map("price_paise")
   active     Boolean  @default(true)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant Tenant @relation(fields: [tenantId], references: [id])
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  careCharges      CareCharge[]
+  admissionCharges AdmissionCharge[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -597,17 +620,19 @@ model Invoice {
   createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   voidedAt      DateTime?     @map("voided_at") @db.Timestamptz(3)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient?      @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  appointment  Appointment?  @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
-  lines        InvoiceLine[]
-  payments     Payment[]
-  refunds      Refund[]
-  claims       Claim[]
-  paymentLinks PaymentLink[]
-  dispense     Dispense?
-  labOrder     LabOrder?
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  branch           Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient          Patient?          @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  appointment      Appointment?      @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  lines            InvoiceLine[]
+  payments         Payment[]
+  refunds          Refund[]
+  claims           Claim[]
+  paymentLinks     PaymentLink[]
+  dispense         Dispense?
+  labOrder         LabOrder?
+  careCharges      CareCharge[]
+  admissionCharges AdmissionCharge[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceNo])
@@ -955,12 +980,12 @@ model Dispense {
   createdBy      String?  @map("created_by") @db.Uuid
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant       Tenant         @relation(fields: [tenantId], references: [id])
-  branch       Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient?       @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  shift        PosShift?      @relation(fields: [tenantId, shiftId], references: [tenantId, id])
-  consultation Consultation?  @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  invoice      Invoice?       @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  tenant       Tenant           @relation(fields: [tenantId], references: [id])
+  branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient      Patient?         @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  shift        PosShift?        @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  consultation Consultation?    @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  invoice      Invoice?         @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
   lines        DispenseLine[]
   returns      SaleReturn[]
   overrides    SafetyOverride[]
@@ -1568,6 +1593,7 @@ model Branch {
   surgeries       Surgery[]
   erVisits        ErVisit[]
   claims          Claim[]
+  careCharges     CareCharge[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1663,23 +1689,29 @@ model Supplier {
 enum PurchaseOrderStatus {
   DRAFT
   ORDERED
+  PARTIAL
   RECEIVED
   CANCELLED
+  CLOSED
 
   @@schema("hms")
 }
 
 model PurchaseOrder {
-  id         String              @id @default(uuid(7)) @db.Uuid
-  tenantId   String              @map("tenant_id") @db.Uuid
-  branchId   String              @map("branch_id") @db.Uuid
-  supplierId String              @map("supplier_id") @db.Uuid
-  poNo       String              @map("po_no")
-  status     PurchaseOrderStatus @default(DRAFT)
-  notes      String?
-  createdBy  String?             @map("created_by") @db.Uuid
-  createdAt  DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
-  orderedAt  DateTime?           @map("ordered_at") @db.Timestamptz(3)
+  id          String              @id @default(uuid(7)) @db.Uuid
+  tenantId    String              @map("tenant_id") @db.Uuid
+  branchId    String              @map("branch_id") @db.Uuid
+  supplierId  String              @map("supplier_id") @db.Uuid
+  poNo        String              @map("po_no")
+  status      PurchaseOrderStatus @default(DRAFT)
+  notes       String?
+  createdBy   String?             @map("created_by") @db.Uuid
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  orderedAt   DateTime?           @map("ordered_at") @db.Timestamptz(3)
+  // Closed short: the rest will not come.
+  closedAt    DateTime?           @map("closed_at") @db.Timestamptz(3)
+  closedBy    String?             @map("closed_by") @db.Uuid
+  closeReason String?             @map("close_reason")
 
   tenant   Tenant              @relation(fields: [tenantId], references: [id])
   branch   Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -1695,12 +1727,14 @@ model PurchaseOrder {
 }
 
 model PurchaseOrderLine {
-  id         String @id @default(uuid(7)) @db.Uuid
-  tenantId   String @map("tenant_id") @db.Uuid
-  poId       String @map("po_id") @db.Uuid
-  medicineId String @map("medicine_id") @db.Uuid
-  qty        Int
-  costPaise  Int    @map("cost_paise")
+  id          String @id @default(uuid(7)) @db.Uuid
+  tenantId    String @map("tenant_id") @db.Uuid
+  poId        String @map("po_id") @db.Uuid
+  medicineId  String @map("medicine_id") @db.Uuid
+  qty         Int
+  costPaise   Int    @map("cost_paise")
+  // Raised by each goods receipt against the order. What is still to come is qty - receivedQty.
+  receivedQty Int    @default(0) @map("received_qty")
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id])
   po       PurchaseOrder @relation(fields: [tenantId, poId], references: [tenantId, id])
@@ -2273,15 +2307,16 @@ model Admission {
   createdBy            String          @map("created_by") @db.Uuid
   createdAt            DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant    Tenant          @relation(fields: [tenantId], references: [id])
-  branch    Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient   Patient         @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  bed       Bed?            @relation(fields: [tenantId, bedId], references: [tenantId, id])
+  tenant    Tenant            @relation(fields: [tenantId], references: [id])
+  branch    Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient   Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  bed       Bed?              @relation(fields: [tenantId, bedId], references: [tenantId, id])
   stays     BedStay[]
   notes     AdmissionNote[]
   claims    Claim[]
   surgeries Surgery[]
   erVisit   ErVisit[]
+  charges   AdmissionCharge[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, admissionNo])
@@ -2478,11 +2513,12 @@ model Surgery {
   createdBy      String    @map("created_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id])
-  branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  theatre   Theatre    @relation(fields: [tenantId, theatreId], references: [tenantId, id])
-  patient   Patient    @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  admission Admission? @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  tenant    Tenant       @relation(fields: [tenantId], references: [id])
+  branch    Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  theatre   Theatre      @relation(fields: [tenantId, theatreId], references: [tenantId, id])
+  patient   Patient      @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  charges   CareCharge[]
+  admission Admission?   @relation(fields: [tenantId, admissionId], references: [tenantId, id])
 
   @@unique([tenantId, id])
   @@index([tenantId, theatreId, scheduledStart])
@@ -2512,10 +2548,11 @@ model ErVisit {
   notes        String?
   createdBy    String    @map("created_by") @db.Uuid
 
-  tenant    Tenant     @relation(fields: [tenantId], references: [id])
-  branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient   Patient?   @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  admission Admission? @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  tenant    Tenant       @relation(fields: [tenantId], references: [id])
+  branch    Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient   Patient?     @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  charges   CareCharge[]
+  admission Admission?   @relation(fields: [tenantId, admissionId], references: [tenantId, id])
 
   @@unique([tenantId, id])
   @@unique([tenantId, arrivalNo])
@@ -2790,5 +2827,113 @@ model AbdmConsentArtifact {
   @@unique([tenantId, consentId])
   @@index([tenantId, patientId])
   @@map("abdm_consent_artifacts")
+  @@schema("hms")
+}
+
+/// Two records found to be one person: what moved, and both as they were before. Written once.
+model PatientMerge {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  keptPatientId    String   @map("kept_patient_id") @db.Uuid
+  retiredPatientId String   @map("retired_patient_id") @db.Uuid
+  reason           String
+  moved            Json
+  before           Json
+  mergedBy         String   @map("merged_by") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  kept    Patient @relation("MergeKept", fields: [tenantId, keptPatientId], references: [tenantId, id])
+  retired Patient @relation("MergeRetired", fields: [tenantId, retiredPatientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, retiredPatientId])
+  @@index([tenantId, keptPatientId])
+  @@map("patient_merges")
+  @@schema("hms")
+}
+
+/// Something done in the emergency department or the theatre that is charged for, noted as it happens.
+model CareCharge {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  erVisitId   String?   @map("er_visit_id") @db.Uuid
+  surgeryId   String?   @map("surgery_id") @db.Uuid
+  feeItemId   String?   @map("fee_item_id") @db.Uuid
+  description String
+  quantity    Int       @default(1)
+  unitPaise   Int       @map("unit_paise")
+  gstPercent  Int       @default(0) @map("gst_percent")
+  status      String    @default("PENDING") // PENDING, BILLED, WAIVED, MOVED (to the admission's charges)
+  invoiceId   String?   @map("invoice_id") @db.Uuid
+  reason      String?
+  decidedBy   String?   @map("decided_by") @db.Uuid
+  decidedAt   DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdBy   String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  branch  Branch   @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  erVisit ErVisit? @relation(fields: [tenantId, erVisitId], references: [tenantId, id])
+  surgery Surgery? @relation(fields: [tenantId, surgeryId], references: [tenantId, id])
+  feeItem FeeItem? @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+  invoice Invoice? @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, erVisitId])
+  @@index([tenantId, surgeryId])
+  @@index([tenantId, status, createdAt])
+  @@map("care_charges")
+  @@schema("hms")
+}
+
+/// What an inpatient will be billed for besides the bed. The final bill takes the PENDING rows and marks them BILLED.
+model AdmissionCharge {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  admissionId String    @map("admission_id") @db.Uuid
+  sourceType  String    @map("source_type") // LAB, ER, OT, MANUAL
+  sourceId    String    @map("source_id") @db.Uuid
+  feeItemId   String?   @map("fee_item_id") @db.Uuid
+  description String
+  quantity    Int       @default(1)
+  unitPaise   Int       @map("unit_paise")
+  gstPercent  Int       @default(0) @map("gst_percent")
+  status      String    @default("PENDING") // PENDING, BILLED, WAIVED
+  invoiceId   String?   @map("invoice_id") @db.Uuid
+  reason      String?
+  decidedBy   String?   @map("decided_by") @db.Uuid
+  decidedAt   DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdBy   String    @map("created_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  feeItem   FeeItem?  @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+  invoice   Invoice?  @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sourceType, sourceId])
+  @@index([tenantId, admissionId, status])
+  @@map("admission_charges")
+  @@schema("hms")
+}
+
+/// Care somebody decided not to charge for.
+model ChargeDecision {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  sourceType String   @map("source_type") // CONSULTATION, ER, OT, LAB, PHARMACY
+  sourceId   String   @map("source_id") @db.Uuid
+  reason     String
+  decidedBy  String   @map("decided_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, sourceType, sourceId])
+  @@map("charge_decisions")
   @@schema("hms")
 }
