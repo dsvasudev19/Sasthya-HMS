@@ -62,6 +62,9 @@ export interface Records {
     orderNo: string
     date: string
     hospital: { id: string; name: string }
+    /** More than 1 when the hospital corrected the report after releasing it. */
+    version: number
+    amendments: { version: number; date: string; reason: string; changes: { itemId: string; testName: string; from: string; to: string }[] }[]
     items: { id: string; testName: string; unit: string | null; refRange: string | null; resultValue: string | null; resultText: string | null; flag: 'NORMAL' | 'LOW' | 'HIGH' | 'CRITICAL_LOW' | 'CRITICAL_HIGH' | null }[]
   }[]
 }

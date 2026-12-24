@@ -58,12 +58,14 @@ export default function RecordsScreen() {
           <Card key={r.id} style={{ gap: 6 }}>
             <Text style={{ fontWeight: '700', color: colors.ink }}>{r.orderNo}</Text>
             <Muted>{r.hospital.name} · {fmtDate(r.date)}</Muted>
+            {r.version > 1 ? <Text style={{ color: colors.red, fontWeight: '700' }}>Amended report, version {r.version}. This replaces what you saw before.</Text> : null}
             {r.items.map((i) => (
               <View key={i.id} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 8, paddingVertical: 4 }}>
                 <View style={{ flex: 1 }}><Text style={{ color: colors.ink, fontWeight: '600' }}>{i.testName}</Text>{i.refRange ? <Muted>Normal {i.refRange} {i.unit ?? ''}</Muted> : null}</View>
                 <View style={{ alignItems: 'flex-end' }}><Text style={{ fontWeight: '800', color: flagColor(i.flag) }}>{i.resultValue ?? i.resultText} {i.unit ?? ''}</Text>{i.flag ? <Text style={{ fontSize: 11, fontWeight: '700', color: flagColor(i.flag) }}>{flagLabel(i.flag)}</Text> : null}</View>
               </View>
             ))}
+            {r.amendments.map((a) => <Muted key={a.version}>{fmtDate(a.date)}: {a.changes.map((c) => `${c.testName} was ${c.from}, corrected to ${c.to}`).join('; ')}. Reason: {a.reason}</Muted>)}
           </Card>
         ))}
         {data && data.labReports.length === 0 && <Muted>No lab reports released yet.</Muted>}
