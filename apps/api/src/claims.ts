@@ -198,7 +198,7 @@ export async function settleClaim(tx: TenantTx, c: Claim, s: Settlement, by: str
 }
 
 /** Who bears an amount the payer did not pay. The patient's part simply stays on the bill; a write-off closes that much of it. */
-export async function decideDeduction(tx: TenantTx, c: Claim, o: { deductionId: string; bearer: "PATIENT" | "WRITE_OFF"; amountPaise?: number; reason: string; by: string }) {
+export async function decideDeduction(tx: TenantTx, c: Claim, o: { deductionId: string; bearer: "PATIENT" | "WRITE_OFF"; amountPaise?: number; reason: string; by: string; allowed?: (amountPaise: number) => Promise<void> }) {
   const d = await tx.claimDeduction.findFirst({ where: { id: o.deductionId, claimId: c.id } });
   if (!d) throw httpError(404, "That amount is not on this claim");
   if (c.status === "APPEAL") throw httpError(409, "This claim is under appeal. Decide once the payer has answered");
@@ -207,6 +207,7 @@ export async function decideDeduction(tx: TenantTx, c: Claim, o: { deductionId: 
   const amount = o.amountPaise ?? open;
   if (open <= 0) throw httpError(409, "This amount has already been decided");
   if (amount > open) throw httpError(409, `Only ${rupees(open)} is left to decide`);
+  await o.allowed?.(amount); // a limit on write-offs looks at what is really written off, also when no amount was typed
   if (o.bearer === "WRITE_OFF") {
     if (!c.invoiceId || c.payTo !== "HOSPITAL") throw httpError(409, "There is no hospital bill to write this off from");
     await addCredit(tx, { tenantId: c.tenantId, invoiceId: c.invoiceId, kind: "WRITE_OFF", amountPaise: amount, reason: o.reason, reference: c.claimNo, by: o.by });
