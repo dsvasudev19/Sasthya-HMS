@@ -12,10 +12,10 @@ export interface FhirVisit {
   };
 }
 
-type Coding = { system: string; code: string; display: string };
-const LOINC = "http://loinc.org", SNOMED = "http://snomed.info/sct", UCUM = "http://unitsofmeasure.org", THO = "http://terminology.hl7.org/CodeSystem";
-const loinc = (code: string, display: string): Coding => ({ system: LOINC, code, display });
-const snomed = (code: string, display: string): Coding => ({ system: SNOMED, code, display });
+export type Coding = { system: string; code: string; display: string };
+export const LOINC = "http://loinc.org", SNOMED = "http://snomed.info/sct", UCUM = "http://unitsofmeasure.org", THO = "http://terminology.hl7.org/CodeSystem";
+export const loinc = (code: string, display: string): Coding => ({ system: LOINC, code, display });
+export const snomed = (code: string, display: string): Coding => ({ system: SNOMED, code, display });
 
 /**
  * Every code this file uses, checked against its publisher on 24 Dec 2026. Add one only with its source.
@@ -24,16 +24,16 @@ const snomed = (code: string, display: string): Coding => ({ system: SNOMED, cod
  * - Vital signs and their UCUM units: https://hl7.org/fhir/R4/valueset-observation-vitalsignresult.html and https://build.fhir.org/observation-vitalsigns.html
  */
 const DOCUMENT = snomed("371530004", "Clinical consultation report");
-const SECTION = {
+export const SECTION = {
   complaints: snomed("422843007", "Chief complaint section"),
   medicines: snomed("721912009", "Medication summary document"),
   diagnosis: loinc("29308-4", "Diagnosis"),
   vitals: loinc("8716-3", "Vital signs note"),
   advice: loinc("69730-0", "Instructions"),
 };
-const BP = { panel: loinc("85354-9", "Blood pressure panel with all children optional"), systolic: loinc("8480-6", "Systolic blood pressure"), diastolic: loinc("8462-4", "Diastolic blood pressure") };
+export const BP = { panel: loinc("85354-9", "Blood pressure panel with all children optional"), systolic: loinc("8480-6", "Systolic blood pressure"), diastolic: loinc("8462-4", "Diastolic blood pressure") };
 // Keys are the ones vitalsSchema stores. Oximeter readings carry the code FHIR asks for on every saturation and the more exact one for pulse oximetry.
-const VITALS: Record<"pulse" | "tempC" | "spo2" | "weightKg" | "heightCm", { label: string; coding: Coding[]; unit: string; ucum: string }> = {
+export const VITALS: Record<"pulse" | "tempC" | "spo2" | "weightKg" | "heightCm", { label: string; coding: Coding[]; unit: string; ucum: string }> = {
   pulse: { label: "Pulse", coding: [loinc("8867-4", "Heart rate")], unit: "/min", ucum: "/min" },
   tempC: { label: "Temperature", coding: [loinc("8310-5", "Body temperature")], unit: "°C", ucum: "Cel" },
   spo2: { label: "SpO2", coding: [loinc("2708-6", "Oxygen saturation in Arterial blood"), loinc("59408-5", "Oxygen saturation in Arterial blood by Pulse oximetry")], unit: "%", ucum: "%" },
@@ -44,18 +44,18 @@ const VITALS: Record<"pulse" | "tempC" | "spo2" | "weightKg" | "heightCm", { lab
 const ENCOUNTER_STATUS: Record<string, string> = { SCHEDULED: "planned", CHECKED_IN: "arrived", IN_PROGRESS: "in-progress", COMPLETED: "finished", CANCELLED: "cancelled", NO_SHOW: "cancelled" };
 
 /** FHIR strings and XHTML both forbid control characters other than tab and line breaks, and half-pairs of emoji. */
-const clean = (s: string) => [...s].filter((c) => { const n = c.codePointAt(0)!; return n === 9 || n === 10 || n === 13 || (n >= 32 && !(n >= 0xd800 && n <= 0xdfff) && n !== 0xfffe && n !== 0xffff); }).join("").trim();
+export const clean = (s: string) => [...s].filter((c) => { const n = c.codePointAt(0)!; return n === 9 || n === 10 || n === 13 || (n >= 32 && !(n >= 0xd800 && n <= 0xdfff) && n !== 0xfffe && n !== 0xffff); }).join("").trim();
 const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const xhtml = (lines: string[]) => ({ status: "generated", div: `<div xmlns="http://www.w3.org/1999/xhtml">${lines.map((l) => `<p>${clean(l).replace(/[&<>"']/g, (c) => ESC[c]!).replace(/\r?\n/g, "<br/>")}</p>`).join("")}</div>` });
+export const xhtml = (lines: string[]) => ({ status: "generated", div: `<div xmlns="http://www.w3.org/1999/xhtml">${lines.map((l) => `<p>${clean(l).replace(/[&<>"']/g, (c) => ESC[c]!).replace(/\r?\n/g, "<br/>")}</p>`).join("")}</div>` });
 
-const day = (d: Date) => d.toISOString().slice(0, 10);
-const ref = (id: string) => ({ reference: `urn:uuid:${id}` });
-const quantity = (value: number, unit: string, ucum: string) => ({ value, unit, system: UCUM, code: ucum });
-const listOrNone = <T>(xs: T[]) => (xs.length ? xs : undefined);
+export const day = (d: Date) => d.toISOString().slice(0, 10);
+export const ref = (id: string) => ({ reference: `urn:uuid:${id}` });
+export const quantity = (value: number, unit: string, ucum: string) => ({ value, unit, system: UCUM, code: ucum });
+export const listOrNone = <T>(xs: T[]) => (xs.length ? xs : undefined);
 
 /** A number staff typed is named for what it is and carries no system, so a receiver cannot match on it as if it were a confirmed ABHA. */
 function abhaIdentifiers(p: FhirVisit["patient"]) {
-  const verified = p.abhaStatus === "VERIFIED";
+  const verified = p.abhaStatus === "VERIFIED"; // not SANDBOX or TEST: those are not real accounts
   const note = verified ? "" : " (not verified)";
   return [
     ...(p.abhaNumber ? [{ type: { text: `ABHA number${note}` }, ...(verified ? { system: "https://healthid.ndhm.gov.in" } : {}), value: p.abhaNumber }] : []),
@@ -64,7 +64,8 @@ function abhaIdentifiers(p: FhirVisit["patient"]) {
 }
 
 /**
- * One visit as an HL7 FHIR R4 document bundle (https://hl7.org/fhir/R4/documents.html). It holds what is on record and nothing else: a value
+ * One visit as an HL7 FHIR R4 document bundle (https://hl7.org/fhir/R4/documents.html), drafts included, for someone who downloads it. What goes out through
+ * ABDM is made by documents.ts, checked against the NRCeS profiles, and only ever from signed records. It holds what is on record and nothing else: a value
  * nobody entered is absent. It uses the section codes NRCeS publishes but has not been validated against the NRCeS profiles, so it does not claim them.
  */
 export function buildFhirDocumentBundle(d: FhirVisit, now = new Date()) {
