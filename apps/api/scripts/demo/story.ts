@@ -12,8 +12,30 @@ export async function story(s: Stage) {
   const billOf = async (admissionId: string) => (await raw((tx) => tx.admission.findUniqueOrThrow({ where: { id: admissionId } }))).invoiceId!;
 
   // ── stays ──
-  interface Stay { n: number; doctor: Role; from: number; bed: string; reason: string; diagnosis: string; leaves?: number; expected?: string; deposit?: number; er?: () => Promise<string>; rounds: string[]; orders?: string[]; temp: number; bp: [number, number]; spo2: number; charges?: [string, number][]; bill?: "WAITS" | { settle: boolean }; summary?: { course: string; treatment: string; advice: string } }
+  interface Stay { n: number; doctor: Role; from: number; bed: string; reason: string; diagnosis: string; leaves?: number; expected?: string; deposit?: number; er?: () => Promise<string>; rounds: string[]; orders?: string[]; temp: number; bp: [number, number]; spo2: number; charges?: [string, number][]; bill?: "WAITS" | { settle: boolean }; summary?: { course: string; treatment: string; advice: string };
+    /** What the ward gives: the medicine, the dose, and the times of day; without times it is given when needed, for what is said last. */ meds?: [string, string, string[], string?][] }
   const stays = new Map<number, string>();
+  /** One set of readings, complete, so that it has a score. When the score calls somebody, the doctor comes within minutes and writes down what was done. */
+  const observe = (x: Stay, at: number, who: Role, better: number) => {
+    const temp = x.temp - (x.temp - 36.8) * better, spo2 = Math.min(99, Math.round(x.spo2 + (98 - x.spo2) * better)), oxygen = spo2 < 94;
+    plan(at, async () => {
+      const stayId = stays.get(x.n)!;
+      await send(who, "POST", `/ipd/admissions/${stayId}/notes`, { kind: "VITALS", ...(byNo(x.n).gender === "FEMALE" && byNo(x.n).age < 56 ? { pregnant: false } : {}), vitals: { temperatureC: Number(temp.toFixed(1)), pulse: Math.round(74 + (temp - 36.8) * 12 + r.int(-3, 3)), systolic: x.bp[0] + r.int(-5, 5), diastolic: x.bp[1] + r.int(-4, 4), spo2, respRate: 16 + r.int(0, 3), oxygen, ...(oxygen ? { oxygenLitres: 2 } : {}), acvpu: "A", painScore: Math.round((1 - better) * 4) } });
+      const alert = await raw((tx) => tx.deteriorationAlert.findFirst({ where: { admissionId: stayId, status: "OPEN" } }));
+      if (alert) plan(at + 9 * MIN, () => send(x.doctor, "POST", `/ipd/alerts/${alert.id}/acknowledge`, { action: oxygen ? "Seen at the bedside. Oxygen at 2 litres, treatment goes on, readings again in an hour." : "Seen at the bedside. Fluids and fever medicine given, readings again in an hour." }));
+    });
+  };
+  /** The medicine chart: what the doctor ordered, and each dose as the nurse on duty gave it. */
+  const medicate = (x: Stay) => plan(x.from + 25 * MIN, async () => {
+    for (const [key, dose, times, prn] of x.meds ?? []) {
+      const m = med[key]!, o = await careful(x.doctor, `/ipd/admissions/${stays.get(x.n)}/medicines`, { medicineId: m.id, name: m.name, dose, route: "By mouth", ...(prn ? { kind: "PRN", prnReason: prn, prnMaxPerDay: 4, prnGapMinutes: 240 } : { kind: "REGULAR", times }) }, "overrides") as { id: string };
+      for (let d = Math.floor((x.from - T(0, 0)) / DAY); d <= 0; d++) for (const t of times) {
+        const due = T(d, Number(t.slice(0, 2)), Number(t.slice(3))), late = Date.now() + 5 * MIN;
+        if (due > late && due + 12 * MIN < now) plan(due + r.int(2, 12) * MIN, () => send(t >= "08:00" && t < "20:00" ? "NISHA" : "NAVEEN", "POST", `/ipd/medicines/${o.id}/doses`, { outcome: "GIVEN", dueAt: iso(due) }));
+      }
+      if (prn && now - x.from > 9 * 60 * MIN) plan(x.from + 6 * 60 * MIN, () => send("NAVEEN", "POST", `/ipd/medicines/${o.id}/doses`, { outcome: "GIVEN" }));
+    }
+  });
   /** A stay from the bed to the final bill, with readings three times a day and a round every morning. Someone getting better shows it in the figures. */
   const stay = (x: Stay) => {
     plan(x.from, async () => {
@@ -28,14 +50,14 @@ export async function story(s: Stage) {
     for (let d = Math.floor((x.from - T(0, 0)) / DAY); d <= 0; d++) {
       for (const [hh, who] of [[7, "NAVEEN"], [14, "NISHA"], [21, "NAVEEN"]] as const) {
         const at = T(d, hh, r.int(0, 25)); if (at <= x.from + 10 * MIN || at >= end) continue;
-        const better = (at - x.from) / whole, temp = x.temp - (x.temp - 36.8) * better;
-        plan(at, () => send(who, "POST", `/ipd/admissions/${stays.get(x.n)}/notes`, { kind: "VITALS", vitals: { temperatureC: Number(temp.toFixed(1)), pulse: Math.round(74 + (temp - 36.8) * 12 + r.int(-3, 3)), systolic: x.bp[0] + r.int(-5, 5), diastolic: x.bp[1] + r.int(-4, 4), spo2: Math.min(99, Math.round(x.spo2 + (98 - x.spo2) * better)), respRate: 16 + r.int(0, 3) } }));
+        observe(x, at, who, (at - x.from) / whole);
       }
       const at = T(d, 9, r.int(5, 40));
       if (at > x.from + 60 * MIN && at < end && round < x.rounds.length) { const text = x.rounds[round++]!; plan(at, () => send(x.doctor, "POST", `/ipd/admissions/${stays.get(x.n)}/notes`, { kind: "ROUND", text })); plan(at + 25 * MIN, () => send("RAVI", "POST", `/ipd/admissions/${stays.get(x.n)}/charges`, { items: [{ feeItemId: fee["IPD_VISIT"], quantity: 1 }] })); }
     }
     if (x.charges) plan(Math.min(x.from + 5 * 60 * MIN, end - 15 * MIN), () => send("RAVI", "POST", `/ipd/admissions/${stays.get(x.n)}/charges`, { items: x.charges!.map(([code, quantity]) => ({ feeItemId: fee[code], quantity })) }));
-    if (!x.leaves) return;
+    medicate(x);
+    if (!x.leaves) { if (now - x.from > 30 * MIN) observe(x, now - r.int(12, 28) * MIN, "NISHA", 1); return; }
     plan(x.leaves, () => send(x.doctor, "POST", `/ipd/admissions/${stays.get(x.n)}/discharge`, { type: "RECOVERED", billLater: true, summary: { diagnosis: x.diagnosis, condition: "Stable", ...x.summary, followUpOn: on(Math.round((x.leaves! - now) / DAY) + 7) } }));
     plan(x.leaves + 20 * MIN, async () => { const bed = (await raw((tx) => tx.bed.findFirst({ where: { id: x.bed } })))!; if (bed.status === "CLEANING") await send("NISHA", "PATCH", `/ipd/beds/${x.bed}`, { status: "AVAILABLE" }); });
     if (x.bill === "WAITS" || !x.bill) return;
@@ -44,14 +66,16 @@ export async function story(s: Stage) {
   };
 
   // In a bed now
-  stay({ n: 10, doctor: "DEV", from: T(-2, 11, 20), bed: general[0]!, reason: "Cough, fever and breathlessness", diagnosis: "Pneumonia", expected: on(2), temp: 39.1, bp: [132, 82], spo2: 92, rounds: ["Admitted from the clinic. Crepitations at the right base. Oxygen by mask, antibiotic by drip.", "Breathing easier. Fever lower. Continue.", "Eating well. Oxygen stopped this morning. Change to tablets tomorrow if the fever stays away."], orders: ["Oxygen to keep the reading above 94", "Chest physiotherapy twice a day"], charges: [["S_NEBULISATION", 3], ["S_INJECTION_GIVEN", 4]] });
-  stay({ n: 14, doctor: "SUREN", from: T(-1, 8, 10), bed: general[1]!, reason: "Planned hernia operation", diagnosis: "Inguinal hernia, right", expected: on(1), temp: 37.2, bp: [122, 78], spo2: 98, rounds: ["Seen before the operation. Fit for surgery. Consent signed.", "First day after the operation. Wound clean, walking in the ward, passing urine."], orders: ["Nothing by mouth until told"] });
-  stay({ n: 19, doctor: "DEV", from: T(-6, 16, 30), bed: general[2]!, reason: "Red, swollen leg with fever", diagnosis: "Cellulitis of the left leg, with diabetes", expected: on(2), deposit: 1_000_000, temp: 38.8, bp: [146, 88], spo2: 97, rounds: ["Redness up to mid-calf, marked with a pen. Antibiotic by drip, sugar checked before meals.", "Redness has not spread. Sugar still high.", "Swelling less. Moved to a private room at the family's request.", "Fever gone. Dressing daily.", "Redness halved. Walking to the bathroom.", "Continue two more days, then home."], orders: ["Leg raised on two pillows", "Sugar before breakfast, lunch and dinner"], charges: [["S_WOUND_DRESSING", 5], ["S_INJECTION_GIVEN", 10]] });
+  stay({ n: 10, doctor: "DEV", from: T(-2, 11, 20), bed: general[0]!, reason: "Cough, fever and breathlessness", diagnosis: "Pneumonia", expected: on(2), temp: 39.1, bp: [132, 82], spo2: 92, rounds: ["Admitted from the clinic. Crepitations at the right base. Oxygen by mask, antibiotic by drip.", "Breathing easier. Fever lower. Continue.", "Eating well. Oxygen stopped this morning. Change to tablets tomorrow if the fever stays away."], orders: ["Oxygen to keep the reading above 94", "Chest physiotherapy twice a day"], charges: [["S_NEBULISATION", 3], ["S_INJECTION_GIVEN", 4]], meds: [["azith", "500 mg", ["10:00"]], ["para", "500 mg", ["08:00", "14:00", "20:00"]], ["cough", "10 ml", [], "Cough that keeps him awake"]] });
+  stay({ n: 14, doctor: "SUREN", from: T(-1, 8, 10), bed: general[1]!, reason: "Planned hernia operation", diagnosis: "Inguinal hernia, right", expected: on(1), temp: 37.2, bp: [122, 78], spo2: 98, rounds: ["Seen before the operation. Fit for surgery. Consent signed.", "First day after the operation. Wound clean, walking in the ward, passing urine."], orders: ["Nothing by mouth until told"], meds: [["para", "500 mg", ["08:00", "14:00", "20:00"]], ["panto", "40 mg", ["07:00"]]] });
+  stay({ n: 19, doctor: "DEV", from: T(-6, 16, 30), bed: general[2]!, reason: "Red, swollen leg with fever", diagnosis: "Cellulitis of the left leg, with diabetes", expected: on(2), deposit: 1_000_000, temp: 38.8, bp: [146, 88], spo2: 97, rounds: ["Redness up to mid-calf, marked with a pen. Antibiotic by drip, sugar checked before meals.", "Redness has not spread. Sugar still high.", "Swelling less. Moved to a private room at the family's request.", "Fever gone. Dressing daily.", "Redness halved. Walking to the bathroom.", "Continue two more days, then home."], orders: ["Leg raised on two pillows", "Sugar before breakfast, lunch and dinner"], charges: [["S_WOUND_DRESSING", 5], ["S_INJECTION_GIVEN", 10]], meds: [["azith", "500 mg", ["10:00"]], ["metf", "500 mg", ["08:00", "20:00"]], ["para", "500 mg", [], "Pain in the leg"]] });
   plan(T(-3, 17), () => send("NISHA", "POST", `/ipd/admissions/${stays.get(19)}/transfer`, { bedId: rooms[0], reason: "Family asked for a private room" }));
   plan(T(-3, 17, 20), () => send("NISHA", "PATCH", `/ipd/beds/${general[2]}`, { status: "AVAILABLE" }));
-  stay({ n: 3, doctor: "DEV", from: T(-3, 13), bed: general[3]!, reason: "High fever and weakness", diagnosis: "Dengue fever, no warning signs", expected: on(1), deposit: 800_000, temp: 39.4, bp: [104, 68], spo2: 98, rounds: ["Fever for four days, no bleeding. Fluids by mouth and drip, counts every day.", "Counts steady. Fever coming down.", "Eating better, no pain in the stomach.", "Fever gone since yesterday. Home tomorrow if the count rises."], orders: ["Record what she drinks and passes"] });
-  stay({ n: 34, doctor: "SUREN", from: T(-1, 18, 15), bed: rooms[1]!, reason: "Planned gall bladder operation", diagnosis: "Gall stones", expected: on(2), deposit: 2_000_000, temp: 36.9, bp: [134, 84], spo2: 98, rounds: ["Seen this evening. Operation tomorrow. Nothing by mouth after midnight."] });
+  stay({ n: 3, doctor: "DEV", from: T(-3, 13), bed: general[3]!, reason: "High fever and weakness", diagnosis: "Dengue fever, no warning signs", expected: on(1), deposit: 800_000, temp: 39.4, bp: [104, 68], spo2: 98, rounds: ["Fever for four days, no bleeding. Fluids by mouth and drip, counts every day.", "Counts steady. Fever coming down.", "Eating better, no pain in the stomach.", "Fever gone since yesterday. Home tomorrow if the count rises."], orders: ["Record what she drinks and passes"], meds: [["ors", "1 sachet in a litre of water", ["09:00", "13:00", "18:00"]], ["para", "500 mg", [], "Fever above 38.5 °C"]] });
+  stay({ n: 34, doctor: "SUREN", from: T(-1, 18, 15), bed: rooms[1]!, reason: "Planned gall bladder operation", diagnosis: "Gall stones", expected: on(2), deposit: 2_000_000, temp: 36.9, bp: [134, 84], spo2: 98, rounds: ["Seen this evening. Operation tomorrow. Nothing by mouth after midnight."], meds: [["panto", "40 mg", ["07:00"]]] });
   stay({ n: 26, doctor: "DEV", from: ago(38), bed: general[4]!, reason: "Chest pain since this morning", diagnosis: "Chest pain, under observation", temp: 36.9, bp: [158, 96], spo2: 96, rounds: ["Pain settled. First ECG unchanged. Watch, repeat ECG and bloods in six hours."], orders: ["Monitor, repeat ECG after six hours"], charges: [["S_ECG", 1]] });
+  for (const [hours, direction, kind, ml] of [[9, "IN", "ORAL", 300], [8, "OUT", "URINE", 250], [6, "IN", "ORAL", 400], [5, "OUT", "URINE", 350], [3, "IN", "ORAL", 250], [2, "OUT", "URINE", 300]] as const) plan(ago(hours * 60 - 7), () => send(ago(hours * 60 - 7) < T(0, 8) ? "NAVEEN" : "NISHA", "POST", `/ipd/admissions/${stays.get(3)}/fluids`, { direction, kind, ml }));
+  for (const [n, situation, watchFor, toDo] of [[10, "Pneumonia, getting better. Off oxygen since the morning round, eating well.", "Fever, or saturation below 94", "Readings at 9 pm, tablets at 8 pm"], [19, "Leg infection, redness halved. Sugar before every meal.", "Redness past the pen mark", "Sugar before dinner"]] as const) plan(ago(65), () => send("NISHA", "POST", `/ipd/admissions/${stays.get(n)}/handovers`, { shift: "MORNING", situation, watchFor, toDo }));
   // Sent home this morning; the bill is still to be made
   stay({ n: 13, doctor: "DEV", from: T(-4, 10, 40), leaves: T(0, 9, 45), bed: general[5]!, reason: "Loose motions and weakness", diagnosis: "Gastroenteritis with dehydration, recovered", deposit: 500_000, temp: 38.1, bp: [106, 66], spo2: 98, rounds: ["Dry tongue, fast pulse. Fluids by drip.", "Passing urine, drinking well.", "Drip stopped.", "Eating normally."], charges: [["S_INJECTION_GIVEN", 3]], bill: "WAITS", summary: { course: "Improved with fluids over three days.", treatment: "Fluids by drip, then by mouth.", advice: "ORS after any loose motion, boiled water." } });
   // Gone home earlier

@@ -57,7 +57,7 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
     else if (t.right > b.right) box.scrollLeft += t.right - b.right
   }, [value])
   return (
-    <div ref={bar} role="tablist" className="flex gap-1 overflow-x-auto border-b border-line">
+    <div ref={bar} role="tablist" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line">
       {tabs.map((t) => (
         <button key={t.key} role="tab" aria-selected={value === t.key} onClick={() => onChange(t.key)}
           className={clsx('-mb-px whitespace-nowrap border-b-2 px-3.5 py-2.5 text-sm font-medium outline-none focus-visible:rounded-lg focus-visible:ring-4 focus-visible:ring-brand-100', value === t.key ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>

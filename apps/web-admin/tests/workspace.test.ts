@@ -30,7 +30,7 @@ describe('what each person sees first', () => {
   })
   it('says how long someone has waited', () => {
     const now = Date.parse('2026-12-24T10:00:00Z')
-    assert.equal(waited('2026-12-24T09:59:40Z', now), 'just now'); assert.equal(waited('2026-12-24T09:52:00Z', now), '8 min'); assert.equal(waited('2026-12-24T08:40:00Z', now), '1 h 20 min'); assert.equal(waited('2026-12-24T09:00:00Z', now), '1 h'); assert.equal(waited('2026-12-24T10:01:00Z', now), 'just now')
+    assert.equal(waited('2026-12-24T09:59:40Z', now), 'under a minute'); assert.equal(waited('2026-12-24T09:52:00Z', now), '8 min'); assert.equal(waited('2026-12-24T08:40:00Z', now), '1 h 20 min'); assert.equal(waited('2026-12-24T09:00:00Z', now), '1 h'); assert.equal(waited('2026-12-22T09:00:00Z', now), '2 days'); assert.equal(waited('2026-12-24T10:01:00Z', now), 'under a minute')
   })
 })
 

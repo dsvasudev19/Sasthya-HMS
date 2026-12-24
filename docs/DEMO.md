@@ -44,13 +44,13 @@ Open two browsers, or one private window beside the other: one for the desk, one
 |---|---|
 | **Harish Udaharan** | With the doctor now, sore throat. **Allergic to penicillin**, severe |
 | **Kamala Namuna** | Next in the queue. Diabetes: HbA1c 9.4, 8.6, 7.9, 7.1 over six months |
-| **Ramesh Kale**, 51 | Seen up to the diagnosis and kept as a draft. **Allergic to penicillin**: add Amoxicillin and complete the visit |
+| **Ramesh Kale**, 51 | Seen up to the diagnosis and kept as a draft. **Allergic to penicillin**: add Amoxicillin and press Check and sign |
 | **Meena Joshi**, 36 | Haemoglobin 6.3, critical, the one result nobody has answered yet |
 | **Ashok Kalpit** | Haemoglobin 6.1 earlier today, answered: shows who did what, and when |
 | **Unidentified man, about 40** | Emergency, level 2, brought by the police, no record yet |
 | **Aarav Udaharan** | Emergency, waiting longer than his level allows |
 | **Suresh Namuna** | Came to emergency with chest pain today, admitted from there |
-| **Bharat, Sulekha, Nikhil, Shanta, Rajendra** | The other five in beds: insured, going home tomorrow, on a package, moved to a private room, in theatre now |
+| **Bharat, Sulekha, Nikhil, Shanta, Rajendra** | The other five in beds: insured, going home tomorrow, on a package, moved to a private room, in theatre now. Bharat has the fullest chart: a score of 6 on the first day, the doctor called and came, then three days getting better |
 | **Savitri Kalpit** | Went home this morning, final bill not made |
 
 ## One patient from the door to the owner
@@ -59,13 +59,15 @@ The walk that shows most in the least time registers **Sunita Pawar**, 42, mobil
 
 | Signed in as | Do |
 |---|---|
-| `desk` | Register and book her with Dr Anita Rao, check her in, take ₹400 |
-| `nurse` | Record the penicillin allergy; blood pressure 118/76, pulse 104, temperature 38.4 |
-| `doctor` | Diagnosis, Paracetamol and Amoxicillin: the allergy stops the visit. Order Haemoglobin and Total WBC, take the Amoxicillin out, complete |
-| `desk` | Take the ₹180 of the laboratory bill |
-| `lab`, `doctor`, `pathologist` | Haemoglobin 6.2 is critical; the doctor answers it; the pathologist releases the report |
-| `pharmacy` | Open a shift, load her prescription, take the cash |
-| `owner` | Billing, Day and closing: type ₹50 less than expected and see it ask why. Do not close the day. Then Overview |
+| `desk` | **Front desk**, **New patient** (F2): name, mobile, female, 42 years, Dr Anita Rao, `Fever and tiredness`, then **Paid by UPI**. She is registered, has a token and has paid ₹400, from one form |
+| `nurse` | **Today**, **Take vitals** beside her. **Record allergies**, **+ Penicillins**, severe. BP 118/76, pulse 104, temperature 38.4, SpO₂ 98, **Save vitals** |
+| `doctor` | **Today**, **Call in**. Diagnosis, Paracetamol and Amoxicillin: a red alert. Order Haemoglobin and Total WBC count. **Check and sign** does not let it through; **Go back and change**, remove the Amoxicillin, **Check and sign**, **Sign only** |
+| `desk` | **Billing**, find Sunita, **Take payment** of the ₹180 for the laboratory |
+| `lab` | **Today**, **Take sample**, **The name matches. Sample taken.** Haemoglobin 6.2 and Total WBC count 9800, **Save the results**, **It is right, save it** |
+| `doctor` | **Laboratory**, **Critical and corrected**, **Acknowledge**, and say what was done |
+| `pathologist` | **Laboratory**, **To verify**, **Check**, **I have checked these results. Release.** |
+| `pharmacy` | **Pharmacy**, **Counter**, **Open shift** with ₹2,000. **Prescriptions**, **Load into cart**, **Rest**, **Charge** |
+| `owner` | **Billing**, **Day and closing**: type ₹50 less than expected and see it ask why. Do not close the day. Then **Overview** |
 
 `apps/api/tests/demo-walk.test.ts` takes these steps on every test run. After a rehearsal, remove and load the hospital again: it comes back the same, without her.
 
@@ -73,44 +75,44 @@ The walk that shows most in the least time registers **Sunita Pawar**, 42, mobil
 
 | Min | Show | Say |
 |---|---|---|
-| 0 to 2 | `owner`, Workspace | "This is an invented hospital, the yellow line says so. This is one morning." Point to Needs attention |
+| 0 to 2 | `owner`, Today | "This is an invented hospital, the yellow line says so. This is one morning." Point to Needs attention |
 | 2 to 5 | Overview, then Reports | Billed and collected are two figures. Bills of a stay come at the end, deposits before |
-| 5 to 8 | Billing, Care given, not billed | An operation two days ago that nobody billed. This list is money that is usually lost. Open Savitri: the whole stay on one bill |
-| 8 to 11 | Billing, Discounts | The desk asked for ₹1,800 off. Approve or refuse it. Nobody can approve their own |
-| 11 to 13 | Billing, Day and closing | A day where the drawer was ₹50 short, with the reason |
+| 5 to 8 | Billing, To bill | An operation two days ago that nobody billed. This list is money that is usually lost. Open Savitri: the whole stay on one bill |
+| 8 to 11 | Billing, To follow up, Discounts | The desk asked for ₹1,800 off. Approve or refuse it. Nobody can approve their own |
+| 11 to 13 | Billing, Day and closing | Under Recent closings, a day where the drawer was ₹50 short, with the reason |
 | 13 to 15 | Insurance | What insurers owe; one question to answer today; one claim cut by ₹1,200 |
-| 15 to 17 | Staff, a person's shield icon; Audit trail | Who may do what, and who did what |
+| 15 to 17 | Staff, the menu beside a person, See what they can do; Audit trail | Who may do what, and who did what |
 | 17 to 20 | Settings, Download records | "Your data can leave with you, as spreadsheets." Then questions |
 
 ## Twenty minutes with a doctor
 
 | Min | Show | Say |
 |---|---|---|
-| 0 to 2 | `doctor`, Workspace | The queue: who is here, who has readings |
-| 2 to 7 | Harish, Continue | Add **Amoxicillin** and complete the visit: it stops, because of the allergy, and asks for a reason in writing. Take it out and choose another. "It checks allergies and the same ingredient twice. It does not check doses, and it knows only the pairs of medicines your own doctors enter" |
-| 7 to 11 | Kamala, Open | Earlier visits, files, the course of HbA1c. Write the visit and print the prescription |
-| 11 to 13 | Bell, critical result | Meena, 6.3. Write what was done; it is kept with name and time. Until then it goes on reminding |
-| 13 to 16 | Inpatients, Bharat | Chart, rounds, orders. Corrections are new entries, nothing is rubbed out |
-| 16 to 18 | Emergency | Sickest first; who has waited too long; the man without a name |
-| 18 to 20 | Operation theatre | Rajendra in progress. Try to book the surgeon at the same time: refused |
+| 0 to 2 | `doctor`, Today | The queue: who is here, how long they have waited, whose readings are taken |
+| 2 to 7 | Harish, Open the visit | Add **Amoxicillin** and press Check and sign: it stops, because of the allergy, and asks for a reason in writing. Take it out and choose another. "It checks allergies and the same ingredient twice. It does not check doses, and it knows only the pairs of medicines your own doctors enter" |
+| 7 to 11 | Kamala, Call in | Earlier visits, files, the course of HbA1c. Write the visit, Check and sign, print the prescription |
+| 11 to 13 | Laboratory, Critical and corrected | Meena, 6.3. Write what was done; it is kept with name and time. Until then it goes on reminding |
+| 13 to 16 | Inpatients, Bharat | Observations: the early-warning score fell from 6 to 0, and who came when it was 6. Medicines: each dose with its time. Handover. Corrections are new entries, nothing is rubbed out |
+| 16 to 18 | Emergency | Sickest first; who is over the limit for their level; the man without a name |
+| 18 to 20 | Operation theatre | Rajendra, operation under way, with the safety checklist signed step by step. Try to book the surgeon at the same time: refused |
 
 ## Twenty minutes with a pharmacist
 
 | Min | Show | Say |
 |---|---|---|
-| 0 to 2 | `pharmacy`, Dashboard | Prescriptions waiting, low stock, expiry |
-| 2 to 7 | Point of sale | Open the shift with ₹2,000. Load a waiting prescription. The batch that expires first goes first. Take cash and print |
+| 0 to 2 | `pharmacy`, Pharmacy, Today | Prescriptions waiting, low stock, expiry |
+| 2 to 7 | Counter | Open the shift with ₹2,000. Load a waiting prescription. The batch that expires first goes first. Take cash and print |
 | 7 to 9 | Same, a Schedule H medicine without a prescription | It asks who prescribed |
-| 9 to 12 | Inventory, Expiry and alerts | Saline that has expired and cannot be sold; vitamin D that expires in three weeks. Write off the first |
+| 9 to 12 | Inventory, Expiry | Saline that has expired and cannot be sold; vitamin D that expires in three weeks. Write off the first |
 | 12 to 15 | Purchases | An order still on its way; a delivery received and part paid |
 | 15 to 17 | Returns, Credit | A return with its credit note; a customer who owes |
-| 17 to 20 | Reports, registers; close the shift | The Schedule H1 register is made from the sales. The drawer is counted against the screen |
+| 17 to 20 | Reports, Drug registers; close the shift | The Schedule H1 register is made from the sales. The drawer is counted against the screen |
 
 ## Do not say
 
 - That it is certified or compliant, "ready" for ABDM or for accreditation, or approved by anyone (`docs/COMPLIANCE.md`).
 - That it checks interactions or doses, or helps with diagnosis.
-- That text messages, WhatsApp, online payment, video or phone notifications are included. Each needs an account or a server of the hospital's own, and is off until then. On your own computer the video opens on a public service, only to show it; on a server it is off.
+- That text messages, WhatsApp, online payment, video or phone notifications are included. Each needs an account or a server of the hospital's own, and is off until then. Without a video server (`TELE_BASE_URL`) a video visit is done by phone, and the screen says so.
 - That hospitals already use it, how many, or what they saved. The figures on the screen are invented.
 - Anything about radiology, ICU, blood bank, diet, ambulance, payroll, equipment or medical coding. They are not in this version. "Not yet" is the answer.
 - That it works without a network. The staff phone app keeps some entries; the web screens do not.

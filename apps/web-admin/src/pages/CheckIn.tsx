@@ -191,7 +191,7 @@ function DeskLists({ onArrive, disabled }: { onArrive: (v: Visit) => void; disab
         return (
           <div className="rounded-2xl border border-line bg-white p-4 pt-2 shadow-sm">
             <Tabs value={tab} onChange={setTab} tabs={[{ key: 'expected', label: 'Expected', count: expected.length }, { key: 'waiting', label: 'Waiting', count: waiting.length }, ...(can('billing:read') ? [{ key: 'unpaid' as const, label: 'To pay', count: unpaid.length, alert: true }] : [])]} />
-            {rows.length === 0 && <Empty>{tab === 'expected' ? 'Nobody else is booked for today.' : tab === 'waiting' ? 'Nobody is waiting. People appear here once they are checked in.' : 'Everybody here has paid.'}</Empty>}
+            {rows.length === 0 && <Empty>{tab === 'expected' ? 'Nobody else is booked for today.' : tab === 'waiting' ? 'Nobody is waiting. People appear here once they are checked in.' : 'Every visit of today is paid. Laboratory and other bills are under Billing.'}</Empty>}
             <ul className="mt-2 max-h-[min(34rem,calc(100vh-17rem))] divide-y divide-line overflow-y-auto">{rows.map((v) => (
               <li key={v.id} className="flex items-center gap-3 py-2.5">
                 <span className={clsx('grid size-9 shrink-0 place-items-center rounded-xl text-sm font-bold tabular-nums', v.status === 'SCHEDULED' ? 'bg-surface text-muted ring-1 ring-line' : v.status === 'CHECKED_IN' ? 'bg-amber-100 text-amber-800' : 'bg-brand-100 text-brand-800')} title="Token">{v.tokenNo ?? '-'}</span>

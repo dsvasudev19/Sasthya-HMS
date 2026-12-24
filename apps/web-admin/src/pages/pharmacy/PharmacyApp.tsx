@@ -56,7 +56,7 @@ export default function PharmacyApp() {
   const side = (drawer: boolean) => (
     <aside aria-label="Pharmacy menu" className={drawer ? 'flex h-full w-64 flex-col bg-sidebar px-3 py-5' : sidebarCls}>
       <SidebarBrand icon={<Pill size={19} strokeWidth={2.5} />} sub="Pharmacy" />
-      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
+      <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#ffffff40_transparent]">
         {items.map((n) => (
           <NavLink key={n.to} to={n.to === '' ? '/pharmacy' : `/pharmacy/${n.to}`} end={n.to === ''} className={({ isActive }) => navLinkCls(isActive)}>
             {n.icon}<span>{n.label}</span>

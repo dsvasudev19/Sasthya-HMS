@@ -14,7 +14,7 @@ const GROUPS = [
 const Sidebar = ({ drawer = false }: { drawer?: boolean }) => (
   <aside aria-label="Main menu" className={drawer ? 'flex h-full w-64 flex-col bg-sidebar px-3 py-5' : sidebarCls}>
     <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub="Operator console" />
-    <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
+    <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin] [scrollbar-color:#ffffff40_transparent]">
       {GROUPS.map((g) => (
         <div key={g.title}><p className={navGroupCls}>{g.title}</p>
           <ul className="space-y-0.5">{g.items.map((i) => <li key={i.to}><NavLink to={i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive)}>{i.icon}{i.label}</NavLink></li>)}</ul></div>

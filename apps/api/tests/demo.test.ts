@@ -73,6 +73,12 @@ describe("the demonstration hospital", () => {
     assert.ok(demo.counts["patients"]! >= 57 && demo.counts["patients"]! <= 62);
   });
 
+  it("lets everybody wait for as long as they would have waited", async () => {
+    const visits = await raw((tx) => tx.appointment.findMany({ where: { checkedInAt: { not: null } }, select: { scheduledAt: true, checkedInAt: true, calledAt: true, status: true } }));
+    assert.ok(visits.length > 80);
+    for (const v of visits) { const early = v.scheduledAt.getTime() - v.checkedInAt!.getTime(); assert.ok(early > -10 * 60_000 && early < 3_600_000, `${v.scheduledAt.toISOString()} arrived ${v.checkedInAt!.toISOString()}`); assert.ok(!v.calledAt || v.calledAt >= v.checkedInAt!); }
+  });
+
   it("holds nobody real: invented surnames, numbers no operator has been given, sign-ins that cannot receive mail", async () => {
     const people = await raw((tx) => tx.patient.findMany({ select: { fullName: true, phone: true } }));
     for (const p of people) { assert.match(p.fullName, / (Namuna|Udaharan|Kalpit|Example|Sample)$|^(Ramesh Kale|Meena Joshi)$/); assert.match(p.phone!, /^65000\d{5}$/); }

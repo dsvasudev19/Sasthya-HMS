@@ -30,7 +30,7 @@ function Sidebar({ drawer = false }: { drawer?: boolean }) {
   return (
     <aside aria-label="Main menu" className={drawer ? 'flex h-full w-72 max-w-[85vw] flex-col bg-sidebar px-3 py-5' : sidebarCls}>
       <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={me?.tenant.kind === 'PHARMACY' ? 'Pharmacy' : me?.tenant.name} />
-      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
+      <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin] [scrollbar-color:#ffffff40_transparent]">
         {menu.map((g) => (
           <div key={g.title}>
             <p className={navGroupCls}>{g.title}</p>

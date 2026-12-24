@@ -47,10 +47,10 @@ export function viewsFor(o: { roles: readonly string[]; can: (...p: string[]) =>
 /** A change in percent, or nothing when the earlier figure is too small to compare with: one visit yesterday and six today is not "up 500%". */
 export const changePct = (now: number, before: number, least = 10): number | undefined => (before < least ? undefined : Math.round(((now - before) / before) * 100))
 
-/** "8 min", "1 h 20 min". Under a minute is "just now". */
+/** "8 min", "1 h 20 min". Under a minute is "under a minute"; from two days on, whole days. */
 export function waited(since: string | Date, now: number): string {
   const m = Math.max(0, Math.floor((now - new Date(since).getTime()) / 60_000))
-  return m < 1 ? 'just now' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+  return m < 1 ? 'under a minute' : m >= 2880 ? `${Math.floor(m / 1440)} days` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
 }
 
 /** The patients one doctor would call, in the order they would be called: their own, then those who were not booked with anyone. */

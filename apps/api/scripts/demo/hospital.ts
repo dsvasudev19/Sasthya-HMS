@@ -1,3 +1,4 @@
+import { videoService } from "../../src/tele";
 import { gstinCheckCharacter } from "@hms/billing-core";
 import { ConsoleProvider, deliverDue } from "@hms/notifications";
 import { resetClock, setClock } from "./clock";
@@ -101,6 +102,8 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
     }
   };
 
+  /** The database notes when a patient arrives and is called by its own clock, which cannot be set: every wait would begin when this was loaded. */
+  const noted = (visitId: string, ...what: ("checkedInAt" | "calledAt")[]) => raw((tx) => tx.appointment.update({ where: { id: visitId }, data: Object.fromEntries(what.map((k) => [k, new Date()])) }));
   /** One visit from booking to the medicine counter, spread over the time it takes. `slot` is the time booked. */
   const visit = (who: () => Patient, slot: number, v: VisitOptions = {}) => plan(v.bookAt ?? slot - 20 * MIN, async () => {
     const p = who(), x = { ...(v.picture ?? p.picture), ...v.text }, doctor = v.doctor ?? x.doctor, arrive = slot - (v.arrives ?? r.int(4, 14)) * MIN, start = slot + r.int(0, 6) * MIN, end = start + r.int(7, 13) * MIN;
@@ -111,13 +114,14 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
     let invoice: { id: string } | null = null;
     plan(arrive, async () => {
       if (!v.tele) invoice = (await send("RAVI", "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" })).invoice;
+      if (!v.tele) await noted(a.id, "checkedInAt");
       if (invoice && !v.unpaid) { const d = await due(invoice.id); if (d.duePaise > 0) await pay(d); }
     });
     if (v.stopAt === "CHECKED_IN") return;
     const vitals = v.vitals ?? { ...(x.vitals.bp && !p.child ? { bpSystolic: x.vitals.bp[0] + r.int(-6, 6), bpDiastolic: x.vitals.bp[1] + r.int(-4, 4) } : {}), ...(x.vitals.temp ? { tempC: Number((x.vitals.temp + r.int(-3, 3) / 10).toFixed(1)) } : {}), pulse: (x.vitals.pulse ?? 78) + r.int(-5, 5), spo2: x.vitals.spo2 ?? r.int(97, 99), weightKg: p.child ? Number((8 + p.age * 2.4 + r.int(0, 10) / 10).toFixed(1)) : (p.gender === "MALE" ? 66 : 57) + (p.n % 14) };
     if (!v.tele) plan(arrive + 3 * MIN, () => send("NISHA", "PUT", `/appointments/${a.id}/vitals`, vitals));
     if (v.stopAt === "VITALS") return;
-    plan(start, async () => { if (v.tele) await send(doctor, "POST", `/appointments/${a.id}/tele/start`, {}); await send(doctor, "PUT", `/appointments/${a.id}/consultation`, { complaints: x.complaints, ...(v.stopAt === "DRAFT" && v.text?.diagnosis ? { diagnosis: v.text.diagnosis } : {}) }); });
+    plan(start, async () => { if (v.tele) await send(doctor, "POST", `/appointments/${a.id}/tele/start`, { by: videoService() === "NONE" ? "PHONE" : "VIDEO" }); await send(doctor, "PUT", `/appointments/${a.id}/consultation`, { complaints: x.complaints, ...(v.stopAt === "DRAFT" && v.text?.diagnosis ? { diagnosis: v.text.diagnosis } : {}) }); await noted(a.id, ...(v.tele ? ["checkedInAt" as const] : []), "calledAt"); });
     if (v.stopAt === "DRAFT") return;
     plan(end, async () => {
       const items = (v.items ?? x.items).filter(([k]) => med[k] && !(p.penicillin && k === "amox"));

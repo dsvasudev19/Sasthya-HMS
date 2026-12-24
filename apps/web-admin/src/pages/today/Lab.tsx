@@ -35,7 +35,7 @@ export default function LabToday() {
               <Rows n={rows.length} empty={at === 'ORDERED' ? 'No sample is waiting to be taken.' : at === 'COLLECTED' ? 'No sample is waiting for results.' : 'No report is waiting to be checked.'}>{rows.map((o) => (
                 <li key={o.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
                   <span className="min-w-48 flex-1"><Link to={`/lab?order=${o.id}`} className="rounded text-sm font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{o.patient.fullName}</Link><span className="ml-2 text-xs text-muted">{o.orderNo}</span><span className="block text-xs text-muted">{o.tests.slice(0, 3).join(', ')}{o.tests.length > 3 ? ` and ${o.tests.length - 3} more` : ''}</span></span>
-                  <span className="text-xs text-muted">{STEP[at].since} {waited((at === 'COLLECTED' && o.collectedAt) || o.createdAt, now).replace(/^(?!just now)(.*)$/, '$1 ago')}</span>
+                  <span className="text-xs text-muted">{STEP[at].since} {waited((at === 'COLLECTED' && o.collectedAt) || o.createdAt, now)} ago</span>
                   <ButtonLink to={`/lab?order=${o.id}`} size="sm">{STEP[at].act}</ButtonLink>
                 </li>
               ))}</Rows>

@@ -26,6 +26,7 @@ before(async () => {
   await resetDemo(admin, blobs);
   // At night the walk happens in the afternoon of the same day, as the loader itself does.
   const now = Date.now(), at = liveMoment(now);
+  delete process.env["TELE_BASE_URL"]; // as on the computer of somebody who only wants to show the product: no video server
   demo = await loadDemo({ store: new LocalFileStore(dir, "ef".repeat(32)), password: PASSWORD, quiet: true });
   if (at !== now) setClock(at);
   app = await makeApp({ video: true });

@@ -179,5 +179,5 @@ export default function Consultation() {
   const { appointmentId } = useParams()
   const id = appointmentId!
   const q = useQuery({ queryKey: bundleKey(id), queryFn: () => api<ConsultationBundle>(`/appointments/${id}/consultation`), refetchInterval: 30_000 })
-  return <Load key={id} q={q} what="This visit">{(b) => <><p className="sr-only"><Link to="/">Back to the workspace</Link></p><Visit key={b.appointment.id} b={b} /></>}</Load>
+  return <Load key={id} q={q} what="This visit">{(b) => <><p className="sr-only"><Link to="/">Back to Today</Link></p><Visit key={b.appointment.id} b={b} /></>}</Load>
 }

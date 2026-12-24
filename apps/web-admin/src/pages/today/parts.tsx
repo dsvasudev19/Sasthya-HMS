@@ -75,7 +75,7 @@ export function VisitRow({ v, now, doctor, vitals, children }: { v: Visit; now: 
         <span className="flex flex-wrap items-center gap-x-2"><Link to={`/patients/${v.patient.id}`} className="rounded text-sm font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{v.patient.fullName}</Link>
           <span className="text-xs text-muted">{[ageText(v.patient), v.patient.gender ? { FEMALE: 'Female', MALE: 'Male', OTHER: 'Other' }[v.patient.gender] : null].filter(Boolean).join(', ')}</span>
           {v.channel === 'TELE' && <Pill className="bg-sky-50 text-sky-700"><Video size={12} className="mr-1 inline" aria-hidden />Video</Pill>}{joined && <Pill className="bg-amber-100 text-amber-800">In the video room</Pill>}</span>
-        <span className="block text-xs text-muted">{[v.status === 'CHECKED_IN' && v.checkedInAt ? `Waiting ${waited(v.checkedInAt, now)}` : v.status === 'IN_PROGRESS' && v.calledAt ? `Called ${waited(v.calledAt, now) === 'just now' ? 'just now' : `${waited(v.calledAt, now)} ago`}` : `Booked for ${fmtTime(v.scheduledAt)}`, doctor, v.reason].filter(Boolean).join(' · ')}</span>
+        <span className="block text-xs text-muted">{[v.status === 'CHECKED_IN' && v.checkedInAt ? `Waiting ${waited(v.checkedInAt, now)}` : v.status === 'IN_PROGRESS' && v.calledAt ? `Called ${waited(v.calledAt, now)} ago` : `Booked for ${fmtTime(v.scheduledAt)}`, doctor, v.reason].filter(Boolean).join(' · ')}</span>
       </span>
       {vitals && v.vitalsTaken && <span className="inline-flex items-center gap-1 text-xs text-muted"><HeartPulse size={14} aria-hidden /> Vitals taken</span>}
       <span className="flex items-center gap-1.5">{children}</span>
