@@ -33,5 +33,5 @@ export interface Phone { id: string; current: boolean; device: string | null; si
 
 export type Page =
   | { at: 'hospitals' } | { at: 'book'; tenantId?: string } | { at: 'visit'; visit: Visit } | { at: 'move'; visit: Visit } | { at: 'bill'; bill: Bill } | { at: 'cards' } | { at: 'family' } | { at: 'upload' }
-  | { at: 'phones' } | { at: 'requests' } | { at: 'privacy' }
+  | { at: 'phones' } | { at: 'deleteAccount' } | { at: 'requests' } | { at: 'privacy' }
 export type Tab = 'home' | 'visits' | 'records' | 'bills' | 'me'

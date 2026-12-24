@@ -16,6 +16,8 @@ interface Session {
   signIn: (token: string) => Promise<void>
   refresh: () => Promise<void>
   signOut: () => Promise<void>
+  /** The account is gone from the server: nothing is left to sign out of, and nothing of it stays on this phone. */
+  accountDeleted: () => Promise<void>
 }
 const Ctx = createContext<Session | null>(null)
 const SELF = 'self'
@@ -86,7 +88,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await leave(told ? null : 'signOutNotTold')
   }, [leave])
 
-  const value = useMemo<Session>(() => ({ state, me, notice, lang, t: (k, v) => say(lang, k, v), err: (e) => sayError(lang, e), setLang, signIn, refresh, signOut }), [state, me, notice, lang, setLang, signIn, refresh, signOut])
+  const accountDeleted = useCallback(async () => { await core.client.forget(); await leave('accountGone') }, [leave])
+
+  const value = useMemo<Session>(() => ({ state, me, notice, lang, t: (k, v) => say(lang, k, v), err: (e) => sayError(lang, e), setLang, signIn, refresh, signOut, accountDeleted }), [state, me, notice, lang, setLang, signIn, refresh, signOut, accountDeleted])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 export function useSession() { const v = useContext(Ctx); if (!v) throw new Error('useSession outside SessionProvider'); return v }

@@ -202,6 +202,6 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(rxRoutes, { db });
   await app.register(teleRoutes, { db });
   await app.register(patientClinicalRoutes, { db, store });
-  await app.register(patientFamilyRoutes, { db });
+  await app.register(patientFamilyRoutes, { db, secret: opts.jwtSecret });
   return app;
 }

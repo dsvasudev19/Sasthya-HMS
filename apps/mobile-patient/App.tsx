@@ -14,7 +14,7 @@ import Family from './src/screens/Family'
 import Home from './src/screens/Home'
 import Hospitals from './src/screens/Hospitals'
 import Login from './src/screens/Login'
-import Me, { Phones, Privacy, Requests } from './src/screens/Me'
+import Me, { DeleteAccount, Phones, Privacy, Requests } from './src/screens/Me'
 import Records, { Upload } from './src/screens/Records'
 import Visits, { Move, VisitPage } from './src/screens/Visits'
 
@@ -30,6 +30,7 @@ function Body({ page, tab, lock }: { page: Page | null; tab: Tab; lock: ReturnTy
     case 'family': return <Family />
     case 'upload': return <Upload />
     case 'phones': return <Phones />
+    case 'deleteAccount': return <DeleteAccount />
     case 'requests': return <Requests />
     case 'privacy': return <Privacy />
   }

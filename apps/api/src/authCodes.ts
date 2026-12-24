@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { generateOtp, hashOtp, safeEqualHex } from "@hms/auth";
 import type { PrismaClient } from "@hms/db";
 import { fmtDate, fmtTime, render, toE164India, type AccountTemplate, type MessageProvider } from "@hms/notifications";
-import { limit, RULES, throttleKey } from "./throttle";
+import { hit, limit, RULES, throttleKey } from "./throttle";
 
 export type Channel = "EMAIL" | "PHONE";
 export type Purpose = "INVITE" | "SIGNUP" | "CONTACT" | "RESET";
@@ -31,10 +31,20 @@ export async function notice(d: AuthDeps, to: Contact, template: "PASSWORD_CHANG
   await Promise.allSettled(reachable(d, to).map((c) => sendAccount(d, c.channel, c.value, template, { ...vars, date: fmtDate(now), time: fmtTime(now) })));
 }
 
-/** Asking for codes is counted per number or email, and per address, before anything is looked up, so the answer is the same whoever is asked about. */
+const TOO_MANY = "Too many codes requested";
+/**
+ * Asking for codes is counted before anything is sent, and the same whoever is asked about. Three counts: everything from one address; one number or email
+ * asked for from one place; and one number from everywhere, which bounds what somebody else can make us send to it. That last one must not keep the owner
+ * out while a stranger goes on asking, so it does not count where the owner has signed in before, and elsewhere it still lets one request through every
+ * minute until the most that a number gets in a day.
+ */
 export async function limitCodeRequests(db: PrismaClient, purpose: string, value: string, ip: string) {
-  await limit(db, throttleKey("codes-from", ip), RULES.codeRequestAddress, "Too many codes requested");
-  await limit(db, throttleKey("code", purpose, value), RULES.codeRequest, "Too many codes requested");
+  await limit(db, throttleKey("codes-from", ip), RULES.codeRequestAddress, TOO_MANY);
+  await limit(db, throttleKey("code", purpose, value, ip), RULES.codeRequest, TOO_MANY);
+  const theirs = value.includes("@") ? { email: value } : { phone: value };
+  if (await db.session.findFirst({ where: { identity: theirs, ip, createdAt: { gt: new Date(Date.now() - 180 * 86_400_000) } }, select: { id: true } })) return;
+  if ((await hit(db, throttleKey("code", purpose, value), RULES.codeRequestNumber)) > 0) await limit(db, throttleKey("code-turn", purpose, value), RULES.codeRequestTurn, TOO_MANY);
+  await limit(db, throttleKey("code-day", purpose, value), RULES.codeRequestDay, TOO_MANY);
 }
 
 const hashFor = (d: AuthDeps, purpose: Purpose, value: string, code: string) => hashOtp(`${purpose}|${value}`, code, d.secret);
@@ -63,3 +73,15 @@ export async function takeCode(d: AuthDeps, o: { purpose: Purpose; value: string
   const won = await d.db.contactCode.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
   return won.count === 1 ? { identityId: row.identityId } : null;
 }
+
+/**
+ * Checks and consumes a one-time code. Returns false for a wrong, expired or used code. The try is counted in the same statement that finds the
+ * codes still open, so guesses sent together get five answers between them, and a right code opens one door only. A code stays good when another one
+ * is asked for after it, perhaps by somebody else: the message that arrives first may be the one the person types.
+ */
+export const consumeOtp = async (db: PrismaClient, secret: string, phone: string, code: string): Promise<boolean> => {
+  const open = await db.otpChallenge.updateManyAndReturn({ where: { phone, consumedAt: null, expiresAt: { gt: new Date() }, attempts: { lt: 5 } }, data: { attempts: { increment: 1 } }, select: { id: true, codeHash: true } });
+  const hash = hashOtp(phone, code, secret), ch = open.find((o) => safeEqualHex(o.codeHash, hash));
+  if (!ch) return false;
+  return (await db.otpChallenge.updateMany({ where: { id: ch.id, consumedAt: null }, data: { consumedAt: new Date() } })).count === 1;
+};

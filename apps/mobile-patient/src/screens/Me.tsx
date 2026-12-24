@@ -22,6 +22,7 @@ export default function Me({ lock }: { lock: { state: { on: boolean; possible: b
       <LinkRow icon="shield-checkmark" title={t('privacy')} onPress={() => nav.open({ at: 'privacy' })} />
       <LinkRow icon="mail" title={t('requests')} onPress={() => nav.open({ at: 'requests' })} />
       <Button kind="ghost" icon="log-out" title={t('signOut')} onPress={() => setLeaving(true)} />
+      <LinkRow icon="trash" title={t('deleteAccount')} sub={t('deleteAccountSub')} onPress={() => nav.open({ at: 'deleteAccount' })} />
       {leaving ? <Confirm title={t('signOutAsk')} yes={t('signOut')} no={t('stay')} danger={entries.length > 0} busy={act.busy === 'out'} onYes={() => void act.run(signOut, 'out')} onNo={() => setLeaving(false)}>{entries.length ? t('signOutFiles', { n: entries.length }) : t('signOutSub')}</Confirm> : null}
     </Screen>
   )
@@ -34,6 +35,26 @@ export function Phones() {
     <Screen onRefresh={d.reload}>
       <Show d={d}>{(l) => <>{l.map((p) => <Card key={p.id}><Row between><T bold>{p.device ?? t('aPhone')}</T>{p.current ? <Tag tone="good" label={t('thisPhone')} /> : null}</Row><Muted>{t('phoneTimes', { since: longDate(p.signedInAt, lang), used: stamp(p.lastUsedAt, core.client.now(), lang) })}</Muted>{!p.current ? <Button small kind="danger" title={t('endIt')} onPress={() => { act.clear(); setEnd(p) }} /> : null}</Card>)}</>}</Show>
       {end ? <Confirm title={t('endAsk', { device: end.device ?? t('aPhone') })} yes={t('endIt')} no={t('cancel')} danger busy={!!act.busy} error={act.error ? err(act.error) : null} onYes={() => void go()} onNo={() => setEnd(null)} /> : null}
+    </Screen>
+  )
+}
+
+/** Deleting the account from inside the app, at once. A code to the person's own number shows that it is them; the hospitals keep the medical record. */
+export function DeleteAccount() {
+  const { me, t, err, accountDeleted } = useMe(), act = useAction(), nav = useGo()
+  const [sent, setSent] = useState(false), [code, setCode] = useState(''), [dev, setDev] = useState<string | null>(null), [sure, setSure] = useState(false), [gone, setGone] = useState<{ keptForWork: boolean; hospitals: { name: string; phone: string | null }[] } | null>(null)
+  const send = () => act.run(async () => { const r = await post<{ devCode?: string }>('/patient/otp/request', { phone: me.identity.phone }); setSent(true); setCode(''); setDev(r.devCode ?? null) }, 'send')
+  const remove = () => act.run(async () => { const r = await post<{ keptForWork: boolean; hospitals: { name: string; phone: string | null }[] }>('/patient/account/delete', { code }); setSure(false); setGone(r) }, 'delete')
+  const where = (gone?.hospitals ?? me.hospitals).map((h) => <T key={h.name}>{h.phone ? `${h.name}: ${h.phone}` : h.name}</T>)
+  if (gone) return <Screen foot={<Button title={t('close')} onPress={() => void accountDeleted()} />}><Note tone="good">{t('accountGone')}</Note>{gone.keptForWork ? <Note tone="info">{t('keptForWork')}</Note> : null}{where.length ? <Card><T bold>{t('hospitalKeeps')}</T><T>{t('hospitalKeepsSub')}</T>{where}</Card> : null}</Screen>
+  return (
+    <Screen>
+      <Card><T bold>{t('whatGoes')}</T><T>{t('whatGoesSub')}</T></Card>
+      <Card><T bold>{t('hospitalKeeps')}</T><T>{t('hospitalKeepsSub')}</T>{where}{me.hospitals.length ? <Button small kind="ghost" title={t('requests')} onPress={() => nav.open({ at: 'requests' })} /> : null}</Card>
+      {sent ? <><Muted>{t('codeSent', { phone: me.identity.phone ?? '' })}</Muted><Field label={t('code')} keyboardType="number-pad" autoComplete="one-time-code" textContentType="oneTimeCode" maxLength={6} value={code} onChangeText={(x) => { act.clear(); setCode(x.replace(/\D/g, '')) }} />{__DEV__ && dev ? <Muted>{dev}</Muted> : null}</> : <Muted>{t('deleteCodeWhy')}</Muted>}
+      {act.error && !sure ? <Note tone="bad">{err(act.error)}</Note> : null}
+      {sent ? <><Button kind="danger" title={t('deleteAccount')} disabled={code.length !== 6} onPress={() => { act.clear(); setSure(true) }} /><Button kind="quiet" title={t('codeAgain')} loading={act.busy === 'send'} onPress={() => void send()} /></> : <Button title={t('sendCode')} disabled={!me.identity.phone} loading={act.busy === 'send'} onPress={() => void send()} />}
+      {sure ? <Confirm title={t('deleteAsk')} yes={t('deleteYes')} no={t('stay')} danger busy={act.busy === 'delete'} error={act.error ? err(act.error) : null} onYes={() => void remove()} onNo={() => setSure(false)}>{t('deleteAskSub')}</Confirm> : null}
     </Screen>
   )
 }

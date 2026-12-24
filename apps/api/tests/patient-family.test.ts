@@ -286,6 +286,46 @@ describe("what patients ask the hospital", () => {
     assert.equal((await inTenant(H, (tx) => tx.patient.findUniqueOrThrow({ where: { id: me.id } }))).fullName, "Leaving Person");
   });
 
+  it("the desk can end the patient's own sign-in here, with a reason, and nothing opens until they connect again", async () => {
+    const me = await someone("Lost Phone"), kid = ok(await call(me.tok, "POST", `/patient/family/${H.tenantId}`, { relation: "CHILD", fullName: "Kid Lost" }), 201).patientId;
+    const access = (await call(desk, "GET", `/patients/${me.id}/app-access`)).body; assert.equal(access.own.length, 1);
+    const end = (body: object, token = desk, id = me.id) => call(token, "DELETE", `/patients/${id}/app-access/own/${access.own[0].id}`, body);
+    assert.equal((await end({})).status, 400); assert.equal((await end({ reason: "Phone was stolen" }, foreignDesk)).status, 404); assert.equal((await end({ reason: "Phone was stolen" }, desk, kid)).status, 404, "the record it belongs to");
+    assert.equal((await end({ reason: "Phone was stolen" }, me.tok)).status, 403);
+    assert.equal((await end({ reason: "Phone was stolen" })).status, 200); assert.equal((await end({ reason: "Phone was stolen" })).status, 404);
+    assert.deepEqual((await call(me.tok, "GET", "/patient/me")).body.hospitals, []);
+    assert.equal((await call(desk, "GET", `/patients/${kid}/app-access`)).body.family.length, 0, "the child was opened through the parent's place");
+    const log = await inTenant(H, (tx) => tx.auditLog.findFirstOrThrow({ where: { action: "app_access.end", entityId: me.id } })); assert.equal((log.meta as { reason: string }).reason, "Phone was stolen");
+    const back = await join(me.tok, { patientId: me.id, confirmYear: 1990 }); assert.ok(back.status < 300, JSON.stringify(back.body)); // the number on the record is still theirs
+    assert.equal((await call(me.tok, "GET", "/patient/me")).body.hospitals.length, 1);
+  });
+
+  it("a person deletes their account in the app at once, with a fresh code, and the hospitals keep the record", async () => {
+    const me = await someone("Delete Me"); await call(me.tok, "POST", `/patient/requests/${H.tenantId}`, { kind: "DATA_COPY" });
+    const there = await join(me.tok, { fullName: "Delete Me" }, O); assert.equal(there.status, 201);
+    const second = await patientToken(app, me.phone); // another phone
+    const code = async () => (await app.inject({ method: "POST", url: "/patient/otp/request", payload: { phone: me.phone } })).json().devCode as string;
+    assert.equal((await call(me.tok, "POST", "/patient/account/delete", {})).status, 400);
+    const right = await code(), bad = await call(me.tok, "POST", "/patient/account/delete", { code: right === "111111" ? "222222" : "111111" }); assert.deepEqual([bad.status, bad.body.code], [403, "WRONG_CODE"]);
+    assert.equal((await call(me.tok, "GET", "/patient/me")).status, 200, "nothing happened");
+    const gone = await call(me.tok, "POST", "/patient/account/delete", { code: right }); assert.equal(gone.status, 200, JSON.stringify(gone.body));
+    assert.deepEqual([gone.body.deleted, gone.body.keptForWork, gone.body.hospitals.length], [true, false, 2]);
+    for (const t of [me.tok, second]) assert.equal((await call(t, "GET", "/patient/me")).status, 401);
+    assert.equal(await admin.identity.count({ where: { phone: me.phone } }), 0); assert.equal(await admin.otpChallenge.count({ where: { phone: me.phone } }), 0);
+    const kept = await inTenant(H, async (tx) => ({ p: await tx.patient.findUniqueOrThrow({ where: { id: me.id } }), open: await tx.patientRequest.count({ where: { patientId: me.id, status: "OPEN" } }), log: await tx.auditLog.count({ where: { action: "app_account.delete", entityId: me.id } }) }));
+    assert.deepEqual([kept.p.fullName, kept.p.identityId, kept.open, kept.log], ["Delete Me", null, 0, 1]);
+    await admin.authThrottle.deleteMany({}); // three codes were asked for already
+    // The number starts afresh, and sees nothing until it connects to the record again.
+    assert.deepEqual((await call(await patientToken(app, me.phone), "GET", "/patient/me")).body.hospitals, []);
+  });
+
+  it("someone who also works at a hospital keeps that sign-in when they delete the app account", async () => {
+    const n = await addStaff(H, "NURSE", "Works Here"), tok = await patientToken(app, n.phone); await join(tok, { fullName: "Works Here" });
+    const code = (await app.inject({ method: "POST", url: "/patient/otp/request", payload: { phone: n.phone } })).json().devCode;
+    const r = await call(tok, "POST", "/patient/account/delete", { code }); assert.equal(r.body.keptForWork, true);
+    assert.equal((await call(tok, "GET", "/patient/me")).status, 401); assert.equal((await call(await staffToken(app, n.phone), "GET", "/me")).status, 200);
+  });
+
   it("a request can be taken back, and not after it is answered", async () => {
     const me = await someone("Second Thoughts");
     const r = (await call(me.tok, "POST", `/patient/requests/${H.tenantId}`, { kind: "DATA_COPY" })).body;

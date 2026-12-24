@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { familyAddInput, familyRequestInput, languageSchema, patientRequestDecision, patientRequestInput, readBirth, type Relation } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
-import { mask } from "../authCodes";
+import { consumeOtp, mask } from "../authCodes";
+import { deleteAppAccount, emptySignIn, leaveHospital } from "../appAccounts";
 import { onceFromPhone } from "../deviceEntries";
 import { featuresOf, tenantInfo } from "../gates";
 import { patient, patientGuard, staff, staffGuard } from "../guards";
@@ -24,7 +25,7 @@ const visitToken = (appointmentId: string) => `v-${createHash("sha256").update(`
  * Families, devices and requests in the patient app, and the hospital's side of them. The rule for opening someone else's records: the hospital has
  * them under the phone number this person proved is theirs, or the hospital confirmed it, or this person registered them.
  */
-export default async function patientFamilyRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
+export default async function patientFamilyRoutes(app: FastifyInstance, { db, secret }: { db: PrismaClient; secret: string }) {
   const writes = [patientGuard, patientWrites(db)];
 
   // ── family ──
@@ -163,6 +164,17 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
     return { ended: 1 };
   });
 
+  /**
+   * Deletes the app account at once, without asking the hospital: the App Store and Google Play require it for every app in which an account can be made
+   * (App Store Review Guidelines 5.1.1(v); Google Play, "Account deletion"). A fresh code to the person's number shows that it is them and that they mean it.
+   */
+  app.post("/patient/account/delete", { config: { care: "open", rateLimit: perMinute(10) }, preHandler: patientGuard }, async (req) => {
+    const { code } = z.object({ code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code") }).parse(req.body);
+    const me = await db.identity.findUniqueOrThrow({ where: { id: patient(req).sub } });
+    if (!me.phone || !(await consumeOtp(db, secret, me.phone, code))) throw httpError(403, "Wrong or expired code", { code: "WRONG_CODE" });
+    return { deleted: true, ...(await deleteAppAccount(db, me.id)) };
+  });
+
   // ── feedback ──
   // Questions the hospital sent that are still open. The answer goes to the same address as the link in the message.
   app.get("/patient/feedback", { preHandler: patientGuard }, async (req) => (await eachHospital(db, req, {}, async (tx, h) => {
@@ -221,10 +233,7 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
         if (!(await tx.familyLink.count({ where: { identityId: r.identityId, patientId: i.patientId, endedAt: null } }))) await tx.familyLink.create({ data: { tenantId, identityId: r.identityId, patientId: i.patientId, relation: r.relation!, via: "HOSPITAL", confirmedBy: sub } });
         linked = i.patientId;
       }
-      if (i.approve && r.kind === "CLOSE_ACCOUNT") {
-        await tx.familyLink.updateMany({ where: { identityId: r.identityId, endedAt: null }, data: { endedAt: new Date(), endedBy: sub, endedReason: "App account closed" } });
-        await tx.patient.updateMany({ where: { identityId: r.identityId }, data: { identityId: null } });
-      }
+      if (i.approve && r.kind === "CLOSE_ACCOUNT") await leaveHospital(tx, { identityId: r.identityId, by: sub, reason: "App account closed" });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: i.approve ? "patient_request.done" : "patient_request.refuse", entity: "patient_request", entityId: id, meta: { kind: r.kind, patientId: r.patientId, ...(linked ? { linkedPatientId: linked } : {}) } } });
       return tx.patientRequest.update({ where: { id }, data: { status: i.approve ? "DONE" : "REFUSED", answer: i.answer || null, linkedPatientId: linked, decidedBy: sub, decidedAt: new Date() } });
     });
@@ -235,12 +244,7 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
   /** Cuts the app off from this hospital. The medical record itself stays with the hospital. When no hospital is left, the sign-in is emptied too. */
   const closeAccount = async (identityId: string, tenantId: string) => {
     await db.patientLink.deleteMany({ where: { identityId, tenantId } });
-    if (await db.patientLink.count({ where: { identityId } })) return;
-    const open = await db.session.findMany({ where: { identityId, kind: "patient", endedAt: null }, select: { id: true } });
-    for (const s of open) await endSessions(db, { id: s.id }, "account_closed");
-    const who = await db.identity.findUniqueOrThrow({ where: { id: identityId }, include: { memberships: { take: 1 }, platformAdmins: { take: 1 } } });
-    // Someone who also works at a hospital keeps their name and number for that.
-    if (!who.passwordHash && !who.memberships.length && !who.platformAdmins.length) await db.identity.update({ where: { id: identityId }, data: { phone: null, email: null, fullName: null, closedAt: new Date() } });
+    if (!(await db.patientLink.count({ where: { identityId } }))) await emptySignIn(db, identityId);
   };
 
   // Who can open this patient's records from the app, for the front desk to check and to end.
@@ -252,7 +256,22 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
     const own = await db.patientLink.findMany({ where: { tenantId, patientId: id } });
     const who = await names([...own.map((o) => o.identityId), ...family.flatMap((f) => [f.identityId, f.confirmedBy])]);
     const line = (identityId: string) => ({ name: who.get(identityId)?.fullName ?? null, phone: who.get(identityId)?.phone ? mask("PHONE", who.get(identityId)!.phone!) : null });
-    return { own: own.map((o) => ({ ...line(o.identityId), since: o.createdAt })), family: family.map((f) => ({ id: f.id, ...line(f.identityId), relation: f.relation, via: f.via, confirmedByName: who.get(f.confirmedBy ?? "")?.fullName ?? null, since: f.createdAt })) };
+    return { own: own.map((o) => ({ id: o.id, ...line(o.identityId), since: o.createdAt })), family: family.map((f) => ({ id: f.id, ...line(f.identityId), relation: f.relation, via: f.via, confirmedByName: who.get(f.confirmedBy ?? "")?.fullName ?? null, since: f.createdAt })) };
+  });
+  // The patient's own sign-in, for a lost phone or a number that has a new owner. With the number that is on the record they can sign in and connect again.
+  app.delete("/patients/:id/app-access/own/:linkId", { config: { care: "always" }, preHandler: staffGuard("patients:write") }, async (req) => {
+    const { id, linkId } = z.object({ id: uuid, linkId: uuid }).parse(req.params);
+    const { reason } = z.object({ reason: z.string().trim().min(3, "Say why").max(200) }).parse(req.body ?? {});
+    const { tid: tenantId, sub } = staff(req);
+    return withTenant(db, tenantId, async (tx) => {
+      if (!(await tx.patient.count({ where: { id } }))) throw httpError(404, "Patient not found");
+      const link = await tx.patientLink.findFirst({ where: { id: linkId, tenantId, patientId: id } });
+      if (!link || (await tx.patientLink.deleteMany({ where: { id: link.id } })).count === 0) throw httpError(404, "This access has already ended");
+      // Family members are opened through the person's own place at the hospital, so that access ends with it.
+      await leaveHospital(tx, { identityId: link.identityId, by: sub, reason });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: "app_access.end", entity: "patient", entityId: id, meta: { reason, own: 1 } } });
+      return { ended: true };
+    });
   });
   app.delete("/patients/:id/app-access/:linkId", { config: { care: "always" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id, linkId } = z.object({ id: uuid, linkId: uuid }).parse(req.params);

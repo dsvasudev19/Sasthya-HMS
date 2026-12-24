@@ -45,8 +45,12 @@ export const RULES = {
   address: { max: 200, windowS: 600, blockS: 120 },
   /** Wrong second-step codes: reached only with the right password. */
   secondStep: { max: 5, windowS: 600, blockS: 600 },
-  /** Asking for a code to one number or email. */
+  /** Asking for a code to one number or email from one place. */
   codeRequest: { max: 3, windowS: 600, blockS: 600 },
+  /** The same from everywhere, for places the person has not signed in from; after that one a minute, and at most so many in a day. */
+  codeRequestNumber: { max: 10, windowS: 600, blockS: 600 },
+  codeRequestTurn: { max: 1, windowS: 60, blockS: 60 },
+  codeRequestDay: { max: 40, windowS: 86_400, blockS: 7_200 },
   codeRequestAddress: { max: 60, windowS: 600, blockS: 300 },
   /** Invitations and reset links one hospital can start in an hour. */
   invites: { max: 60, windowS: 3600, blockS: 1800 },

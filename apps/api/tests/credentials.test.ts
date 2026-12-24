@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { buildApp } from "../src/app";
 import { currentStep, totp } from "../src/mfa";
 import { addStaff, admin, APP_SECRET, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, PASSWORD, patientToken, provider, staffToken, testStore, type Fixture } from "./helpers";
+import { throttleKey } from "../src/throttle";
 import { ConsoleProvider, createProvider } from "@hms/notifications";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
@@ -210,6 +211,34 @@ describe("one-time codes", () => {
     await Promise.all(guesses.map((code) => post("/patient/otp/verify", { phone: q, code })));
     assert.equal((await admin.otpChallenge.findFirstOrThrow({ where: { phone: q } })).attempts, 5);
     assert.equal((await post("/patient/otp/verify", { phone: q, code: right })).status, 401);
+  });
+
+  it("are limited for whoever asks, and strangers asking for a number do not keep its owner out", async () => {
+    const p = phone(), ask = async (ip: string) => { const r = await app.inject({ method: "POST", url: "/patient/otp/request", payload: { phone: p }, remoteAddress: ip }); return { status: r.statusCode, code: r.json().devCode as string | undefined, wait: r.json().retryAfterSeconds as number | undefined }; };
+    const open = async (ip: string, code: string) => (await app.inject({ method: "POST", url: "/patient/otp/verify", payload: { phone: p, code }, remoteAddress: ip })).statusCode;
+    const home = "10.1.0.1";
+    assert.equal(await open(home, (await ask(home)).code!), 200); // the owner has signed in from here before
+    // Three from one place, then that place waits; others go on, but not without end.
+    for (let i = 0; i < 3; i++) assert.equal((await ask("10.2.0.1")).status, 200);
+    assert.equal((await ask("10.2.0.1")).status, 429);
+    const strangers: number[] = []; for (let i = 0; i < 30; i++) strangers.push((await ask(`10.3.0.${i}`)).status);
+    assert.equal(strangers.filter((s) => s === 200).length, 6 + 1, "ten in all from new places, the first and three others are gone, and then one a minute");
+    // The owner, from the place they know.
+    const mine = await ask(home); assert.equal(mine.status, 200); assert.equal(await open(home, mine.code!), 200);
+    // And from a new place: they wait a minute, not until the strangers stop.
+    const away = await ask("10.4.0.1"); assert.equal(away.status, 429); assert.ok(away.wait! <= 60, String(away.wait));
+    await admin.$executeRaw`UPDATE platform.auth_throttles SET blocked_until = now() - interval '1 second', window_ends_at = now() - interval '1 second' WHERE key = ${throttleKey("code-turn", "otp", p)}`;
+    assert.equal((await ask("10.4.0.1")).status, 200);
+    // Whatever the number of places, a day has an end.
+    await admin.$executeRaw`UPDATE platform.auth_throttles SET hits = 40 WHERE key = ${throttleKey("code-day", "otp", p)}`;
+    await admin.$executeRaw`UPDATE platform.auth_throttles SET blocked_until = now() - interval '1 second', window_ends_at = now() - interval '1 second' WHERE key = ${throttleKey("code-turn", "otp", p)}`;
+    assert.equal((await ask("10.5.0.1")).status, 429); assert.equal((await ask("10.5.0.2")).status, 429);
+    assert.equal((await ask(home)).status, 200, "never for the place the owner signs in from");
+  });
+  it("stay good when another one is asked for after them", async () => {
+    const p = phone(), first = (await post("/patient/otp/request", { phone: p })).body.devCode as string; await post("/patient/otp/request", { phone: p });
+    assert.equal((await post("/patient/otp/verify", { phone: p, code: first })).status, 200);
+    assert.equal((await post("/patient/otp/verify", { phone: p, code: first })).status, 401);
   });
 
   it("come back in the answer only when the development setting asks for them, which production refuses", async () => {

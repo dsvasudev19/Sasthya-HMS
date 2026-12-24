@@ -5,7 +5,7 @@ import { loginInput, otpRequestInput, otpVerifyInput, signupInput } from "@hms/c
 import { TRIAL_DAYS } from "@hms/billing-core";
 import type { Identity } from "@hms/db";
 import { render, toE164India } from "@hms/notifications";
-import { limitCodeRequests, notice, takeCode, type AuthDeps } from "../authCodes";
+import { consumeOtp, limitCodeRequests, notice, takeCode, type AuthDeps } from "../authCodes";
 import { platformFlags } from "../flags";
 import { authenticate, COOKIE, CSRF_HEADER, endSessions, handoverOpen, PLATFORM_COOKIE, renewSession, sessionOf, startSession, type Client } from "../session";
 import { acceptInvite, firstSignIn, isFor, openInviteById } from "../invites";
@@ -151,7 +151,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     // Before the code is used up, so a refused password does not cost them the code.
     const problem = passwordProblem(input.password, [input.phone, input.email, input.ownerName]);
     if (problem) throw httpError(400, problem);
-    if (!(await consumeOtp(input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
+    if (!(await consumeOtp(db, secret, input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
     // The code proves the mobile number and nothing else, so only the number finds an account. The email is used only when it was proven the same way.
     const emailProven = !!input.email && !!input.emailCode && !!(await takeCode(d, { purpose: "SIGNUP", value: input.email, code: input.emailCode }));
     let identity = await db.identity.findUnique({ where: { phone: input.phone } });
@@ -189,25 +189,12 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     return { sent: true, ...(devCodes ? { devCode: code } : {}) };
   });
 
-  /**
-   * Checks and consumes a one-time code. Returns false for a wrong, expired or used code. The try is counted in the same statement that finds the
-   * code still open, so guesses sent together get five answers between them, and a right code opens one door only.
-   */
-  const consumeOtp = async (phone: string, code: string): Promise<boolean> => {
-    const ch = await db.otpChallenge.findFirst({ where: { phone, consumedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } });
-    if (!ch) return false;
-    const counted = await db.otpChallenge.updateMany({ where: { id: ch.id, attempts: { lt: 5 }, consumedAt: null }, data: { attempts: { increment: 1 } } });
-    if (counted.count === 0 || !safeEqualHex(ch.codeHash, hashOtp(phone, code, secret))) return false;
-    return (await db.otpChallenge.updateMany({ where: { id: ch.id, consumedAt: null }, data: { consumedAt: new Date() } })).count === 1;
-  };
-  app.decorate("consumeOtp", consumeOtp);
-
   // Shows the number is theirs, for the patient app only: this token never opens anything a hospital's staff can see, even on the same account.
   app.post("/patient/otp/verify", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const { phone, code } = otpVerifyInput.parse(req.body);
     // What the phone calls itself, so the person recognises it in the list of phones they are signed in on. Shown to nobody else.
     const device = z.object({ device: z.string().trim().max(60).regex(/^[\w .,()+/-]*$/).optional().catch(undefined) }).parse(req.body).device;
-    if (!(await consumeOtp(phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
+    if (!(await consumeOtp(db, secret, phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
     const identity = await db.identity.upsert({ where: { phone }, update: {}, create: { phone } });
     const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile", device: device ? `Swasthya app on ${device}` : undefined });
     const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
@@ -219,10 +206,4 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     if (user?.kind === "patient") await endSessions(db, { id: user.sid }, "signed_out");
     return { ok: true };
   });
-}
-
-declare module "fastify" {
-  interface FastifyInstance {
-    consumeOtp(phone: string, code: string): Promise<boolean>;
-  }
 }
