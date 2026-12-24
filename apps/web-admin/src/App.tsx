@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import { ScanProvider } from './lib/scan'
+import { viewsFor } from './lib/workspace'
 import { AskProvider } from './components/Ask'
 import Layout from './components/Layout'
 import Appointments from './pages/Appointments'
@@ -41,7 +42,7 @@ import Organization from './pages/Organization'
 import Reports from './pages/Reports'
 import Audit from './pages/Audit'
 import CheckIn from './pages/CheckIn'
-import Soon from './pages/Soon'
+import NotFound from './pages/NotFound'
 import Tasks from './pages/Tasks'
 import VerifyRx from './pages/VerifyRx'
 import Tele from './pages/Tele'
@@ -55,6 +56,12 @@ function Protected() {
   if (loading) return <div className="grid min-h-screen place-items-center text-sm text-muted">Loading…</div>
   if (!me) return <Navigate to="/login" replace />
   return me.mustChangePassword ? <ChangePassword /> : <AskProvider><ScanProvider><Outlet /></ScanProvider></AskProvider>
+}
+
+/** For the people of the front desk this is their first page already, so an old link or a bookmark goes there and the menu shows where they are. */
+function DeskPage() {
+  const { me, can, hasFeature } = useAuth()
+  return viewsFor({ roles: me?.user.roles ?? [], can, has: hasFeature })[0] === 'desk' ? <Navigate to="/" replace /> : <CheckIn />
 }
 
 export default function App() {
@@ -85,7 +92,7 @@ export default function App() {
               <Route path="consult/:appointmentId" element={<Consultation />} />
               <Route path="lab" element={<Lab />} />
               <Route path="documents" element={<Documents />} />
-              <Route path="checkin" element={<CheckIn />} />
+              <Route path="checkin" element={<DeskPage />} />
               <Route path="reports" element={<Reports />} />
               <Route path="insurance" element={<Insurance />} />
               <Route path="insurance/claims/:id" element={<ClaimPage />} />
@@ -106,7 +113,7 @@ export default function App() {
               <Route path="consultations" element={<Tele />} />
               <Route path="messages" element={<Messages />} />
               <Route path="settings" element={<Settings />} />
-              <Route path="*" element={<Soon />} />
+              <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
           </Routes>

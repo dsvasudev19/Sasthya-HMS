@@ -1,109 +1,52 @@
 import clsx from 'clsx'
-import {
-  BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, Inbox, LayoutGrid,
-  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu, Package,
-} from 'lucide-react'
+import { BookOpen, Building2, HeartPulse, KeyRound, Lock, LogOut, Menu, Search, Type } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState, type ReactNode } from 'react'
-import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { AccountBanner, ModuleNotice } from './AccountNotices'
 import Announcements from './Announcements'
+import { useAsk } from './Ask'
 import CommandPalette from './CommandPalette'
+import Floating from './Floating'
 import { UnconfirmedSends } from './Money'
 import NewAppointmentModal from './NewAppointmentModal'
 import NewInvoiceModal from './NewInvoiceModal'
 import NewPatientModal from './NewPatientModal'
 import NotificationBell from './NotificationBell'
 import { ScanButton } from '../lib/scan'
-import ThemeToggle from './ThemeToggle'
+import { useLargeText, ThemeItem } from './ThemeToggle'
 import Select from './Select'
-import { canOpen, PAGE_NEEDS, pageOf } from '../lib/access'
+import { canOpen } from '../lib/access'
+import { moneyUser, useOrphans } from '../lib/money'
+import { featureOf, useMenu } from '../lib/nav'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
-const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string }[] }[] = [
-  {
-    title: 'Front office',
-    items: [
-      { to: '/', label: 'Workspace', icon: <LayoutGrid size={18} /> },
-      { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, feature: 'scan' },
-      { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} /> },
-      { to: '/patients', label: 'Patients', icon: <Users size={18} /> },
-      { to: '/consultations', label: 'Video visits', icon: <Video size={18} />, feature: 'tele' },
-      { to: '/patient-requests', label: 'Patient requests', icon: <Inbox size={18} /> },
-      { to: '/tasks', label: 'Tasks', icon: <CheckSquare size={18} />, feature: 'tasks' },
-    ],
-  },
-  {
-    title: 'Care',
-    items: [
-      { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, feature: 'emergency' },
-      { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd' },
-      { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot' },
-      { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab' },
-      { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy' },
-      { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents' },
-    ],
-  },
-  {
-    title: 'Money',
-    items: [
-      { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
-      { to: '/packages', label: 'Packages', icon: <Package size={18} /> },
-      { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} /> },
-      { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
-    ],
-  },
-  {
-    title: 'Management',
-    items: [
-      { to: '/executive', label: 'Overview', icon: <Gauge size={18} />, feature: 'reports' },
-      { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
-      { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
-      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
-      { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
-      { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
-      { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
-      { to: '/audit', label: 'Audit trail', icon: <Shield size={18} /> },
-      { to: '/security', label: 'Security', icon: <Lock size={18} /> },
-      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
-    ],
-  },
-]
-
 function Sidebar({ drawer = false }: { drawer?: boolean }) {
-  const { can, hasFeature, isReadOnly, me } = useAuth()
-  const pharmacyOnly = me?.tenant.kind === 'PHARMACY'
+  const { me } = useAuth()
+  const menu = useMenu().map((g) => ({ ...g, items: g.items.filter((i) => !i.aside) })).filter((g) => g.items.length > 0)
   return (
-    <aside aria-label="Main menu" className={drawer ? 'flex h-full w-64 flex-col bg-sidebar px-3 py-5' : sidebarCls}>
-      <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={pharmacyOnly ? 'Pharmacy' : me?.tenant.name} />
+    <aside aria-label="Main menu" className={drawer ? 'flex h-full w-72 max-w-[85vw] flex-col bg-sidebar px-3 py-5' : sidebarCls}>
+      <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={me?.tenant.kind === 'PHARMACY' ? 'Pharmacy' : me?.tenant.name} />
       <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
-        {groups.map((g) => {
-          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && canOpen(i.to, can))
-          if (items.length === 0) return null
-          return (
+        {menu.map((g) => (
           <div key={g.title}>
             <p className={navGroupCls}>{g.title}</p>
             <ul className="space-y-0.5">
-              {items.map((i) => {
-                // A module that holds records is always opened, never replaced by an offer to upgrade.
-                const readOnly = !!i.feature && isReadOnly(i.feature)
-                const locked = !!i.feature && !hasFeature(i.feature) && !readOnly
-                return (
-                  <li key={i.to}>
-                    <NavLink to={locked ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && !locked)}>
-                      {i.icon}
-                      <span className="flex-1">{i.label}</span>
-                      {locked && <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-xs font-semibold text-amber-300"><Lock size={9} />Upgrade</span>}
-                      {readOnly && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-semibold text-slate-200"><BookOpen size={9} />Read only</span>}
-                    </NavLink>
-                  </li>
-                )
-              })}
+              {g.items.map((i) => (
+                <li key={i.to}>
+                  {/* A module that holds records is always opened, never replaced by an offer to upgrade. */}
+                  <NavLink to={i.as === 'upgrade' ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && i.as !== 'upgrade')}>
+                    {i.icon}
+                    <span className="flex-1">{i.label}</span>
+                    {i.as === 'upgrade' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-slate-300">Not in plan</span>}
+                    {i.as === 'read-only' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-slate-200"><BookOpen size={10} />Read only</span>}
+                  </NavLink>
+                </li>
+              ))}
             </ul>
           </div>
-          )
-        })}
+        ))}
       </nav>
     </aside>
   )
@@ -117,66 +60,75 @@ export function BranchSwitcher({ className }: { className?: string }) {
   if (list.length < 2) return null
   const options = [...list.map((b) => ({ value: b.id, label: b.name, hint: b.code })), ...(can('branches:all') && list.length > 1 ? [{ value: 'all', label: 'All branches', hint: 'Combined view' }] : [])]
   return (
-    <div className={clsx('flex items-center gap-2 rounded-full bg-surface px-3 ring-1 ring-line', className)}>
+    <div className={clsx('flex items-center gap-2 rounded-xl bg-surface px-3 ring-1 ring-line', className)}>
       <Building2 size={16} className="shrink-0 text-brand-700" />
-      <div className="w-44"><Select value={branchId} onChange={(id) => { setBranchId(id); void qc.invalidateQueries() }} options={options} ariaLabel="Branch" className="!border-0 !bg-transparent !px-1 !py-2.5 font-semibold" /></div>
+      <div className="min-w-0 flex-1 md:w-44"><Select value={branchId} onChange={(id) => { setBranchId(id); void qc.invalidateQueries() }} options={options} ariaLabel="Branch" className="!border-0 !bg-transparent !px-1 !py-2.5 font-semibold" /></div>
     </div>
   )
 }
 
-function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void }) {
-  const { me, logout, lock } = useAuth()
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000)
-    return () => clearInterval(t)
-  }, [])
-
+const itemCls = 'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm outline-none hover:bg-surface focus-visible:bg-surface'
+/** The person who is signed in, and what is about them rather than about the hospital: their sign-in, how the screen looks, locking and leaving. */
+function PersonMenu() {
+  const { me, logout, lock } = useAuth(), ask = useAsk(), unsure = useOrphans()
+  // A payment that got no answer can only be settled by the person who sent it, on this screen.
+  const signOut = async () => { if (unsure.length === 0 || (await ask({ title: 'Sign out now?', body: 'Something you saved was not confirmed yet. Settle it first with the notice at the top of the page, or check the bill after you sign in again.', yes: 'Sign out', danger: true })) !== null) { moneyUser(''); await logout() } }
+  const [open, setOpen] = useState(false)
+  const [large, setLarge] = useLargeText()
+  const btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null)
+  const close = useCallback(() => setOpen(false), [])
+  useEffect(() => { if (open) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[role^=menuitem]')?.focus()) }, [open])
+  const roles = me?.user.roles.map((r) => r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, ' ')).join(', ')
+  const move = (d: number) => { const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role^=menuitem]') ?? []); all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus() }
   return (
-    <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
-      <button onClick={onMenu} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
-      <button onClick={onSearch} className="flex min-w-48 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm text-muted transition hover:border-brand-300 hover:bg-white" aria-label="Search or scan (Ctrl K)">
-        <Search size={16} /><span className="flex-1 truncate">Search patients, bills, lab… or scan a code</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold ring-1 ring-line sm:block">Ctrl K</kbd>
+    <>
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`${me?.user.name ?? 'You'}, ${roles}. Your menu`} onClick={() => setOpen(!open)} className="flex items-center gap-2.5 rounded-xl p-1 outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 xl:pr-3">
+        <Avatar name={me?.user.name} className="size-9" />
+        <span className="hidden max-w-44 text-left text-sm leading-tight xl:block"><span className="block truncate font-semibold">{me?.user.name}</span><span className="block truncate text-xs text-muted">{roles}</span></span>
       </button>
-      <BranchSwitcher />
-      <div className="hidden items-center gap-2 text-sm text-muted xl:flex">
-        <Clock size={15} />
-        <span className="font-medium text-ink">{now.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span>
-      </div>
-      <ScanButton />
-      <ThemeToggle />
-      <NotificationBell />
-      <div className="flex items-center gap-3">
-        <Avatar name={me?.user.name} />
-        <div className="text-sm leading-tight">
-          <p className="font-semibold">{me?.user.name}</p>
-          <p className="text-xs capitalize text-muted">{me?.user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ')}</p>
+      <Floating anchor={btn} open={open} onClose={close} minWidth={260} maxHeight={420}>
+        <div ref={box} role="menu" aria-label="Your menu" onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) } else if (e.key === 'Tab') { close(); btn.current?.focus() } }}>
+          <div className="px-3 pb-2 pt-1.5"><p className="truncate text-sm font-semibold">{me?.user.name}</p><p className="truncate text-xs text-muted">{roles}</p>{me?.user.signInAs && <p className="truncate text-xs text-muted">Signs in as {me.user.signInAs}</p>}</div>
+          <div className="border-t border-line pt-1">
+            <Link role="menuitem" to="/security" onClick={close} className={itemCls}><KeyRound size={17} className="text-muted" />My sign-in and password</Link>
+            <ThemeItem className={itemCls} />
+            <button type="button" role="menuitemcheckbox" aria-checked={large} onClick={() => setLarge(!large)} className={itemCls}><Type size={17} className="text-muted" /><span className="flex-1">Larger text</span><span className="text-xs text-muted">{large ? 'On' : 'Off'}</span></button>
+          </div>
+          <div className="mt-1 border-t border-line pt-1">
+            <button type="button" role="menuitem" onClick={() => { close(); lock() }} className={itemCls}><Lock size={17} className="text-muted" /><span><span className="block">Lock screen or switch user</span><span className="block text-xs text-muted">What is on the screen stays</span></span></button>
+            <button type="button" role="menuitem" onClick={() => { close(); void signOut() }} className={itemCls}><LogOut size={17} className="text-muted" />Sign out</button>
+          </div>
         </div>
-        <button onClick={lock} className="rounded-xl p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Lock screen or switch user" title="Lock screen or switch user">
-          <Lock size={18} />
-        </button>
-        <button onClick={() => void logout()} className="rounded-xl p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Sign out" title="Sign out">
-          <LogOut size={18} />
-        </button>
+      </Floating>
+    </>
+  )
+}
+
+function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void }) {
+  return (
+    <header className="flex shrink-0 items-center gap-2 border-b border-line pb-3 sm:gap-3">
+      <button onClick={onMenu} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
+      <button onClick={onSearch} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-sm text-muted outline-none transition hover:border-brand-300 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200 lg:max-w-2xl" aria-label="Search (Ctrl K)">
+        <Search size={16} className="shrink-0" /><span className="flex-1 truncate">Find a patient, bill or page</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold ring-1 ring-line md:block">Ctrl K</kbd>
+      </button>
+      <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
+        <BranchSwitcher className="hidden md:flex" />
+        <ScanButton />
+        <NotificationBell />
+        <PersonMenu />
       </div>
     </header>
   )
 }
 
-/** The module a page belongs to, from the same list the sidebar is built from. */
-const featureOf = (pathname: string) => groups.flatMap((g) => g.items).find((i) => i.feature && (pathname === i.to || pathname.startsWith(`${i.to}/`)))?.feature
-
 /** A page typed in or bookmarked that this person's role does not include. */
 function NoAccess() {
-  const { pathname } = useLocation()
-  const { can } = useAuth()
-  const first = Object.keys(PAGE_NEEDS).find((p) => p !== pageOf(pathname) && p !== '/consult' && canOpen(p, can)) ?? '/'
   return (
     <div className="mx-auto max-w-md py-16 text-center">
       <Lock className="mx-auto mb-3 text-muted" size={26} />
       <h1 className="text-lg font-semibold">This page is not part of your role</h1>
       <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Settings, Roles.</p>
-      <NavLink to={first} className="mt-5 inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Go to your workspace</NavLink>
+      <Link to="/" className="mt-5 inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Go to your first page</Link>
     </div>
   )
 }
@@ -217,12 +169,13 @@ export default function Layout() {
       <a href="#main" className="sr-only z-[90] rounded-xl bg-brand-700 px-4 py-2 font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>
       <div className="flex h-full overflow-hidden bg-white">
         <Sidebar />
-        <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-6">
+        <main className="flex min-w-0 flex-1 flex-col bg-white px-3 pb-0 pt-3 sm:px-6">
           <AccountBanner />
           <Announcements />
           <UnconfirmedSends />
           <Topbar onSearch={() => setPalette(true)} onMenu={() => setMenu(true)} />
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pl-px pr-1 pt-6 outline-none">
+            <BranchSwitcher className="mb-4 md:hidden" />
             <ModuleNotice feature={featureOf(pathname)} />
             {canOpen(pathname, can) ? <Outlet /> : <NoAccess />}
           </div>

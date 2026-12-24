@@ -6,6 +6,7 @@ import { useAuth } from '../../auth'
 import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
 import { BranchSwitcher } from '../../components/Layout'
 import { UnconfirmedSends } from '../../components/Money'
+import SetupCard from '../../components/SetupCard'
 import ThemeToggle from '../../components/ThemeToggle'
 import { Avatar, navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -93,7 +94,7 @@ export default function PharmacyApp() {
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1">
             <Routes>
-              <Route index element={can('pharmacy:read') ? <Dashboard /> : <Navigate to="pos" replace />} />
+              <Route index element={can('pharmacy:read') ? <>{alone && <div className="mb-5 empty:hidden"><SetupCard /></div>}<Dashboard /></> : <Navigate to="pos" replace />} />
               <Route path="pos" element={<Pos />} />
               <Route path="credit" element={allowed('credit') ? <Credit /> : <Navigate to="/pharmacy" replace />} />
               <Route path="inventory" element={allowed('inventory') ? <Inventory /> : <Navigate to="/pharmacy" replace />} />

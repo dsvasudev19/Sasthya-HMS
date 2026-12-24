@@ -1,6 +1,7 @@
 import { AuthCard, NewPassword, passwordReady, Problem, useAct, useLoad } from '@hms/ui-web'
 import { useState, type FormEvent } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
+import ButtonLink from '../components/ButtonLink'
 import { Button } from '../components/ui'
 import { api } from '../lib/api'
 
@@ -12,9 +13,9 @@ export default function ResetPassword() {
   const [f, setF] = useState({ next: '', again: '' })
   const [done, setDone] = useState(false)
   const submit = (e: FormEvent) => { e.preventDefault(); void act.run(async () => { await api('/auth/password/link/use', { method: 'POST', body: JSON.stringify({ token, newPassword: f.next }) }); setDone(true) }) }
-  const signIn = <Link to="/login" className="block text-center text-sm font-semibold text-brand-700 hover:underline">Go to sign in</Link>
+  const signIn = <ButtonLink to="/login" className="w-full">Go to sign in</ButtonLink>
   if (done) return <AuthCard title="Password changed" sub="Every device was signed out. If you use two-step sign-in, you still need your code.">{signIn}</AuthCard>
-  if (link.error) return <AuthCard title="This link cannot be used"><Problem error={link.error} />{signIn}</AuthCard>
+  if (link.error) return <AuthCard title="This link cannot be used"><Problem error={link.error} /><p className="text-sm text-muted">A reset link works once and for a short time. Ask the person who sent it for a new one.</p>{signIn}</AuthCard>
   if (!link.data) return <AuthCard title="Choose a new password"><p role="status" className="text-sm text-muted">Checking the link…</p></AuthCard>
   return (
     <AuthCard title="Choose a new password" sub={<>For the account <b>{link.data.account}</b>. Nobody else will see it.</>}>

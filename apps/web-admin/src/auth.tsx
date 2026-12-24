@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
+import { forgetDrafts } from './lib/drafts'
 import { moneyUser } from './lib/money'
 
 export interface Tenant {
@@ -63,6 +64,12 @@ const KEY = 'hms.branch'
 const read = () => { try { return localStorage.getItem(KEY) } catch { return null } }
 const write = (v: string) => { try { localStorage.setItem(KEY, v) } catch { /* private mode */ } }
 
+/** Leaves nothing of this person behind for the next one at the same computer: kept drafts go, and loading the app afresh empties everything it had in memory. */
+function leave(to = '/login') {
+  forgetDrafts()
+  window.location.assign(to)
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null)
   const [loading, setLoading] = useState(true)
@@ -112,9 +119,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Tabs share one sign-in: locking, signing out or signing in on one of them applies to all.
   useEffect(() => tabs.listen((m) => {
     if (m.type === 'locked') cover(m.why, false, false)
-    if (m.type === 'signed-out' && meRef.current) window.location.assign('/login')
+    if (m.type === 'signed-out' && meRef.current) leave()
     if (m.type === 'signed-in') {
-      if (meRef.current && whoKey(meRef.current) !== m.who) return window.location.assign('/')
+      if (meRef.current && whoKey(meRef.current) !== m.who) return leave('/')
       session.setLocked(false)
       void refreshSession<Me & { token: string }>().then((r) => { if (r) apply(r); else session.setLocked(lockedRef.current) })
     }
@@ -157,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     session.setBranch(null)
     session.show(null)
     tabs.send({ type: 'signed-out' })
-    setMe(null)
+    leave()
   }, [])
 
   const value = useMemo<AuthState>(() => ({
@@ -177,7 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {me && !locked && secondsLeft !== null && <IdleWarning secondsLeft={secondsLeft} onStay={stay} onLock={lock} />}
       {me && locked && (
         <LockScreen
-          name={me.user.name} account={me.user.signInAs ?? ''} reason={locked} second={completeMfa} switchUser={() => window.location.assign('/login')}
+          name={me.user.name} account={me.user.signInAs ?? ''} reason={locked} second={completeMfa} switchUser={() => leave()}
           unlock={async (password) => { const r = await login(me.user.signInAs ?? '', password, me.tenant.id); if (r && 'challenge' in r) return r }}
         />
       )}
