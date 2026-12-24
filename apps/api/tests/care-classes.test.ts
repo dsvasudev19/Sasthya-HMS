@@ -22,7 +22,7 @@ describe("what a plan or an unpaid invoice may block", () => {
     assert.deepEqual(list((r) => !writes(r) && r.care !== undefined), [
       "GET /analytics/executive", "GET /analytics/report", "GET /attendance", "GET /attendance/me", "GET /exports/:report", "GET /exports/reports", "GET /exports/runs", "GET /exports/runs/:id/download",
       "GET /exports/schedules/list", "GET /feedback", "GET /goods-receipts", "GET /insurance/payers", "GET /insurance/summary", "GET /leave", "GET /payouts/shares", "GET /payouts/statement",
-      "GET /pharmacy/reorder-suggestions", "GET /pharmacy/reports/sales", "GET /pharmacy/reports/stock-value", "GET /pos/shifts", "GET /purchase-orders", "GET /purchase-orders/:id", "GET /roster",
+      "GET /pharmacy/reorder-suggestions", "GET /pharmacy/reports/sales", "GET /pharmacy/reports/stock-value", "GET /pos/shifts", "GET /purchase-orders", "GET /purchase-orders/:id", "GET /roster", "GET /roster/me",
       "GET /suppliers", "GET /suppliers/:id/ledger",
     ]);
     assert.ok(app.routeCare.every((r) => writes(r) || r.care === undefined || r.care === "commercial"));

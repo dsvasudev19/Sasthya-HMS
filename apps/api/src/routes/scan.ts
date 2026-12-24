@@ -26,6 +26,8 @@ export interface ScanResult {
   /** The visit that was checked in, so the desk can print its slip. */
   appointmentId?: string;
   choices?: { id: string; label: string; sub?: string }[];
+  /** A laboratory order that was only looked at (action "look"), for the person to compare with the patient before marking it collected. */
+  order?: { id: string; orderNo: string; status: string };
   /** For the on-screen card: token, fee, balance and the like. */
   facts?: { label: string; value: string }[];
 }
@@ -142,6 +144,8 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         return arrive(req, tx, pid, { appointmentId: input.appointmentId, walkIn: input.action === "walkin", doctorId: input.doctorId });
       }
       const hit = await identify(tx, input.code);
+      // The sample screen asks what a label is before anything happens, so that a wristband scanned there by mistake does not check anyone in.
+      if (input.action === "look" && hit && hit.kind !== "LAB_ORDER") return { kind: hit.kind, outcome: "NOT_FOUND", tone: "warning", title: "Not a sample label", message: "Scan the barcode on the sample label or the laboratory order." };
       const denied = (kind: Kind, title: string, message: string): ScanResult => ({ kind, outcome: "DENIED", tone: "error", title, message });
       if (!hit) return { kind: "UNKNOWN", outcome: "NOT_FOUND", tone: "error", title: "Not recognised", message: `Nothing matches “${normaliseCode(input.code).slice(0, 40)}”. Check the code or search by name.` };
 
@@ -167,6 +171,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
           if (!req.access!.branchIds.includes(o.branchId)) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: "Another branch", message: "That sample belongs to a different branch. Switch branch to use it." };
           const who = patientBrief(o.patient);
           const facts = [{ label: "Tests", value: o.items.map((i) => i.testName).join(", ") }, { label: "Status", value: o.status.toLowerCase() }];
+          if (input.action === "look" && o.status === "ORDERED") return { kind: "LAB_ORDER", outcome: "INFO", tone: "info", title: o.patient.fullName, message: "Check the name with the patient before you collect.", patient: who, order: { id: o.id, orderNo: o.orderNo, status: o.status }, facts };
           if (o.status === "ORDERED") {
             if (!may(req, "lab:write")) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: o.orderNo, message: "You do not have permission to collect samples.", patient: who };
             await collectSample(tx, { tenantId, order: await lockOrder(tx, o.id, req.access!.branchIds), by: staff(req).sub, via: "scan" });

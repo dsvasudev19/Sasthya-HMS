@@ -7,6 +7,7 @@ import { ymdSchema } from "@hms/contracts";
 import { hasPermission, inScope, may, need } from "../authz";
 import { createInvoice } from "../billing";
 import { admissionCare } from "../care";
+import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { inUse, noteView } from "../patients";
@@ -121,11 +122,11 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const q = z.object({ status: z.enum(["ADMITTED", "DISCHARGED", "CANCELLED"]).default("ADMITTED"), q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80), patientId: z.string().uuid().optional() }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.admission.findMany({
       where: { ...inScope(req), status: q.status, ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.q ? { OR: [{ admissionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
-      include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, dobEstimated: true } }, bed: { include: { ward: { select: { name: true } } } } },
+      include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, dobEstimated: true, allergies: true, allergyStatus: true } }, bed: { include: { ward: { select: { name: true } } } } },
       orderBy: q.status === "ADMITTED" ? { admittedAt: "asc" } : { dischargedAt: "desc" }, take: q.limit,
     }));
     const who = await names(rows.map((r) => r.doctorId));
-    return rows.map((r) => ({ id: r.id, admissionNo: r.admissionNo, status: r.status, admittedAt: r.admittedAt, dischargedAt: r.dischargedAt, dischargeType: r.dischargeType, reason: r.reason, expectedDischargeOn: r.expectedDischargeOn, patient: r.patient, doctorName: who.get(r.doctorId) ?? null, ward: r.bed?.ward.name ?? null, bedCode: r.bed?.code ?? null }));
+    return rows.map((r) => ({ id: r.id, admissionNo: r.admissionNo, status: r.status, admittedAt: r.admittedAt, dischargedAt: r.dischargedAt, dischargeType: r.dischargeType, reason: r.reason, expectedDischargeOn: r.expectedDischargeOn, patient: r.patient, doctorId: r.doctorId, doctorName: who.get(r.doctorId) ?? null, ward: r.bed?.ward.name ?? null, bedCode: r.bed?.code ?? null }));
   });
 
   app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {
@@ -174,7 +175,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
       // What this person may do here, so that the page offers nothing the server would refuse.
       may: { readNotes: clinical, nursingNotes: may(req, "vitals:write"), doctorNotes: may(req, "clinical:write"), summaryPdf: summaryReaders.some((p) => hasPermission(req, p)) },
-      notes: (clinical ? a.notes : []).map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
+      notes: (clinical ? a.notes : []).map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, recordedAt: n.recordedAt ?? n.createdAt, sentLate: !!n.recordedAt, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
     };
   });
 
@@ -182,16 +183,19 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   const NOTE_NEEDS = { NOTE: "vitals:write", VITALS: "vitals:write", ROUND: "clinical:write", ORDER: "clinical:write" } as const;
   app.post("/ipd/admissions/:id/notes", { preHandler: [gate, staffGuard("vitals:write", "clinical:write")], config: { care: "always" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const input = z.object({ kind: z.enum(["NOTE", "VITALS", "ROUND", "ORDER"]), text: z.string().trim().min(1).max(2000).optional(), vitals: vitals.optional() }).parse(req.body);
+    const input = z.object({ kind: z.enum(["NOTE", "VITALS", "ROUND", "ORDER"]), text: z.string().trim().min(1).max(2000).optional(), vitals: vitals.optional(), /** When it was made, if a phone without a connection sends it later. */ recordedAt: z.coerce.date().optional() }).parse(req.body);
     if (input.kind === "VITALS" ? !input.vitals : !input.text) throw httpError(400, input.kind === "VITALS" ? "Enter at least one reading" : "Write the note");
     if (!(input.kind === "NOTE" && may(req, "clinical:write"))) await need(req, NOTE_NEEDS[input.kind]);
     const tenantId = staff(req).tid;
-    const note = await withTenant(db, tenantId, async (tx) => {
+    const note = await withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "ADMISSION_NOTE", { recordedAt: input.recordedAt }, async () => {
+      const at = recordedAt(input.recordedAt);
       const a = await tx.admission.findFirst({ where: { id, ...inScope(req) } });
       if (!a) throw httpError(404, "Admission not found");
-      if (a.status !== "ADMITTED") throw httpError(409, "This admission is closed");
-      return tx.admissionNote.create({ data: { tenantId, admissionId: id, kind: input.kind, text: input.text, vitals: input.vitals as never, authorId: staff(req).sub } });
-    });
+      // Something noted at the bedside before the patient left still belongs in the record, even if it arrives just after.
+      if (a.status !== "ADMITTED" && !(a.status === "DISCHARGED" && at && a.dischargedAt && at < a.dischargedAt)) throw httpError(409, "This admission is closed");
+      if (at && at < a.admittedAt) throw httpError(400, "The time on this entry is before the patient was admitted");
+      return tx.admissionNote.create({ data: { tenantId, admissionId: id, kind: input.kind, text: input.text, vitals: input.vitals as never, recordedAt: at && Date.now() - at.getTime() > 60_000 ? at : null, authorId: staff(req).sub } });
+    }, (nid) => tx.admissionNote.findFirstOrThrow({ where: { id: nid } })));
     return reply.code(201).send(note);
   });
 

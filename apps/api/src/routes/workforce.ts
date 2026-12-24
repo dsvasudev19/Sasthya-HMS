@@ -40,6 +40,16 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     return { from, days: q.days, people, shifts: shifts.map((s) => ({ id: s.id, identityId: s.identityId, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind })), leave: leave.map((l) => ({ identityId: l.identityId, from: l.fromDate.toISOString().slice(0, 10), to: l.toDate.toISOString().slice(0, 10), kind: l.kind })) };
   });
 
+  // A person's own shifts, for whoever is not shown the whole roster.
+  app.get("/roster/me", { ...self, config: { care: "commercial" } }, async (req) => {
+    const from = todayIst(), to = addDays(from, 14);
+    const { rows, branches } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.shift.findMany({ where: { identityId: staff(req).sub, date: { gte: new Date(`${from}T00:00:00Z`), lt: new Date(`${to}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] }),
+      branches: new Map((await tx.branch.findMany({ select: { id: true, name: true } })).map((b) => [b.id, b.name])),
+    }));
+    return { from, days: 14, shifts: rows.map((s) => ({ id: s.id, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind, branch: branches.get(s.branchId) ?? null })) };
+  });
+
   app.post("/roster/shifts", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ identityId: z.string().uuid(), date: ymd, startTime: hhmm, endTime: hhmm, kind: z.enum(["DAY", "EVENING", "NIGHT", "ON_CALL"]).default("DAY") }).parse(req.body);
     // Yesterday's gaps can still be filled in; a roster is not planned years ahead.

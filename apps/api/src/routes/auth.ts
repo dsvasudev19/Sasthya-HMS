@@ -203,9 +203,11 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   // Shows the number is theirs, for the patient app only: this token never opens anything a hospital's staff can see, even on the same account.
   app.post("/patient/otp/verify", { config: { care: "open", rateLimit: perMinute(12) } }, async (req, reply) => {
     const { phone, code } = otpVerifyInput.parse(req.body);
+    // What the phone calls itself, so the person recognises it in the list of phones they are signed in on. Shown to nobody else.
+    const device = z.object({ device: z.string().trim().max(60).regex(/^[\w .,()+/-]*$/).optional().catch(undefined) }).parse(req.body).device;
     if (!(await consumeOtp(phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
     const identity = await db.identity.upsert({ where: { phone }, update: {}, create: { phone } });
-    const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile" });
+    const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile", device: device ? `Swasthya app on ${device}` : undefined });
     const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
     return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
   });

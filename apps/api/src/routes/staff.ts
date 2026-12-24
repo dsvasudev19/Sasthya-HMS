@@ -5,10 +5,11 @@ import {
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
+import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
-import { assertBookable, nextToken } from "../booking";
+import { assertBookable, istDateOf, nextToken } from "../booking";
 import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permissionsFor } from "../authz";
 import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
@@ -192,12 +193,16 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
 
   app.patch("/appointments/:id", { config: { care: visitStatusCare }, preHandler: staffGuard("appointments:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const { status } = updateAppointmentStatusInput.parse(req.body);
+    const { status, recordedAt: enteredAt } = updateAppointmentStatusInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await tenantPrefix(tenantId);
-    return withTenant(db, tenantId, async (tx) => {
+    return withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "VISIT_STATUS", { recordedAt: enteredAt }, async () => {
+      const at = recordedAt(enteredAt);
       const appt = await tx.appointment.findFirst({ where: { id, ...inScope(req) } });
       if (!appt) throw httpError(404, "Appointment not found");
+      // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.
+      if (at && istDateOf(at) !== todayIst()) throw httpError(409, "This was entered on another day, so it was not saved. Check the visit and enter it at the desk.", { code: "TOO_OLD" });
+      if (appt.status === status) throw httpError(409, status === "CHECKED_IN" ? "This patient is already checked in" : `This visit is already ${status.toLowerCase().replace("_", " ")}`, { code: "ALREADY" });
       if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
       let feeWaived = appt.feeWaived;
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
@@ -208,7 +213,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
         await voidIfUnpaid(tx, { appointmentId: appt.id });
       }
       return tx.appointment.update({ where: { id }, data: { status, feeWaived }, include: appointmentInclude });
-    });
+    }, (aid) => tx.appointment.findUniqueOrThrow({ where: { id: aid }, include: appointmentInclude })));
   });
 
   app.get("/dashboard/today", { preHandler: staffGuard("appointments:read") }, async (req) => {

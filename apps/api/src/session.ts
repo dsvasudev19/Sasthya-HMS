@@ -132,7 +132,7 @@ export function issue(app: FastifyInstance, reply: FastifyReply, claims: AccessC
   return { token: app.jwt.sign(claims, { expiresIn: ACCESS_TTL }), refreshToken: client === "mobile" ? refreshToken : undefined };
 }
 
-export async function startSession(req: FastifyRequest, s: { identityId: string; kind: SessionKind; tenantId?: string; roles?: Role[]; client: Client }): Promise<{ sid: string; refreshToken: string }> {
+export async function startSession(req: FastifyRequest, s: { identityId: string; kind: SessionKind; tenantId?: string; roles?: Role[]; client: Client; device?: string }): Promise<{ sid: string; refreshToken: string }> {
   // Signing in on a browser that is still signed in replaces that session, so a shared desk never keeps the previous person's.
   if (s.client === "web" && s.kind !== "patient") {
     const old = req.cookies?.[cookieFor(s.kind)];
@@ -143,7 +143,7 @@ export async function startSession(req: FastifyRequest, s: { identityId: string;
   const expiresAt = new Date(Date.now() + REFRESH_DAYS * 86_400_000);
   await db.session.create({
     data: {
-      id: sid, identityId: s.identityId, tenantId: s.tenantId, kind: s.kind, client: s.client, ip: req.ip, userAgent: req.headers["user-agent"]?.slice(0, 300), expiresAt,
+      id: sid, identityId: s.identityId, tenantId: s.tenantId, kind: s.kind, client: s.client, ip: req.ip, userAgent: s.device ?? req.headers["user-agent"]?.slice(0, 300), expiresAt,
       ...(s.kind === "patient" ? {} : { refreshTokens: { create: { identityId: s.identityId, tenantId: s.tenantId, role: s.roles ? primaryRole(s.roles) : null, kind: s.kind, tokenHash: hashToken(refreshToken), expiresAt } } }),
     },
   });
@@ -152,6 +152,16 @@ export async function startSession(req: FastifyRequest, s: { identityId: string;
 
 /** Two tabs waking together, or an answer lost on a bad connection, come back with the same token well within this time. */
 export const REUSE_GRACE_MS = 60_000;
+
+/**
+ * A phone in a ward with no signal can lose the answer and only ask again hours later. As long as nobody has used the token that answer carried, and
+ * nothing has been done in the session since, nobody has it, and giving it out again signs nobody else in. Once it has been used, an old token is a copy.
+ */
+async function answerWasLost(used: { familyId: string; usedAt: Date | null }, next: string): Promise<boolean> {
+  if (!used.usedAt) return false;
+  const [n, s] = await Promise.all([db.refreshToken.findUnique({ where: { tokenHash: hashToken(next) } }), db.session.findUnique({ where: { id: used.familyId }, select: { client: true, lastActiveAt: true } })]);
+  return !!n && !n.usedAt && !n.revokedAt && s?.client === "mobile" && s.lastActiveAt.getTime() <= used.usedAt.getTime();
+}
 
 export type Renewed = { ok: true; identityId: string; tenantId: string | null; sid: string; refreshToken: string } | { ok: false; code: string };
 
@@ -187,6 +197,7 @@ export async function renewSession(secret: string, token: string, kind: "staff" 
       next = successor(secret, next);
     }
   }
+  if (now.usedAt && (await answerWasLost(now, next))) return good(next);
   logEvent({ level: "SECURITY", source: "auth", message: "A used sign-in token came back; the session was ended", identityId: row.identityId, tenantId: row.tenantId });
   await endSessions(db, { id: row.familyId }, "replayed");
   return ended();

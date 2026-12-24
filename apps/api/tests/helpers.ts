@@ -169,6 +169,9 @@ export async function cleanupTenant(f: Fixture) {
     await tx.healthCard.deleteMany();
     await tx.healthCardPlan.deleteMany();
     await tx.appointment.deleteMany();
+    await tx.deviceEntry.deleteMany();
+    await tx.familyLink.deleteMany();
+    await tx.patientRequest.deleteMany();
     await tx.patient.updateMany({ where: { mergedIntoId: { not: null } }, data: { mergedIntoId: null, mergedAt: null } });
     await tx.patient.deleteMany();
     await tx.auditLog.deleteMany();

@@ -17,7 +17,7 @@ const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).defau
 
 export interface Profile { legalName: string; address: string; phone: string; gstin: string; upiVpa: string; drugLicence: string }
 
-async function getProfile(tx: TenantTx, tenantId: string, fallbackName: string): Promise<Profile> {
+export async function getProfile(tx: TenantTx, tenantId: string, fallbackName: string): Promise<Profile> {
   const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } });
   return { legalName: fallbackName, address: "", phone: "", gstin: "", upiVpa: "", drugLicence: "", ...((row?.value as Partial<Profile> | undefined) ?? {}) };
 }
