@@ -1,8 +1,10 @@
 import { effectivePlan, resolveFeatures, type TenantPlanState } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { enqueuePush } from "@hms/db/push";
+import type { DeliveryReport } from "./gupshup";
 import { ProviderError, toE164India, type MessageProvider } from "./provider";
-import { fmtDate, fmtTime, OPT_OUT_APPLIES, render, type AccountTemplate, type TemplateName } from "./templates";
+import { fmtDate, fmtTime, OPT_OUT_APPLIES, PAPER_TEMPLATES, render, TEMPLATES, type AccountTemplate, type TemplateName } from "./templates";
+import { isWhatsappTemplate, whatsappBody, type WhatsappTemplate } from "./whatsapp";
 
 
 export interface MessagingSettings {
@@ -11,12 +13,17 @@ export interface MessagingSettings {
   followUpReminder: boolean;
   cardExpiry: boolean;
   reportReady: boolean;
+  /** A receipt after every payment a patient makes. */
+  receiptAfterPayment: boolean;
+  /** What goes by WhatsApp to the patients who agreed to it. Everything else, and everybody else, gets a text message. */
+  whatsapp: PatientWhatsapp[];
   /** Reminders that fall between these times (IST, HH:MM) wait for the morning. The same time twice means no quiet hours. */
   quietFrom: string;
   quietTo: string;
 }
+export type PatientWhatsapp = Exclude<WhatsappTemplate, "OWNER_SUMMARY">;
 // The hours are a starting point for the hospital to change, not taken from a rule. Answers to something the patient just did are sent at any time.
-export const DEFAULT_SETTINGS: MessagingSettings = { appointmentConfirmed: true, appointmentReminder: true, followUpReminder: true, cardExpiry: true, reportReady: true, quietFrom: "21:00", quietTo: "08:00" };
+export const DEFAULT_SETTINGS: MessagingSettings = { appointmentConfirmed: true, appointmentReminder: true, followUpReminder: true, cardExpiry: true, reportReady: true, receiptAfterPayment: false, whatsapp: [], quietFrom: "21:00", quietTo: "08:00" };
 
 export async function getSettings(tx: TenantTx, tenantId: string): Promise<MessagingSettings> {
   const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "messaging" } } });
@@ -43,19 +50,23 @@ export async function messagingOn(db: Pick<PrismaClient, "tenantFeatureOverride"
   return resolveFeatures(effectivePlan(t), own ? { messaging: own.enabled } : {}).includes("messaging");
 }
 
-type Auto = Exclude<TemplateName, "MANUAL" | AccountTemplate>;
+type Auto = Exclude<TemplateName, "MANUAL" | "OWNER_SUMMARY" | AccountTemplate>;
+
+/** Whether this patient gets this message on WhatsApp: the hospital sends it that way, and the patient agreed with the number they still have. */
+const byWhatsapp = (s: MessagingSettings, template: string, p: { phone: string | null; whatsappPhone: string | null }) => isWhatsappTemplate(template) && template !== "OWNER_SUMMARY" && s.whatsapp.includes(template) && !!p.phone && p.whatsappPhone === p.phone;
 
 /**
  * Queues a message in the caller's transaction. Returns false when nothing was queued: no phone number, the patient opted out
  * of reminders, or the same message (same dedupe key) is already queued. Never throws on duplicates.
  */
-export async function enqueue(tx: TenantTx, o: { tenantId: string; patientId: string; template: Auto; vars: (language: string) => Record<string, string | number>; dedupeKey: string; sendAfter?: Date; expiresAt?: Date }): Promise<boolean> {
-  const p = await tx.patient.findUnique({ where: { id: o.patientId }, select: { id: true, phone: true, reminderOptOut: true, fullName: true, language: true } });
+export async function enqueue(tx: TenantTx, o: { tenantId: string; patientId: string; template: Auto; vars: (language: string) => Record<string, string | number>; dedupeKey: string; sendAfter?: Date; expiresAt?: Date; /** The id to give the message, when something else has to point at it. */ id?: string }): Promise<boolean> {
+  const p = await tx.patient.findUnique({ where: { id: o.patientId }, select: { id: true, phone: true, reminderOptOut: true, fullName: true, language: true, whatsappPhone: true } });
   if (!p?.phone) return false;
   if (OPT_OUT_APPLIES.includes(o.template) && p.reminderOptOut) return false;
   const vars = { name: p.fullName.split(" ")[0] ?? p.fullName, ...o.vars(p.language) };
+  const channel = byWhatsapp(await getSettings(tx, o.tenantId), o.template, p) ? "WHATSAPP" as const : "SMS" as const;
   const res = await tx.message.createMany({
-    data: [{ tenantId: o.tenantId, patientId: p.id, toPhone: p.phone, template: o.template, language: p.language, body: render(o.template, p.language, vars), vars, dedupeKey: o.dedupeKey, nextAttemptAt: o.sendAfter ?? new Date(), expiresAt: o.expiresAt }],
+    data: [{ ...(o.id ? { id: o.id } : {}), channel, tenantId: o.tenantId, patientId: p.id, toPhone: p.phone, template: o.template, language: p.language, body: channel === "WHATSAPP" ? whatsappBody(o.template, p.language, vars) : render(o.template, p.language, vars), vars, dedupeKey: o.dedupeKey, nextAttemptAt: o.sendAfter ?? new Date(), expiresAt: o.expiresAt }],
     skipDuplicates: true,
   });
   return res.count === 1;
@@ -130,16 +141,25 @@ const LEASE_MS = 3 * 60_000;
 /** Messages on their way at once for one hospital, and how many failures in a row mean that the gateway itself is down. */
 const AT_ONCE = 4, GIVE_UP_AFTER = 3;
 
-interface Claimed { id: string; to_phone: string; body: string; channel: "SMS" | "WHATSAPP"; attempts: number; template: string; language: string; vars: Record<string, string | number> | null; unsure: boolean; expired: boolean; opted_out: boolean }
+interface Claimed { id: string; to_phone: string; body: string; channel: "SMS" | "WHATSAPP"; attempts: number; template: string; language: string; vars: Record<string, string | number> | null; unsure: boolean; expired: boolean; opted_out: boolean; whatsapp_ok: boolean }
 
 export interface Delivered { sent: number; retried: number; failed: number; /** Skipped because the moment has passed or the patient has opted out since. */ skipped: number; /** A full batch was found: there may be more. */ more: boolean; /** Why sending stopped early: the gateway is down, or its account is not in order. */ stopped?: string }
+
+/** Makes the PDF that belongs to a message; null when it may no longer be sent (a cancelled bill, a report taken back). */
+export type PaperOf = (tenantId: string, messageId: string) => Promise<{ bytes: Uint8Array; filename: string } | null>;
+
+/** The same message as a text message, for whoever WhatsApp cannot reach. */
+const asSms = (m: { template: string; language: string; vars: unknown; body: string }, why: string) => ({
+  channel: "SMS" as const, status: "QUEUED" as const, sendingAt: null, sentAt: null, providerRef: null, error: `Goes by SMS instead. ${why}`.slice(0, 300),
+  body: Object.hasOwn(TEMPLATES, m.template) ? render(m.template as Exclude<TemplateName, "MANUAL">, m.language, (m.vars ?? {}) as Record<string, string>) : m.body,
+});
 
 /**
  * Sends queued messages. Each message is leased first (its next attempt is pushed a few minutes out) in a short transaction, so several
  * workers never send the same message, and no database transaction is held open during the network call. When the gateway is down or its account
  * is not in order, what is left goes back in the queue as it was, and `stopped` says why, so that the caller waits before trying again.
  */
-export async function deliverDue(db: PrismaClient, provider: MessageProvider, now = new Date(), batch = 50, onlyTenants?: string[], signal?: AbortSignal): Promise<Delivered> {
+export async function deliverDue(db: PrismaClient, provider: MessageProvider, now = new Date(), batch = 50, onlyTenants?: string[], signal?: AbortSignal, paper?: PaperOf): Promise<Delivered> {
   const out: Delivered = { sent: 0, retried: 0, failed: 0, skipped: 0, more: false };
   const tenants = await db.tenant.findMany({ where: { status: { in: ["ACTIVE", "TRIAL"] }, ...(onlyTenants ? { id: { in: onlyTenants } } : {}) }, select: { id: true } });
   for (const t of tenants) {
@@ -150,7 +170,8 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
         WITH turn AS MATERIALIZED (SELECT id FROM hms.messages WHERE tenant_id = ${t.id}::uuid AND status = 'QUEUED' AND next_attempt_at <= ${now} AND NOT template = ANY (${held}::text[]) ORDER BY next_attempt_at LIMIT ${batch} FOR UPDATE SKIP LOCKED)
         UPDATE hms.messages m SET next_attempt_at = ${lease} FROM turn WHERE m.tenant_id = ${t.id}::uuid AND m.id = turn.id
         RETURNING m.id, m.to_phone, m.body, m.channel, m.attempts, m.template, m.language, m.vars, m.sending_at IS NOT NULL AS unsure, coalesce(m.expires_at <= ${now}, false) AS expired,
-          m.template = ANY (${OPT_OUT_APPLIES}::text[]) AND coalesce((SELECT p.reminder_opt_out FROM hms.patients p WHERE p.tenant_id = m.tenant_id AND p.id = m.patient_id), false) AS opted_out`;
+          m.template = ANY (${OPT_OUT_APPLIES}::text[]) AND coalesce((SELECT p.reminder_opt_out FROM hms.patients p WHERE p.tenant_id = m.tenant_id AND p.id = m.patient_id), false) AS opted_out,
+          m.channel = 'WHATSAPP' AND coalesce((SELECT p.whatsapp_phone = m.to_phone FROM hms.patients p WHERE p.tenant_id = m.tenant_id AND p.id = m.patient_id), false) AS whatsapp_ok`;
     });
     if (claimed.length === batch) out.more = true;
     // A demonstration hospital (apps/api/src/demo.ts): its people are made up, so nothing leaves, whatever service is connected.
@@ -166,11 +187,16 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
       for (let m = line.shift(); m; m = line.shift()) {
         if (stop || signal?.aborted) { line.unshift(m); return; }
         if (m.expired || m.opted_out) { await set(m.id, { status: "SKIPPED", sendingAt: null, error: m.expired ? "Not sent: it would have arrived too late" : "Not sent: the patient has opted out of reminders" }); out.skipped++; continue; }
+        // Agreed when it was queued, but not any more, or WhatsApp has been disconnected since.
+        if (m.channel === "WHATSAPP" && !m.unsure && (!m.whatsapp_ok || provider.whatsapp === false)) { Object.assign(m, asSms(m, m.whatsapp_ok ? "WhatsApp is not connected." : "The patient has not agreed to WhatsApp.")); await set(m.id, { channel: m.channel, body: m.body }); }
         // A worker stopped between asking the gateway and writing down its answer. Only a gateway that recognises a repeat may be asked again.
-        if (m.unsure && !provider.idempotent) { await set(m.id, { status: "FAILED", sendingAt: null, error: UNSURE }); out.failed++; continue; }
+        const repeats = provider.repeatsSafely?.(m.channel) ?? !!provider.idempotent;
+        if (m.unsure && !repeats) { await set(m.id, { status: "FAILED", sendingAt: null, error: UNSURE }); out.failed++; continue; }
         await set(m.id, { sendingAt: new Date(), provider: provider.name });
         try {
-          const r = await provider.send({ to: toE164India(m.to_phone), body: m.body, channel: m.channel, template: m.template, language: m.language, vars: m.vars ?? undefined, reference: m.id });
+          const document = m.channel === "WHATSAPP" && PAPER_TEMPLATES.includes(m.template) ? await paper?.(t.id, m.id) : undefined;
+          if (document === null) { await set(m.id, { status: "SKIPPED", sendingAt: null, error: "Not sent: the paper was withdrawn before it went out" }); out.skipped++; continue; }
+          const r = await provider.send({ to: toE164India(m.to_phone), body: m.body, channel: m.channel, template: m.template, language: m.language, vars: m.vars ?? undefined, reference: m.id, document });
           const by = r.provider ?? provider.name;
           await withTenant(db, t.id, async (tx) => {
             await tx.message.updateMany({ where: { id: m.id, status: "QUEUED" }, data: { status: "SENT", sentAt: new Date(), attempts: m.attempts + 1, provider: by, providerRef: r.providerRef, sendingAt: null, error: null } });
@@ -179,8 +205,9 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
           inARow = 0; out.sent++;
         } catch (e) {
           const err = e instanceof ProviderError ? e : new ProviderError((e as Error).message, true);
+          if (m.channel === "WHATSAPP" && err.useSms) { await set(m.id, { ...asSms(m, `${err.message}.`), nextAttemptAt: now }); out.retried++; out.more = true; continue; }
           if (err.kind === "account") { stop ??= err; await set(m.id, { sendingAt: null, nextAttemptAt: new Date(now.getTime() + 60_000), error: `Waiting: ${err.message}`.slice(0, 300) }); continue; }
-          const attempts = m.attempts + 1, again = err.retryable || (err.kind === "uncertain" && !!provider.idempotent), giveUp = !again || attempts >= MAX_ATTEMPTS;
+          const attempts = m.attempts + 1, again = err.retryable || (err.kind === "uncertain" && repeats), giveUp = !again || attempts >= MAX_ATTEMPTS;
           await set(m.id, { attempts, sendingAt: null, error: (err.kind === "uncertain" && !again ? UNSURE : err.message).slice(0, 300), status: giveUp ? "FAILED" : "QUEUED", nextAttemptAt: new Date(now.getTime() + (BACKOFF_MS[attempts - 1] ?? BACKOFF_MS.at(-1)!)) });
           giveUp ? out.failed++ : out.retried++;
           if (err.kind !== "message" && ++inARow >= GIVE_UP_AFTER) stop ??= err;
@@ -196,15 +223,35 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
 const UNSURE = "The gateway did not confirm it, so it may or may not have arrived. Ask the patient before sending it again.";
 
 /** Applies what a gateway says about a message it took. Unknown numbers are ignored, a repeat changes nothing, and "delivered" is never taken back. */
-export async function applyReport(db: PrismaClient, provider: string, r: { refs: string[]; outcome: "DELIVERED" | "FAILED"; reason?: string; at?: Date }): Promise<"applied" | "unknown" | "unchanged"> {
+export async function applyReport(db: PrismaClient, provider: string, r: DeliveryReport): Promise<"applied" | "unknown" | "unchanged"> {
   const ref = await db.messageRef.findFirst({ where: { provider, providerRef: { in: r.refs } } });
   if (!ref) return "unknown";
   return withTenant(db, ref.tenantId, async (tx) => {
+    // WhatsApp's word counts only while the message is still a WhatsApp message: once it has gone again as an SMS, that one is what matters.
+    const mine = provider === "whatsapp" ? { channel: "WHATSAPP" as const } : {};
+    if (r.useSms && provider === "whatsapp") {
+      const m = await tx.message.findFirst({ where: { id: ref.messageId, status: { in: ["SENT", "QUEUED"] }, ...mine } });
+      return m && (await tx.message.updateMany({ where: { id: m.id, status: m.status, ...mine }, data: { ...asSms(m, `${r.reason ?? "WhatsApp could not deliver it"}.`), attempts: 0, nextAttemptAt: new Date() } })).count ? "applied" : "unchanged";
+    }
     // A report can overtake our own note that the message was sent, or arrive for one whose answer we never got.
     const done = await tx.message.updateMany({
-      where: { id: ref.messageId, status: { in: r.outcome === "DELIVERED" ? ["SENT", "QUEUED", "FAILED"] : ["SENT", "QUEUED"] } },
+      where: { id: ref.messageId, ...mine, status: { in: r.outcome === "DELIVERED" ? ["SENT", "QUEUED", "FAILED"] : ["SENT", "QUEUED"] } },
       data: r.outcome === "DELIVERED" ? { status: "DELIVERED", deliveredAt: r.at ?? new Date(), error: null, sendingAt: null } : { status: "FAILED", error: (r.reason ?? "Not delivered").slice(0, 300), sendingAt: null },
     });
     return done.count ? "applied" : "unchanged";
   });
+}
+
+/** The patient answered STOP on WhatsApp: at every hospital here that has this number, WhatsApp messages end and reminders too. */
+export async function stopWhatsapp(db: PrismaClient, phone: string): Promise<number> {
+  let n = 0;
+  for (const t of await db.tenant.findMany({ select: { id: true } })) n += await withTenant(db, t.id, async (tx) => {
+    const people = await tx.patient.findMany({ where: { whatsappPhone: phone }, select: { id: true } });
+    for (const p of people) {
+      await tx.patient.update({ where: { id: p.id }, data: { whatsappPhone: null, reminderOptOut: true } });
+      await tx.whatsappConsent.create({ data: { tenantId: t.id, patientId: p.id, phone, given: false, how: "REPLY" } });
+    }
+    return people.length;
+  });
+  return n;
 }

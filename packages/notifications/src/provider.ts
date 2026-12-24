@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { GupshupProvider, readDltTemplates } from "./gupshup";
 import { SmtpProvider } from "./smtp";
 import { SECRET_TEMPLATES } from "./templates";
+import { WhatsappProvider } from "./whatsapp";
 
 export interface OutgoingMessage {
   to: string; // E.164, e.g. +919876543210, or an email address when the channel is EMAIL
@@ -16,6 +17,8 @@ export interface OutgoingMessage {
   language?: string;
   /** Our message id: the same for every try of one message, and echoed back in delivery reports. */
   reference: string;
+  /** The PDF that goes with it on WhatsApp: its bytes, or an address where Meta may fetch it. */
+  document?: { filename: string } & ({ bytes: Uint8Array } | { link: string });
 }
 
 /**
@@ -28,6 +31,8 @@ export type FailureKind = "message" | "temporary" | "uncertain" | "account";
 export class ProviderError extends Error {
   retryable: boolean;
   kind: FailureKind;
+  /** WhatsApp cannot reach this person (or cannot be used at all just now), but a text message can. */
+  useSms?: boolean;
   constructor(message: string, retryable: boolean, kind: FailureKind = retryable ? "temporary" : "message") {
     super(message);
     this.retryable = retryable;
@@ -41,6 +46,10 @@ export interface MessageProvider {
   readonly email?: boolean;
   /** Asked twice with the same reference, it sends once. Without this, a send whose answer was lost is never repeated by itself. */
   readonly idempotent?: boolean;
+  /** The same for one channel, where a connection is made of several services. */
+  repeatsSafely?(channel: OutgoingMessage["channel"]): boolean;
+  /** WhatsApp is connected. */
+  readonly whatsapp?: boolean;
   /** False when only approved texts may be sent, so staff cannot write a message of their own. */
   readonly freeText?: boolean;
   /** Resolves with the provider's message id; throws ProviderError. */
@@ -100,11 +109,12 @@ export class WebhookProvider implements MessageProvider {
 
 /** Sends each channel through the service that handles it. */
 class Router implements MessageProvider {
-  readonly name: string; readonly email: boolean; readonly idempotent: boolean; readonly freeText: boolean;
+  readonly name: string; readonly email: boolean; readonly idempotent: boolean; readonly freeText: boolean; readonly whatsapp: boolean;
   constructor(private by: Partial<Record<OutgoingMessage["channel"], MessageProvider>>) {
     const all = [...new Set(Object.values(by))];
-    this.name = all.map((p) => p.name).join("+"); this.email = !!by.EMAIL; this.idempotent = all.every((p) => p.idempotent); this.freeText = by.SMS?.freeText !== false;
+    this.name = all.map((p) => p.name).join("+"); this.email = !!by.EMAIL; this.idempotent = all.every((p) => p.idempotent); this.freeText = by.SMS?.freeText !== false; this.whatsapp = !!by.WHATSAPP?.whatsapp;
   }
+  repeatsSafely(channel: OutgoingMessage["channel"]) { return !!this.by[channel]?.idempotent; }
   async send(m: OutgoingMessage) {
     const p = this.by[m.channel];
     if (!p) throw new ProviderError(`${m.channel === "WHATSAPP" ? "WhatsApp" : m.channel === "EMAIL" ? "Email" : "SMS"} is not connected on this installation`, false);
@@ -112,24 +122,27 @@ class Router implements MessageProvider {
   }
 }
 
+/** SMS by MESSAGING_PROVIDER, email by SMTP, and WhatsApp by Meta's Cloud API: each as soon as its own settings are there. */
 export function createProvider(env: Record<string, string | undefined> = process.env): MessageProvider {
   const kind = env["MESSAGING_PROVIDER"] ?? "console";
   const smtp = env["SMTP_URL"] ? new SmtpProvider(env["SMTP_URL"], env["SMTP_FROM"] ?? "") : undefined;
   const url = env["MESSAGING_WEBHOOK_URL"], token = env["MESSAGING_WEBHOOK_TOKEN"];
   const hook = url && token ? new WebhookProvider(url, token, undefined, env["MESSAGING_EMAIL"] === "true") : undefined; // set it when your gateway also accepts channel EMAIL
+  const need = (k: string, by: string) => { const v = env[k]; if (!v) throw new Error(`${k} is required for ${by}`); return v; };
+  const whatsapp = env["WHATSAPP_PHONE_NUMBER_ID"] ? new WhatsappProvider({ phoneNumberId: env["WHATSAPP_PHONE_NUMBER_ID"], token: need("WHATSAPP_ACCESS_TOKEN", "WhatsApp"), version: env["WHATSAPP_API_VERSION"], url: env["WHATSAPP_API_URL"] }) : undefined;
   if (kind === "webhook") {
     if (!hook) throw new Error("MESSAGING_WEBHOOK_URL and MESSAGING_WEBHOOK_TOKEN are required for the webhook provider");
-    return smtp ? new Router({ SMS: hook, WHATSAPP: hook, EMAIL: smtp }) : hook;
+    return smtp || whatsapp ? new Router({ SMS: hook, WHATSAPP: whatsapp ?? hook, ...(smtp ? { EMAIL: smtp } : hook.email ? { EMAIL: hook } : {}) }) : hook;
   }
   if (kind === "gupshup") {
-    const need = (k: string) => { const v = env[k]; if (!v) throw new Error(`${k} is required for the gupshup provider`); return v; };
-    const sms = new GupshupProvider({ userId: need("GUPSHUP_USER_ID"), password: need("GUPSHUP_PASSWORD"), sender: need("SMS_SENDER_ID"), entityId: need("SMS_DLT_ENTITY_ID"), templates: readDltTemplates(readFileSync(need("SMS_DLT_TEMPLATES"), "utf8")), url: env["GUPSHUP_URL"] });
-    return new Router({ SMS: sms, ...(hook ? { WHATSAPP: hook } : {}), ...(smtp ? { EMAIL: smtp } : hook?.email ? { EMAIL: hook } : {}) });
+    const by = "the gupshup provider";
+    const sms = new GupshupProvider({ userId: need("GUPSHUP_USER_ID", by), password: need("GUPSHUP_PASSWORD", by), sender: need("SMS_SENDER_ID", by), entityId: need("SMS_DLT_ENTITY_ID", by), templates: readDltTemplates(readFileSync(need("SMS_DLT_TEMPLATES", by), "utf8")), url: env["GUPSHUP_URL"] });
+    return new Router({ SMS: sms, ...(whatsapp ? { WHATSAPP: whatsapp } : hook ? { WHATSAPP: hook } : {}), ...(smtp ? { EMAIL: smtp } : hook?.email ? { EMAIL: hook } : {}) });
   }
   if (kind !== "console") throw new Error(`MESSAGING_PROVIDER must be gupshup, webhook or console, not ${kind}`);
   if (env["NODE_ENV"] === "production") throw new Error("MESSAGING_PROVIDER=gupshup or webhook is required in production (the console provider sends nothing)");
   const dev = new ConsoleProvider();
-  return smtp ? new Router({ SMS: dev, WHATSAPP: dev, EMAIL: smtp }) : dev;
+  return smtp || whatsapp ? new Router({ SMS: dev, WHATSAPP: whatsapp ?? dev, EMAIL: smtp ?? dev }) : dev;
 }
 
 /** Indian mobile numbers are stored as 10 digits; providers want +91. */
