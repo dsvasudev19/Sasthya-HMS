@@ -29,7 +29,7 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
         tx.patient.count(), tx.patient.count({ where: { createdAt: { gte: since } } }),
         tx.appointment.count({ where: { scheduledAt: { gte: since }, status: { not: "CANCELLED" } } }), tx.appointment.count({ where: { scheduledAt: { gte: since }, status: "COMPLETED" } }),
         tx.teleSession.count({ where: { createdAt: { gte: since } } }), tx.patientDocument.count({ where: { createdAt: { gte: since } } }),
-        tx.message.count({ where: { createdAt: { gte: since }, status: "SENT" } }), tx.labOrder.count({ where: { createdAt: { gte: since }, status: { not: "CANCELLED" } } }),
+        tx.message.count({ where: { createdAt: { gte: since }, status: { in: ["SENT", "DELIVERED"] } } }), tx.labOrder.count({ where: { createdAt: { gte: since }, status: { not: "CANCELLED" } } }),
         tx.task.count({ where: { status: "OPEN" } }), tx.branch.count(),
       ]);
       const [money] = await tx.$queryRaw<{ billed: bigint; pharmacy: bigint; bills: bigint }[]>`

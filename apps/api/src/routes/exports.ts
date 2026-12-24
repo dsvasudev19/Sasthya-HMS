@@ -50,7 +50,7 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
 
   app.get("/exports/schedules/list", { ...everyBranch, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportSchedule.findMany({ where: { report: { in: readable(req) } }, orderBy: { createdAt: "desc" } })));
   app.post("/exports/schedules", { ...everyBranch, config: { care: "normal" } }, async (req, reply) => {
-    const i = z.object({ name: z.string().trim().min(2).max(80), report, frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY"]) }).parse(req.body);
+    const i = z.object({ name: z.string().trim().min(2).max(80), report, frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY"]), notifyEmail: z.boolean().default(false) }).parse(req.body);
     await need(req, NEEDS[i.report]);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.reportSchedule.create({ data: { tenantId, ...i, createdBy: staff(req).sub } })));

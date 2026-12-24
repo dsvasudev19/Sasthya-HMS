@@ -66,7 +66,8 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const sha = createHash("sha256").update(file.bytes).digest("hex");
     const safeName = file.name.replace(/[^\w.\- ()]/g, "_").slice(-100) || "document";
 
-    const out = await withTenant(db, tenantId, async (tx) => {
+    // Checked and stored first, recorded after: a slow document storage must not hold a database transaction open.
+    const check = async (tx: TenantTx) => {
       if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       let consultationId: string | undefined;
       if (input.appointmentId) {
@@ -76,8 +77,13 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
       }
       // The same scan sent twice (a double tap, a retry) is stored once.
       const same = await tx.patientDocument.findFirst({ where: { patientId, sha256: sha, removedAt: null }, select: listSelect });
-      if (same) return { doc: same, duplicate: true };
-      const storageKey = await store.put(tenantId, file!.bytes);
+      return { same, consultationId };
+    };
+    const first = await withTenant(db, tenantId, check);
+    const storageKey = first.same ? null : await store.put(tenantId, file.bytes).catch((err) => { req.log.error({ err }, "document storage"); throw httpError(503, "The file could not be stored just now. Try again in a minute."); });
+    const out = await withTenant(db, tenantId, async (tx) => {
+      const { same, consultationId } = await check(tx);
+      if (same || !storageKey) return { doc: same!, duplicate: true };
       const doc = await tx.patientDocument.create({
         data: { tenantId, patientId, appointmentId: input.appointmentId, consultationId, kind: input.kind, title: input.title || KIND_TITLE[input.kind] || "Document", note: input.note, fileName: safeName, mimeType: mime, sizeBytes: file!.bytes.length, sha256: sha, storageKey, visibleToPatient: input.visibleToPatient === "true", uploadedBy: staff(req).sub },
         select: listSelect,

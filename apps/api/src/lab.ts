@@ -1,5 +1,7 @@
 import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
 import { nextSeq, type TenantTx } from "@hms/db";
+import { labSupervisors } from "@hms/db/lab";
+import { enqueuePush } from "@hms/db/push";
 import { createInvoice, type BranchRef } from "./billing";
 import { activeAdmission } from "./charges";
 import { istYear } from "./guards";
@@ -199,9 +201,13 @@ async function writeRevision(tx: TenantTx, o: { tenantId: string; order: LockedO
   const flagMoved = item.flag !== flag || item.flag === null || flag === null; // free text cannot be compared by a rule, so a change to it always counts
   const kind = isCritical(flag) ? "CRITICAL" : isCritical(item.flag) || unseenChange || (o.kind === "AMENDMENT" && flagMoved) ? "CHANGED" : null;
   if (!kind) return;
-  await tx.labResultAlert.create({
-    data: { tenantId, branchId: order.branchId, patientId: order.patientId, orderId: order.id, itemId: item.id, revision, previousRevision, kind, raisedBy: o.by, raisedAt: now, ...(await responsibleDoctors(tx, tenantId, order)) },
+  const doctors = await responsibleDoctors(tx, tenantId, order);
+  const alert = await tx.labResultAlert.create({
+    data: { tenantId, branchId: order.branchId, patientId: order.patientId, orderId: order.id, itemId: item.id, revision, previousRevision, kind, raisedBy: o.by, raisedAt: now, ...doctors },
   });
+  // Rings the phone of the doctor it belongs to, or of the laboratory's supervisors when the order names none. The screens show it whether or not this arrives.
+  const told = [doctors.doctorId, doctors.admissionDoctorId].filter(Boolean);
+  if (kind === "CRITICAL") await enqueuePush(tx, { tenantId, identityIds: told.length ? told : await labSupervisors(tx, tenantId, order.branchId), app: "staff", kind: "LAB_CRITICAL", title: "Critical lab result", body: "A result needs you now. Open the app to see it.", data: { screen: "lab-alerts", alertId: alert.id }, urgent: true, dedupeKey: `lab-critical:${alert.id}`, expiresAt: new Date(now.getTime() + 12 * 3_600_000) });
 }
 
 const PLAIN_NUMBER = /^[+-]?\d+(\.\d+)?$/;

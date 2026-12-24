@@ -8,13 +8,15 @@ import { staff, staffGuard } from "../guards";
 import { inUse } from "../patients";
 import { httpError } from "../util";
 
-export default async function messagesRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
+export default async function messagesRoutes(app: FastifyInstance, { db, freeText }: { db: PrismaClient; freeText: boolean }) {
   app.addHook("preHandler", featureGate(db, "messaging"));
   app.get("/messages", { preHandler: staffGuard("messages:read") }, async (req) => {
-    const { status, q } = z.object({ status: z.enum(["QUEUED", "SENT", "FAILED", "SKIPPED"]).optional(), q: z.string().trim().max(60).optional() }).parse(req.query);
+    // `before` is the time of the last row on screen: the next hundred older ones.
+    const { status, q, before } = z.object({ status: z.enum(["QUEUED", "SENT", "DELIVERED", "FAILED", "SKIPPED"]).optional(), q: z.string().trim().max(60).optional(), before: z.string().datetime().optional() }).parse(req.query);
     return withTenant(db, staff(req).tid, (tx) =>
       tx.message.findMany({
-        where: { ...(status ? { status } : {}), ...(q ? { OR: [{ toPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } : {}) },
+        where: { ...(status ? { status } : {}), ...(before ? { createdAt: { lt: new Date(before) } } : {}), ...(q ? { OR: [{ toPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } : {}) },
+        omit: { vars: true, sendingAt: true, expiresAt: true },
         include: { patient: { select: { id: true, fullName: true, patientNo: true } } },
         orderBy: { createdAt: "desc" },
         take: 100,
@@ -29,12 +31,13 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
     return withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.message.groupBy({ by: ["status"], where: { createdAt: { gte: from } }, _count: { _all: true } });
       const by = Object.fromEntries(rows.map((r) => [r.status, r._count._all]));
-      return { month: ist.toISOString().slice(0, 7), sent: by["SENT"] ?? 0, queued: by["QUEUED"] ?? 0, failed: by["FAILED"] ?? 0 };
+      return { month: ist.toISOString().slice(0, 7), sent: (by["SENT"] ?? 0) + (by["DELIVERED"] ?? 0), delivered: by["DELIVERED"] ?? 0, queued: by["QUEUED"] ?? 0, failed: by["FAILED"] ?? 0 };
     });
   });
 
   app.post("/messages", { config: { care: "normal" }, preHandler: staffGuard("messages:write") }, async (req, reply) => {
     const { patientId, text } = manualMessageInput.parse(req.body);
+    if (!freeText) throw httpError(409, "Your SMS service sends only approved texts, so a message cannot be written by hand. Call the patient instead.", { code: "APPROVED_TEXT_ONLY" });
     const tenantId = staff(req).tid;
     const ok = await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse }, select: { id: true } }))) throw httpError(404, "Patient not found");
@@ -53,20 +56,20 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
       const m = await tx.message.findUnique({ where: { id } });
       if (!m) throw httpError(404, "Message not found");
       if (m.status !== "FAILED") throw httpError(409, "Only failed messages can be retried");
-      return tx.message.update({ where: { id }, data: { status: "QUEUED", attempts: 0, error: null, nextAttemptAt: new Date() } });
+      return tx.message.update({ where: { id }, data: { status: "QUEUED", attempts: 0, error: null, sendingAt: null, sentAt: null, nextAttemptAt: new Date() } });
     });
   });
 
   app.get("/settings/messaging", { preHandler: staffGuard("messages:read") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => getSettings(tx, staff(req).tid)),
+    ({ ...(await withTenant(db, staff(req).tid, (tx) => getSettings(tx, staff(req).tid))), freeText }),
   );
   app.put("/settings/messaging", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = messagingSettingsInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      await saveSettings(tx, tenantId, input);
+      const saved = await saveSettings(tx, tenantId, input);
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.messaging", entity: "tenant_settings", meta: input } });
-      return input;
+      return { ...saved, freeText };
     });
   });
 }

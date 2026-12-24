@@ -2,7 +2,17 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { hashToken, primaryRole, type AccessClaims, type Role } from "@hms/auth";
 import type { PrismaClient } from "@hms/db";
+import { SharedCache } from "@hms/ops";
 import { logEvent } from "./syslog";
+import type {} from "@fastify/cookie";
+import type {} from "@fastify/jwt";
+
+declare module "@fastify/jwt" {
+  interface FastifyJWT {
+    payload: AccessClaims;
+    user: AccessClaims;
+  }
+}
 
 export const ACCESS_TTL = "15m";
 const REFRESH_DAYS = 30;
@@ -21,7 +31,7 @@ export const DEFAULT_IDLE_MINUTES = 15;
 export const DEFAULT_MOBILE_IDLE_MINUTES = 720;
 
 let db: PrismaClient;
-export const configureSessions = (client: PrismaClient) => { db = client; cache.clear(); };
+export const configureSessions = (client: PrismaClient) => { db = client; cache.dropHere(null); };
 
 // ───────────── is this session still good? ─────────────
 
@@ -29,12 +39,13 @@ export const configureSessions = (client: PrismaClient) => { db = client; cache.
 export const handoverOpen = (t: { status: string; handoverUntil: Date | null }, roles: string[]) => roles.includes("OWNER") && !!t.handoverUntil && t.handoverUntil > new Date();
 
 interface State { at: number; identityId: string; tenantId: string | null; kind: SessionKind; client: Client; ended: string | null; idleS: number; limitS: number | null; roles: string[]; mustChangePassword: boolean }
-/** Another server's changes are seen within this time; this server's own at once. */
+/** Sessions that end are dropped on every server at once. This is the backstop, and how old "last used" may be. */
 const STATE_TTL = 3_000;
-const cache = new Map<string, State>();
-export const clearSessionCache = () => cache.clear();
+const cache = new SharedCache<State>("session", STATE_TTL, 20_000);
+export const clearSessionCache = () => cache.drop();
 
 async function load(sid: string): Promise<State | null> {
+  const mark = cache.mark();
   const [r] = await db.$queryRaw<{ identity_id: string; tenant_id: string | null; kind: SessionKind; client: Client; ended_reason: string | null; expired: boolean; idle_s: number; must_change: boolean; status: string | null; handover_until: Date | null; idle: number | null; mobile_idle: number | null; roles: string[]; operator: boolean }[]>`
     SELECT s.identity_id, s.tenant_id, s.kind, s.client, s.ended_reason, s.expires_at <= now() AS expired, extract(epoch FROM now() - s.last_active_at)::float8 AS idle_s,
            i.must_change_password AS must_change, t.status::text AS status, t.handover_until, ts.idle_minutes AS idle, ts.mobile_idle_minutes AS mobile_idle,
@@ -50,8 +61,7 @@ async function load(sid: string): Promise<State | null> {
     : r.kind === "staff" && r.status === "CLOSED" && !handoverOpen({ status: r.status, handoverUntil: r.handover_until }, r.roles) ? "closed"
     : r.kind === "platform" && !r.operator ? "removed" : null);
   const v: State = { at: Date.now(), identityId: r.identity_id, tenantId: r.tenant_id, kind: r.kind, client: r.client, ended, idleS: Math.max(0, r.idle_s), limitS, roles: r.roles, mustChangePassword: r.must_change };
-  if (cache.size > 20_000) cache.clear();
-  cache.set(sid, v);
+  cache.setIf(mark, sid, v);
   return v;
 }
 
@@ -60,8 +70,8 @@ const isIdle = (s: State) => s.limitS !== null && idleNow(s) >= s.limitS;
 
 /** The session as it is now, with an idle one ended for good. A session about to be refused is always read afresh first. */
 async function current(sid: string): Promise<State | null> {
-  const hit = cache.get(sid);
-  let s = hit && Date.now() - hit.at < STATE_TTL && !hit.ended && !isIdle(hit) ? hit : await load(sid);
+  const hit = cache.peek(sid);
+  let s = hit && !hit.ended && !isIdle(hit) ? hit : await load(sid);
   if (s && !s.ended && isIdle(s)) {
     await endSessions(db, { id: sid }, "idle");
     s = { ...s, ended: "idle" };
@@ -71,10 +81,10 @@ async function current(sid: string): Promise<State | null> {
 
 /** Someone did something: the idle limit starts again. Written at most every twenty seconds. */
 export async function touch(sid: string): Promise<void> {
-  const s = cache.get(sid);
+  const s = cache.peek(sid), mark = cache.mark();
   if (s && idleNow(s) < 20) return;
   await db.$executeRaw`UPDATE platform.sessions SET last_active_at = now() WHERE id = ${sid}::uuid AND ended_at IS NULL`;
-  if (s) cache.set(sid, { ...s, idleS: 0, at: Date.now() });
+  if (s) cache.setIf(mark, sid, { ...s, idleS: 0, at: Date.now() });
 }
 
 export type Checked = { ok: true; state: State } | { ok: false; code: string };
@@ -205,7 +215,7 @@ export async function endSessions(client: PrismaClient, where: { id?: string; id
     client.session.updateMany({ where: { id: { in: ids }, endedAt: null }, data: { endedAt: at, endedReason: reason } }),
     client.refreshToken.updateMany({ where: { familyId: { in: ids }, revokedAt: null }, data: { revokedAt: at } }),
   ]);
-  for (const id of ids) cache.delete(id);
+  for (const id of ids) cache.drop(id);
   return { count: ids.length };
 }
 

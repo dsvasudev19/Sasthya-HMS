@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { PrismaClient } from "@hms/db";
+import { scrub } from "@hms/ops";
 import { platformFlags } from "./flags";
+import { routeName } from "./observe";
 
 export interface LogEntry {
   level: "INFO" | "WARN" | "ERROR" | "SECURITY";
@@ -22,6 +24,8 @@ let db: PrismaClient | null = null;
 let buffer: LogEntry[] = [];
 let timer: ReturnType<typeof setInterval> | null = null;
 const MAX = 2000;
+let dropped = 0;
+export const logDrops = () => dropped;
 
 /** The platform's own log: failures, slow requests, sign-in attempts. Written in batches so logging never slows a request, and never throws. */
 export function configureSyslog(client: PrismaClient, opts: { flushMs?: number } = {}) {
@@ -35,7 +39,12 @@ export function configureSyslog(client: PrismaClient, opts: { flushMs?: number }
 export const accountHint = (a: { email?: string | null; phone?: string | null }) =>
   a.phone ? { phoneEnding: a.phone.slice(-4) } : a.email ? { emailHint: `${a.email.slice(0, 1)}***@${a.email.split("@")[1] ?? ""}` } : {};
 
-export const logEvent = (e: LogEntry) => { if (!db) return; if (buffer.length >= MAX) buffer.shift(); buffer.push(e); };
+export const logEvent = (e: LogEntry) => {
+  if (!db) return;
+  if (buffer.length >= MAX) { buffer.shift(); dropped++; }
+  // An error often repeats what was typed. Names and numbers of patients have no place in this log, whoever writes the line.
+  buffer.push({ ...e, message: scrub(e.message), meta: e.meta && (JSON.parse(scrub(JSON.stringify(e.meta))) as Record<string, unknown>) });
+};
 
 export async function flushLogs() {
   if (!db || buffer.length === 0) return;
@@ -47,7 +56,11 @@ export async function flushLogs() {
         ip: e.ip, userAgent: e.userAgent?.slice(0, 200), meta: e.meta && JSON.stringify(e.meta).length < 6000 ? (e.meta as never) : undefined,
       })),
     });
-  } catch { /* a failing log write must never take the app down; the batch is dropped */ }
+  } catch {
+    // A failing log write must never take the app down. The batch waits for the next try, and the oldest lines go first when there is no room.
+    buffer = [...batch, ...buffer];
+    if (buffer.length > MAX) { dropped += buffer.length - MAX; buffer = buffer.slice(-MAX); }
+  }
 }
 
 export async function purgeLogs(client: PrismaClient): Promise<number> {
@@ -64,7 +77,7 @@ export const noteError = (req: FastifyRequest, err: Error) => errors.set(req, { 
 export function registerRequestLogging(app: FastifyInstance, opts: { slowMs?: number } = {}) {
   const slow = opts.slowMs ?? 2000;
   app.addHook("onResponse", (req, reply, done) => {
-    const ms = Math.round(reply.elapsedTime), status = reply.statusCode, route = req.routeOptions?.url ?? req.url.split("?")[0];
+    const ms = Math.round(reply.elapsedTime), status = reply.statusCode, route = routeName(req);
     const base = { ...who(req), requestId: req.id, method: req.method, route, status, durationMs: ms, ip: req.ip, userAgent: req.headers["user-agent"] };
     if (status >= 500) { const e = errors.get(req); logEvent({ ...base, level: "ERROR", source: "api", message: e?.message ?? `Server error ${status}`, meta: e?.stack ? { stack: e.stack } : undefined }); }
     else if (status === 429) logEvent({ ...base, level: "SECURITY", source: "rate-limit", message: "Too many requests" });

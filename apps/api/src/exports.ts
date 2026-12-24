@@ -65,7 +65,7 @@ export function windowFor(frequency: string, now = new Date()): { from: string; 
 }
 
 /** Produces every report that is due. Safe to run often: a schedule runs once per period. */
-export async function runDueSchedules(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<number> {
+export async function runDueSchedules(db: PrismaClient, now = new Date(), onlyTenants?: string[], ready?: (r: { tenantId: string; report: ReportName; from: string; to: string; createdBy: string }) => Promise<void>): Promise<number> {
   const tenants = await db.tenant.findMany({ where: { status: { in: ["ACTIVE", "TRIAL"] }, ...(onlyTenants ? { id: { in: onlyTenants } } : {}) }, select: { id: true } });
   let made = 0;
   for (const t of tenants) {
@@ -74,11 +74,16 @@ export async function runDueSchedules(db: PrismaClient, now = new Date(), onlyTe
       const w = windowFor(s.frequency, now);
       if (s.lastRunAt && new Date(s.lastRunAt.getTime() + 19_800_000).toISOString().slice(0, 10) >= w.key) continue;
       const r = await buildReport(db, t.id, s.report as ReportName, w.from, w.to);
-      await withTenant(db, t.id, async (tx) => {
+      const won = await withTenant(db, t.id, async (tx) => {
+        // Whoever moves the schedule on first keeps its copy; a second worker that built the same report drops it.
+        if ((await tx.reportSchedule.updateMany({ where: { id: s.id, active: true, lastRunAt: s.lastRunAt }, data: { lastRunAt: now } })).count === 0) return false;
         await tx.reportRun.create({ data: { tenantId: t.id, scheduleId: s.id, report: s.report, fromDate: new Date(w.from), toDate: new Date(w.to), rows: r.rows.length, csv: toCsv(r.header, r.rows) } });
-        await tx.reportSchedule.update({ where: { id: s.id }, data: { lastRunAt: now } });
+        return true;
       });
+      if (!won) continue;
       made++;
+      // The report is there either way; a mail that cannot be sent is not a reason to build it again.
+      if (s.notifyEmail) await ready?.({ tenantId: t.id, report: s.report as ReportName, from: w.from, to: w.to, createdBy: s.createdBy }).catch(() => undefined);
     }
   }
   return made;

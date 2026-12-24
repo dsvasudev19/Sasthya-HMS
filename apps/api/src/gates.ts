@@ -4,24 +4,21 @@ import type { Care } from "./care";
 import { platformFlags } from "./flags";
 import { authenticate } from "./session";
 import type { PrismaClient } from "@hms/db";
+import { SharedCache } from "@hms/ops";
 
 export interface Info { overrides: Record<string, boolean>; maxSeats: number | null; maxBranches: number | null; kind: "HOSPITAL" | "CLINIC" | "PHARMACY"; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }
-const cache = new Map<string, { at: number; v: Info }>();
-const TTL = 5_000; // another server's change to a plan or an account is seen within this time
+/** The worker drops this too, when it suspends an account or lets it back in. */
+const cache = new SharedCache<Info>("tenant", 5_000);
 
-export async function tenantInfo(db: PrismaClient, tenantId: string): Promise<Info> {
-  const hit = cache.get(tenantId);
-  if (hit && Date.now() - hit.at < TTL) return hit.v;
+export const tenantInfo = (db: PrismaClient, tenantId: string): Promise<Info> => cache.get(tenantId, async () => {
   const t = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { kind: true, planCode: true, status: true, trialEndsAt: true, suspendedReason: true } });
   const [ov, lim] = await Promise.all([db.tenantFeatureOverride.findMany({ where: { tenantId }, select: { feature: true, enabled: true } }), db.tenantLimits.findUnique({ where: { tenantId } })]);
-  const v: Info = { ...t, overrides: Object.fromEntries(ov.map((o) => [o.feature, o.enabled])), maxSeats: lim?.maxSeats ?? null, maxBranches: lim?.maxBranches ?? null };
-  cache.set(tenantId, { at: Date.now(), v });
-  return v;
-}
+  return { ...t, overrides: Object.fromEntries(ov.map((o) => [o.feature, o.enabled])), maxSeats: lim?.maxSeats ?? null, maxBranches: lim?.maxBranches ?? null };
+});
 /** Everything this hospital can use right now: its plan, the trial, its kind, and the operator's switches. */
 export const featuresOf = (t: Info): Feature[] => resolveFeatures(effectivePlan(t), t.overrides, t.kind === "PHARMACY" ? ["pharmacy"] : []);
 
-export const clearTenantCache = (tenantId?: string) => (tenantId ? cache.delete(tenantId) : cache.clear());
+export const clearTenantCache = (tenantId?: string) => cache.drop(tenantId);
 
 async function staffTenant(req: FastifyRequest): Promise<string | null> {
   if (!req.headers.authorization) return null;

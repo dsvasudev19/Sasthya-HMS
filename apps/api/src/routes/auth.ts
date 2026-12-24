@@ -178,7 +178,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     const code = generateOtp();
     const challenge = await db.otpChallenge.create({ data: { phone, codeHash: hashOtp(phone, code, secret), expiresAt: new Date(Date.now() + 5 * 60_000) } });
     try {
-      await provider.send({ to: toE164India(phone), body: render("OTP", "en", { code }), channel: "SMS", template: "OTP", reference: challenge.id });
+      await provider.send({ to: toE164India(phone), body: render("OTP", "en", { code }), channel: "SMS", template: "OTP", vars: { code }, language: "en", reference: challenge.id });
     } catch (e) {
       req.log.error({ err: e }, "OTP delivery failed");
       await db.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } }); // the code can never be used
