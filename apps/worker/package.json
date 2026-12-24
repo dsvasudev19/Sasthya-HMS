@@ -9,13 +9,18 @@
   "type": "module",
   "private": true,
   "dependencies": {
+    "@hms/api": "workspace:*",
+    "@hms/billing-core": "workspace:*",
     "@hms/db": "workspace:*",
     "@hms/notifications": "workspace:*",
-    "@hms/billing-core": "workspace:*"
+    "@hms/ops": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "exports": {
+    "./jobs": "./src/jobs.ts"
   }
 }
