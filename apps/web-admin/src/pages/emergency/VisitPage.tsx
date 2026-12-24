@@ -20,7 +20,7 @@ import { cameHow, isOpen, LevelTile, readingsLine, readTyped, ReadingBoxes, refr
 import type { Doing } from './Emergency'
 
 interface Entry { id: string; kind: 'NOTE' | 'READINGS' | 'TRIAGE' | 'IDENTITY'; text: string | null; vitals: ErVitals | null; at: string; by: string | null; wentAhead: string | null; withdrawn: { by: string | null; reason: string } | null }
-interface Given { id: string; name: string; dose: string; route: string; at: string; outcome: string | null; by: string | null; second: string | null; orderedBy: string | null; instructions: string | null; wentAhead: string[] }
+interface Given { id: string; name: string; dose: string; route: string; at: string; outcome: string | null; by: string | null; second: string | null; withdrawn: { by: string | null; reason: string } | null; orderedBy: string | null; instructions: string | null; wentAhead: string[] }
 interface Detail extends Visit { triagedByName: string | null; notes: string | null; entries: Entry[]; medicines: Given[]; admission: { id: string; admissionNo: string } | null }
 
 const at = (t: string | null) => (t === null ? {} : { at: new Date(t).toISOString() })
@@ -76,19 +76,21 @@ function Log({ d }: { d: Detail }) {
   const { can } = useAuth(), ask = useAsk(), qc = useQueryClient(), may = can('er:treat') && isOpen(d)
   const rows = [...d.entries.map((e) => ({ at: e.at, id: e.id, e, m: null as Given | null })), ...d.medicines.map((m) => ({ at: m.at, id: m.id, e: null as Entry | null, m }))].sort((x, y) => y.at.localeCompare(x.at))
   const takeOut = (e: Entry) => void ask({ title: 'Take this entry out?', body: 'For something written by mistake or for another patient. It stays in the record, marked as taken out.', yes: 'Take it out', danger: true, input: { label: 'What was wrong?', placeholder: 'Readings of the patient in bay 2' }, run: (reason) => post(`/er/entries/${e.id}/withdraw`, { reason }) }).then((x) => { if (x !== null) { refreshEr(qc); toast('Taken out') } })
+  const notGiven = (m: Given) => void ask({ title: `${m.name} was not given?`, body: 'For something recorded by mistake or for another patient. Both entries stay in the record.', yes: 'It was not given', danger: true, input: { label: 'What was wrong?', placeholder: 'It was for the patient in bay 2' }, run: (reason) => post(`/er/medicines/${m.id}/not-given`, { reason }) }).then((x) => { if (x !== null) { refreshEr(qc); toast('Marked as not given') } })
   if (!rows.length) return <p className="rounded-2xl bg-surface px-6 py-10 text-center text-sm text-muted">{d.notes ?? 'Nothing written yet. Notes, readings and medicines appear here with the time and the name.'}</p>
   return (
     <ol className="divide-y divide-line rounded-2xl text-sm ring-1 ring-line">{rows.map(({ id, at: t, e, m }) => {
-      const I = ICON[m ? 'MEDICINE' : e!.kind], gone = e?.withdrawn
+      const I = ICON[m ? 'MEDICINE' : e!.kind], gone = e?.withdrawn ?? m?.withdrawn
       return (
         <li key={id} className="flex gap-3 px-4 py-3">
           <span className="w-16 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-muted">{fmtTime(t)}</span><I size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
           <div className="min-w-0 flex-1">
-            {m ? <p><b>{m.name}</b> {m.dose}, {how(m.route)}{m.outcome === 'NOT_DONE' ? ' (marked as not given)' : ''}{m.instructions ? `. ${m.instructions}` : ''}</p> : <div className={clsx(gone && 'text-muted line-through')}>{e!.text && <p className="whitespace-pre-wrap">{e!.text}</p>}{e!.vitals && <p className="font-medium tabular-nums">{readingsLine(e!.vitals)}</p>}</div>}
+            {m ? <p className={clsx(gone && 'text-muted line-through')}><b>{m.name}</b> {m.dose}, {how(m.route)}{m.instructions ? `. ${m.instructions}` : ''}</p> : <div className={clsx(gone && 'text-muted line-through')}>{e!.text && <p className="whitespace-pre-wrap">{e!.text}</p>}{e!.vitals && <p className="font-medium tabular-nums">{readingsLine(e!.vitals)}</p>}</div>}
             <p className="mt-0.5 text-xs text-muted">{m ? <>{m.by}{m.second ? `, checked by ${m.second}` : ''}{m.orderedBy && m.orderedBy !== m.by ? `, ordered by ${dr(m.orderedBy)}` : ''}</> : e!.by}</p>
             {e?.kind === 'IDENTITY' && e.wentAhead ? <p className="mt-1 rounded-lg bg-red-50 px-3 py-2 font-medium text-red-800 ring-1 ring-red-200">Given before the record was found: {e.wentAhead}</p> : [...(m?.wentAhead ?? []), ...(e?.wentAhead ? [e.wentAhead] : [])].map((x) => <p key={x} className="mt-1 text-xs text-amber-800">Went ahead. {x}</p>)}
-            {gone && <p className="mt-0.5 text-xs text-amber-800">Taken out by {gone.by}: {gone.reason}</p>}
+            {gone && <p className="mt-0.5 text-xs text-amber-800">{m ? 'Not given. Corrected' : 'Taken out'} by {gone.by}: {gone.reason}</p>}
           </div>
+          {may && m && !gone && <RowMenu label={`Actions for ${m.name}, ${fmtTime(t)}`} items={[{ label: 'It was not given', danger: true, onSelect: () => notGiven(m) }]} />}
           {may && e && !gone && (e.kind === 'NOTE' || e.kind === 'READINGS') && <RowMenu label={`Actions for the entry of ${fmtTime(t)}`} items={[{ label: 'Take out: entered by mistake', danger: true, onSelect: () => takeOut(e) }]} />}
         </li>)
     })}</ol>

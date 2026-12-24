@@ -37,7 +37,7 @@ export default function Trend({ sets, noScore, days, onDays }: { sets: Point[]; 
     <section className="rounded-2xl p-4 ring-1 ring-line">
       <div className="mb-2 flex flex-wrap items-center gap-2"><h2 className="mr-auto text-sm font-semibold">Trend</h2>
         <div className="flex gap-1" role="group" aria-label="Days to show">{[1, 3, 7, 14].map((d) => <button key={d} aria-pressed={days === d} onClick={() => onDays(d)} className={clsx('min-h-9 rounded-lg px-3 text-xs font-semibold', days === d ? 'bg-brand-700 text-white' : 'text-muted hover:bg-surface')}>{d === 1 ? '24 hours' : `${d} days`}</button>)}</div></div>
-      <div ref={box} className="relative" onMouseMove={(e) => hover(e.clientX)} onMouseLeave={() => setOn(null)}>
+      <div ref={box} className="relative contain-inline-size" onMouseMove={(e) => hover(e.clientX)} onMouseLeave={() => setOn(null)}>
         <svg width={W} height={H} role="img" aria-label="Trend of the observations. The table below holds the same numbers." className="block max-w-full">
           {ticks.map((t) => { const X = L + ((t - t0) / (t1 - t0)) * (W - L - R); return <g key={t}><line x1={X} x2={X} y1={0} y2={H - FOOT} className="stroke-line" strokeDasharray="2 4" /><text x={X} y={H - 6} textAnchor="middle" className="fill-muted text-xs">{label(t)}</text></g> })}
           {lanes.map((l, i) => {

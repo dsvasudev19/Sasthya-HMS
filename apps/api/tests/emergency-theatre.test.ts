@@ -59,6 +59,10 @@ describe("emergency", () => {
     assert.equal((await give({ overrides: d1.body.alerts.map((a: { key: string }) => ({ key: a.key, reason: "Tolerated it last month, allergy doubtful", code: "RECORD_IS_WRONG" })) }, doc)).status, 201);
     assert.equal((await call(nurse, "POST", `/er/visits/${id}/medicines`, { name: "Ondansetron 4 mg", dose: "4 mg", route: "IV", orderedBy: T.doctor.id })).status, 201);
     const m = (await visit(id)).medicines; assert.equal(m.length, 2); assert.ok(m.every((x: { outcome: string }) => x.outcome === "GIVEN")); assert.ok(m[1].wentAhead.length);
+    const out = (t: string) => call(t, "POST", `/er/medicines/${m[0].id}/not-given`, { reason: "It was for the patient in bay 2" });
+    assert.equal((await out(rec)).status, 403); assert.equal((await out(other)).status, 404);
+    assert.deepEqual((await Promise.all([out(nurse), out(nurse2)])).map((x) => x.status).sort(), [200, 409]);
+    const gone = (await visit(id)).medicines[0]; assert.equal(gone.outcome, "NOT_DONE"); assert.match(gone.withdrawn.reason, /bay 2/); assert.ok(gone.withdrawn.by);
   });
   it("a note that names a medicine runs the same check", async () => {
     const id = await arrive(await person("Penicillin")), note = (b: object, t = doc) => call(t, "POST", `/er/visits/${id}/entries`, b);

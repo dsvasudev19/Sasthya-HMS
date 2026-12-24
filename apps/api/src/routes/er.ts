@@ -57,7 +57,7 @@ async function checkWords(tx: TenantTx, req: FastifyRequest, v: ErVisit, text: s
 
 /** What was given before anyone knew who this was, read against the allergies in the record that has now been found. */
 async function givenBefore(tx: TenantTx, visitId: string, patientId: string): Promise<string[]> {
-  const given = await tx.medicineOrder.findMany({ where: { erVisitId: visitId }, include: { medicine: true } });
+  const given = await tx.medicineOrder.findMany({ where: { erVisitId: visitId }, include: { medicine: true, doses: true } }).then((all) => all.filter((g) => inForce(g.doses)[0]?.outcome !== "NOT_DONE"));
   if (!given.length) return [];
   const { alerts } = await runCheck(tx, { stage: "PRESCRIBE", patientId, lines: given.map((g) => ({ name: g.name, medicine: g.medicine })), exceptOrderIds: given.map((g) => g.id) });
   return alerts.filter((a) => a.kind === "ALLERGY" || a.kind === "ALLERGY_RELATED").map((a) => `${a.title}. ${a.detail}`);
@@ -219,7 +219,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     return {
       ...visible(req, rest), doctorName: who.get(v.doctorId ?? "") ?? null, triagedByName: who.get(v.triagedBy ?? "") ?? null,
       entries: sees ? entries.filter((e) => e.kind !== "WITHDRAWN").map((e) => { const w = gone.get(e.id); return { id: e.id, kind: e.kind, text: e.text, vitals: e.vitals, at: e.at, by: who.get(e.by) ?? null, wentAhead: e.reason, withdrawn: w ? { by: who.get(w.by) ?? null, reason: w.reason } : null }; }) : [],
-      medicines: sees ? orders.map((o) => { const d = inForce(o.doses)[0]; return { id: o.id, name: o.name, dose: o.dose, route: o.route, at: d?.at ?? o.startAt, outcome: d?.outcome ?? null, by: who.get(d?.recordedBy ?? "") ?? null, second: who.get(d?.secondBy ?? "") ?? null, orderedBy: who.get(o.orderedBy) ?? null, instructions: o.instructions, wentAhead: o.overrides.map((x) => (x.reason ? `${x.title}: ${x.reason}` : x.title)) }; }) : [],
+      medicines: sees ? orders.map((o) => { const d = inForce(o.doses)[0]; return { id: o.id, name: o.name, dose: o.dose, route: o.route, at: d?.at ?? o.startAt, outcome: d?.outcome ?? null, by: who.get(d?.recordedBy ?? "") ?? null, second: who.get(d?.secondBy ?? "") ?? null, withdrawn: d?.outcome === "NOT_DONE" ? { by: who.get(d.recordedBy) ?? null, reason: d.correctionReason } : null, orderedBy: who.get(o.orderedBy) ?? null, instructions: o.instructions, wentAhead: o.overrides.map((x) => (x.reason ? `${x.title}: ${x.reason}` : x.title)) }; }) : [],
     };
   });
 
@@ -270,6 +270,20 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
       await recordDose(tx, req, o.id, { outcome: "GIVEN", at, second: i.second }, { patientId: v.patientId, closedAt: null });
       return o;
     }, (oid) => tx.medicineOrder.findUniqueOrThrow({ where: { id: oid } }))));
+  });
+
+  // Recorded by mistake, or for another patient: it was not given. Both entries stay.
+  app.post("/er/medicines/:id/not-given", treat, async (req) => {
+    const { id } = idParam.parse(req.params), { reason } = z.object({ reason: z.string().trim().min(3, "Say what was wrong").max(300) }).parse(req.body);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const o = await tx.medicineOrder.findFirst({ where: { id, erVisit: { ...inScope(req) } }, include: { doses: true, erVisit: true } }), d = o && inForce(o.doses)[0];
+      if (!o || !d) throw httpError(404, "Entry not found");
+      await locked(tx, req, o.erVisitId!); OPEN(o.erVisit!);
+      if (d.outcome === "NOT_DONE") throw httpError(409, "This entry has already been taken out");
+      await tx.medicineDose.create({ data: { tenantId: o.tenantId, orderId: id, dueAt: d.dueAt, outcome: "NOT_DONE", at: d.at, recordedBy: staff(req).sub, correctsId: d.id, correctionReason: reason } }).catch((x) => { throw (x as { code?: string }).code === "P2002" ? httpError(409, "This entry has already been taken out") : x; });
+      await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: staff(req).sub, action: "medicine.dose_correct", entity: "medicine_order", entityId: id, meta: { from: d.outcome, to: "NOT_DONE", why: reason } } });
+      return { ok: true };
+    });
   });
 
   // Bed, admission, link and charges together, or not at all: nobody is left in two places, or in none.

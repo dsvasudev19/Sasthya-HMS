@@ -46,7 +46,7 @@ export const put = <T = unknown>(path: string, body: unknown) => api<T>(path, { 
 export const refreshStay = (qc: QueryClient) => { for (const k of ['ipd', 'inbox']) void qc.invalidateQueries({ queryKey: [k] }) }
 
 /** Red only for a score that asks for an emergency response, amber for an urgent one. */
-const SCORE_TONE: Record<Level, string> = { 0: 'bg-slate-100 text-ink ring-line', 1: 'bg-slate-100 text-ink ring-line', 2: 'bg-amber-100 text-amber-900 ring-amber-300', 3: 'bg-amber-400 text-amber-950 ring-amber-500 dark:text-black', 4: 'bg-red-600 text-white ring-red-700 dark:bg-red-700 dark:text-black' }
+const SCORE_TONE: Record<Level, string> = { 0: 'bg-slate-100 text-ink ring-line', 1: 'bg-slate-100 text-ink ring-line', 2: 'bg-amber-100 text-amber-900 ring-amber-300', 3: 'bg-amber-400 text-amber-950 ring-amber-500 dark:text-black', 4: 'bg-[#b91c1c] text-white ring-[#b91c1c]' }
 export const scoreText = (s: Score | null | undefined) => (!s ? null : s.why === 'UNDER_16' || s.why === 'PREGNANT' ? null : s.total !== null ? String(s.total) : s.atLeast > 0 ? `${s.atLeast}+` : null)
 /** The score in a box. "5+" means that something was not measured, so the real score is 5 or more. */
 export function ScoreBox({ score, size = 'md' }: { score: Score | null | undefined; size?: 'sm' | 'md' | 'lg' }) {

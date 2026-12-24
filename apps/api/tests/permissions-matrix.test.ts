@@ -72,7 +72,7 @@ const ROUTES: Record<string, string> = {
   "ipd:read & clinical:write": "POST /ipd/admissions/:id/medicines, POST /ipd/admissions/:id/medicines/check, POST /ipd/medicines/:id/stop, POST /ipd/medicines/:id/change",
   "ipd:medicines": "POST /ipd/medicines/:id/doses, POST /ipd/doses/:id/correct",
   "ipd:medicines|er:treat": "GET /ipd/second-people, POST /ipd/second-check",
-  "er:treat": "POST /er/visits/:id/entries, POST /er/entries/:id/withdraw, POST /er/visits/:id/medicines, POST /er/visits/:id/medicines/check",
+  "er:treat": "POST /er/visits/:id/entries, POST /er/entries/:id/withdraw, POST /er/medicines/:id/not-given, POST /er/visits/:id/medicines, POST /er/visits/:id/medicines/check",
   "er:write & ipd:write": "POST /er/visits/:id/admit",
   "ot:read & ot:write|vitals:write": "POST /ot/surgeries/:id/checks",
   "ipd:read & clinical:read|insurance:write|ipd:discharge": "GET /ipd/admissions/:id/summary.pdf",

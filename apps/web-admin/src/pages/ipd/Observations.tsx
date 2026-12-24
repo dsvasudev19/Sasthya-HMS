@@ -162,7 +162,7 @@ function PlanModal({ a, w, may, onClose }: { a: Adm; w: Watch; may: boolean; onC
   )
 }
 
-const CELL: Record<Points, string> = { 0: '', 1: 'bg-yellow-100 text-yellow-950', 2: 'bg-orange-300 text-orange-950', 3: 'bg-red-600 text-white font-bold' }
+const CELL: Record<Points, string> = { 0: '', 1: 'bg-yellow-100 text-yellow-950', 2: 'bg-orange-300 text-orange-950', 3: 'bg-[#b91c1c] text-white font-bold' }
 export default function Observations({ a }: { a: Adm }) {
   const [days, setDays] = useState(3), [planning, setPlanning] = useState(false), [fix, setFix] = useState<Set | null>(null)
   const q = useObservations(a.id, days), qc = useQueryClient(), ask = useAsk()
