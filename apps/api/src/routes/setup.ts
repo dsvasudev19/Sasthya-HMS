@@ -9,7 +9,7 @@ import { staff, staffGuard } from "../guards";
 import { featureGate } from "../gates";
 import { nextSeq } from "@hms/db";
 
-interface Step { key: string; title: string; detail: string; done: boolean; href: string; optional?: boolean }
+interface Step { key: string; title: string; detail: string; done: boolean; href: string; /** Worth doing, but patients can be seen and billed without it. */ optional?: boolean }
 
 /** Day-one readiness: what a new hospital still has to set up, worked out from its own data so it can never go stale. */
 export default async function setupRoutes(app: FastifyInstance, { db, messagingLive, paymentsLive }: { db: PrismaClient; messagingLive: boolean; paymentsLive: boolean }) {
@@ -22,27 +22,27 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
       profile: await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }),
       bills: await getProfile(tx, tenantId, tenant.name),
       patients: await tx.patient.count(),
-      appointments: await tx.appointment.count(),
+      visits: await tx.appointment.count({ where: { invoice: { status: { not: "VOID" } } } }),
+      sales: await tx.dispense.count({ where: { voidedAt: null } }),
       doctors: await tx.doctorSchedule.count(),
       medicines: await tx.medicine.count(),
       stock: await tx.stockBatch.count(),
-      suppliers: await tx.supplier.count(),
-      docs: await tx.patientDocument.count(),
     }));
     const p = (data.profile?.value ?? {}) as { address?: string; phone?: string; upiVpa?: string; drugLicence?: string };
+    const store = tenant.kind === "PHARMACY";
+    // The shortest way to a first patient seen and billed comes first, in the order it is done.
     const steps: Step[] = [
-      { key: "profile", title: "Hospital profile", detail: "Name, address and phone are printed on every bill and prescription.", done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
-      ...(tenant.kind === "PHARMACY" ? [] : [{ key: "doctors", title: "Doctors and their hours", detail: "A weekly schedule lets patients book real free slots.", done: data.doctors > 0, href: "/settings?tab=doctors" }]),
-      { key: "staff", title: "Your team", detail: "Give every person their own sign-in and a role.", done: members > 1, href: "/settings?tab=team" },
-      { key: "patients", title: "Patients", detail: "Import your existing register from a spreadsheet, or start registering.", done: data.patients > 0, href: "/patients" },
-      ...(pharmacy ? [
-        { key: "medicines", title: "Medicine catalogue and opening stock", detail: "Import from a spreadsheet with batch, expiry and quantity.", done: data.medicines > 0 && data.stock > 0, href: "/pharmacy/inventory" },
-        { key: "licence", title: "Drug licence on medicine bills", detail: "The licence number must be printed on every medicine bill.", done: !!p.drugLicence, href: "/settings?tab=profile", optional: true },
-      ] : []),
-      { key: "gst", title: "GST registration", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
-      { key: "payments", title: "Take payments online", detail: paymentsLive ? "Online payment links are switched on." : "Add a UPI id for bill QR codes. Card and UPI links need the payment gateway keys.", done: !!p.upiVpa || paymentsLive, href: "/settings?tab=profile", optional: true },
-      { key: "messages", title: "SMS and WhatsApp", detail: messagingLive ? "Messages are being sent through your provider." : "Messages are only logged until a provider is connected. Patients will not receive reminders yet.", done: messagingLive, href: "/settings", optional: true },
-      { key: "first", title: "First appointment", detail: "Book one to see the whole flow, from check-in to prescription.", done: data.appointments > 0, href: "/appointments" },
+      { key: "profile", title: `Your ${store ? "shop" : tenant.kind === "CLINIC" ? "clinic" : "hospital"}'s details`, detail: "The name, address and phone printed on every bill and prescription.", done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
+      { key: "gst", title: "GST", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
+      ...(store ? [] : [{ key: "doctors", title: "Doctors, their hours and fees", detail: "The days and times each doctor sees patients, and the consultation fee.", done: data.doctors > 0, href: "/settings?tab=doctors" }]),
+      ...(pharmacy ? [{ key: "medicines", title: "Medicines and opening stock", detail: "Bring them in from a spreadsheet with batch, expiry and quantity.", done: data.medicines > 0 && data.stock > 0, href: "/pharmacy/inventory", optional: !store }] : []),
+      store ? { key: "first", title: "Your first sale", detail: "Open the counter, sell one medicine and print the bill.", done: data.sales > 0, href: "/pharmacy/pos" }
+        : { key: "first", title: "Your first patient and bill", detail: "At the front desk, press New patient. They are registered, given a token and billed in one step.", done: data.visits > 0, href: "/checkin" },
+      { key: "staff", title: "Your team", detail: "Give every person their own sign-in and a role.", done: members > 1, href: "/settings?tab=team", optional: tenant.kind !== "HOSPITAL" },
+      ...(store ? [] : [{ key: "patients", title: "Your patient register", detail: "Bring the patients you already have in from a spreadsheet.", done: data.patients > 0, href: "/patients", optional: true }]),
+      ...(pharmacy ? [{ key: "licence", title: "Drug licence on medicine bills", detail: "The licence number is printed on every medicine bill.", done: !!p.drugLicence, href: "/settings?tab=profile", optional: true }] : []),
+      { key: "payments", title: "Take payments by UPI", detail: paymentsLive ? "Online payment links are switched on." : "Add your UPI id, and a QR code for the exact amount shows while you take a payment. Payment links need a payment gateway account.", done: !!p.upiVpa || paymentsLive, href: "/settings?tab=profile", optional: true },
+      { key: "messages", title: "SMS and WhatsApp", detail: messagingLive ? "Messages are sent through your provider." : "No message reaches a patient until an SMS or WhatsApp provider is connected.", done: messagingLive, href: "/messages", optional: true },
     ];
     const required = steps.filter((s) => !s.optional);
     return { steps, percent: Math.round((required.filter((s) => s.done).length / required.length) * 100), ready: required.every((s) => s.done), manage: hasPermission(req, "settings:write") || hasPermission(req, "team:manage") };
