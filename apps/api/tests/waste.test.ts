@@ -65,6 +65,7 @@ describe("biomedical waste", () => {
     const red = a.waste.find((w: { colour: string }) => w.colour === "RED");
     assert.equal(red.grams, await h.raw(async (tx) => (await tx.wasteBag.aggregate({ where: { colour: "RED", voidedAt: null, collectedAt: { gte: new Date(`${year}-01-01T00:00:00+05:30`) } }, _sum: { grams: true } }))._sum.grams));
     assert.equal(red.monthlyAverageGrams, Math.round(red.grams / a.monthsCounted));
+    assert.ok(a.monthsCounted >= 1 && a.monthsCounted <= 2, "months before the register started are not averaged in");
     assert.deepEqual([a.dueBy, a.accidents.total, a.accidents.major, a.accidents.affected, a.needleSticks], [`${year + 1}-06-30`, 2, 1, 1, 2]);
     await h.ok(h.nurse.token, "PUT", "/waste/settings", { authorisationNo: "BMW/12", beds: 30, facility: "City Treatment" });
     assert.ok(((await h.call(h.nurse.token, "GET", `/waste/export/annual?year=${year}`)).body as string).includes("BMW/12"));

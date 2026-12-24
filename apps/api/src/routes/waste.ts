@@ -175,10 +175,12 @@ export default async function wasteRoutes(app: FastifyInstance, { db }: { db: Pr
     const span = range(`${year}-01-01`, `${year}-12-31`), scope = inScope(req);
     const [bags, accidents, sticks, first, own] = await Promise.all([
       tx.wasteBag.groupBy({ by: ["colour"], where: { ...scope, ...live, collectedAt: span }, _sum: { grams: true }, _count: true }), tx.wasteAccident.findMany({ where: { ...scope, happenedAt: span } }),
-      tx.needleStickCount.aggregate({ where: { ...scope, month: { gte: toDate(`${year}-01-01`)!, lte: toDate(`${year}-12-31`)! } }, _sum: { count: true } }), tx.wasteBag.findFirst({ where: { ...scope, ...live, collectedAt: span }, orderBy: { collectedAt: "asc" }, select: { collectedAt: true } }), settings(tx, staff(req).tid, req.access!.branchId),
+      tx.needleStickCount.aggregate({ where: { ...scope, month: { gte: toDate(`${year}-01-01`)!, lte: toDate(`${year}-12-31`)! } }, _sum: { count: true } }), tx.wasteBag.findFirst({ where: { ...scope, ...live, collectedAt: { lt: span.lt } }, orderBy: { collectedAt: "asc" }, select: { collectedAt: true } }), settings(tx, staff(req).tid, req.access!.branchId),
     ]);
-    const today = istDate(), months = year < Number(today.slice(0, 4)) ? 12 : year > Number(today.slice(0, 4)) ? 0 : Number(today.slice(5, 7));
-    return { year, dueBy: `${year + 1}-06-30`, monthsCounted: months, firstEntry: first ? istDate(first.collectedAt) : null, settings: own,
+    // A monthly average only counts months the register existed: one started in October would otherwise look a quarter of its size.
+    const today = istDate(), start = first ? istDate(first.collectedAt) : null, monthNo = (d: string) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+    const months = start ? Math.max(0, Math.min(year * 12 + 12, monthNo(today)) - Math.max(year * 12 + 1, monthNo(start)) + 1) : 0;
+    return { year, dueBy: `${year + 1}-06-30`, monthsCounted: months, firstEntry: start, settings: own,
       waste: COLOURS.map((c) => { const grams = bags.find((b) => b.colour === c)?._sum.grams ?? 0; return { colour: c, label: WASTE_COLOURS[c], bags: bags.find((b) => b.colour === c)?._count ?? 0, grams, monthlyAverageGrams: months ? Math.round(grams / months) : 0 }; }),
       accidents: { total: accidents.length, major: accidents.filter((a) => a.major).length, affected: accidents.reduce((s, a) => s + a.affected, 0), deaths: accidents.reduce((s, a) => s + a.deaths, 0), steps: accidents.filter((a) => a.prevention || a.emergencySteps).map((a) => ({ accidentNo: a.accidentNo, text: [a.emergencySteps, a.prevention].filter(Boolean).join(" ") })) }, needleSticks: sticks._sum.count ?? 0 };
   });

@@ -58,8 +58,8 @@ export async function uptimeReport(tx: TenantTx, branchIds: string[], from: stri
     const closed = a.assetWorkOrders.filter((w) => w.status === "DONE" && w.closedAt! >= A && w.closedAt! < Z);
     const labourPaise = closed.reduce((s, w) => s + w.labourPaise, 0), partsPaise = closed.flatMap((w) => w.assetWorkParts).reduce((s, p) => s + p.quantity * p.unitPaise, 0);
     const c0 = a.contractFrom, c1 = a.contractUntil && new Date(a.contractUntil.getTime() + DAY);
-    const contractPaise = a.contractPaise && c0 && c1 ? Math.round((a.contractPaise * within(c0, c1)) / ((c1.getTime() - c0.getTime()) / 3_600_000)) : 0;
-    return { id: a.id, branch: a.branch.code, assetNo: a.assetNo, name: a.name, category: a.category, department: a.department, status: a.status, countedHours: round(counted), downHours: round(down), uptimePct: counted > 0 ? round(((counted - down) / counted) * 100) : null,
+    const contractPaise = a.contractPaise && c0 && c1 ? Math.round((a.contractPaise * within(c0, c1)) / ((c1.getTime() - c0.getTime()) / 3_600_000) / 100) * 100 : 0;
+    return { id: a.id, branch: a.branch.code, assetNo: a.assetNo, name: a.name, category: a.category, department: a.department, status: a.status, countedHours: round(counted), downHours: round(down), uptimePct: counted >= 1 ? round(((counted - down) / counted) * 100) : null,
       breakdowns: a.assetWorkOrders.filter((w) => w.kind === "BREAKDOWN" && w.reportedAt >= A).length, planned: closed.filter((w) => w.kind !== "BREAKDOWN").length, labourPaise, partsPaise, contractPaise, totalPaise: labourPaise + partsPaise + contractPaise };
   });
 }

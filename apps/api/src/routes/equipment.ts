@@ -326,7 +326,7 @@ export default async function equipmentRoutes(app: FastifyInstance, { db, store 
     const who = await namesOf(db, [w.reportedBy, w.assignedTo, w.closedBy]);
     const { assetWorkParts: parts, assetDowntimes, asset, ...rest } = w;
     const downMs = assetDowntimes.reduce((s, d) => s + ((d.toAt ?? new Date()).getTime() - d.fromAt.getTime()), 0);
-    return { ...rest, dueOn: dayOf(w.dueOn), parts, asset: { ...asset, contractUntil: dayOf(asset.contractUntil), warrantyUntil: dayOf(asset.warrantyUntil) }, partsPaise: parts.reduce((s, p) => s + p.quantity * p.unitPaise, 0), downMinutes: Math.round(downMs / 60_000), reportedByName: who.get(w.reportedBy) ?? null, assigneeName: w.assignedTo ? who.get(w.assignedTo) ?? null : null, closedByName: w.closedBy ? who.get(w.closedBy) ?? null : null };
+    return { ...rest, dueOn: dayOf(w.dueOn), parts, asset: { ...asset, contractUntil: dayOf(asset.contractUntil), warrantyUntil: dayOf(asset.warrantyUntil) }, partsPaise: parts.reduce((s, p) => s + p.quantity * p.unitPaise, 0), downMinutes: assetDowntimes.length ? Math.max(1, Math.round(downMs / 60_000)) : 0, reportedByName: who.get(w.reportedBy) ?? null, assigneeName: w.assignedTo ? who.get(w.assignedTo) ?? null : null, closedByName: w.closedBy ? who.get(w.closedBy) ?? null : null };
   };
   app.get("/equipment/work/:id", read, async (req) => { const { id } = idParam.parse(req.params); return withTenant(db, staff(req).tid, (tx) => jobOf(tx, req, id)); });
 
