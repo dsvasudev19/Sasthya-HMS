@@ -16,6 +16,8 @@ import { api, downloadFile, openFile } from '../lib/api'
 import { Avatar, Button, Field, inputCls, Modal, StatusBadge } from '../components/ui'
 import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
 import { ageOf, fmtDate, rupees } from '../lib/format'
+import { useMoney } from '../lib/money'
+import { MoneyNotice } from '../components/Money'
 import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyResult } from '../lib/safety'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
 
@@ -112,8 +114,8 @@ export default function Consultation() {
     mutationFn: async () => { const c = await save.mutateAsync() as { id: string }; await openFile(`/consultations/${c.id}/prescription.pdf`) },
   })
   const exportFhir = useMutation({ mutationFn: () => downloadFile(`/consultations/${data!.consultation!.id}/fhir`, `${data!.consultation!.rxNo ?? 'draft-visit'}.fhir.json`) })
-  const order = useMutation({
-    mutationFn: () => api(`/appointments/${appointmentId}/lab-orders`, { method: 'POST', body: JSON.stringify({ testIds: picked }) }),
+  const order = useMoney({
+    scope: `visit-lab:${appointmentId}`, label: 'Lab tests for this visit', path: `/appointments/${appointmentId}/lab-orders`, body: () => ({ testIds: picked }),
     onSuccess: () => { setPicked([]); refresh() },
   })
 
@@ -121,7 +123,7 @@ export default function Consultation() {
   const { appointment: a, consultation: c } = data
   const p = a.patient
   const age = ageOf(p.dateOfBirth)
-  const err = (save.error || (refused ? null : complete.error) || saveVitals.error || order.error || printRx.error || exportFhir.error) as Error | null
+  const err = (save.error || (refused ? null : complete.error) || saveVitals.error || printRx.error || exportFhir.error) as Error | null
   const setItem = (i: number, patch: Partial<RxItem>) => setItems((xs) => xs.map((x, j) => {
     if (j !== i) return x
     const next = { ...x, ...patch }
@@ -338,7 +340,8 @@ export default function Consultation() {
                       return <button key={t.id} type="button" onClick={() => setPicked((x) => (on ? x.filter((y) => y !== t.id) : [...x, t.id]))} className={clsx('rounded-full border px-3 py-1.5 text-xs font-semibold transition', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white hover:border-brand-300')}>{t.name}</button>
                     })}
                   </div>
-                  {picked.length > 0 && <Button className="mt-3" variant="ghost" disabled={order.isPending} onClick={() => order.mutate()}><Plus size={16} /> Order {picked.length} test{picked.length > 1 ? 's' : ''} · {rupees(total)}</Button>}
+                  {picked.length > 0 && <Button className="mt-3" variant="ghost" disabled={order.isPending || order.unsure} onClick={() => order.send()}><Plus size={16} /> Order {picked.length} test{picked.length > 1 ? 's' : ''} · {rupees(total)}</Button>}
+                  <div className="mt-2 empty:hidden"><MoneyNotice m={order} /></div>
                 </>
               )}
             </section>

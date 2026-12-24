@@ -4,10 +4,12 @@ import { Download, Pencil, Plus, Search, Upload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import { Hold, MoneyNotice } from '../../components/Money'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
+import { paiseOf, useMoney } from '../../lib/money'
 import type { Batch, Medicine } from '../../lib/types'
 import MedicineImport from './MedicineImport'
 import { csv, medName, PageHead, stockText, Table, Tabs } from './shared'
@@ -68,11 +70,12 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
   const { data } = useQuery({ queryKey: ['batches', med.id], queryFn: () => api<{ batches: (Batch & { branch: { code: string } })[]; movements: { id: string; type: string; qty: number; createdAt: string; note: string | null; batch: { batchNo: string } | null }[] }>(`/medicines/${med.id}/batches`) })
   const [f, setF] = useState({ batchNo: '', expiry: '', qty: '', cost: '' })
   const refresh = () => { for (const k of ['batches', 'medicines', 'pharmacy-alerts', 'pharmacy-dashboard']) qc.invalidateQueries({ queryKey: [k] }) }
-  const receive = useMutation({
-    mutationFn: () => api('/pharmacy/receipts', { method: 'POST', body: JSON.stringify({ medicineId: med.id, batchNo: f.batchNo, expiryDate: f.expiry, qty: Number(f.qty), costPaise: f.cost ? Math.round(Number(f.cost) * 100) : undefined }) }),
+  const [writeOff, setWriteOff] = useState<{ batchId: string; batchNo: string; qty: number; reason: 'EXPIRED' | 'DAMAGE' } | null>(null)
+  const receive = useMoney({
+    scope: `receive:${med.id}`, label: `Stock of ${medName(med)}`, path: '/pharmacy/receipts', body: () => ({ medicineId: med.id, batchNo: f.batchNo, expiryDate: f.expiry, qty: Number(f.qty), costPaise: f.cost ? paiseOf(f.cost) : undefined }),
     onSuccess: () => { setF({ batchNo: '', expiry: '', qty: '', cost: '' }); refresh() },
   })
-  const adjust = useMutation({ mutationFn: (v: { batchId: string; qtyDelta: number; reason: string }) => api('/pharmacy/adjustments', { method: 'POST', body: JSON.stringify(v) }), onSuccess: refresh })
+  const adjust = useMoney({ scope: `write-off:${med.id}`, label: `Write-off of ${medName(med)}`, path: '/pharmacy/adjustments', body: () => ({ batchId: writeOff!.batchId, qtyDelta: -writeOff!.qty, reason: writeOff!.reason }), onSuccess: () => { setWriteOff(null); refresh() } })
   const today = new Date().toISOString().slice(0, 10)
   return (
     <Modal title={medName(med)} onClose={onClose} size="lg">
@@ -84,14 +87,22 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
                 const expired = b.expiryDate.slice(0, 10) <= today
                 return (
                   <tr key={b.id}><td className="px-3 py-2 font-medium">{b.batchNo}</td><td className="px-3 py-2 text-muted">{b.branch.code}</td><td className={clsx('px-3 py-2', expired ? 'font-semibold text-red-600' : 'text-muted')}>{fmtDate(b.expiryDate)}{expired && ' (expired)'}</td><td className="px-3 py-2 text-muted">{b.costPaise === null ? '-' : rupees(b.costPaise)}</td><td className="px-3 py-2">{b.qtyOnHand}/{b.qtyReceived}</td>
-                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => { if (confirm(`Write off ${b.qtyOnHand} from batch ${b.batchNo}?`)) adjust.mutate({ batchId: b.id, qtyDelta: -b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }) }}>Write off</button>}</td></tr>
+                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => { adjust.reset(); setWriteOff({ batchId: b.id, batchNo: b.batchNo, qty: b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }) }}>Write off</button>}</td></tr>
                 )
               })}
               {data && data.batches.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted">No stock received yet.</td></tr>}
             </tbody></table>
         </div>
+        {(writeOff || adjust.unsure) && (
+          <div className="space-y-3 rounded-xl bg-red-50 p-4">
+            {writeOff && <Hold m={adjust} className="space-y-3"><p className="font-semibold text-red-800">Write off {writeOff.qty} from batch {writeOff.batchNo} as {writeOff.reason === 'EXPIRED' ? 'expired' : 'damaged'}? They leave the stock for good.</p>
+              <div className="flex gap-2"><Button className="!bg-red-700 hover:!bg-red-800" onClick={() => adjust.send()}>{adjust.isPending ? 'Saving…' : 'Write off'}</Button><Button variant="ghost" onClick={() => setWriteOff(null)}>Keep them</Button></div></Hold>}
+            <MoneyNotice m={adjust} />
+          </div>
+        )}
         {can('pharmacy:write') && (
-          <form onSubmit={(e) => { e.preventDefault(); receive.mutate() }} className="space-y-3 rounded-xl bg-surface p-4">
+          <form onSubmit={(e) => { e.preventDefault(); receive.send() }} className="space-y-3 rounded-xl bg-surface p-4">
+            <Hold m={receive} className="space-y-3">
             <p className="font-semibold">Receive stock without a supplier bill</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <input className={inputCls} placeholder="Batch number" required value={f.batchNo} onChange={(e) => setF({ ...f, batchNo: e.target.value })} />
@@ -99,8 +110,9 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
               <input className={inputCls} placeholder="Quantity" inputMode="numeric" required value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value.replace(/\D/g, '') })} />
               <input className={inputCls} placeholder="Cost ₹ (optional)" inputMode="decimal" value={f.cost} onChange={(e) => setF({ ...f, cost: e.target.value.replace(/[^\d.]/g, '') })} />
             </div>
-            {(receive.error || adjust.error) && <p className="text-sm text-red-600">{((receive.error || adjust.error) as Error).message}</p>}
-            <Button type="submit" disabled={receive.isPending || !f.batchNo || !f.expiry || !f.qty}>Add to stock</Button>
+            <Button type="submit" disabled={!f.batchNo || !f.expiry || !f.qty}>{receive.isPending ? 'Saving…' : 'Add to stock'}</Button>
+            </Hold>
+            <MoneyNotice m={receive} />
           </form>
         )}
         <div><p className="mb-2 font-semibold">Recent movements</p>

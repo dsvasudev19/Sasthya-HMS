@@ -7,6 +7,8 @@ import LabAlerts from '../../components/LabAlerts'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, ApiError, openFile, printPdf } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
+import { dueOf, useMoney } from '../../lib/money'
+import { MoneyNotice } from '../../components/Money'
 import { FLAG_CLS, FLAG_LABEL, isCritical, refreshLab, resultOf, VERIFICATION, when } from '../../lib/lab'
 import type { LabItem, LabOrder, LabSettings, LabVerification } from '../../lib/types'
 import { ORDER_STATUS } from './status'
@@ -81,14 +83,14 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
 
   const collect = useMutation({ mutationFn: () => post('collect', { sampleBarcode: barcode.trim() || undefined }), onSuccess: done })
   const reject = useMutation({ mutationFn: () => post('sample-reject', { reason: reason.trim() }), onSuccess: done })
-  const cancel = useMutation({ mutationFn: () => post('cancel', { reason: reason.trim() || undefined }), onSuccess: done })
+  const cancel = useMoney<LabOrder>({ scope: `lab-cancel:${order.id}`, label: `Cancelling ${order.orderNo}`, path: `/lab/orders/${order.id}/cancel`, body: () => ({ reason: reason.trim() || undefined }), onSuccess: done })
   const save = useMutation({ mutationFn: () => api<LabOrder>(`/lab/orders/${order.id}/results`, { method: 'PUT', body: JSON.stringify({ results: rows(), reason: replacing.length ? reason.trim() : undefined }) }), onSuccess: done })
   const amend = useMutation({ mutationFn: () => post('amend', { results: rows(), reason: reason.trim() }), onSuccess: done })
   // What the verifier has on screen goes with the release, so a value changed a moment ago is not released unseen.
   const release = useMutation({ mutationFn: (force: boolean) => post('release', { force, seen: order.items.map((i) => ({ itemId: i.id, revision: i.revision })) }), onSuccess: done })
   const reload = useMutation({ mutationFn: () => api<LabOrder>(`/lab/orders/${order.id}`), onSuccess: (o) => { for (const m of [collect, reject, cancel, save, amend, release]) m.reset(); done(o) } })
 
-  const busy = [collect, reject, cancel, save, amend, release, reload].some((m) => m.isPending)
+  const busy = cancel.unsure || [collect, reject, cancel, save, amend, release, reload].some((m) => m.isPending)
   const err = collect.error ?? reject.error ?? cancel.error ?? save.error ?? amend.error ?? release.error ?? reload.error
   const stale = err instanceof ApiError && err.status === 409
   const unpaid = !!order.invoice && order.invoice.status !== 'PAID'
@@ -174,7 +176,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
           </table>
         </div>
 
-        {order.invoice && <p className={clsx('text-xs', unpaid ? 'font-semibold text-red-600' : 'text-muted')}>Bill {order.invoice.invoiceNo}: {order.invoice.status === 'PAID' ? 'paid' : order.invoice.status === 'VOID' ? 'void' : `${rupees(order.invoice.totalPaise - order.invoice.paidPaise)} due`}</p>}
+        {order.invoice && <p className={clsx('text-xs', unpaid ? 'font-semibold text-red-600' : 'text-muted')}>Bill {order.invoice.invoiceNo}: {order.invoice.status === 'PAID' ? 'paid' : order.invoice.status === 'VOID' ? 'void' : `${rupees(dueOf(order.invoice))} due`}</p>}
       </div>
 
       {showHistory && (
@@ -195,6 +197,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
       )}
       {blanked.length > 0 && (editable || amending) && <p className="mt-2 text-xs text-amber-800 print:hidden">A result cannot be left blank once entered, so {blanked.map((i) => i.testName).join(', ')} will keep the old value. If the sample was bad, reject the sample.</p>}
 
+      {cancel.unsure && <div className="mt-3"><MoneyNotice m={cancel} /></div>}
       {err && (
         <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-sm text-red-600 print:hidden">
           <span className="flex-1">{err.message}</span>
@@ -220,7 +223,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
           </>
         )}
         {mode === 'reject' && <Button className="flex-1 !bg-red-600 hover:!bg-red-700" disabled={!reasonOk || busy} onClick={() => reject.mutate()}>Reject and collect again</Button>}
-        {mode === 'cancel' && <Button className="flex-1 !bg-red-600 hover:!bg-red-700" disabled={busy || (order.status !== 'ORDERED' && !reasonOk)} onClick={() => cancel.mutate()}>Cancel this order and its bill</Button>}
+        {mode === 'cancel' && <Button className="flex-1 !bg-red-600 hover:!bg-red-700" disabled={busy || (order.status !== 'ORDERED' && !reasonOk)} onClick={() => cancel.send()}>Cancel this order and its bill</Button>}
         {amending && <Button className="flex-1" disabled={!reasonOk || changed.length === 0 || busy} onClick={() => amend.mutate()}>{amend.isPending ? 'Issuing…' : `Issue version ${order.reportVersion + 1}`}</Button>}
         {mode && <Button variant="ghost" onClick={() => { setMode(null); setReason(''); setVals(typed(order)) }}>Back</Button>}
 

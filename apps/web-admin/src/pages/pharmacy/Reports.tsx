@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Button, inputCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
+import { methodLabel } from '../../lib/money'
 import { csv, PageHead, Stat, Table, Tabs } from './shared'
 
 interface Sales { bills: number; totalPaise: number; taxPaise: number; returnsPaise: number; returnsCount: number; netPaise: number; byDay: { day: string; totalPaise: number; bills: number }[]; byMethod: { method: string; totalPaise: number }[]; topItems: { medicineId: string; name: string; qty: number; revenuePaise: number; marginPaise: number | null }[]; marginPaise: number; marginPercent: number | null }
@@ -35,7 +36,7 @@ export default function Reports() {
                 <div className="flex h-40 items-end gap-1.5">{s.byDay.map((d) => <div key={d.day} className="group relative flex-1" title={`${fmtDate(d.day)}: ${rupees(d.totalPaise)} (${d.bills} bills)`}><div className="rounded-t-md bg-brand-400 transition group-hover:bg-brand-700" style={{ height: `${Math.max(3, (d.totalPaise / max) * 100)}%` }} /></div>)}{s.byDay.length === 0 && <p className="m-auto text-sm text-muted">No sales in this period.</p>}</div></div>
               <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
                 <Table head={['Top medicines', 'Sold', 'Revenue', 'Margin']} empty={s.topItems.length ? undefined : 'Nothing sold.'}>{s.topItems.map((t) => <tr key={t.medicineId}><td className="px-4 py-3 font-medium">{t.name}</td><td className="px-4 py-3">{t.qty}</td><td className="px-4 py-3">{rupees(t.revenuePaise)}</td><td className="px-4 py-3 text-muted">{t.marginPaise === null ? '-' : rupees(t.marginPaise)}</td></tr>)}</Table>
-                <div className="rounded-2xl p-5 ring-1 ring-line"><p className="mb-3 text-sm font-semibold">Payment mix</p><ul className="space-y-2 text-sm">{s.byMethod.map((m) => <li key={m.method} className="flex justify-between"><span>{m.method}</span><b>{rupees(m.totalPaise)}</b></li>)}</ul></div>
+                <div className="rounded-2xl p-5 ring-1 ring-line"><p className="mb-3 text-sm font-semibold">Payment mix</p><ul className="space-y-2 text-sm">{s.byMethod.map((m) => <li key={m.method} className="flex justify-between"><span>{methodLabel(m.method)}</span><b>{rupees(m.totalPaise)}</b></li>)}</ul></div>
               </div>
             </>
           )}

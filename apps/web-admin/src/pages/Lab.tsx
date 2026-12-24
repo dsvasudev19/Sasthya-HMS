@@ -8,6 +8,7 @@ import LabAlerts from '../components/LabAlerts'
 import { Button } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import { dueOf } from '../lib/money'
 import { isCritical } from '../lib/lab'
 import type { LabOrder } from '../lib/types'
 import Catalog from './lab/Catalog'
@@ -163,7 +164,7 @@ export default function Lab() {
                     <td className="px-4 py-3.5">
                       {o.invoice ? (
                         <span className={o.invoice.status === 'PAID' ? 'text-brand-700' : 'font-semibold text-red-600'}>
-                          {o.invoice.status === 'PAID' ? 'Paid' : `${rupees(o.invoice.totalPaise - o.invoice.paidPaise)} due`}
+                          {o.invoice.status === 'PAID' ? 'Paid' : `${rupees(dueOf(o.invoice))} due`}
                         </span>
                       ) : (
                         '-'
