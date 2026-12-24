@@ -35,6 +35,7 @@
     "./platform-billing": "./src/platform-billing.ts",
     "./access": "./src/access.ts",
     "./lab": "./src/lab.ts",
-    "./money": "./src/money.ts"
+    "./money": "./src/money.ts",
+    "./migrate": "./scripts/migrate.ts"
   }
 }
