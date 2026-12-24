@@ -86,7 +86,8 @@ function WardModal({ ward, onClose }: { ward?: Ward; onClose: () => void }) {
 }
 
 export default function Ipd() {
-  const { can, branchId } = useAuth()
+  const { can, branchId, canStart } = useAuth()
+  const planned = canStart('ipd')
   const qc = useQueryClient()
   const nav = useNavigate()
   const [tab, setTab] = useState<'board' | 'in' | 'out'>('board')
@@ -101,8 +102,8 @@ export default function Ipd() {
     <div className="space-y-5 pb-6">
       <div className="flex flex-wrap items-center gap-3">
         <div className="mr-auto"><h1 className="text-2xl font-bold tracking-tight">Inpatients</h1><p className="text-sm text-muted">Beds, admissions and discharges.</p></div>
-        {can('ipd:manage') && <Button variant="ghost" onClick={() => setWard({})}><Settings2 size={15} /> New ward</Button>}
-        {can('ipd:write') && <Button onClick={() => setAdmit({})} disabled={o.totals.available === 0}><Plus size={16} /> Admit patient</Button>}
+        {can('ipd:manage') && planned && <Button variant="ghost" onClick={() => setWard({})}><Settings2 size={15} /> New ward</Button>}
+        {can('ipd:write') && planned && <Button onClick={() => setAdmit({})} disabled={o.totals.available === 0}><Plus size={16} /> Admit patient</Button>}
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Kpi label="Occupancy" value={`${o.totals.occupancyPct}%`} sub={`${o.totals.occupied} of ${o.totals.beds - o.totals.maintenance} usable beds`} tone={o.totals.occupancyPct >= 90 ? 'alert' : o.totals.occupancyPct >= 75 ? 'warn' : 'plain'} />
@@ -121,10 +122,10 @@ export default function Ipd() {
             {o.wards.filter((w) => w.active).map((w) => (
               <section key={w.id}>
                 <div className="mb-2 flex items-center gap-2"><h2 className="font-semibold">{w.name}</h2><span className="text-xs text-muted">{KINDS.find((k) => k[0] === w.kind)?.[1]} · {rupees(w.dailyRatePaise)} a day · {w.beds.filter((b) => b.status === 'OCCUPIED').length}/{w.beds.length} occupied</span>
-                  {can('ipd:manage') && <button className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setWard({ ward: w })}>Edit</button>}</div>
+                  {can('ipd:manage') && planned && <button className="text-xs font-semibold text-brand-700 hover:underline" onClick={() => setWard({ ward: w })}>Edit</button>}</div>
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
                   {w.beds.filter((b) => b.active).map((b) => (
-                    <button key={b.id} type="button" onClick={() => b.admission ? nav(`/ipd/${b.admission.id}`) : b.status === 'AVAILABLE' ? can('ipd:write') && setAdmit({ bed: b }) : (b.status === 'CLEANING' || b.status === 'MAINTENANCE') && can('ipd:write') ? free.mutate(b.id) : undefined}
+                    <button key={b.id} type="button" onClick={() => b.admission ? nav(`/ipd/${b.admission.id}`) : b.status === 'AVAILABLE' ? can('ipd:write') && planned && setAdmit({ bed: b }) : (b.status === 'CLEANING' || b.status === 'MAINTENANCE') && can('ipd:write') ? free.mutate(b.id) : undefined}
                       title={b.status === 'CLEANING' || b.status === 'MAINTENANCE' ? 'Click to make bed available' : undefined} className={clsx('min-h-20 rounded-xl border p-3 text-left text-sm transition hover:shadow', TONE[b.status])}>
                       <span className="flex justify-between font-bold">{b.code}{(b.status === 'CLEANING' || b.status === 'MAINTENANCE') && <span className="text-[10px] font-semibold text-amber-700">tap when ready</span>}</span>
                       {b.admission ? <><span className="block truncate font-medium">{b.admission.patientName}</span><span className="block text-[11px] text-muted">Day {days(b.admission.admittedAt)}{b.admission.expectedDischargeOn && new Date(b.admission.expectedDischargeOn) < new Date(Date.now() - 86_400_000) ? ' · past expected discharge' : ''}</span></> : <span className="text-xs text-muted">{b.status === 'AVAILABLE' ? 'Free' : b.status.toLowerCase()}</span>}

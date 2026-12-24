@@ -77,7 +77,7 @@ function SurgeryModal({ s, onClose }: { s: Surgery; onClose: () => void }) {
 }
 
 export default function Theatre() {
-  const { can } = useAuth()
+  const { can, canStart } = useAuth()
   const qc = useQueryClient()
   const [date, setDate] = useState(ymd(new Date()))
   const [booking, setBooking] = useState(false)
@@ -96,7 +96,7 @@ export default function Theatre() {
       </div>
       {u && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Kpi label="Surgeries, 30 days" value={u.completed} sub={`${u.cancelled} cancelled · ${u.postponed} postponed`} /><Kpi label="Average duration" value={u.avgDurationHours !== null ? `${u.avgDurationHours} h` : '-'} /><Kpi label="Started on time" value={u.onTimeStartPct !== null ? `${u.onTimeStartPct}%` : '-'} sub={u.avgStartDelayMinutes !== null ? `${u.avgStartDelayMinutes} min late on average` : undefined} tone={u.onTimeStartPct !== null && u.onTimeStartPct < 60 ? 'warn' : 'plain'} /><Kpi label="Busiest theatre" value={u.byTheatre.length ? `${Math.max(...u.byTheatre.map((t) => t.utilisationPct))}%` : '-'} sub="of a 10-hour day" /></div>}
       {d.theatres.length === 0 ? (
-        <div className="max-w-md space-y-3 rounded-2xl bg-surface p-6 ring-1 ring-line"><p className="font-semibold">No theatres yet</p>{can('ot:manage') ? <div className="flex gap-2"><input className={inputCls} placeholder="OT 1" value={name} onChange={(e) => setName(e.target.value)} /><Button disabled={name.trim().length < 2} onClick={() => add.mutate()}>Add</Button></div> : <p className="text-sm text-muted">Ask an administrator to add the theatres.</p>}</div>
+        <div className="max-w-md space-y-3 rounded-2xl bg-surface p-6 ring-1 ring-line"><p className="font-semibold">No theatres yet</p>{can('ot:manage') && canStart('ot') ? <div className="flex gap-2"><input className={inputCls} placeholder="OT 1" value={name} onChange={(e) => setName(e.target.value)} /><Button disabled={name.trim().length < 2} onClick={() => add.mutate()}>Add</Button></div> : <p className="text-sm text-muted">Ask an administrator to add the theatres.</p>}</div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
           {d.theatres.map((t) => (
@@ -106,7 +106,7 @@ export default function Theatre() {
                 <li key={s.id}><button onClick={() => setOpen(s)} className={clsx('w-full rounded-xl border p-3 text-left text-sm', TONE[s.status])}><span className="flex justify-between font-semibold"><span>{hm(s.scheduledStart)}-{hm(s.scheduledEnd)}</span><span className="text-[10px] uppercase">{s.status.replace('_', ' ').toLowerCase()}</span></span><span className="block truncate">{s.procedure}</span><span className="block text-xs text-muted">{s.patient.fullName} · {s.surgeon}</span></button></li>))}
                 {d.surgeries.filter((s) => s.theatreId === t.id).length === 0 && <li className="py-4 text-center text-sm text-muted">Free all day</li>}</ul>
             </section>))}
-          {can('ot:manage') && <section className="flex items-center gap-2 rounded-2xl p-4 ring-1 ring-dashed ring-line"><input className={inputCls} placeholder="Add a theatre" value={name} onChange={(e) => setName(e.target.value)} /><Button variant="ghost" disabled={name.trim().length < 2} onClick={() => add.mutate()}>Add</Button></section>}
+          {can('ot:manage') && canStart('ot') && <section className="flex items-center gap-2 rounded-2xl p-4 ring-1 ring-dashed ring-line"><input className={inputCls} placeholder="Add a theatre" value={name} onChange={(e) => setName(e.target.value)} /><Button variant="ghost" disabled={name.trim().length < 2} onClick={() => add.mutate()}>Add</Button></section>}
         </div>)}
       {booking && <Book date={date} theatres={d.theatres} onClose={() => setBooking(false)} />}
       {open && <SurgeryModal s={open} onClose={() => setOpen(null)} />}

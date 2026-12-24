@@ -113,7 +113,7 @@ function PayerModal({ onClose }: { onClose: () => void }) {
 }
 
 export default function Insurance() {
-  const { can } = useAuth()
+  const { can, canStart } = useAuth()
   const [tab, setTab] = useState<'claims' | 'payers'>('claims')
   const [open, setOpen] = useState<string | null>(null)
   const [adding, setAdding] = useState<'claim' | 'payer' | null>(null)
@@ -125,8 +125,8 @@ export default function Insurance() {
   return (
     <div className="space-y-5 pb-6">
       <div className="flex flex-wrap items-center gap-3"><div className="mr-auto"><h1 className="text-2xl font-bold tracking-tight">Insurance and TPA</h1><p className="text-sm text-muted">Pre-authorisations, claims and what insurers owe you.</p></div>
-        {can('insurance:manage') && <Button variant="ghost" onClick={() => setAdding('payer')}>Add insurer</Button>}
-        {can('insurance:write') && <Button onClick={() => setAdding('claim')} disabled={payers.length === 0}><Plus size={16} /> New claim</Button>}</div>
+        {can('insurance:manage') && canStart('insurance') && <Button variant="ghost" onClick={() => setAdding('payer')}>Add insurer</Button>}
+        {can('insurance:write') && canStart('insurance') && <Button onClick={() => setAdding('claim')} disabled={payers.length === 0}><Plus size={16} /> New claim</Button>}</div>
       {s && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Kpi label="Open claims" value={s.openClaims} /><Kpi label="Insurers owe you" value={rupees(s.receivablePaise)} tone="good" /><Kpi label="Overdue" value={rupees(s.overduePaise)} tone={s.overduePaise ? 'alert' : 'plain'} sub="past their credit period" /><Kpi label="Disallowed so far" value={rupees(s.disallowedPaise)} sub={`${rupees(s.settledPaise)} received`} /></div>}
       <div className="flex gap-1 border-b border-line">{([['claims', 'Claims'], ['payers', 'Insurers']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>
       {tab === 'claims' ? (

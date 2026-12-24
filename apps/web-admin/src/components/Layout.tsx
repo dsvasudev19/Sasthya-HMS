@@ -1,12 +1,13 @@
 import clsx from 'clsx'
 import {
   BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
-  MessageCircle, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock,
+  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
+import { AccountBanner, ModuleNotice } from './AccountNotices'
 import Announcements from './Announcements'
 import CommandPalette from './CommandPalette'
 import NewAppointmentModal from './NewAppointmentModal'
@@ -62,7 +63,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
 ]
 
 function Sidebar() {
-  const { can, hasFeature, me } = useAuth()
+  const { can, hasFeature, isReadOnly, me } = useAuth()
   const pharmacyOnly = me?.tenant.kind === 'PHARMACY'
   return (
     <aside className={sidebarCls}>
@@ -76,7 +77,9 @@ function Sidebar() {
             <p className={navGroupCls}>{g.title}</p>
             <ul className="space-y-0.5">
               {items.map((i) => {
-                const locked = !!i.feature && !hasFeature(i.feature)
+                // A module that holds records is always opened, never replaced by an offer to upgrade.
+                const readOnly = !!i.feature && isReadOnly(i.feature)
+                const locked = !!i.feature && !hasFeature(i.feature) && !readOnly
                 return (
                   <li key={i.to}>
                     <NavLink to={locked ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && !locked)}>
@@ -84,6 +87,7 @@ function Sidebar() {
                       <span className="flex-1">{i.label}</span>
                       {i.soon && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">Soon</span>}
                       {locked && <span className="inline-flex items-center gap-1 rounded-md bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300"><Lock size={9} />Upgrade</span>}
+                      {readOnly && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200"><BookOpen size={9} />Read only</span>}
                     </NavLink>
                   </li>
                 )
@@ -147,19 +151,8 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
   )
 }
 
-function AccountBanner() {
-  const { me, can } = useAuth()
-  const t = me?.tenant
-  if (!t) return null
-  const trialEnded = t.status === 'TRIAL' && t.trialEndsAt && new Date(t.trialEndsAt) < new Date()
-  const days = t.trialEndsAt ? Math.max(0, Math.ceil((new Date(t.trialEndsAt).getTime() - Date.now()) / 86_400_000)) : 0
-  const link = can('subscription:manage') ? <a href="/settings?tab=subscription" className="underline">Open subscription</a> : null
-  if (t.status === 'SUSPENDED' || t.status === 'CLOSED' || trialEnded) {
-    return <div className="mb-3 shrink-0 rounded-2xl bg-red-50 px-4 py-2.5 text-sm text-red-700 ring-1 ring-red-200">{t.status === 'SUSPENDED' ? (t.suspendedReason === 'unpaid_invoice' ? 'This hospital is read-only because a Swasthya invoice is overdue.' : 'This hospital account is suspended.') : t.status === 'CLOSED' ? 'This hospital account is closed.' : 'Your free trial has ended.'} {link}</div>
-  }
-  if (t.status === 'TRIAL') return <div className="mb-3 shrink-0 rounded-2xl bg-brand-50 px-4 py-2.5 text-sm text-brand-800 ring-1 ring-brand-200">Free trial: <b>{days} day{days === 1 ? '' : 's'} left</b> with every feature unlocked. {link}</div>
-  return null
-}
+/** The module a page belongs to, from the same list the sidebar is built from. */
+const featureOf = (pathname: string) => groups.flatMap((g) => g.items).find((i) => i.feature && (pathname === i.to || pathname.startsWith(`${i.to}/`)))?.feature
 
 export default function Layout() {
   const { me } = useAuth()
@@ -191,6 +184,7 @@ export default function Layout() {
           <Announcements />
           <Topbar onSearch={() => setPalette(true)} />
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1 pt-6 outline-none">
+            <ModuleNotice feature={featureOf(pathname)} />
             <Outlet />
           </div>
         </main>
