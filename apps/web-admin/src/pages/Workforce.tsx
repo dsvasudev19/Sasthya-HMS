@@ -56,6 +56,9 @@ interface Stmt {
     doctor: string | null
     grossPaise: number
     sharePaise: number
+    broughtPaise: number // what earlier months below zero take off
+    payablePaise: number
+    carryPaise: number
     lines: { source: string; bills: number; netPaise: number; percent: number; sharePaise: number }[]
     payout: { id: string; status: string; reference: string | null } | null
   }[]
@@ -472,21 +475,21 @@ function Payouts() {
                   </div>
                 </td>
                 <td className="px-4 py-3">{rupees(d.grossPaise)}</td>
-                <td className="px-4 py-3 font-bold">{rupees(d.sharePaise)}</td>
+                <td className="px-4 py-3 font-bold">{rupees(d.payablePaise)}{(d.broughtPaise < 0 || d.carryPaise < 0) && <div className="text-xs font-normal text-muted">{[`earned ${rupees(d.sharePaise)}`, d.broughtPaise < 0 && `${rupees(d.broughtPaise)} from an earlier month`, d.carryPaise < 0 && `${rupees(d.carryPaise)} goes on to the next month`].filter(Boolean).join(' · ')}</div>}</td>
                 <td className="px-4 py-3 text-muted">
-                  {d.payout ? d.payout.status.toLowerCase() + (d.payout.reference ? ` · ${d.payout.reference}` : '') : 'not approved'}
+                  {d.payout ? (d.payout.status === 'CARRIED' ? 'nothing to pay' : d.payout.status.toLowerCase()) + (d.payout.reference ? ` · ${d.payout.reference}` : '') : 'not approved'}
                 </td>
                 <td className="px-4 py-3 text-right">
                   {can('payouts:manage') &&
                     (!d.payout ? (
                       <Button
                         variant="ghost"
-                        onClick={() => setApproving({ doctorId: d.doctorId, doctor: d.doctor ?? 'this doctor', sharePaise: d.sharePaise })}
+                        onClick={() => setApproving({ doctorId: d.doctorId, doctor: d.doctor ?? 'this doctor', sharePaise: d.payablePaise })}
                       >
                         Approve
                       </Button>
                     ) : d.payout.status === 'APPROVED' ? (
-                      <Button variant="ghost" onClick={() => setPaying({ id: d.payout!.id, doctor: d.doctor ?? 'this doctor', sharePaise: d.sharePaise })}>
+                      <Button variant="ghost" onClick={() => setPaying({ id: d.payout!.id, doctor: d.doctor ?? 'this doctor', sharePaise: d.payablePaise })}>
                         Mark paid
                       </Button>
                     ) : null)}

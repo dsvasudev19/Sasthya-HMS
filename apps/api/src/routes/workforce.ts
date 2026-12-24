@@ -7,7 +7,7 @@ import { dutyOf, endOf } from "../duty";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
-import { doctorStatement } from "../payouts";
+import { approveMonth, doctorStatement, openCarries, settleMonth } from "../payouts";
 import { once } from "../idempotency";
 import { httpError } from "../util";
 
@@ -172,24 +172,26 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   app.get("/payouts/statement", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const { period: p } = z.object({ period: period.default(todayIst().slice(0, 7)) }).parse(req.query);
     const tenantId = staff(req).tid;
-    const approved = await withTenant(db, tenantId, (tx) => tx.doctorPayout.findMany({ where: { period: p } }));
-    return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => ({ ...s, payout: (() => { const a = approved.find((x) => x.doctorId === s.doctorId); return a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference } : null; })() })) };
+    const { approved, open } = await withTenant(db, tenantId, async (tx) => ({ approved: await tx.doctorPayout.findMany({ where: { period: p } }), open: await openCarries(tx, p) }));
+    return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => {
+      const a = approved.find((x) => x.doctorId === s.doctorId);
+      // sharePaise is what this month earned them. What earlier months took off it and what is paid are fixed once it is approved.
+      const t = a ? { broughtPaise: a.broughtPaise, payablePaise: a.sharePaise, carryPaise: a.carryPaise } : settleMonth(s.sharePaise, open.filter((c) => c.doctorId === s.doctorId).reduce((n, c) => n + c.carryPaise, 0));
+      return { ...s, ...t, payout: a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference, carriedTo: a.carriedTo } : null };
+    }) };
   });
   app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);
     const tenantId = staff(req).tid;
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
-    const s = (await doctorStatement(db, tenantId, i.period)).find((x) => x.doctorId === i.doctorId);
-    if (!s) throw httpError(404, "That doctor has no earnings in that month");
-    if (s.sharePaise < 0 || s.grossPaise < s.sharePaise) throw httpError(409, "More was refunded than this doctor earned in that month, so there is nothing to pay. Settle the difference with the doctor by hand");
-    return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
+    return reply.code(201).send(await approveMonth(db, { tenantId, ...i, by: staff(req).sub }));
   });
   app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { reference } = z.object({ reference: z.string().trim().min(2).max(80) }).parse(req.body);
     return once(db, req, reply, 200, async (tx) => {
-      const done = await tx.doctorPayout.updateMany({ where: { id, status: { not: "PAID" } }, data: { status: "PAID", paidAt: new Date(), reference } });
-      if (done.count === 0) { if (await tx.doctorPayout.findUnique({ where: { id } })) throw httpError(409, "Already paid"); throw httpError(404, "Payout not found"); }
+      const done = await tx.doctorPayout.updateMany({ where: { id, status: "APPROVED" }, data: { status: "PAID", paidAt: new Date(), reference } });
+      if (done.count === 0) { const p = await tx.doctorPayout.findUnique({ where: { id } }); throw p ? httpError(409, p.status === "CARRIED" ? "There is nothing to pay for this month" : "Already paid") : httpError(404, "Payout not found"); }
       return tx.doctorPayout.findUniqueOrThrow({ where: { id } });
     });
   });

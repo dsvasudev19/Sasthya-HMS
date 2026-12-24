@@ -3074,18 +3074,22 @@ model DoctorShare {
 }
 
 model DoctorPayout {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  tenantId   String    @map("tenant_id") @db.Uuid
-  doctorId   String    @map("doctor_id") @db.Uuid
-  period     String // YYYY-MM
-  grossPaise Int       @map("gross_paise")
-  sharePaise Int       @map("share_paise")
-  lines      Json
-  status     String    @default("APPROVED") // APPROVED, PAID
-  approvedBy String    @map("approved_by") @db.Uuid
-  approvedAt DateTime  @default(now()) @map("approved_at") @db.Timestamptz(3)
-  paidAt     DateTime? @map("paid_at") @db.Timestamptz(3)
-  reference  String?
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  doctorId     String    @map("doctor_id") @db.Uuid
+  period       String // YYYY-MM
+  grossPaise   Int       @map("gross_paise")
+  sharePaise   Int       @map("share_paise")
+  lines        Json
+  status       String    @default("APPROVED") // APPROVED, PAID, or CARRIED: below zero, nothing to pay
+  // What earlier months below zero took off this one, and what this one leaves below zero. Zero or less.
+  broughtPaise Int       @default(0) @map("brought_paise")
+  carryPaise   Int       @default(0) @map("carry_paise")
+  carriedTo    String?   @map("carried_to") // the month that took it over
+  approvedBy   String    @map("approved_by") @db.Uuid
+  approvedAt   DateTime  @default(now()) @map("approved_at") @db.Timestamptz(3)
+  paidAt       DateTime? @map("paid_at") @db.Timestamptz(3)
+  reference    String?
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 

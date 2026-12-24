@@ -118,18 +118,71 @@ describe("attendance", () => {
 });
 
 describe("a doctor's share", () => {
-  it("shows a month in which money was only given back, and never approves less than nothing", async () => {
-    const p = await h.patient("Refunded Later"), period = new Date(Date.now() + 19_800_000 - 32 * DAY).toISOString().slice(0, 7);
-    await h.ok(h.call(h.owner, "PUT", "/payouts/shares", { doctorId: h.T.doctor.id, source: "CONSULTATION", percent: 50, effectiveFrom: "2020-01-01" }), 200);
-    await h.raw((tx) => tx.feeItem.updateMany({ where: { code: "CONSULT_IN_PERSON" }, data: { pricePaise: 60_000 } }));
-    const a = await h.ok(h.call(h.rec, "POST", "/appointments", { patientId: p.id, doctorId: h.T.doctor.id, scheduledAt: new Date(Date.now() + 60_000).toISOString() }));
+  const month = (back: number) => { const d = new Date(Date.now() + 19_800_000); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1)).toISOString().slice(0, 7); };
+  const [older, middle, last] = [month(3), month(2), month(1)] as [string, string, string];
+  /** A consultation of ₹600 paid in one month, and given back in another when asked. */
+  const visit = async (paidIn: string, refundedIn?: string) => {
+    const p = await h.patient(`Share ${paidIn}`), d = h.T.doctor.id;
+    const a = await h.ok(h.call(h.rec, "POST", "/appointments", { patientId: p.id, doctorId: d, scheduledAt: new Date(Date.now() + 60_000).toISOString() }));
     const inv = (await h.ok(h.call(h.rec, "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" }), 200)).invoice;
     await h.ok(h.call(h.rec, "POST", `/invoices/${inv.id}/payments`, { method: "CASH", amountPaise: 60_000 }));
-    await h.ok(h.call(h.adm, "POST", `/invoices/${inv.id}/refunds`, { amountPaise: 60_000, method: "CASH", reason: "Not seen" }));
-    await h.raw((tx) => tx.refund.updateMany({ where: { invoiceId: inv.id }, data: { businessDate: new Date(`${period}-10`) } }));
-    const s = (await doctorStatement(appDb, h.T.tenantId, period)).find((x) => x.doctorId === h.T.doctor.id);
-    assert.equal(s?.sharePaise, -30_000);
-    const r = await h.call(h.owner, "POST", "/payouts/approve", { period, doctorId: h.T.doctor.id });
-    assert.equal(r.status, 409, JSON.stringify(r.body)); assert.match(r.body.error, /refunded/);
+    if (refundedIn) await h.ok(h.call(h.adm, "POST", `/invoices/${inv.id}/refunds`, { amountPaise: 60_000, method: "CASH", reason: "Not seen" }));
+    await h.raw(async (tx) => {
+      await tx.payment.updateMany({ where: { invoiceId: inv.id }, data: { businessDate: new Date(`${paidIn}-05`) } });
+      if (refundedIn) await tx.refund.updateMany({ where: { invoiceId: inv.id }, data: { businessDate: new Date(`${refundedIn}-10`) } });
+    });
+  };
+  const approve = (period: string) => h.call(h.owner, "POST", "/payouts/approve", { period, doctorId: h.T.doctor.id });
+  const shown = async (period: string) => (await h.call(h.owner, "GET", `/payouts/statement?period=${period}`)).body.doctors.find((x: { doctorId: string }) => x.doctorId === h.T.doctor.id);
+  before(async () => {
+    await h.ok(h.call(h.owner, "PUT", "/payouts/shares", { doctorId: h.T.doctor.id, source: "CONSULTATION", percent: 50, effectiveFrom: "2020-01-01" }), 200);
+    await h.raw((tx) => tx.feeItem.updateMany({ where: { code: "CONSULT_IN_PERSON" }, data: { pricePaise: 60_000 } }));
+    // Earned long ago, given back in the oldest of the three months. Then one visit in the middle month and two in the last one.
+    await visit(month(5), older); await visit(month(5), older); await visit(middle); await visit(last); await visit(last);
+  });
+  it("shows a month in which money was only given back, below zero", async () => {
+    const s = (await doctorStatement(appDb, h.T.tenantId, older)).find((x) => x.doctorId === h.T.doctor.id);
+    assert.equal(s?.sharePaise, -60_000);
+    assert.deepEqual(await shown(older).then((x) => [x.broughtPaise, x.payablePaise, x.carryPaise]), [0, 0, -60_000]);
+  });
+  it("takes a month below zero off the next one, and never pays less than nothing", async () => {
+    const early = await approve(middle);
+    assert.equal(early.status, 409, JSON.stringify(early.body)); assert.equal(early.body.code, "EARLIER_MONTH"); assert.match(early.body.error, /Approve that month first/);
+    const a = await h.ok(approve(older));
+    assert.deepEqual([a.sharePaise, a.broughtPaise, a.carryPaise, a.status], [0, 0, -60_000, "CARRIED"]);
+    assert.match((await h.call(h.owner, "POST", `/payouts/${a.id}/pay`, { reference: "UTR-0" })).body.error, /nothing to pay/);
+    // 30,000 earned in the middle month against 60,000: half of it is worked off, and the rest goes on.
+    assert.deepEqual(await shown(middle).then((x) => [x.sharePaise, x.broughtPaise, x.payablePaise, x.carryPaise]), [30_000, -60_000, 0, -30_000]);
+    const two = await Promise.all([approve(middle), approve(middle)]);
+    assert.deepEqual(two.map((x) => x.status).sort(), [201, 409]);
+    const c = await h.ok(approve(last));
+    assert.deepEqual([c.sharePaise, c.broughtPaise, c.carryPaise, c.status], [30_000, -30_000, 0, "APPROVED"]);
+    assert.equal((await shown(older)).payout.carriedTo, middle); assert.equal((await shown(middle)).payout.carriedTo, last);
+    await h.ok(h.call(h.owner, "POST", `/payouts/${c.id}/pay`, { reference: "UTR-1" }), 200);
+    assert.match((await h.call(h.owner, "POST", `/payouts/${c.id}/pay`, { reference: "UTR-0" })).body.error, /Already paid/);
+  });
+});
+
+describe("a doctor whose access is paused", () => {
+  it("is neither offered nor accepted for visits, admissions, emergency or theatre, until they are back", async () => {
+    const d = await as("DOCTOR", "Dr On Leave"), p = await h.patient("Wants A Doctor");
+    const pause = (paused: boolean) => h.ok(h.call(h.adm, "PUT", `/team/${d.id}/paused`, { paused, reason: "On long leave" }), 200);
+    const offered = async () => (await h.call(h.rec, "GET", "/doctors")).body.some((x: { id: string }) => x.id === d.id);
+    const ward = await h.ok(h.call(h.adm, "POST", "/ipd/wards", { name: "Pause ward", kind: "GENERAL", dailyRatePaise: 100_000, bedCount: 1 }));
+    const bed = await h.raw((tx) => tx.bed.findFirstOrThrow({ where: { wardId: ward.id } }));
+    const er = await h.ok(h.call(h.adm, "POST", "/er/visits", { patientLabel: "Unknown man", triage: 3, complaint: "Pain" }));
+    const theatre = await h.ok(h.call(h.adm, "POST", "/ot/theatres", { name: "Pause theatre" }));
+    const at = new Date(Date.now() + 2 * DAY).toISOString(), end = new Date(Date.now() + 2 * DAY + 3_600_000).toISOString();
+    const visit = () => h.call(h.rec, "POST", "/appointments", { patientId: p.id, doctorId: d.id, scheduledAt: at });
+    const admit = () => h.call(h.adm, "POST", "/ipd/admissions", { patientId: p.id, doctorId: d.id, bedId: bed.id, reason: "Observation" });
+    const assign = () => h.call(h.adm, "PATCH", `/er/visits/${er.id}`, { doctorId: d.id });
+    const operate = (surgeonId: string, anaesthetistId?: string) => h.call(h.adm, "POST", "/ot/surgeries", { patientId: p.id, procedure: "Hernia repair", surgeonId, anaesthetistId, theatreId: theatre.id, start: at, end });
+    assert.equal(await offered(), true);
+    await pause(true);
+    assert.equal(await offered(), false);
+    for (const r of [await visit(), await admit(), await assign(), await operate(d.id), await operate(h.T.doctor.id, d.id)]) assert.ok([400, 404, 409, 422].includes(r.status) && /doctor/i.test(r.body.error), JSON.stringify(r));
+    await pause(false);
+    assert.equal(await offered(), true);
+    for (const r of [await visit(), await admit(), await assign(), await operate(h.T.doctor.id, d.id)]) assert.ok(r.status < 300, JSON.stringify(r));
   });
 });

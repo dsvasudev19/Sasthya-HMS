@@ -1,9 +1,38 @@
-import { withTenant, type PrismaClient } from "@hms/db";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { httpError } from "./util";
 
 const DAY = 86_400_000;
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 const names = async (db: PrismaClient, ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+
+/** What a month comes to once earlier months are settled with it: what is paid, and what stays below zero for the next one. */
+export const settleMonth = (sharePaise: number, broughtPaise: number) => ({ broughtPaise, payablePaise: Math.max(0, sharePaise + broughtPaise), carryPaise: Math.min(0, sharePaise + broughtPaise) });
+/** The months of a doctor that ended below zero and have not been taken off a later one yet. */
+export const openCarries = (tx: TenantTx, before: string, doctorId?: string) => tx.doctorPayout.findMany({ where: { ...(doctorId ? { doctorId } : {}), carryPaise: { lt: 0 }, carriedTo: null, period: { lt: before } }, select: { id: true, doctorId: true, period: true, carryPaise: true } });
+
+/** Fixes a month for a doctor. An earlier month below zero comes first, so that what was given back is never forgotten. */
+export async function approveMonth(db: PrismaClient, o: { tenantId: string; doctorId: string; period: string; by: string }) {
+  const s = (await doctorStatement(db, o.tenantId, o.period)).find((x) => x.doctorId === o.doctorId);
+  if (!s) throw httpError(404, "That doctor has no earnings in that month");
+  // Months of the last year in which money went back on this doctor's bills and that nobody has approved.
+  const from = `${Number(o.period.slice(0, 4)) - 1}${o.period.slice(4)}`;
+  const months = await withTenant(db, o.tenantId, (tx) => tx.$queryRaw<{ m: string }[]>`
+    SELECT DISTINCT to_char(r.business_date, 'YYYY-MM') AS m FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id LEFT JOIN hms.appointments a ON a.id = i.appointment_id LEFT JOIN hms.admissions ad ON ad.invoice_id = i.id
+    WHERE ${o.doctorId}::uuid IN (a.doctor_id, ad.doctor_id) AND r.business_date >= ${`${from}-01`}::date AND r.business_date < ${`${o.period}-01`}::date
+      AND NOT EXISTS (SELECT 1 FROM hms.doctor_payouts p WHERE p.doctor_id = ${o.doctorId}::uuid AND p.period = to_char(r.business_date, 'YYYY-MM')) ORDER BY 1`);
+  for (const { m } of months) if (((await doctorStatement(db, o.tenantId, m)).find((x) => x.doctorId === o.doctorId)?.sharePaise ?? 0) < 0)
+    throw httpError(409, `${new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })} ended below zero for this doctor. Approve that month first: it is then taken off this one.`, { code: "EARLIER_MONTH", period: m });
+  return withTenant(db, o.tenantId, async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`payout:${o.tenantId}:${o.doctorId}`}, 0))`;
+    if (await tx.doctorPayout.count({ where: { doctorId: o.doctorId, period: o.period } })) throw httpError(409, "This month is already approved for that doctor");
+    const open = await openCarries(tx, o.period, o.doctorId), t = settleMonth(s.sharePaise, open.reduce((a, c) => a + c.carryPaise, 0));
+    if (open.length) await tx.doctorPayout.updateMany({ where: { id: { in: open.map((c) => c.id) } }, data: { carriedTo: o.period } });
+    const row = await tx.doctorPayout.create({ data: { tenantId: o.tenantId, doctorId: o.doctorId, period: o.period, grossPaise: s.grossPaise, sharePaise: t.payablePaise, broughtPaise: t.broughtPaise, carryPaise: t.carryPaise, lines: s.lines as never, approvedBy: o.by, ...(t.payablePaise === 0 && (t.carryPaise < 0 || t.broughtPaise < 0) ? { status: "CARRIED" } : {}) } });
+    await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "payout.approve", entity: "doctor_payout", entityId: row.id, meta: { period: o.period, doctorId: o.doctorId, paise: row.sharePaise, brought: row.broughtPaise, carry: row.carryPaise } } });
+    return row;
+  });
+}
 
 /**
  * What each doctor earned the hospital in a month (money paid on their bills, less refunds) and their share of it at the rate in force on the last day.
