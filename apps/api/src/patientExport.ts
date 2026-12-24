@@ -7,7 +7,8 @@ export const PATIENT_TABLES = {
   patients: "Patients", appointments: "Appointments", consultations: "Consultations", consultation_amendments: "Consultations corrected after signing", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
   patient_allergies: "Allergies and how they changed", safety_overrides: "Medicine safety alerts answered",
   lab_orders: "Lab orders", lab_order_items: "Lab results", lab_result_revisions: "Lab results, every entry", lab_report_versions: "Lab reports issued", lab_result_alerts: "Critical result alerts", admissions: "Admissions", admission_notes: "Inpatient notes, vitals and orders", bed_stays: "Beds used", er_visits: "Emergency visits", surgeries: "Surgeries",
-  observation_plans: "How inpatients are observed", deterioration_alerts: "Early-warning alerts and who answered", medicine_orders: "Ward and emergency medicine orders", medicine_doses: "Medicine doses given, withheld and refused", fluid_entries: "Fluids in and out", shift_handovers: "Nursing handovers", discharge_plans: "Discharges being prepared", er_entries: "Emergency treatment log", surgery_checks: "Surgical safety checklists",
+  observation_plans: "How inpatients are observed", deterioration_alerts: "Early-warning alerts and who answered", medicine_orders: "Ward and emergency medicine orders", medicine_doses: "Medicine doses given, withheld and refused", fluid_entries: "Fluids in and out", shift_handovers: "Nursing handovers", discharge_plans: "Discharges being prepared", er_entries: "Emergency treatment log", icu_readings: "Intensive care chart, every entry", icu_limits: "Intensive care alert limits", icu_infusions: "Infusions", icu_infusion_rates: "Infusion rates", icu_ventilation: "Times on a ventilator", icu_lines: "Lines and tubes", icu_bundle_checks: "Intensive care checklists done", icu_goals: "Intensive care daily goals", icu_scores: "SOFA scores kept", icu_device_readings: "Readings sent by bedside devices",
+  surgery_checks: "Surgical safety checklists",
   care_charges: "Emergency and theatre charges", admission_charges: "Inpatient charges", charge_decisions: "Care given without charge", patient_merges: "Patient records joined",
   documents: "Documents (list)", dispenses: "Medicines dispensed", held_bills: "Medicine bills on hold", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
   invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", credit_notes: "Credit notes", credit_note_lines: "Credit note items", patient_advances: "Deposits", advance_refunds: "Deposits given back", advance_allocations: "Deposits used on bills", discount_approvals: "Discount approvals", unmatched_payments: "Online payments without a bill", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
@@ -18,21 +19,21 @@ export const PATIENT_TABLES = {
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
   audit_logs: "Audit trail",
   // The hospital's own books: its prices, stock, purchases and closed days, so that nothing has to stay behind.
-  fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
+  icu_bundles: "Intensive care checklists", icu_devices: "Bedside devices", icu_device_beds: "Beds of bedside devices", fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
   stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts",
   // What the ids in the sheets above stand for.
   staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
-const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room"]);
+const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "key_hash"]);
 const PAGE = 500;
 
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */
 const STAFF = `(SELECT i.id, i.full_name FROM platform.identities i WHERE i.id IN (
   SELECT identity_id FROM platform.tenant_memberships WHERE tenant_id = hms.current_tenant_id() UNION SELECT doctor_id FROM hms.appointments UNION SELECT doctor_id FROM hms.consultations
   UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT recorded_by FROM hms.medicine_doses UNION SELECT second_by FROM hms.medicine_doses UNION SELECT ordered_by FROM hms.medicine_orders UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
-  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs
+  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT recorded_by FROM hms.icu_readings UNION SELECT started_by FROM hms.icu_infusions UNION SELECT recorded_by FROM hms.icu_infusion_rates UNION SELECT recorded_by FROM hms.icu_lines UNION SELECT set_by FROM hms.icu_goals UNION SELECT actor_identity_id FROM hms.audit_logs
 )) AS staff`;
 const source = (t: PatientTable) => (t === "staff" ? STAFF : `hms.${t}`);
 

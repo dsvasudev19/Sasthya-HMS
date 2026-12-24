@@ -9,7 +9,7 @@ const dr = (n: string) => (n ? `Dr ${n.replace(/^Dr\.? /i, "")}` : "");
 const TEAL = "#0f5a5b", INK = "#111827", MUTE = "#6b7280", LINE = "#d1d5db", RED = "#b91c1c";
 const TYPE_LABEL: Record<string, string> = { RECOVERED: "Recovered, sent home", REFERRED: "Referred to another hospital", LAMA: "Left against medical advice", ABSCONDED: "Left without telling the hospital", DEATH: "Died" };
 
-const pages = (o: PDFKit.PDFDocumentOptions, draw: (pdf: PDFKit.PDFDocument) => void) => new Promise<Buffer>((resolve, reject) => {
+export const pages = (o: PDFKit.PDFDocumentOptions, draw: (pdf: PDFKit.PDFDocument) => void) => new Promise<Buffer>((resolve, reject) => {
   const pdf = anyScript(new PDFDocument({ size: "A4", bufferPages: true, ...o })), chunks: Buffer[] = [];
   pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
   draw(pdf); pdf.end();
@@ -83,7 +83,7 @@ export function dischargeSummaryPdf(d: SummaryPdf): Promise<Buffer> {
     foot(pdf, L, W, 800, "Prepared from the hospital's record.");
   });
 }
-function foot(pdf: PDFKit.PDFDocument, L: number, W: number, y: number, words: string) {
+export function foot(pdf: PDFKit.PDFDocument, L: number, W: number, y: number, words: string) {
   const { count } = pdf.bufferedPageRange();
   for (let i = 0; i < count; i++) { pdf.switchToPage(i); pdf.fillColor("#9ca3af").font("Helvetica").fontSize(8).text(words, L, y, { width: W - 80, lineBreak: false }).text(`Page ${i + 1} of ${count}`, L + W - 80, y, { width: 80, align: "right", lineBreak: false }); }
 }

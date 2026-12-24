@@ -6,7 +6,7 @@ import { staffHolding } from "@hms/db/lab";
 import { getWardSettings } from "@hms/db/ward";
 import { inScope, may } from "../authz";
 import { onceFromPhone } from "../deviceEntries";
-import { featureGate } from "../gates";
+import { featureGate, moduleOn } from "../gates";
 import { startOfDay, staff, staffGuard, todayIst } from "../guards";
 import { closedStay, holdStay } from "../observations";
 import { noteView } from "../patients";
@@ -86,11 +86,13 @@ export default async function wardMedicineRoutes(app: FastifyInstance, { db }: {
     return withTenant(db, staff(req).tid, async (tx) => { const a = await stay(tx, req, id); return view((await checkOrder(tx, { admissionId: id, patientId: a.patientId }, i, i.replacesId)).result); });
   });
 
+  /** Rates are recorded on the intensive care chart, so without it an infusion could be ordered and never shown as running. */
+  const infusionOk = async (req: FastifyRequest, kind: string) => { if (kind === "INFUSION" && !(await moduleOn(db, staff(req).tid, "icu"))) throw httpError(409, "Running infusions belong to the intensive care module, which is not switched on. Order it as a single dose with the rate in the instructions.", { code: "NO_ICU" }); };
   const startOk = (at?: Date) => { if (at && at.getTime() < Date.now() - 12 * 3_600_000) throw httpError(400, "The start is more than 12 hours ago"); if (at && at.getTime() > Date.now() + 30 * DAY) throw httpError(400, "The start is more than 30 days away"); };
   app.post("/ipd/admissions/:id/medicines", doctor, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { overrides } = z.object({ overrides: acknowledgements }).parse(req.body), i = orderInput.parse(req.body);
-    startOk(i.startAt);
+    startOk(i.startAt); await infusionOk(req, i.kind);
     return reply.code(201).send(await withTenant(db, staff(req).tid, (tx) => onceFromPhone(tx, req, "MEDICINE_ORDER", {}, async () => {
       await holdStay(tx, id);
       const a = await stay(tx, req, id);
@@ -109,7 +111,7 @@ export default async function wardMedicineRoutes(app: FastifyInstance, { db }: {
   app.post("/ipd/medicines/:id/change", doctor, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { overrides, reason: because } = z.object({ overrides: acknowledgements, reason }).parse(req.body), i = orderInput.parse(req.body);
-    startOk(i.startAt);
+    startOk(i.startAt); await infusionOk(req, i.kind);
     return reply.code(201).send(await withTenant(db, staff(req).tid, async (tx) => {
       const o = await order(tx, req, id);
       if (o.admission.status !== "ADMITTED") throw closedStay();

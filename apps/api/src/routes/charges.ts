@@ -179,6 +179,9 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
       const a = await lockAdmission(tx, id, req.access!.branchIds);
       if (a.billStatus !== "OPEN" && a.billStatus !== "PENDING") throw httpError(409, "The final bill of this stay has been raised. Make a new bill for this.", { code: "STAY_BILLED" });
       const lines = await priceLines(tx, req, items, under);
+      // A ventilator on the intensive care chart is counted by itself.
+      const counted = await tx.admissionCharge.findFirst({ where: { admissionId: id, sourceType: { in: ["VENT_DAY", "VENT_HOUR"] }, status: { not: "WAIVED" }, feeItemId: { in: items.flatMap((i) => i.feeItemId ?? []) } } });
+      if (counted) throw httpError(409, `“${counted.description}” is counted by itself from the intensive care chart. Adding it here would charge it twice.`, { code: "COUNTED" });
       if (surgeryId) {
         // Noted on the operation itself, so that the theatre and the desk see the same thing, and carried over at once.
         const s = await tx.surgery.findFirst({ where: { id: surgeryId, admissionId: id } });

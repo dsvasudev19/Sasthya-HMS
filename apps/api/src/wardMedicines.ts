@@ -4,7 +4,7 @@ import { z } from "zod";
 import { safetyAcknowledgements } from "@hms/contracts";
 import { readMedicine } from "@hms/clinical-safety";
 import { sayWhen, slotsBetween, TIME } from "@hms/clinical-safety/doses";
-import type { MedicineDose, MedicineOrder, TenantTx } from "@hms/db";
+import type { Medicine, MedicineDose, MedicineOrder, TenantTx } from "@hms/db";
 import { getWardSettings, type WardSettings } from "@hms/db/ward";
 import { hasPermission } from "./authz";
 import { recordedAt } from "./deviceEntries";
@@ -23,7 +23,7 @@ export const acknowledgements = safetyAcknowledgements;
 const words = (min: number, max: number) => z.string().trim().min(min).max(max);
 const base = { medicineId: z.string().uuid().optional(), name: words(2, 120), dose: words(1, 60), route: z.enum(ROUTES) };
 export const orderInput = z.object({
-  ...base, kind: z.enum(["REGULAR", "PRN", "ONCE"]),
+  ...base, kind: z.enum(["REGULAR", "PRN", "ONCE", "INFUSION"]),
   times: z.array(z.string().regex(TIME, "Use a time like 08:00")).max(24).default([]), everyDays: z.number().int().min(1).max(90).default(1),
   startAt: z.coerce.date().optional(), days: z.number().int().min(1).max(365).optional(),
   prnReason: words(3, 120).optional(), prnMaxPerDay: z.number().int().min(1).max(48).optional(), prnGapMinutes: z.number().int().min(5).max(1440).optional(),
@@ -109,6 +109,14 @@ export const inForce = <T extends Pick<MedicineDose, "id" | "correctsId">>(rows:
 const clock = (d: Date) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const nameOf = async (tx: TenantTx, id: string) => (await tx.identity.findUnique({ where: { id }, select: { fullName: true } }))?.fullName ?? "someone";
 
+/** Refuses a medicine when an allergy against it was written down after it was ordered. */
+export async function noNewAllergy(tx: TenantTx, patientId: string, o: MedicineOrder & { overrides: { alertKey: string }[]; medicine: Medicine | null }): Promise<void> {
+  const answered = new Set(o.overrides.map((x) => x.alertKey));
+  const r = await runCheck(tx, { stage: "PRESCRIBE", patientId, lines: [{ name: o.name, medicine: o.medicine }], exceptOrderIds: [o.id] });
+  const fresh = r.alerts.filter((a) => a.kind === "ALLERGY" && a.level === "STOP" && !answered.has(a.key));
+  if (fresh.length) throw httpError(409, `${fresh[0]!.title}. This was recorded after the medicine was ordered. Do not give it: tell the doctor.`, { code: "NEW_ALLERGY", alerts: fresh });
+}
+
 /** Records one dose. Everything that could make it wrong is looked at again with the order held still, so two people pressing at once cannot both give it. */
 export async function recordDose(tx: TenantTx, req: FastifyRequest, orderId: string, d: DoseInput, place: { patientId: string | null; closedAt: Date | null }): Promise<MedicineDose> {
   const { tid: tenantId, sub } = staff(req);
@@ -119,6 +127,7 @@ export async function recordDose(tx: TenantTx, req: FastifyRequest, orderId: str
   if (o.stoppedAt && at >= o.stoppedAt) throw httpError(409, "The doctor has stopped this medicine. Do not give it.", { code: "ORDER_STOPPED" });
   if (o.stopAt && at >= o.stopAt) throw httpError(409, "This course is finished. Ask the doctor before giving more.", { code: "ORDER_ENDED" });
   if (o.kind !== "ONCE" && d.outcome === "GIVEN" && at < new Date(o.startAt.getTime() - 60_000)) throw httpError(409, "This medicine has not started yet");
+  if (o.kind === "INFUSION") throw httpError(409, "This is a running infusion. Its rates are recorded on the intensive care chart.", { code: "IS_INFUSION" });
   const live = inForce(o.doses);
   const dueAt = o.kind === "ONCE" ? o.startAt : o.kind === "REGULAR" ? d.dueAt : undefined;
   let again: MedicineDose | undefined;
@@ -140,12 +149,7 @@ export async function recordDose(tx: TenantTx, req: FastifyRequest, orderId: str
   if (d.outcome === "GIVEN") {
     if (o.secondCheck && !(secondBy = readSecond(tenantId, o.erVisitId ?? orderId, sub, d.second))) throw httpError(409, "A second person has to check this dose before it is given", { code: "SECOND_CHECK" });
     // An allergy written down after the medicine was ordered must reach the person holding the syringe.
-    if (place.patientId) {
-      const answered = new Set(o.overrides.map((x) => x.alertKey));
-      const r = await runCheck(tx, { stage: "PRESCRIBE", patientId: place.patientId, lines: [{ name: o.name, medicine: o.medicine }], exceptOrderIds: [o.id] });
-      const fresh = r.alerts.filter((a) => a.kind === "ALLERGY" && a.level === "STOP" && !answered.has(a.key));
-      if (fresh.length) throw httpError(409, `${fresh[0]!.title}. This was recorded after the medicine was ordered. Do not give it: tell the doctor.`, { code: "NEW_ALLERGY", alerts: fresh });
-    }
+    if (place.patientId) await noNewAllergy(tx, place.patientId, o);
   }
   const row = await tx.medicineDose.create({ data: { tenantId, orderId, dueAt: dueAt ?? null, outcome: d.outcome, at, dose: d.dose ?? (d.outcome === "GIVEN" ? o.dose : null), reason: d.reason, recordedBy: sub, secondBy, ...(again ? { correctsId: again.id, correctionReason: "Recorded again" } : {}) } })
     .catch((e) => { throw (e as { code?: string }).code === "P2002" ? httpError(409, "Someone has just recorded this dose", { code: "DOSE_RECORDED" }) : e; });

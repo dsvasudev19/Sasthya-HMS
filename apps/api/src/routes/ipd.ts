@@ -13,6 +13,7 @@ import { areDoctors } from "../doctorList";
 import { featureGate, moduleOn } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { once } from "../idempotency";
+import { closeIcu, isIntensive } from "../icu/beds";
 import { interimBillPdf } from "../interimBillPdf";
 import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays, stayForCompany } from "../ipdBill";
 import { lockPatientMoney } from "../money";
@@ -156,7 +157,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   };
 
   type Note = Awaited<ReturnType<typeof load>>["notes"][number];
-  const noteOut = (who: Map<string, string | null>) => (n: Note) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, score: n.score, corrects: n.correctsId, reason: n.reason, recordedAt: n.recordedAt ?? n.createdAt, sentLate: !!n.recordedAt && !n.correctsId, createdAt: n.createdAt, author: who.get(n.authorId) ?? null });
+  const noteOut = (who: Map<string, string | null>) => (n: Note) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, score: n.score, corrects: n.correctsId, reason: n.reason, recordedAt: n.recordedAt ?? n.createdAt, sentLate: !!n.recordedAt && !n.correctsId && n.createdAt.getTime() - n.recordedAt.getTime() > 120_000, createdAt: n.createdAt, author: who.get(n.authorId) ?? null });
 
   // The printed summary goes to the patient at the desk and with the insurance claim, so the people who do those need it too.
   const summaryReaders = ["clinical:read", "insurance:write", "ipd:discharge"];
@@ -173,7 +174,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       id: a.id, admissionNo: a.admissionNo, status: a.status, admittedAt: a.admittedAt, dischargedAt: a.dischargedAt, dischargeType: a.dischargeType, reason: a.reason, provisionalDiagnosis: clinical ? a.provisionalDiagnosis : null, expectedDischargeOn: a.expectedDischargeOn,
       summary: clinical ? a.summary : null, invoiceId: a.invoiceId, billStatus: a.billStatus, doctorId: a.doctorId, doctorName: who.get(a.doctorId) ?? null,
       patient: { id: a.patient.id, fullName: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dateOfBirth: a.patient.dateOfBirth, dobEstimated: a.patient.dobEstimated, phone: a.patient.phone, allergies: a.patient.allergies, allergyStatus: a.patient.allergyStatus },
-      bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
+      bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, /** In an intensive care bed at some time of this stay, so there is a chart of it. */ intensive: a.stays.some((s) => s.intensive), stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
       // What this person may do here, so that the page offers nothing the server would refuse.
       may: { readNotes: clinical, nursingNotes: may(req, "vitals:write"), doctorNotes: may(req, "clinical:write"), medicines: may(req, "ipd:medicines"), summaryPdf: summaryReaders.some((p) => hasPermission(req, p)) },
       emergency: a.erVisit[0] ?? null,
@@ -221,7 +222,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       const now = new Date();
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });
-      await tx.bedStay.create({ data: { tenantId, admissionId: id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, wardKind: bed.ward.kind, dailyRatePaise: bed.ward.dailyRatePaise, fromAt: now } });
+      await tx.bedStay.create({ data: { tenantId, admissionId: id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, wardKind: bed.ward.kind, intensive: isIntensive(bed), dailyRatePaise: bed.ward.dailyRatePaise, fromAt: now } });
       await tx.admissionNote.create({ data: { tenantId, admissionId: id, kind: "NOTE", text: `Moved to ${bed.ward.name}, bed ${bed.code}. ${input.reason}`, authorId: staff(req).sub } });
       await audit(tx, tenantId, staff(req).sub, "ipd.transfer", id, { to: bed.code, reason: input.reason });
       return tx.admission.update({ where: { id }, data: { bedId: bed.id } });
@@ -252,6 +253,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       }
       const now = new Date();
       await stopAll(tx, req, id, input.type === "DEATH" ? "The patient died" : "Discharged");
+      await closeIcu(tx, req, id, now);
       await tx.deteriorationAlert.updateMany({ where: { admissionId: id, status: "OPEN" }, data: { status: "CLOSED" } });
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });

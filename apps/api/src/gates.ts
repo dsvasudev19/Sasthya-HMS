@@ -70,7 +70,7 @@ export const readOnlyGate = (db: PrismaClient) => async (req: FastifyRequest, re
   return reply.code(402).send({ error: why, code: "READ_ONLY" });
 };
 
-const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "text messages to patients", multi_branch: "multiple branches", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback", abdm: "the ABDM connection" };
+const LABEL: Record<Feature, string> = { cards: "health cards", pharmacy: "the pharmacy module", lab: "the laboratory module", messaging: "text messages to patients", multi_branch: "multiple branches", documents: "documents and scans", tele: "video consultations", tasks: "tasks", reports: "reports and analytics", scan: "scan to act", imports: "spreadsheet import", ipd: "inpatient care", insurance: "insurance and TPA", ot: "operation theatres", emergency: "emergency", workforce: "staff rosters and payouts", feedback: "patient feedback", abdm: "the ABDM connection", icu: "the intensive care module" };
 
 /**
  * Blocks new work in a module the hospital's plan does not include, or that Swasthya switched off. A running trial unlocks everything.
