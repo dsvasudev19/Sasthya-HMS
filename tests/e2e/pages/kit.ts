@@ -8,7 +8,7 @@ export interface Person { id: string; name: string; login: string; password: str
 export interface Patient { id: string; fullName: string; patientNo: string; phone: string }
 export interface Hospital { tenantId: string; branchId: string; name: string; people: Record<Role, Person>; patients: [Patient, Patient, Patient]; medicines: [Medicine, Medicine, Medicine] }
 export interface Medicine { id: string; name: string; qty: number; pricePaise: number }
-export type Role = "OWNER" | "ADMIN" | "DOCTOR" | "NURSE" | "RECEPTIONIST" | "PHARMACIST" | "CASHIER" | "PATHOLOGIST" | "LAB_TECH";
+export type Role = "OWNER" | "ADMIN" | "DOCTOR" | "NURSE" | "RECEPTIONIST" | "PHARMACIST" | "CASHIER" | "PATHOLOGIST" | "LAB_TECH" | "RADIOLOGIST" | "RADIOLOGIST_2" | "RADIOGRAPHER" | "ACCOUNTANT";
 const world = (): { hospitals: Record<string, Hospital>; operator: { login: string; password: string } } => JSON.parse(readFileSync(process.env["E2E_WORLD"]!, "utf8"));
 export const hospital = (key: string) => world().hospitals[key]!;
 export const operator = () => world().operator;

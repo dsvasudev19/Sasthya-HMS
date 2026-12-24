@@ -5,12 +5,24 @@ import { hashPassword } from "../../packages/auth/src";
 import { createAdminDb } from "../../packages/db/src";
 import { hospitalWithStaff, inTenant } from "../../packages/db/scripts/seed-people";
 
-const db = createAdminDb(), DAY = 86_400_000, HOSPITALS = ["desk", "doctor", "pharmacy", "lab", "emergency", "insurance", "money", "staff"] as const;
+const db = createAdminDb(), DAY = 86_400_000, HOSPITALS = ["desk", "doctor", "pharmacy", "lab", "emergency", "insurance", "money", "staff", "radiology", "payroll"] as const;
+/** The modules that are in no plan: who works there, and what the operator has to switch on. */
+const ADDED: Partial<Record<(typeof HOSPITALS)[number], { feature: string; people: [key: string, role: string, name: string][] }>> = {
+  radiology: { feature: "radiology", people: [["RADIOLOGIST", "RADIOLOGIST", "Dr Rohan Sample"], ["RADIOLOGIST_2", "RADIOLOGIST", "Dr Tara Sample"], ["RADIOGRAPHER", "RADIOGRAPHER", "Vijay Sample"]] },
+  payroll: { feature: "payroll", people: [["ACCOUNTANT", "ACCOUNTANT", "Suman Sample"]] },
+};
 let phone = 6_100_000_000 + randomBytes(3).readUIntBE(0, 3) * 50;
 
 async function hospital(key: (typeof HOSPITALS)[number]) {
   const tag = `${key}${randomBytes(2).toString("hex")}`, h = await hospitalWithStaff(db, { slug: `e2e-${tag}`, name: `Sample ${key[0]!.toUpperCase()}${key.slice(1)} Hospital`, tag }), { tenantId, branchId } = h;
   const who = (role: string) => h.people.filter((p) => p.role === role), nurse = who("NURSE")[0]!.id;
+  const added: Record<string, { id: string; name: string; login: string; password: string }> = {}, extra = ADDED[key];
+  if (extra) await db.tenantFeatureOverride.create({ data: { tenantId, feature: extra.feature, enabled: true, setBy: who("OWNER")[0]!.id } });
+  for (const [k, role, name] of extra?.people ?? []) {
+    const login = `${k.toLowerCase()}.${tag}@demo.invalid`, password = `Pw-${randomBytes(9).toString("base64url")}`, i = await db.identity.create({ data: { email: login, fullName: name, passwordHash: await hashPassword(password) } });
+    await db.tenantMembership.create({ data: { tenantId, identityId: i.id, role } });
+    added[k] = { id: i.id, name, login, password };
+  }
   return inTenant(db, tenantId, async (tx) => {
     // The second doctor keeps hours, every day; the first one is booked for any time.
     const p = await tx.doctorProfile.create({ data: { tenantId, identityId: who("DOCTOR")[1]!.id, displayName: "Dr Diya Demo", specialty: "Paediatrics", feeInPersonPaise: 40_000, slotMinutes: 15 } });
@@ -29,7 +41,11 @@ async function hospital(key: (typeof HOSPITALS)[number]) {
     // The hospital's own prices for an emergency; without them nothing is charged for one.
     if (key === "emergency") for (const [code, pricePaise] of [["ER_REGISTRATION", 20_000], ["ER_CONSULT", 50_000]] as const) await tx.feeItem.updateMany({ where: { code }, data: { pricePaise } });
     if (key === "insurance") await tx.payer.create({ data: { tenantId, name: "Sample Health TPA", kind: "TPA", creditDays: 30 } });
-    return { tenantId, branchId, name: `Sample ${key[0]!.toUpperCase()}${key.slice(1)} Hospital`, people: Object.fromEntries(["OWNER", "ADMIN", "DOCTOR", "NURSE", "RECEPTIONIST", "PHARMACIST", "CASHIER", "PATHOLOGIST", "LAB_TECH"].map((r) => [r, who(r)[0]!])), patients: patients.map((x) => ({ id: x.id, fullName: x.fullName, patientNo: x.patientNo, phone: x.phone! })), medicines };
+    if (key === "radiology") {
+      await tx.imagingStudy.create({ data: { tenantId, code: "XCHEST", name: "X-ray chest PA", modality: "DX", pricePaise: 50_000 } });
+      for (const k of ["RADIOLOGIST", "RADIOLOGIST_2"]) await tx.doctorProfile.create({ data: { tenantId, identityId: added[k]!.id, displayName: added[k]!.name, specialty: "Radiology", registrationNo: `SAMPLE-${k.length}`, active: false } });
+    }
+    return { tenantId, branchId, name: `Sample ${key[0]!.toUpperCase()}${key.slice(1)} Hospital`, people: Object.fromEntries(["OWNER", "ADMIN", "DOCTOR", "NURSE", "RECEPTIONIST", "PHARMACIST", "CASHIER", "PATHOLOGIST", "LAB_TECH"].map((r) => [r, who(r)[0]!]).concat(Object.entries(added) as never)), patients: patients.map((x) => ({ id: x.id, fullName: x.fullName, patientNo: x.patientNo, phone: x.phone! })), medicines };
   });
 }
 
