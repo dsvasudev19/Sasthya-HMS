@@ -145,7 +145,7 @@ function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void
         <Avatar name={me?.user.name} />
         <div className="text-sm leading-tight">
           <p className="font-semibold">{me?.user.name}</p>
-          <p className="text-xs capitalize text-muted">{me?.user.roles.map((r) => r.toLowerCase().replace(/_/g, ' ')).join(', ')}</p>
+          <p className="text-xs capitalize text-muted">{me?.user.roles.map((r) => (r === 'MRD' ? 'medical records' : r.toLowerCase().replace(/_/g, ' '))).join(', ')}</p>
         </div>
         <button onClick={lock} className="rounded-xl p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Lock screen or switch user" title="Lock screen or switch user">
           <Lock size={18} />

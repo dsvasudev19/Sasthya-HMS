@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
+import { lazy, Suspense } from 'react'
 import { AuthProvider, useAuth } from './auth'
 import { ScanProvider } from './lib/scan'
 import { AskProvider } from './components/Ask'
 import Layout from './components/Layout'
+import { Loading } from './components/States'
 import Appointments from './pages/Appointments'
 import Billing from './pages/Billing'
 import ChangePassword from './pages/ChangePassword'
@@ -33,8 +35,6 @@ import Theatre from './pages/Theatre'
 import Workforce from './pages/Workforce'
 import Executive from './pages/Executive'
 import Organization from './pages/Organization'
-import Radiology from './pages/Radiology'
-import Records from './pages/Records'
 import Reports from './pages/Reports'
 import Audit from './pages/Audit'
 import CheckIn from './pages/CheckIn'
@@ -44,6 +44,10 @@ import VerifyRx from './pages/VerifyRx'
 import Tele from './pages/Tele'
 import Workspace from './pages/Workspace'
 import QueueDisplay from './pages/QueueDisplay'
+
+// Large pages that most people never open are fetched when they are.
+const Radiology = lazy(() => import('./pages/Radiology'))
+const Records = lazy(() => import('./pages/Records'))
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -79,8 +83,8 @@ export default function App() {
               <Route path="billing" element={<Billing />} />
               <Route path="consult/:appointmentId" element={<Consultation />} />
               <Route path="lab" element={<Lab />} />
-              <Route path="radiology" element={<Radiology />} />
-              <Route path="records" element={<Records />} />
+              <Route path="radiology" element={<Suspense fallback={<Loading />}><Radiology /></Suspense>} />
+              <Route path="records" element={<Suspense fallback={<Loading />}><Records /></Suspense>} />
               <Route path="documents" element={<Documents />} />
               <Route path="checkin" element={<CheckIn />} />
               <Route path="reports" element={<Reports />} />

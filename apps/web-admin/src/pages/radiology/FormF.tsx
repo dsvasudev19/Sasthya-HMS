@@ -26,12 +26,12 @@ export default function FormF({ o }: { o: ScanDetail }) {
   })
   const sign = useMutation({ mutationFn: () => api(`/radiology/orders/${o.id}/form-f/declare`, { method: 'POST', body: JSON.stringify({ registrationNo: regNo }) }), onSuccess: () => refreshScans(qc) })
   const print = useMutation({ mutationFn: () => openFile(`/radiology/orders/${o.id}/form-f.pdf`) })
-  const mayFill = (o.may.perform || o.may.schedule) && o.status !== 'CANCELLED'
+  const mayFill = (o.may.perform || (o.may.schedule && !o.performedAt)) && o.status !== 'CANCELLED'
   if (!o.registration) return <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-800 ring-1 ring-red-200">This branch's registration under the PC-PNDT Act is not entered, so this scan cannot be booked or done here. Add it under Radiology, Rooms and settings.</p>
   if (!editing && saved) return (
     <section className="space-y-3 rounded-2xl p-4 text-sm ring-1 ring-line">
       <div className="flex flex-wrap items-center gap-2"><h3 className="mr-auto font-semibold">Form F <span className="font-normal text-muted">version {saved.revision}, {when(saved.savedAt)}{saved.savedByName ? ` by ${saved.savedByName}` : ''}</span></h3>
-        {o.may.findings && <Button variant="ghost" className="!py-2" disabled={print.isPending} onClick={() => print.mutate()}><Printer size={15} /> Print for signing</Button>}{mayFill && <Button variant="ghost" className="!py-2" onClick={() => setEditing(true)}>Change</Button>}</div>
+        {(o.may.findings || o.may.schedule) && <Button variant="ghost" className="!py-2" disabled={print.isPending} onClick={() => print.mutate()}><Printer size={15} /> Print for signing</Button>}{mayFill && <Button variant="ghost" className="!py-2" onClick={() => setEditing(true)}>Change</Button>}</div>
       <p>Registration {saved.centreRegNo} · {d.ageYears} years · {d.weeks ? `${d.weeks} weeks` : `last period ${d.lmp}`} · {d.selfReferral ? 'came by herself' : `referred by ${d.referredBy}`}</p>
       <ul className="list-disc pl-5 text-muted">{(d.indications ?? []).map((n) => <li key={n}>({n}) {FORM_F_INDICATIONS[n - 1]}</li>)}</ul>
       <p className={saved.declaredAt ? 'text-brand-700' : 'font-semibold text-red-700'}>{saved.declaredAt ? `She signed her declaration, ${when(saved.declaredAt)}.` : 'She has not signed her declaration yet. The scan cannot be done before that.'}</p>
@@ -41,7 +41,7 @@ export default function FormF({ o }: { o: ScanDetail }) {
       <Problem error={print.error} /><p className="text-xs text-muted">{PCPNDT_NOTICE} Sending the monthly report to the Appropriate Authority is the hospital's own step.</p>
     </section>
   )
-  if (!mayFill) return <p className="rounded-2xl bg-surface p-4 text-sm text-muted">Form F has not been filled in yet.</p>
+  if (!mayFill) return <p className="rounded-2xl bg-surface p-4 text-sm text-muted">{o.performedAt && !o.may.findings ? 'The scan is done. Form F is with the imaging department now.' : 'Form F has not been filled in yet.'}</p>
   return (
     <form onSubmit={(e) => { e.preventDefault(); save.mutate() }} className="space-y-4 rounded-2xl p-4 text-sm ring-1 ring-line">
       <div><h3 className="font-semibold">Form F, {o.patient.fullName}</h3><p className="text-xs text-muted">Registration {o.registration.regNo}, valid until {o.registration.validUntil}. For scans without an invasive procedure: use the paper form for amniocentesis and similar.</p></div>

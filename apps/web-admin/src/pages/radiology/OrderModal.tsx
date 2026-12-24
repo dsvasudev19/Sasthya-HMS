@@ -65,11 +65,14 @@ function Editor({ o, last, amend, onDone, onCancel }: { o: ScanDetail; last: Rep
   const [seen] = useState(o.revision)
   const body = { technique: f.technique || undefined, findings: f.findings, impression: f.impression, critical: f.critical, criticalText: f.critical ? f.criticalText : undefined }
   const save = useMutation({ mutationFn: (stage: 'DRAFT' | 'PRELIMINARY') => amend ? post(`/radiology/orders/${o.id}/amend`, { ...body, reason: f.reason, expectedRevision: seen }) : api(`/radiology/orders/${o.id}/report`, { method: 'PUT', body: JSON.stringify({ ...body, stage, expectedRevision: seen }) }), onSuccess: onDone })
+  // A heading with nothing after it, and no text on the line below.
+  const blank = f.findings.split('\n').flatMap((l, i, all) => (/^[^:]{2,40}:\s*$/.test(l) && (!all[i + 1]?.trim() || /^[^:]{2,40}:/.test(all[i + 1]!)) ? [l.trim().slice(0, -1)] : []))
   const ready = f.findings.trim().length >= 3 && f.impression.trim().length >= 3 && (!f.critical || f.criticalText.trim().length >= 3) && (!amend || f.reason.trim().length >= 3)
   return (
     <form onSubmit={(e) => { e.preventDefault(); if (ready) save.mutate('PRELIMINARY') }} className="space-y-3">
       <Field label="Technique (optional)"><input className={inputCls} value={f.technique} onChange={(e) => setF({ ...f, technique: e.target.value })} maxLength={2000} /></Field>
       <Field label="Findings"><textarea className={`${inputCls} min-h-44`} value={f.findings} onChange={(e) => setF({ ...f, findings: e.target.value })} maxLength={10_000} /></Field>
+      {blank.length > 0 && <p className="text-xs text-amber-800">Nothing written under: {blank.join(', ')}</p>}
       <Field label="Impression"><textarea className={`${inputCls} min-h-20`} value={f.impression} onChange={(e) => setF({ ...f, impression: e.target.value })} maxLength={3000} /></Field>
       <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium"><input type="checkbox" className="size-4 accent-red-600" checked={f.critical} onChange={(e) => setF({ ...f, critical: e.target.checked })} />Critical finding: the doctor has to be told now</label>
       {f.critical && <Field label="What is critical, in one line"><input className={inputCls} value={f.criticalText} onChange={(e) => setF({ ...f, criticalText: e.target.value })} maxLength={500} placeholder="Tension pneumothorax, left" /></Field>}
@@ -121,7 +124,7 @@ export default function OrderModal({ id, onClose }: { id: string; onClose: () =>
   const waiting = ['ORDERED', 'SCHEDULED', 'ARRIVED'].includes(o.status), facts = [
     ['Ordered', `${when(o.createdAt)}${o.orderedByName ? ` by ${o.orderedByName}` : ''}`], ['Asked for by', o.referredBy ?? (o.orderedByName ? drName(o.orderedByName) : '-')], ['Slot', o.slotStart ? `${when(o.slotStart)}, ${o.room?.name ?? ''}` : 'None'], ['Done', o.performedAt ? `${when(o.performedAt)}${o.performedByName ? ` by ${o.performedByName}` : ''}` : 'Not yet'],
     ['Bill', o.invoice ? (o.invoice.status === 'PAID' ? `${o.invoice.invoiceNo}, paid` : o.invoice.status === 'VOID' ? 'Cancelled' : `${o.invoice.invoiceNo}, ${rupees(o.invoice.totalPaise - o.invoice.paidPaise)} due`) : o.onStay ? 'On the inpatient bill' : o.pricePaise ? 'When it is done' : 'No price set: on the list of care not billed'],
-    ...(o.may.findings && o.ionising ? [['Pregnancy', PREGNANCY_WORD[o.pregnancy] ?? o.pregnancy]] : []), ...(o.contrastGiven ? [['Contrast given', o.contrastGiven]] : []), ...(o.dose && Object.keys(o.dose).length ? [['Dose', DOSE.filter(([k]) => o.dose![k] !== undefined).map(([k, l]) => `${l}: ${o.dose![k]}`).join(', ')]] : []),
+    ...(o.may.findings && o.ionising && o.patient.gender !== 'MALE' ? [['Pregnancy', PREGNANCY_WORD[o.pregnancy] ?? o.pregnancy]] : []), ...(o.contrastGiven ? [['Contrast given', o.contrastGiven]] : []), ...(o.dose && Object.keys(o.dose).length ? [['Dose', DOSE.filter(([k]) => o.dose![k] !== undefined).map(([k, l]) => `${l}: ${o.dose![k]}`).join(', ')]] : []),
   ] as [string, string][]
   return (
     <Modal title={`${o.studyName}${o.laterality ? `, ${o.laterality.toLowerCase()}` : ''}`} onClose={onClose} size="xl">

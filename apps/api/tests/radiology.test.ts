@@ -135,6 +135,8 @@ describe("slots", () => {
 describe("the report", () => {
   it("goes from draft to preliminary to released by a second person, and every version stays", async () => {
     const o = await performed();
+    await ok(owner, "PATCH", `/radiology/studies/${study.XCHEST!.id}`, { template: "Lungs:\nHeart size:" });
+    assert.equal((await call(rad, "PUT", `/radiology/orders/${o.id}/report`, report(o, { findings: "Lungs:\nHeart size:\n" }))).body.code, "TEMPLATE_ONLY", "headings alone are not findings");
     const draft = await ok(rad, "PUT", `/radiology/orders/${o.id}/report`, report(o, { stage: "DRAFT" }));
     assert.equal(draft.status, "PERFORMED"); assert.equal(draft.revision, 1);
     const same = await ok(rad, "PUT", `/radiology/orders/${o.id}/report`, report(draft, { stage: "DRAFT" }));
@@ -243,7 +245,14 @@ describe("an ultrasound of a pregnancy", () => {
     assert.equal((await perform()).body.code, "FORM_F", "she signs first");
     await ok(rec, "PUT", `/radiology/orders/${o.id}/form-f`, { ...form, womanDeclared: { how: "SIGNATURE" } });
     assert.equal((await call(rec, "PUT", `/radiology/orders/${o.id}/form-f`, { ...form, weeks: 21, womanDeclared: { how: "SIGNATURE" } })).body.code, "REASON_REQUIRED");
+    // The desk that fills the form reads it back and prints it, until the scan is done. What comes after is a finding.
+    const seen = await ok(rec, "GET", `/radiology/orders/${o.id}`);
+    assert.equal(seen.formF.data.weeks, 20); assert.equal(seen.may.findings, false); assert.equal(seen.screening, null);
+    assert.equal((await call(rec, "GET", `/radiology/orders/${o.id}/form-f.pdf`)).status, 200);
     assert.equal((await perform()).status, 200);
+    assert.equal((await ok(rec, "GET", `/radiology/orders/${o.id}`)).formF, null);
+    assert.equal((await call(rec, "GET", `/radiology/orders/${o.id}/form-f.pdf`)).status, 403);
+    assert.equal((await call(rec, "PUT", `/radiology/orders/${o.id}/form-f`, { ...form, womanDeclared: { how: "SIGNATURE" }, reason: "Wrong weeks" })).status, 403);
 
     // The sex of the foetus is refused wherever it could be written.
     for (const words of ["Single live male foetus", "It is a girl", "बेटा", "Fetal gender seen"]) {

@@ -59,6 +59,7 @@ export default function Setup() {
   const s = st.data, r = reg ?? s.pcpndt ?? { regNo: '', validUntil: '' }, ru = rules ?? { minutes: String(s.criticalEscalateMinutes), mb: String(s.maxFileMb) }
   return (
     <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+      {!write && <p className="rounded-xl bg-surface px-4 py-3 text-sm text-muted ring-1 ring-line lg:col-span-2">You can set up rooms here. The other settings are changed by an administrator.</p>}
       <div className="space-y-5">
         <Card title={`Rooms and machines, ${s.branch}`}>
           <ul className="divide-y divide-line">{rooms.data.map((x) => <li key={x.id} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1"><b className="font-semibold">{x.name}</b><span className="ml-2 text-muted">{MODALITIES[x.modality]}{x.aeTitle ? `, ${x.aeTitle}` : ''}{x.active ? '' : ', not in use'}</span></span>{can('radiology:catalogue') && <button type="button" className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label={`Change ${x.name}`} onClick={() => setRoom(x)}><Pencil size={15} /></button>}</li>)}{rooms.data.length === 0 && <li className="py-3 text-muted">No rooms yet. Slots can be given once a room exists.</li>}</ul>

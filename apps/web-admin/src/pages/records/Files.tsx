@@ -117,6 +117,6 @@ export function Missing({ onOpen }: { onOpen: (id: string) => void }) {
   const remind = useMutation({ mutationFn: (id: string) => post(`/records/deficiencies/${id}/remind`), onSuccess: () => refreshRecords(qc) })
   if (error) return <LoadError error={error} retry={() => void refetch()} what="The list" />
   if (!data) return <Loading />
-  if (!data.length) return <Empty>No doctor owes anything.</Empty>
+  if (!data.length) return <Empty>Nothing is waiting with a doctor.</Empty>
   return <div className="space-y-4"><Problem error={remind.error} />{data.map((g) => <section key={g.doctorId} className="rounded-2xl p-4 text-sm ring-1 ring-line"><h2 className="mb-2 font-semibold">{g.doctorName ? drName(g.doctorName) : 'Unknown'} <span className="font-normal text-muted">{g.items.length} open{g.overdue ? `, ${g.overdue} overdue` : ''}</span></h2><ul className="divide-y divide-line">{g.items.map((i) => <li key={i.id} className="flex flex-wrap items-center gap-3 py-2"><span className="min-w-0 flex-1"><button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onOpen(i.fileId)}>{i.admissionNo}</button> {i.patient.fullName}: {i.label}</span><span className={clsx('text-xs', i.overdue ? 'font-semibold text-red-600' : 'text-muted')}>due {fmtDate(i.dueAt)}{i.reminders ? `, reminded ${i.reminders}×` : ''}</span>{can('records:manage') && <Button variant="ghost" className="!px-3 !py-1.5" disabled={remind.isPending} onClick={() => remind.mutate(i.id)}>Remind</Button>}</li>)}</ul></section>)}</div>
 }

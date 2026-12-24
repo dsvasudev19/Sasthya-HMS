@@ -116,7 +116,7 @@ const ROUTES: Record<string, string> = {
   "radiology:order|radiology:schedule|radiology:write": "POST /radiology/orders/:id/cancel",
   "radiology:write|radiology:schedule": "PUT /radiology/orders/:id/form-f, GET /radiology/worklist",
   "radiology:report|radiology:verify": "POST /radiology/orders/:id/form-f/declare",
-  "radiology:write|radiology:report|radiology:verify": "GET /radiology/orders/:id/form-f.pdf",
+  "radiology:write|radiology:report|radiology:verify|radiology:schedule": "GET /radiology/orders/:id/form-f.pdf",
   "radiology:report": "PUT /radiology/orders/:id/report",
   "radiology:verify": "POST /radiology/orders/:id/release, POST /radiology/orders/:id/amend",
   "radiology:read & abdm:write": "GET /radiology/orders/:id/fhir",

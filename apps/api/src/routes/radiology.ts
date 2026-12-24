@@ -169,6 +169,8 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
     const clinical = seesFindings(req);
     return { ...rest, study: { ...study, ...(clinical ? { template } : {}) }, files: _count.files, clinicalQuestion: clinical ? clinicalQuestion : null, screening: clinical ? screening : null, contrastGiven: clinical ? contrastGiven : null, dose: clinical ? dose : null, performNote: clinical ? performNote : null };
   };
+  /** The desk fills Form F with her, so it reads it back too, until the scan is done. What is added after that is a finding. */
+  const deskFormF = (req: FastifyRequest, o: { performedAt: Date | null }) => may(req, "radiology:schedule") && !o.performedAt;
   const view = async (tx: TenantTx, req: FastifyRequest, id: string) => visible(req, await tx.imagingOrder.findUniqueOrThrow({ where: { id }, include: orderInclude }));
 
   app.get("/radiology/orders", { preHandler: staffGuard("radiology:read") }, async (req) => {
@@ -190,10 +192,10 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
     const { o, reports, files, form, concerns, settings, pacs, admission } = await withTenant(db, tenantId, async (tx) => {
       const o = await tx.imagingOrder.findFirst({ where: { id, ...inScope(req) }, include: orderInclude });
       if (!o) throw httpError(404, "Scan order not found");
-      if (clinical) await noteView(tx, req, "radiology.view", "imaging_order", id, { patientId: o.patientId });
+      if (clinical || (o.obstetric && deskFormF(req, o))) await noteView(tx, req, "radiology.view", "imaging_order", id, { patientId: o.patientId });
       return {
         o, reports: clinical ? await tx.imagingReport.findMany({ where: { orderId: id }, orderBy: { revision: "asc" } }) : [], files: clinical ? await tx.imagingFile.findMany({ where: { orderId: id }, orderBy: [{ seriesNo: "asc" }, { instanceNo: "asc" }, { createdAt: "asc" }] }) : [],
-        form: o.obstetric && clinical ? await latestFormF(tx, id) : null, concerns: clinical && !["RELEASED", "CANCELLED"].includes(o.status) ? await concernsFor(tx, o.patient, o, { pregnancy: o.pregnancy, screening: (o.screening as { answers?: ContrastScreening } | null)?.answers }) : [],
+        form: o.obstetric && (clinical || deskFormF(req, o)) ? await latestFormF(tx, id) : null, concerns: clinical && !["RELEASED", "CANCELLED"].includes(o.status) ? await concernsFor(tx, o.patient, o, { pregnancy: o.pregnancy, screening: (o.screening as { answers?: ContrastScreening } | null)?.answers }) : [],
         settings: await getImagingSettings(tx, tenantId), pacs: await getPacs(tx, tenantId), admission: await tx.admissionCharge.count({ where: { sourceType: "IMAGING", sourceId: id } }),
       };
     });
@@ -351,6 +353,7 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
     return onOrder(req, async (tx, o, tenantId) => {
       if (!o.obstetric) throw httpError(409, "Form F is only for an ultrasound of a pregnancy");
       if (o.status === "CANCELLED") throw httpError(409, "This scan was cancelled");
+      if (!may(req, "radiology:write") && !deskFormF(req, o)) throw httpError(403, "The scan is done. The imaging department completes the form now.");
       const reg = (await getImagingSettings(tx, tenantId)).pcpndt[o.branchId];
       if (!reg) throw httpError(409, "Enter this branch's PC-PNDT registration number in the radiology settings first.", { code: "PCPNDT_REGISTRATION" });
       noFetalSex(true, data.indicationNote, data.mtpIndication, reason);
@@ -380,12 +383,13 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
       return { revision: row.revision, declaredAt: row.declaredAt, doctorDeclaredAt: row.doctorDeclaredAt };
     });
   });
-  app.get("/radiology/orders/:id/form-f.pdf", { preHandler: staffGuard("radiology:write", "radiology:report", "radiology:verify") }, async (req, reply) => {
+  app.get("/radiology/orders/:id/form-f.pdf", { preHandler: staffGuard("radiology:write", "radiology:report", "radiology:verify", "radiology:schedule") }, async (req, reply) => {
     const { id } = idParam.parse(req.params), tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const { o, f } = await withTenant(db, tenantId, async (tx) => {
       const o = await tx.imagingOrder.findFirst({ where: { id, ...inScope(req) }, include: { patient: true, branch: true } });
       if (!o) throw httpError(404, "Scan order not found");
+      if (!seesFindings(req) && !deskFormF(req, o)) throw httpError(403, "The scan is done. The imaging department prints the form now.");
       const f = await latestFormF(tx, id);
       if (!f) throw httpError(409, "Form F has not been filled in");
       await audit(tx, req, "radiology.form_f_print", "imaging_order", id, { revision: f.revision });
@@ -403,6 +407,8 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
       noFetalSex(o.obstetric, text.technique, text.findings, text.impression, text.criticalText);
       if (o.revision !== expectedRevision) throw httpError(409, "Someone else has changed this report since you opened it. Open it again.", { code: "REPORT_CHANGED" });
       if (o.status === "REPORTED" && stage === "DRAFT") throw httpError(409, "This report is already waiting for verification. Save it as a preliminary report.");
+      // The headings alone, sent on by mistake, read like a normal scan.
+      if (stage !== "DRAFT" && text.findings.trim() === (await tx.imagingStudy.findUniqueOrThrow({ where: { id: o.studyId } })).template?.trim()) throw httpError(400, "The findings are still only the headings. Write what you see under them.", { code: "TEMPLATE_ONLY" });
       const before = await latestReport(tx, o.id);
       if (before && sameText(before, text) && (stage === "DRAFT" || before.kind === "PRELIMINARY")) return view(tx, req, o.id);
       await writeReport(tx, o, { ...text, kind: stage, writtenBy: me, actor: me });
