@@ -35,7 +35,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     const shifts = await withTenant(db, tenantId, (tx) => tx.shift.findMany({ where: { ...inScope(req), date: { gte: new Date(`${from}T00:00:00Z`), lt: new Date(`${addDays(from, q.days)}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] }));
     const leave = await withTenant(db, tenantId, (tx) => tx.leaveRequest.findMany({ where: { status: "APPROVED", fromDate: { lt: new Date(`${addDays(from, q.days)}T00:00:00Z`) }, toDate: { gte: new Date(`${from}T00:00:00Z`) } } }));
     const team = await db.tenantMembership.findMany({ where: { tenantId }, include: { identity: { select: { id: true, fullName: true } } } });
-    const people = [...new Map(team.map((m) => [m.identityId, { id: m.identityId, name: m.identity.fullName, roles: team.filter((x) => x.identityId === m.identityId).map((x) => x.role) }])).values()];
+    const people = [...new Map(team.map((m) => [m.identityId, { id: m.identityId, name: m.displayName ?? m.identity.fullName, roles: team.filter((x) => x.identityId === m.identityId).map((x) => x.role) }])).values()];
     return { from, days: q.days, people, shifts: shifts.map((s) => ({ id: s.id, identityId: s.identityId, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind })), leave: leave.map((l) => ({ identityId: l.identityId, from: l.fromDate.toISOString().slice(0, 10), to: l.toDate.toISOString().slice(0, 10), kind: l.kind })) };
   });
 

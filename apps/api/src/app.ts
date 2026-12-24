@@ -4,6 +4,9 @@ import helmet from "@fastify/helmet";
 import cookie from "@fastify/cookie";
 import { configureAuthz } from "./authz";
 import { configureSecurity } from "./security";
+import { configureSessions } from "./session";
+import { configureThrottle } from "./throttle";
+import type { AuthDeps } from "./authCodes";
 import jwt from "@fastify/jwt";
 import { readOnlyGate } from "./gates";
 import { ZodError } from "zod";
@@ -31,6 +34,7 @@ import insuranceRoutes from "./routes/insurance";
 import otRoutes from "./routes/ot";
 import erRoutes from "./routes/er";
 import workforceRoutes from "./routes/workforce";
+import identityRoutes from "./routes/identity";
 import feedbackRoutes from "./routes/feedback";
 import exportRoutes from "./routes/exports";
 import mfaRoutes from "./routes/mfa";
@@ -66,12 +70,17 @@ declare module "@fastify/jwt" {
   }
 }
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean; rateLimit?: boolean; messagingLive?: boolean }) {
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean; rateLimit?: boolean; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
+  if (opts.devCodes && process.env["NODE_ENV"] === "production") throw new Error("AUTH_DEV_CODES must not be set in production: it returns one-time codes to whoever asks");
   configureAuthz(db);
+  configureThrottle(opts.jwtSecret);
+  configureSessions(db);
   configureSecurity(db);
   if (opts.systemLog !== false) configureSyslog(db);
-  const app = Fastify({ logger: opts.logger ?? true, maxParamLength: 1000 }); // download links carry a signed token in the path
+  const app = Fastify({ logger: opts.logger ?? true, maxParamLength: 1000, trustProxy: opts.trustProxy ?? false }); // download links carry a signed token in the path
+
+  app.decorate("operatorSecondStep", opts.operatorSecondStep ?? true);
 
   // A POST or DELETE with nothing to say (complete a visit, void a bill) is still a valid request, even when the client labels it as JSON.
   const parseJson = app.getDefaultJsonParser("error", "error");
@@ -103,11 +112,13 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
 
   if (opts.systemLog !== false) registerRequestLogging(app);
   app.get("/health", async () => ({ ok: true }));
-  await app.register(authRoutes, { db, secret: opts.jwtSecret, provider: opts.provider });
+  const account: AuthDeps = { db, secret: opts.jwtSecret, provider: opts.provider, live: opts.messagingLive ?? false, devCodes: opts.devCodes ?? false };
+  await app.register(authRoutes, account);
+  await app.register(identityRoutes, account);
   await app.register(staffRoutes, { db });
   await app.register(accessRoutes, { db });
   await app.register(doctorRoutes, { db });
-  await app.register(teamRoutes, { db });
+  await app.register(teamRoutes, account);
   await app.register(accountRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(platformRoutes, { db });
   await app.register(ipdRoutes, { db });
@@ -119,7 +130,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(otRoutes, { db });
   await app.register(insuranceRoutes, { db });
   await app.register(executiveRoutes, { db });
-  await app.register(platformOpsRoutes, { db });
+  await app.register(platformOpsRoutes, account);
   await app.register(platformAnalyticsRoutes, { db });
   await app.register(announcementRoutes, { db });
   await app.register(messagesRoutes, { db });

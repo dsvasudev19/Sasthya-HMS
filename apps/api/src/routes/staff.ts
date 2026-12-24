@@ -5,7 +5,7 @@ import {
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
-import { securityState } from "../security";
+import { idleMinutes, securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
 import { assertBookable, nextToken } from "../booking";
@@ -49,15 +49,16 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   const tenantPrefix = async (tenantId: string) => (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase();
 
   app.get("/me", { preHandler: staffGuard("patients:read") }, async (req) => {
-    const identity = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub } });
+    const identity = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub }, include: { memberships: { where: { tenantId: staff(req).tid, displayName: { not: null } }, select: { displayName: true }, take: 1 } } });
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return {
-      user: { id: identity.id, name: identity.fullName, role: staff(req).role, roles: staff(req).roles },
+      user: { id: identity.id, name: identity.memberships[0]?.displayName ?? identity.fullName, role: staff(req).role, roles: staff(req).roles, signInAs: identity.email ?? identity.phone },
       tenant: tenantView(await moduleAccess(db, tenant.id), tenant),
       permissions: await permissionsFor(tenant.id, staff(req).roles, staff(req).sub),
       branches: await branchesFor(staff(req)),
       mustChangePassword: identity.mustChangePassword,
       security: await securityState(tenant.id, identity.id),
+      idleMinutes: await idleMinutes(tenant.id, req.sessionState?.client ?? "web"),
     };
   });
 

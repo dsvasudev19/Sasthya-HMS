@@ -37,7 +37,7 @@ declare module "fastify" {
 let db: PrismaClient;
 export const configureAuthz = (client: PrismaClient) => { db = client; };
 
-const TTL = 15_000;
+const TTL = 5_000; // role and policy edits made through another server are seen within this time
 const tenantCache = new Map<string, TenantAccess>();
 const staffBranchCache = new Map<string, { at: number; ids: string[] }>();
 
@@ -116,9 +116,9 @@ export async function permissionsFor(tenantId: string, roles: string[], identity
 
 /** Everyone on the staff who holds a permission right now, with the branches they can use it in. For telling people who to ask. */
 export async function staffWith(tenantId: string, permission: string): Promise<{ id: string; name: string | null; branchIds: string[] }[]> {
-  const rows = await db.tenantMembership.findMany({ where: { tenantId }, select: { identityId: true, role: true, identity: { select: { fullName: true } } } });
+  const rows = await db.tenantMembership.findMany({ where: { tenantId, pausedAt: null }, select: { identityId: true, role: true, displayName: true, identity: { select: { fullName: true } } } });
   const people = new Map<string, { name: string | null; roles: string[] }>();
-  for (const r of rows) people.set(r.identityId, { name: r.identity.fullName, roles: [...(people.get(r.identityId)?.roles ?? []), r.role] });
+  for (const r of rows) people.set(r.identityId, { name: r.displayName ?? r.identity.fullName, roles: [...(people.get(r.identityId)?.roles ?? []), r.role] });
   const out: { id: string; name: string | null; branchIds: string[] }[] = [];
   for (const [id, p] of people) {
     const a = await buildAccess({ kind: "staff", sub: id, tid: tenantId, role: p.roles[0]!, roles: p.roles }, undefined);

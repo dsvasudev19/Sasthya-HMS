@@ -2,11 +2,12 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { PLANS, effectivePlan, readOnlyReason, resolveFeatures, type Feature } from "@hms/billing-core";
 import type { Care } from "./care";
 import { platformFlags } from "./flags";
+import { authenticate } from "./session";
 import type { PrismaClient } from "@hms/db";
 
 export interface Info { overrides: Record<string, boolean>; maxSeats: number | null; maxBranches: number | null; kind: "HOSPITAL" | "CLINIC" | "PHARMACY"; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }
 const cache = new Map<string, { at: number; v: Info }>();
-const TTL = 15_000;
+const TTL = 5_000; // another server's change to a plan or an account is seen within this time
 
 export async function tenantInfo(db: PrismaClient, tenantId: string): Promise<Info> {
   const hit = cache.get(tenantId);
@@ -24,8 +25,8 @@ export const clearTenantCache = (tenantId?: string) => (tenantId ? cache.delete(
 
 async function staffTenant(req: FastifyRequest): Promise<string | null> {
   if (!req.headers.authorization) return null;
-  try { await req.jwtVerify(); } catch { return null; }
-  return req.user.kind === "staff" ? req.user.tid : null;
+  const user = await authenticate(req);
+  return user?.kind === "staff" ? user.tid : null;
 }
 
 const isRead = (req: FastifyRequest) => req.method === "GET" || req.method === "HEAD";

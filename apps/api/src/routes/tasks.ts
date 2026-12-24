@@ -60,7 +60,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
   app.get("/staff-directory", { preHandler: staffGuard("patients:read") }, async (req) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId: staff(req).tid }, include: { identity: { select: { id: true, fullName: true } } } });
     const by = new Map<string, { id: string; name: string | null; roles: string[] }>();
-    for (const r of rows) { const e = by.get(r.identityId) ?? { id: r.identityId, name: r.identity.fullName, roles: [] }; e.roles.push(r.role); by.set(r.identityId, e); }
+    for (const r of rows) { const e = by.get(r.identityId) ?? { id: r.identityId, name: r.displayName ?? r.identity.fullName, roles: [] }; e.roles.push(r.role); by.set(r.identityId, e); }
     return [...by.values()].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
   });
 

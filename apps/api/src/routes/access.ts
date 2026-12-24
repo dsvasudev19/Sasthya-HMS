@@ -139,7 +139,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   const member = async (tenantId: string, identityId: string) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId, identityId }, include: { identity: true } });
     if (rows.length === 0) throw httpError(404, "Staff member not found");
-    return { identity: rows[0]!.identity, roles: rows.map((r) => r.role) };
+    return { identity: rows[0]!.identity, name: rows[0]!.displayName ?? rows[0]!.identity.fullName, roles: rows.map((r) => r.role) };
   };
 
   app.get("/team/:id/access", { preHandler: staffGuard("team:manage") }, async (req) => {
@@ -163,7 +163,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
       .filter((p) => (p.appliesToRoles.length === 0 || m.roles.some((r) => p.appliesToRoles.includes(r))) && !(p.exceptRoles ?? []).some((r) => m.roles.includes(r)));
     const mine = await db.staffBranch.findMany({ where: { tenantId, identityId: id } });
     return {
-      person: { id: m.identity.id, name: m.identity.fullName, phone: m.identity.phone },
+      person: { id: m.identity.id, name: m.name, phone: m.identity.phone },
       roles: roleRows.map((r) => ({ key: r.key, name: r.name })),
       permissions, overrides: overrides.map((o) => ({ id: o.id, permission: o.permission, effect: o.effect, reason: o.reason, expiresAt: o.expiresAt, createdAt: o.createdAt, active: !o.expiresAt || o.expiresAt > now })),
       policies: policies.map((p) => ({ id: p.id, name: p.name, permission: p.permission, message: p.message })),
