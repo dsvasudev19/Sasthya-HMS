@@ -104,6 +104,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
     await tx.waitingDisplay.deleteMany();
     await tx.heldBill.deleteMany();
+    await tx.payerShareMove.deleteMany();
     await tx.abdmGatewayRequest.deleteMany();
     await tx.abdmExchange.deleteMany();
     await tx.abdmExternalRecord.deleteMany();
@@ -237,6 +238,11 @@ export async function cleanupTenant(f: Fixture) {
     await tx.purchaseOrderLine.deleteMany();
     await tx.purchaseOrder.deleteMany();
     await tx.supplier.deleteMany();
+    await tx.whatsappConsent.deleteMany();
+    await tx.documentLink.deleteMany();
+    await tx.summarySubscriber.deleteMany();
+    await tx.summarySend.deleteMany();
+    await tx.accountingExport.deleteMany();
     await tx.message.deleteMany();
     await tx.pushMessage.deleteMany();
     await tx.tenantSetting.deleteMany();
