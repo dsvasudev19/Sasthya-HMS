@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Pencil, Plus, Wallet } from 'lucide-react'
 import { useState } from 'react'
+import { GstinInput, gstinReady } from '../../components/TaxFields'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -23,10 +24,10 @@ function SupplierModal({ s, onClose }: { s: Supplier | null; onClose: () => void
     <Modal title={s ? 'Edit supplier' : 'Add supplier'} onClose={onClose}>
       <div className="space-y-4">
         <Field label="Name"><input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3"><Field label="Phone"><input className={inputCls} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field><Field label="GSTIN"><input className={inputCls} maxLength={15} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} /></Field></div>
+        <div className="grid grid-cols-2 gap-3"><Field label="Phone"><input className={inputCls} value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field><Field label="GSTIN"><GstinInput value={f.gstin} onChange={(gstin) => setF({ ...f, gstin })} /></Field></div>
         <Field label="Address"><input className={inputCls} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></Field>
         {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <Button className="w-full" disabled={f.name.trim().length < 2 || save.isPending} onClick={() => save.mutate()}>Save supplier</Button>
+        <Button className="w-full" disabled={f.name.trim().length < 2 || !gstinReady(f.gstin) || save.isPending} onClick={() => save.mutate()}>Save supplier</Button>
       </div>
     </Modal>
   )

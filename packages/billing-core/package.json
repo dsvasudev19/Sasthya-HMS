@@ -8,7 +8,8 @@
   "type": "module",
   "private": true,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./gst": "./src/gst.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

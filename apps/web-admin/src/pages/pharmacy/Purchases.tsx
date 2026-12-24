@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { PackagePlus, Plus, Trash2 } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import MedicineSearch from '../../components/MedicineSearch'
+import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { useAsk } from '../../components/Ask'
@@ -57,7 +58,9 @@ function PoModal({ seed, onClose }: { seed: OrderLine[]; onClose: () => void }) 
   )
 }
 
-interface GrnLine { key: string; ordered?: { qty: number; pending: number }; medicineId: string; name: string; batchNo: string; expiry: string; qty: string; cost: string }
+/** GST and HSN are copied from the supplier's bill. They go to the purchase report and never change the medicine's own rate. */
+interface GrnLine { key: string; ordered?: { qty: number; pending: number }; medicineId: string; name: string; batchNo: string; expiry: string; qty: string; cost: string; gst: string; hsn: string }
+const fromBook = (m?: Medicine) => ({ gst: '', hsn: m?.hsnCode ?? '' })
 
 function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
   const qc = useQueryClient()
@@ -71,20 +74,20 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
   const [seeded, setSeeded] = useState(false)
   const [payMethod, setPayMethod] = useState<'NONE' | 'CASH' | 'UPI' | 'CARD'>('NONE')
   const [payAmount, setPayAmount] = useState('')
-  if (po && meds && !seeded) { setSeeded(true); setLines(po.lines.filter((l) => l.pendingQty > 0).map((l) => { const m = meds.find((x) => x.id === l.medicineId); return { key: l.id, ordered: { qty: l.qty, pending: l.pendingQty }, medicineId: l.medicineId, name: m ? medName(m) : 'Medicine', batchNo: '', expiry: '', qty: String(l.pendingQty), cost: String(l.costPaise / 100) } })) }
+  if (po && meds && !seeded) { setSeeded(true); setLines(po.lines.filter((l) => l.pendingQty > 0).map((l) => { const m = meds.find((x) => x.id === l.medicineId); return { key: l.id, ordered: { qty: l.qty, pending: l.pendingQty }, medicineId: l.medicineId, name: m ? medName(m) : 'Medicine', batchNo: '', expiry: '', qty: String(l.pendingQty), cost: String(l.costPaise / 100), ...fromBook(m) } })) }
   const total = lines.reduce((a, l) => a + Number(l.qty || 0) * Math.round(Number(l.cost || 0) * 100), 0)
   const today = istDate()
   // Scan each carton's barcode while booking in goods: a new line appears, or the quantity of the same medicine goes up by one.
   useScanner(async (code) => {
     const m = (await api<Medicine[]>(`/medicines?barcode=${encodeURIComponent(code)}`).catch(() => []))[0]
     if (!m) return false
-    setLines((ls) => ls.some((l) => l.medicineId === m.id) ? ls.map((l) => (l.medicineId === m.id ? { ...l, qty: String(Number(l.qty || 0) + 1) } : l)) : [...ls, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '1', cost: '' }])
+    setLines((ls) => ls.some((l) => l.medicineId === m.id) ? ls.map((l) => (l.medicineId === m.id ? { ...l, qty: String(Number(l.qty || 0) + 1) } : l)) : [...ls, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '1', cost: '', ...fromBook(m) }])
     return true
   })
   const save = useMutation({
     mutationFn: (acceptExtra: boolean) => api('/goods-receipts', { method: 'POST', body: JSON.stringify({
       supplierId, poId: po?.id, acceptExtra, billNo: billNo || undefined, billDate: billDate || undefined,
-      lines: lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: l.expiry, qty: Number(l.qty), costPaise: Math.round(Number(l.cost) * 100) })),
+      lines: lines.map((l) => ({ medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: l.expiry, qty: Number(l.qty), costPaise: Math.round(Number(l.cost) * 100), gstPercent: l.gst === '' ? undefined : Number(l.gst), hsnCode: l.hsn || undefined })),
       payment: payMethod !== 'NONE' && Number(payAmount) > 0 ? { method: payMethod, amountPaise: Math.round(Number(payAmount) * 100) } : undefined,
     }) }),
     onError: async (e) => {
@@ -94,7 +97,7 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
     onSuccess: () => { for (const k of ['reorder', 'purchase-orders', 'goods-receipts', 'suppliers', 'medicines', 'pharmacy-alerts', 'batches']) qc.invalidateQueries({ queryKey: [k] }); onClose() },
   })
   const set = (i: number, p: Partial<GrnLine>) => setLines(lines.map((x, j) => (j === i ? { ...x, ...p } : x)))
-  const ok = supplierId && lines.length > 0 && lines.every((l) => l.batchNo && l.expiry > today && Number(l.qty) > 0 && l.cost !== '')
+  const ok = supplierId && lines.length > 0 && lines.every((l) => l.batchNo && l.expiry > today && Number(l.qty) > 0 && l.cost !== '' && hsnReady(l.hsn))
   return (
     <Modal title={po ? `Receive goods for ${po.poNo}` : 'Receive goods'} onClose={onClose} size="xl">
       <div className="space-y-4">
@@ -103,19 +106,22 @@ function ReceiveModal({ po, onClose }: { po: PO | null; onClose: () => void }) {
           <Field label="Supplier bill no."><input className={inputCls} value={billNo} onChange={(e) => setBillNo(e.target.value)} /></Field>
           <Field label="Bill date"><input type="date" className={inputCls} max={today} min={addDaysTo(today, -366)} value={billDate} onChange={(e) => setBillDate(e.target.value)} /></Field>
         </div>
-        <div className="overflow-x-auto"><div className="min-w-[640px] space-y-2">
-          {lines.length > 0 && <div className="grid grid-cols-[1.4fr_1fr_1fr_80px_90px_auto] gap-2 text-xs font-semibold text-muted"><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span>Qty</span><span>Cost ₹</span><span /></div>}
+        <div className="overflow-x-auto"><div className="min-w-[700px] space-y-2">
+          {lines.length > 0 && <div className="grid grid-cols-[1.2fr_90px_146px_62px_72px_52px_92px_20px] gap-2 text-xs font-semibold text-muted"><span>Medicine</span><span>Batch no.</span><span>Expiry</span><span>Qty</span><span>Cost ₹</span><span>GST %</span><span>HSN</span><span /></div>}
           {lines.map((l, i) => (
-            <div key={l.key} className="grid grid-cols-[1.4fr_1fr_1fr_80px_90px_auto] items-center gap-2"><span className="min-w-0 text-sm font-medium"><span className="block truncate">{l.name}</span>
+            <div key={l.key} className="grid grid-cols-[1.2fr_90px_146px_62px_72px_52px_92px_20px] items-center gap-2"><span className="min-w-0 text-sm font-medium"><span className="block truncate">{l.name}</span>
               <span className="flex flex-wrap gap-x-2 text-xs font-normal text-muted">{l.ordered && <span>{l.ordered.pending} of {l.ordered.qty} due</span>}<button type="button" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500" onClick={() => setLines([...lines.slice(0, i + 1), { ...l, key: crypto.randomUUID(), ordered: undefined, batchNo: '', expiry: '', qty: '' }, ...lines.slice(i + 1)])}>Another batch</button></span></span>
               <input className={`${inputCls} !py-2`} value={l.batchNo} onChange={(e) => set(i, { batchNo: e.target.value })} aria-label="Batch number" />
               <input type="date" className={clsx(inputCls, '!py-2', l.expiry && l.expiry <= today && 'border-red-300')} min={today} value={l.expiry} onChange={(e) => set(i, { expiry: e.target.value })} aria-label="Expiry" />
               <input className={`${inputCls} !py-2`} inputMode="numeric" value={l.qty} onChange={(e) => set(i, { qty: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
-              <input className={`${inputCls} !py-2`} inputMode="decimal" value={l.cost} onChange={(e) => set(i, { cost: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Cost" />
+              <input className={`${inputCls} !py-2`} inputMode="decimal" value={l.cost} onChange={(e) => set(i, { cost: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Cost, GST included" />
+              <input className={`${inputCls} !px-2 !py-2`} inputMode="numeric" maxLength={2} value={l.gst} onChange={(e) => set(i, { gst: e.target.value.replace(/\D/g, '') })} aria-label="GST percent on the supplier's bill" />
+              <HsnInput className="!px-2 !py-2" value={l.hsn} onChange={(hsn) => set(i, { hsn })} ariaLabel="HSN code on the supplier's bill" />
               <button className="text-muted hover:text-red-600" aria-label="Remove" onClick={() => setLines(lines.filter((_, j) => j !== i))}><Trash2 size={15} /></button></div>
           ))}
         </div></div>
-        {po ? <p className="text-xs text-muted">Remove what did not come. The order stays open for the rest. Something that was not ordered is received separately, without the order.</p> : <MedicineSearch placeholder="Add a medicine received" onPick={(m: Medicine) => !lines.some((l) => l.medicineId === m.id) && setLines([...lines, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '', cost: '' }])} />}
+        {lines.length > 0 && <p className="text-xs text-muted">Copy batch, expiry, GST and HSN from the supplier's bill. The cost is per unit with GST included. {lines.some((l) => !hsnReady(l.hsn)) && <span className="text-red-600">{HSN_HINT}</span>}</p>}
+        {po ? <p className="text-xs text-muted">Remove what did not come. The order stays open for the rest. Something that was not ordered is received separately, without the order.</p> : <MedicineSearch placeholder="Add a medicine received" onPick={(m: Medicine) => !lines.some((l) => l.medicineId === m.id) && setLines([...lines, { key: crypto.randomUUID(), medicineId: m.id, name: medName(m), batchNo: '', expiry: '', qty: '', cost: '', ...fromBook(m) }])} />}
         <div className="grid items-end gap-3 sm:grid-cols-3">
           <Field label="Pay now (optional)"><Select value={payMethod} onChange={setPayMethod} options={[{ value: 'NONE', label: 'Pay later' }, { value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }]} /></Field>
           {payMethod !== 'NONE' && <Field label="Amount ₹"><input className={inputCls} inputMode="decimal" value={payAmount} onChange={(e) => setPayAmount(e.target.value.replace(/[^\d.]/g, ''))} placeholder={String(total / 100)} /></Field>}

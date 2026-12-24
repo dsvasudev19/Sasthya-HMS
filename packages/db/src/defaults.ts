@@ -14,13 +14,16 @@ export async function ensureDefaultCardPlans(tx: TenantTx, tenantId: string): Pr
 /** Default price list. Hospitals edit these amounts (paise) from the dashboard. */
 export async function ensureDefaultFeeItems(tx: TenantTx, tenantId: string): Promise<void> {
   if ((await tx.feeItem.count()) > 0) return;
+  // Health care by a clinical establishment: serial 74 of Notification 12/2017-Central Tax (Rate), classification 999312.
+  const exempt = { taxCategory: "EXEMPT", sacCode: "999312" };
   await tx.feeItem.createMany({
     data: [
-      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 20_000 },
-      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 15_000 },
+      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 20_000, ...exempt },
+      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 15_000, ...exempt },
       // What an emergency, a theatre and a ward usually charge for. Only the hospital knows its prices, so these start without one and are not billed until it sets them.
+      // Emergency care and a doctor's visit are treatment, exempt like a consultation. A theatre is also used for cosmetic surgery, which is not, so the hospital says how it is taxed.
       ...([["ER_REGISTRATION", "Emergency registration", "EMERGENCY"], ["ER_CONSULT", "Emergency doctor consultation", "EMERGENCY"], ["OT_THEATRE", "Theatre charges", "THEATRE"], ["OT_SURGEON", "Surgeon fee", "THEATRE"], ["OT_ANAESTHESIA", "Anaesthesia charges", "THEATRE"], ["IPD_VISIT", "Doctor visit in the ward", "WARD"]] as const)
-        .map(([code, name, category]) => ({ tenantId, code, name, kind: "SERVICE" as const, category, pricePaise: 0 })),
+        .map(([code, name, category]) => ({ tenantId, code, name, kind: "SERVICE" as const, category, pricePaise: 0, ...(category === "THEATRE" ? {} : exempt) })),
     ],
   });
 }

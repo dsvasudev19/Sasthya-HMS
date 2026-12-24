@@ -3,6 +3,7 @@ import { Download, FileSpreadsheet, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useAsk } from '../components/Ask'
 import { useAuth } from '../auth'
+import GstSummary from '../components/GstSummary'
 import Select from '../components/Select'
 import { Button, Field, inputCls } from '../components/ui'
 import { api, downloadFile } from '../lib/api'
@@ -39,6 +40,7 @@ export default function Exports() {
       <section className="space-y-3 rounded-2xl p-5 ring-1 ring-line"><h2 className="font-semibold">Download now</h2>
         <div className="grid gap-3 sm:grid-cols-4"><Field label="Report"><Select value={rep} onChange={setRep} options={reports.map((r) => ({ value: r.key, label: r.label }))} /></Field><Field label="From"><input type="date" className={inputCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="To"><input type="date" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} /></Field><div className="flex items-end"><Button className="w-full" disabled={!rep || from > to} onClick={() => dl(`/exports/${rep}?from=${from}&to=${to}`, `${rep.toLowerCase()}-${from}-to-${to}.csv`)}><Download size={15} /> Download</Button></div></div>
         {err && <p className="text-sm text-red-600">{err}</p>}<p className="text-xs text-muted">Every download is recorded in the audit trail. The range can be up to 13 months.</p></section>
+      {can('billing:read') && <GstSummary from={from} to={to} />}
       {/* Scheduled reports cover the whole hospital, so they are for people who may see every branch. */}
       {everyBranch && <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-3 rounded-2xl p-5 ring-1 ring-line"><h2 className="font-semibold">Scheduled reports</h2>

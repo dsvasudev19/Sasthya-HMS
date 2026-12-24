@@ -2,9 +2,12 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { istDay } from "../billing";
+import { toCsv } from "../exports";
 import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
+import { registerPdf, registerRows } from "../registers";
 import { addDays, startOfToday } from "../stock";
+import { issuerOf } from "../tax";
 
 const range = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 
@@ -61,6 +64,30 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
       const items = rows.map((r) => ({ medicineId: r.id, name: `${r.name}${r.strength ? ` ${r.strength}` : ""}`, qty: Number(r.qty), costValuePaise: Number(r.at_cost ?? 0), sellingValuePaise: Number(r.at_price) }));
       return { items, costValuePaise: items.reduce((a, i) => a + i.costValuePaise, 0), sellingValuePaise: items.reduce((a, i) => a + i.sellingValuePaise, 0) };
     });
+  });
+
+  // The registers a drug inspector may ask for. Not a business report: it stays open whatever the plan says.
+  app.get("/pharmacy/registers", { preHandler: staffGuard("pharmacy:reports") }, async (req, reply) => {
+    const q = range.extend({ schedule: z.enum(["H1", "X", "H"]).default("H1"), format: z.enum(["json", "pdf", "csv"]).default("json") }).parse(req.query);
+    const today = todayIst(), from = q.from ?? `${today.slice(0, 8)}01`, to = q.to ?? today;
+    const tenantId = staff(req).tid;
+    const data = await withTenant(db, tenantId, async (tx) => {
+      const window = { from: istDay(from).from, to: istDay(to).to }, branchIds = req.access!.branchIds;
+      const rows = await registerRows(tx, { ...window, branchIds, classes: [q.schedule] });
+      // Sold while the medicine was only marked "scheduled": they may belong in the H1 register, and only the pharmacist can say.
+      const unclassified = await tx.dispenseLine.count({ where: { OR: [{ scheduleClass: "UNCLASSIFIED" }, { scheduleClass: null, medicine: { scheduleDrug: true } }], dispense: { createdAt: { gte: window.from, lt: window.to }, branchId: { in: branchIds } } } });
+      if (q.format !== "json") await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "pharmacy.register", entity: "register", entityId: q.schedule, meta: { from, to, rows: rows.length } } });
+      return { rows, unclassified, seller: (await issuerOf(tx, tenantId, req.access!.branchId)).seller };
+    });
+    if (q.format === "json") return { from, to, schedule: q.schedule, rows: data.rows, unclassified: data.unclassified };
+    const name = `schedule-${q.schedule.toLowerCase()}-register-${from}-to-${to}`;
+    if (q.format === "csv") {
+      const csv = toCsv(["Date", "Branch", "Bill", "Patient", "Patient address", "Prescriber", "Prescriber address", "Prescriber reg. no.", "Medicine", "Maker", "Batch", "Expiry", "Quantity", "Returned later"],
+        data.rows.map((x) => [new Date(x.date.getTime() + 19_800_000).toISOString().slice(0, 10), x.branch, x.billNo, x.patient, x.patientAddress, x.prescriber, x.prescriberAddress, x.prescriberRegNo, x.medicine, x.maker, x.batchNo, x.expiry.toISOString().slice(0, 10), x.qty, x.returnedQty]));
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`).header("cache-control", "private, no-store").send(csv);
+    }
+    const pdf = await registerPdf(data.rows, { title: `Schedule ${q.schedule} register`, from, to, seller: data.seller });
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${name}.pdf"`).header("cache-control", "private, no-store").send(pdf);
   });
 
   // Batches that expire soon, with the value that would be lost.

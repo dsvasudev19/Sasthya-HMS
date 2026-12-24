@@ -1,59 +1,46 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { closingInput, createInvoiceInput, paymentInput, profileInput, refundInput, updateFeeInput } from "@hms/contracts";
-import { taxInside, type PaymentGateway } from "@hms/billing-core";
+import { closingInput, createInvoiceInput, paymentInput, profileInput, refundInput } from "@hms/contracts";
+import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
 import { enqueueManual } from "@hms/notifications";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { adjustPatientAdvance, createInvoice, createPatientAdvance, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
+import { adjustPatientAdvance, createInvoice, createPatientAdvance, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
 import { depositCare } from "../care";
-import { advanceReceiptPdf, gstInvoicePdf, patientInvoicePdf, thermalReceiptPdf } from "../pdf";
-import { loadPharmBill } from "../pharmBill";
+import { loadBill, loadCreditNote, loadPharmBill } from "../pharmBill";
+import { checkRate, getProfile, gstRules, issueCreditNote, issuerOf, taxBreakup } from "../tax";
+import { barcodePng } from "../codes";
+import { a4BillPdf, advanceReceiptPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
 import { staff, staffGuard, todayIst } from "../guards";
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(todayIst()) });
 
-export interface Profile { legalName: string; address: string; phone: string; gstin: string; upiVpa: string; drugLicence: string }
-
-export async function getProfile(tx: TenantTx, tenantId: string, fallbackName: string): Promise<Profile> {
-  const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } });
-  return { legalName: fallbackName, address: "", phone: "", gstin: "", upiVpa: "", drugLicence: "", ...((row?.value as Partial<Profile> | undefined) ?? {}) };
-}
-
-/** GST per rate with the CGST/SGST split, scaled for any discount. */
-export function taxBreakup(inv: { subtotalPaise: number; totalPaise: number; lines: { amountPaise: number; gstPercent: number }[] }) {
-  const byRate = new Map<number, number>();
-  for (const l of inv.lines) if (l.gstPercent > 0) byRate.set(l.gstPercent, (byRate.get(l.gstPercent) ?? 0) + l.amountPaise);
-  return [...byRate.entries()].map(([rate, gross]) => {
-    const net = inv.subtotalPaise === 0 ? 0 : Math.round((gross * inv.totalPaise) / inv.subtotalPaise);
-    const tax = taxInside(net, rate);
-    const cgst = Math.floor(tax / 2);
-    return { gstPercent: rate, taxablePaise: net - tax, cgstPaise: cgst, sgstPaise: tax - cgst };
-  });
-}
-
 export default async function billingRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
-  // ── price list ──
+  // What can be put on a bill. The list itself is kept under /price-list (routes/charges.ts).
   app.get("/fee-items", { preHandler: staffGuard("billing:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.feeItem.findMany({ where: { active: true }, orderBy: { name: "asc" } })),
   );
 
-  app.patch("/fee-items/:id", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const { pricePaise } = updateFeeInput.parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const item = await tx.feeItem.update({ where: { id }, data: { pricePaise } });
-      await tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "fee.update", entity: "fee_item", entityId: id, meta: { pricePaise } } });
-      return item;
-    });
-  });
+  // The choices behind every tax box, with the notification each comes from, and what still needs a decision.
+  app.get("/billing/tax-setup", { preHandler: staffGuard("billing:read") }, async (req) =>
+    withTenant(db, staff(req).tid, async (tx) => {
+      const rules = await gstRules(tx), now = new Date(), today = inForce(rules, now);
+      const { seller } = await issuerOf(tx, staff(req).tid, req.access!.branchId);
+      const room = today.find((r) => r.kind === "ROOM_RENT");
+      const open = await tx.feeItem.count({ where: { active: true, taxCategory: "UNSPECIFIED" } });
+      return {
+        status: seller.status, gstin: seller.gstin, stateCode: seller.stateCode, sacChoices: SAC_CHOICES, serviceRates: ratesFor(rules, "SERVICE_RATE", now), goodsRates: ratesFor(rules, "GOODS_RATE", now),
+        roomRent: room ? { ratePercent: room.ratePercent, thresholdPaise: room.thresholdPaise, exemptWardKinds: room.exemptWardKinds, source: room.source, sourceUrl: room.sourceUrl } : null, undecidedItems: open,
+      };
+    }),
+  );
 
   // ── invoices ──
   app.get("/invoices", { preHandler: staffGuard("billing:read") }, async (req) => {
     const q = z.object({
-      status: z.enum(["UNPAID", "PARTIAL", "PAID", "VOID"]).optional(),
+      status: z.enum(["UNPAID", "PARTIAL", "PAID", "REFUNDED", "VOID"]).optional(),
       patientId: z.string().uuid().optional(),
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       q: z.string().trim().max(60).optional(),
@@ -66,7 +53,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
           ...(q.patientId ? { patientId: q.patientId } : {}),
           ...inScope(req),
           ...(range ? { createdAt: { gte: range.from, lt: range.to } } : {}),
-          ...(q.q ? { OR: [{ invoiceNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }] } : {}),
+          ...(q.q ? { OR: [{ invoiceNo: { contains: q.q, mode: "insensitive" } }, { creditNotes: { some: { noteNo: { contains: q.q, mode: "insensitive" } } } }, { customerName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }] } : {}),
         },
         include: { patient: { select: { id: true, fullName: true, patientNo: true } }, branch: { select: { code: true, name: true } } },
         orderBy: { createdAt: "desc" },
@@ -79,8 +66,9 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return withTenant(db, staff(req).tid, async (tx) => {
-      const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: invoiceInclude });
-      return { ...inv, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway };
+      const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { ...invoiceInclude, creditNotes: { select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, createdAt: true, withinTime: true }, orderBy: { createdAt: "asc" } } } });
+      const { seller } = await issuerOf(tx, tenant.id, inv.branchId);
+      return { ...inv, title: DOC_TITLE[inv.docType as DocType | "INVOICE"], seller: inv.seller ?? seller, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway };
     });
   });
 
@@ -88,20 +76,25 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { format } = z.object({ format: z.enum(["a4", "thermal"]).default("a4") }).parse(req.query);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
-    const data = await withTenant(db, tenant.id, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { ...invoiceInclude, branch: { select: { name: true, address: true, phone: true } } } });
-      if (!inv) throw httpError(404, "Invoice not found");
-      const profile = await getProfile(tx, tenant.id, tenant.name);
-      // A pharmacy sale prints as a GST bill with batch, expiry and HSN; everything else as the plain invoice.
-      return { inv, profile, pharm: inv.source === "PHARMACY" ? await loadPharmBill(db, tx, tenant, id, req.access!.branchIds, profile) : null };
-    });
-    const { inv, profile, pharm } = data;
-    if (pharm) {
-      const out = await (format === "thermal" ? thermalReceiptPdf(pharm.bill, pharm.seller) : gstInvoicePdf(pharm.bill, pharm.seller));
-      return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(out);
-    }
-    const pdf = await patientInvoicePdf(inv as never, { name: profile.legalName, branchName: inv.branch.name, address: profile.address || inv.branch.address, phone: profile.phone || inv.branch.phone, gstin: profile.gstin });
-    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(pdf);
+    // A pharmacy sale also shows batch, expiry and maker; everything else about the paper is the same.
+    const bill = await withTenant(db, tenant.id, async (tx) => (await loadPharmBill(db, tx, tenant, id, req.access!.branchIds)) ?? loadBill(db, tx, tenant, id, req.access!.branchIds));
+    const code = await barcodePng(bill.number, { height: 8, scale: 2 });
+    const pdf = await (format === "thermal" ? rollReceiptPdf(bill, code) : a4BillPdf(bill, code));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${bill.number}.pdf"`).header("cache-control", "private, no-store").send(pdf);
+  });
+
+  // ── credit notes ──
+  app.get("/credit-notes", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const q = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
+    return withTenant(db, staff(req).tid, (tx) => tx.creditNote.findMany({
+      where: { ...inScope(req), ...(q.q ? { OR: [{ noteNo: { contains: q.q, mode: "insensitive" } }, { invoice: { invoiceNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+      select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, valuePaise: true, createdAt: true, withinTime: true, invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { createdAt: "desc" }, take: 100,
+    }));
+  });
+  app.get("/credit-notes/:id/pdf", { preHandler: staffGuard("billing:read") }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const note = await withTenant(db, staff(req).tid, (tx) => loadCreditNote(tx, id, req.access!.branchIds));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${note.number}.pdf"`).header("cache-control", "private, no-store").send(await creditNotePdf(note, await barcodePng(note.number, { height: 8, scale: 2 })));
   });
 
   app.post("/invoices", { config: { care: "normal" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
@@ -113,7 +106,14 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId } }))) throw httpError(404, "Appointment not found");
       const subtotal = input.lines.reduce((a, l) => a + l.quantity * l.unitPaise, 0);
       authorize(req, "billing:write", { discountPercent: subtotal ? Math.round((input.discountPaise / subtotal) * 100) : 0, amountPaise: subtotal - input.discountPaise });
-      return createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: { id: req.access!.branchId, code: req.access!.branchCode }, source: "MANUAL", createdBy: staff(req).sub, ...input });
+      const fees = await tx.feeItem.findMany({ where: { id: { in: input.lines.flatMap((l) => l.feeItemId ?? []) } } });
+      const lines = [];
+      for (const { feeItemId, taxCategory, gstPercent, ...l } of input.lines) {
+        const fee = feeItemId ? fees.find((f) => f.id === feeItemId) : undefined;
+        if (feeItemId && !fee) throw httpError(404, "Price list item not found");
+        lines.push({ ...l, ...(await checkRate(tx, l.kind === "MEDICINE" ? "GOODS_RATE" : "SERVICE_RATE", { taxCategory, gstPercent })), ...feeTax(fee) });
+      }
+      return createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: { id: req.access!.branchId, code: req.access!.branchCode }, source: "MANUAL", createdBy: staff(req).sub, ...input, lines });
     });
     return reply.code(201).send(created);
   });
@@ -217,36 +217,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
-
-    const adv = await withTenant(db, tenantId, async (tx) => {
-      return tx.patientAdvance.findUnique({
-        where: { id },
-        include: { patient: { select: { fullName: true, patientNo: true, phone: true } } },
-      });
-    });
+    const { adv, seller } = await withTenant(db, tenantId, async (tx) => ({
+      adv: await tx.patientAdvance.findUnique({ where: { id }, include: { patient: { select: { fullName: true, patientNo: true, phone: true } } } }),
+      seller: (await issuerOf(tx, tenantId, req.access!.branchId)).seller,
+    }));
     if (!adv) throw httpError(404, "Advance receipt not found");
-
     const pdf = await advanceReceiptPdf({
-      hospital: {
-        name: profile?.legalName || tenant.name,
-        address: profile?.addressLine1,
-        phone: profile?.contactPhone,
-        gstin: profile?.gstin,
-      },
-      receiptNo: adv.receiptNo,
-      createdAt: adv.createdAt,
-      patient: {
-        name: adv.patient.fullName,
-        patientNo: adv.patient.patientNo,
-        phone: adv.patient.phone,
-      },
-      amountPaise: adv.amountPaise,
-      balancePaise: adv.balancePaise,
-      method: adv.method,
-      reference: adv.reference,
-      notes: adv.notes,
-    });
+      seller, receiptNo: adv.receiptNo, createdAt: adv.createdAt, patient: { name: adv.patient.fullName, patientNo: adv.patient.patientNo, phone: adv.patient.phone },
+      amountPaise: adv.amountPaise, balancePaise: adv.balancePaise, method: adv.method, reference: adv.reference, notes: adv.notes,
+    }, await barcodePng(adv.receiptNo, { height: 8, scale: 2 }));
 
     return reply
       .header("content-type", "application/pdf")
@@ -265,7 +244,9 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       if (inv.status === "VOID") throw httpError(409, "Already void");
       if (inv.paidPaise > 0) throw httpError(409, "Money has been collected on this invoice, so it cannot be voided");
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.void", entity: "invoice", entityId: id } });
-      return tx.invoice.update({ where: { id }, data: { status: "VOID", voidedAt: new Date() }, include: invoiceInclude });
+      const voided = await tx.invoice.update({ where: { id }, data: { status: "VOID", voidedAt: new Date() }, include: invoiceInclude });
+      await issueCreditNote(tx, { tenantId, invoiceId: id, kind: "VOID", reason: "Bill cancelled", by: staff(req).sub });
+      return voided;
     });
   });
 
@@ -278,6 +259,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       if (!(await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { id: true } }))) throw httpError(404, "Invoice not found");
       authorize(req, "billing:refund", { amountPaise: input.amountPaise });
       await refundInvoice(tx, { tenantId, invoiceId: id, ...input, by: staff(req).sub });
+      await issueCreditNote(tx, { tenantId, invoiceId: id, kind: "REFUND", reason: input.reason, amountPaise: input.amountPaise, by: staff(req).sub });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.refund", entity: "invoice", entityId: id, meta: { ...input } } });
       return tx.invoice.findUniqueOrThrow({ where: { id }, include: invoiceInclude });
     });
@@ -293,9 +275,17 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const input = profileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "profile" } }, update: { value: { ...input } }, create: { tenantId, key: "profile", value: { ...input } } });
-      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.profile", entity: "tenant_settings" } });
-      return input;
+      // A form that does not know the newer fields leaves them as they were. Without a GSTIN the hospital is no longer "registered", and the other way round.
+      const old = (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }))?.value as Record<string, unknown> | undefined;
+      const sent = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+      const value = { ...old, ...sent } as Record<string, unknown> & { gstin: string; gstStatus?: string };
+      if (input.gstin && value.gstStatus !== "COMPOSITION") value.gstStatus = "REGISTERED";
+      if (!input.gstin && value.gstStatus !== "UNREGISTERED") delete value.gstStatus;
+      if (input.gstin) value["stateCode"] = input.gstin.slice(0, 2);
+      if (input.cardTax) await checkRate(tx, "SERVICE_RATE", input.cardTax);
+      await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "profile" } }, update: { value: value as object }, create: { tenantId, key: "profile", value: value as object } });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.profile", entity: "tenant_settings", meta: { gstin: value.gstin, gstStatus: value.gstStatus ?? null } } });
+      return value;
     });
   });
 

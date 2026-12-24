@@ -3,6 +3,8 @@ import { Check, Clock, Copy, Eye, EyeOff, HeartPulse, KeyRound, Lock, Mail, Moni
 import { useCallback, useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { LockReason } from './session'
+import { ConfirmModal, useAct } from './Ask'
+import { Loading, Problem } from './States'
 import { Button, Field, inputCls, Modal } from './ui'
 
 /** The app's own request function: JSON in, JSON out, throws an Error whose message can be shown. */
@@ -20,19 +22,6 @@ export function useLoad<T>(fn: () => Promise<T>) {
   useEffect(() => { void reload() }, [reload])
   return { ...s, reload }
 }
-/** One action at a time, with its error kept for the screen. */
-export function useAct() {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Error | null>(null)
-  const run = useCallback(async (fn: () => Promise<unknown>) => { setBusy(true); setError(null); try { await fn(); return true } catch (e) { setError(e as Error); return false } finally { setBusy(false) } }, [])
-  return { busy, error, run, clear: () => setError(null) }
-}
-
-export function Problem({ error, retry }: { error?: Error | null; retry?: () => void }) {
-  if (!error) return null
-  return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-red-600">{error.message}{retry && <button type="button" onClick={retry} className="font-semibold underline underline-offset-2">Try again</button>}</p>
-}
-const Loading = () => <p role="status" className="text-sm text-muted">Loading…</p>
 
 /** The page behind every sign-in form. */
 export function AuthCard({ title, sub, children, wide }: { title: string; sub?: ReactNode; children: ReactNode; wide?: boolean }) {
@@ -82,23 +71,6 @@ export function CopyBox({ label, value, mono = true }: { label: string; value: s
       <div className="mt-1 flex items-center gap-2"><p className={clsx('min-w-0 flex-1 select-all break-all text-sm font-semibold', mono && 'font-mono')}>{value}</p>
         <Button type="button" variant="ghost" className="!px-3 !py-1.5" onClick={() => void copy()}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? 'Copied' : 'Copy'}</Button></div>
     </div>
-  )
-}
-
-/** Asks before something that cannot be taken back, or that affects someone else. With `reason`, the person also says why. */
-export function ConfirmModal({ title, children, action, danger, reason, onConfirm, onClose }: { title: string; children: ReactNode; action: string; danger?: boolean; reason?: string; onConfirm: (reason: string) => Promise<unknown>; onClose: () => void }) {
-  const act = useAct()
-  const [why, setWhy] = useState('')
-  const submit = async (e: FormEvent) => { e.preventDefault(); if (await act.run(() => onConfirm(why.trim()))) onClose() }
-  return (
-    <Modal title={title} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-4 text-sm">
-        <div>{children}</div>
-        {reason && <Field label={reason}><input className={inputCls} value={why} onChange={(e) => setWhy(e.target.value)} required minLength={3} maxLength={200} autoFocus /></Field>}
-        <Problem error={act.error} />
-        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Go back</Button><Button type="submit" disabled={act.busy || (!!reason && why.trim().length < 3)} className={danger ? '!bg-red-600 hover:!bg-red-700' : undefined}>{act.busy ? 'Please wait…' : action}</Button></div>
-      </form>
-    </Modal>
   )
 }
 

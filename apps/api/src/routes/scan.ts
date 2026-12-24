@@ -68,6 +68,9 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     if (card) return { kind: "HEALTH_CARD" as const, id: card.id };
     const inv = await tx.invoice.findFirst({ where: { invoiceNo: { equals: c, mode: "insensitive" } }, select: { id: true } });
     if (inv) return { kind: "INVOICE" as const, id: inv.id };
+    // A credit note opens the bill it belongs to.
+    const note = await tx.creditNote.findFirst({ where: { noteNo: { equals: c, mode: "insensitive" } }, select: { invoiceId: true } });
+    if (note) return { kind: "INVOICE" as const, id: note.invoiceId };
     // A printed card with the number of a record that was joined with another opens the one in use.
     const pat = await tx.patient.findFirst({ where: { patientNo: { equals: c, mode: "insensitive" } }, select: { id: true, mergedIntoId: true } });
     if (pat) return { kind: "PATIENT" as const, id: pat.mergedIntoId ?? pat.id };

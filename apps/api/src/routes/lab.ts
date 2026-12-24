@@ -14,6 +14,7 @@ import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { inUse, noteView } from "../patients";
 import { reportReady } from "../notify";
+import { issueCreditNote } from "../tax";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -258,6 +259,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         // Checked and voided in one step: a payment taken at the desk at the same moment is not lost.
         const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date() } });
         if (voided.count === 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
+        await issueCreditNote(tx, { tenantId: staff(req).tid, invoiceId: o.invoice.id, kind: "VOID", reason: "Lab order cancelled", by: staff(req).sub });
       }
       // For an inpatient the tests are on the running charges instead of a bill of their own.
       const onStay = { sourceType: "LAB", sourceId: { in: o.items.map((i) => i.id) } };

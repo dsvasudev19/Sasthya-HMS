@@ -126,6 +126,8 @@ export async function cleanupTenant(f: Fixture) {
     await tx.task.deleteMany();
     await tx.patientDocument.deleteMany();
     await tx.teleSession.deleteMany();
+    await tx.creditNoteLine.deleteMany();
+    await tx.creditNote.deleteMany();
     await tx.saleReturnLine.deleteMany();
     await tx.saleReturn.deleteMany();
     await tx.supplierPayment.deleteMany();
@@ -153,11 +155,11 @@ export async function cleanupTenant(f: Fixture) {
     await tx.stockBatch.deleteMany();
     await tx.prescriptionItem.deleteMany();
     await tx.consultation.deleteMany();
-    await tx.medicine.deleteMany();
     await tx.refund.deleteMany();
     await tx.paymentLink.deleteMany();
     await tx.payment.deleteMany();
     await tx.invoiceLine.deleteMany();
+    await tx.medicine.deleteMany();
     await tx.invoice.deleteMany();
     await tx.patientAdvance.deleteMany();
     await tx.dailyClosing.deleteMany();

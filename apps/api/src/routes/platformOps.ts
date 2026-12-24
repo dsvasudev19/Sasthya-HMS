@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { gstinSchema } from "@hms/contracts";
 import { FEATURE_CATALOG, PLANS, TRIAL_DAYS, resolveFeatures, type Feature } from "@hms/billing-core";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { clearTenantCache } from "../gates";
@@ -23,7 +24,7 @@ const optText = (max: number) => z.string().trim().max(max).optional().transform
 const profileShape = z.object({
   legalName: text(3, 150), entityType: z.enum(["PRIVATE_LIMITED", "LLP", "PARTNERSHIP", "PROPRIETORSHIP", "TRUST", "GOVERNMENT", "OTHER"]),
   registrationNo: optText(60), drugLicenceNo: optText(60),
-  gstin: z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "That GSTIN is not valid").optional().or(z.literal("").transform(() => undefined)),
+  gstin: gstinSchema.optional().or(z.literal("").transform(() => undefined)),
   pan: z.string().trim().toUpperCase().regex(/^[A-Z]{5}\d{4}[A-Z]$/, "That PAN is not valid").optional().or(z.literal("").transform(() => undefined)),
   addressLine1: text(3, 150), addressLine2: optText(150), city: text(2, 60), state: text(2, 60), pincode: z.string().regex(/^[1-9]\d{5}$/, "Enter a 6-digit pincode"),
   contactEmail: z.string().trim().email().max(120), contactPhone: optText(15), website: optText(120), bedCount: z.number().int().min(0).max(5000).optional(),

@@ -208,7 +208,7 @@ describe("exports and scheduled reports", () => {
     const gst = await call(adm, "GET", `/exports/GST_REGISTER?from=${today()}&to=${today()}`);
     assert.equal(gst.status, 200);
     assert.match(String(gst.headers["content-type"]), /text\/csv/);
-    assert.ok(String(gst.body).startsWith("﻿Date,Branch,Invoice"), "Excel-friendly header");
+    assert.ok(String(gst.body).startsWith("﻿Date,Branch,Our GSTIN,Document,Number"), "Excel-friendly header");
     assert.ok(!/\r\n=HYPERLINK|,=HYPERLINK/.test(String(gst.body)) && String(gst.body).includes("'=HYPERLINK"), "formula text is defused");
     assert.ok(String(gst.body).includes("1180.00"), "the bill is on the register");
     assert.equal((await call(adm, "GET", `/exports/COLLECTIONS?from=${today()}&to=${today()}`)).body.split("\r\n").length >= 3, true);
