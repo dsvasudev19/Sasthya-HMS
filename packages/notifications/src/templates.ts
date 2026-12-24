@@ -1,7 +1,12 @@
 export type Language = "en" | "hi";
 export const LANGUAGES: { code: Language; label: string }[] = [{ code: "en", label: "English" }, { code: "hi", label: "हिन्दी" }];
 
-export type TemplateName = "APPOINTMENT_CONFIRMED" | "APPOINTMENT_REMINDER" | "FOLLOWUP_REMINDER" | "CARD_EXPIRY" | "REPORT_READY" | "OTP" | "TELE_READY" | "MANUAL";
+export type TemplateName = "APPOINTMENT_CONFIRMED" | "APPOINTMENT_REMINDER" | "FOLLOWUP_REMINDER" | "CARD_EXPIRY" | "REPORT_READY" | "TELE_READY" | "MANUAL" | AccountTemplate;
+
+/** About a person's own sign-in. Sent at once and never put in a hospital's message log, because most of them carry a code or a link. */
+export type AccountTemplate = "OTP" | "INVITE" | "RESET_CODE" | "RESET_LINK" | "CONTACT_CODE" | "PASSWORD_CHANGED" | "CONTACT_CHANGED";
+/** These hold something that opens an account: they are never written to a log. */
+export const SECRET_TEMPLATES: string[] = ["OTP", "INVITE", "RESET_CODE", "RESET_LINK", "CONTACT_CODE"] satisfies AccountTemplate[];
 
 const T: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
   APPOINTMENT_CONFIRMED: {
@@ -31,6 +36,30 @@ const T: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
   OTP: {
     en: "Your Swasthya code is {code}. It is valid for 5 minutes. Do not share it with anyone.",
     hi: "आपका स्वास्थ्य कोड {code} है। यह 5 मिनट तक मान्य है। इसे किसी से साझा न करें।",
+  },
+  INVITE: {
+    en: "{hospital} has invited you to join its staff on Swasthya. Open {link} to accept. If you did not expect this, ignore it.",
+    hi: "{hospital} ने आपको स्वास्थ्य पर अपने स्टाफ़ में शामिल होने का निमंत्रण भेजा है। स्वीकार करने के लिए {link} खोलें। यदि आपको इसकी उम्मीद नहीं थी, तो इसे अनदेखा करें।",
+  },
+  RESET_CODE: {
+    en: "{code} is your code to choose a new Swasthya password. It is valid for 10 minutes. If you did not ask for it, ignore this message. Do not share it with anyone.",
+    hi: "{code} आपका नया स्वास्थ्य पासवर्ड चुनने का कोड है। यह 10 मिनट तक मान्य है। यदि आपने इसे नहीं माँगा, तो इस संदेश को अनदेखा करें। इसे किसी से साझा न करें।",
+  },
+  RESET_LINK: {
+    en: "{hospital}: open {link} to choose a new Swasthya password. The link works once, for one hour. If you did not ask for it, tell your hospital admin.",
+    hi: "{hospital}: नया स्वास्थ्य पासवर्ड चुनने के लिए {link} खोलें। यह लिंक एक बार, एक घंटे तक काम करता है। यदि आपने इसे नहीं माँगा, तो अपने अस्पताल के एडमिन को बताएँ।",
+  },
+  CONTACT_CODE: {
+    en: "{code} is your Swasthya code to confirm this contact. It is valid for 10 minutes. Do not share it with anyone.",
+    hi: "{code} इस संपर्क की पुष्टि के लिए आपका स्वास्थ्य कोड है। यह 10 मिनट तक मान्य है। इसे किसी से साझा न करें।",
+  },
+  PASSWORD_CHANGED: {
+    en: "Your Swasthya password was changed on {date} at {time}. If this was not you, use Forgot password at once and tell your hospital admin.",
+    hi: "आपका स्वास्थ्य पासवर्ड {date} को {time} बजे बदला गया। यदि यह आपने नहीं किया, तो तुरंत Forgot password का उपयोग करें और अपने अस्पताल के एडमिन को बताएँ।",
+  },
+  CONTACT_CHANGED: {
+    en: "The {what} for your Swasthya sign-in was changed on {date} at {time}. This one no longer signs in. If this was not you, tell your hospital admin at once.",
+    hi: "आपके स्वास्थ्य साइन-इन का {what} {date} को {time} बजे बदला गया। अब इससे साइन-इन नहीं होगा। यदि यह आपने नहीं किया, तो तुरंत अपने अस्पताल के एडमिन को बताएँ।",
   },
 };
 
