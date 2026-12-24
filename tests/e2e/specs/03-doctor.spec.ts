@@ -14,8 +14,8 @@ test.describe.serial("doctor", () => {
   test("the desk sends the patient in", async ({ browser }) => {
     const desk = await at(browser, h, "RECEPTIONIST");
     await book(desk, { patient, doctor: /Dev Demo/, reason: "Sore throat" });
-    await checkIn(desk, patient.patientNo);
-    await expect(desk.getByRole("status").filter({ hasText: patient.fullName })).toContainText(/checked in/i);
+    await checkIn(desk, patient);
+    await expect(desk.getByRole("region", { name: /^checked in$/i })).toContainText(/still to be paid/i);
     await desk.context().close();
   });
 
@@ -28,13 +28,13 @@ test.describe.serial("doctor", () => {
 
   test("writes the visit, and a prescription that clashes is not signed", async () => {
     await callPatient(page, patient.fullName);
-    await expect(page.getByRole("region", { name: /allergies/i }).first()).toContainText(/penicillins/i);
+    await expect(page.getByText(/^penicillins/i).first()).toContainText(/rash/i);
     await writeNotes(page, { complaints: "Sore throat since three days", diagnosis: "Acute pharyngitis", advice: "Warm fluids" });
     await prescribe(page, "Amoxicillin", { days: 5, quantity: 10 });
     await expect(page.getByText(/allerg/i).filter({ hasText: /amoxicillin|penicillin/i }).first()).toBeVisible();
     await look(page, "allergy alert");
     await sign(page);
-    await expect(page.getByRole("dialog", { name: /before you sign/i })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /check and sign/i })).toBeVisible();
     expect((await record()).completed_at).toBeNull();
     // Not from the screen either: the server refuses the signature without an answer.
     const [visit] = await sql(h.tenantId, "SELECT appointment_id FROM hms.consultations WHERE patient_id = $1", [patient.id]);
@@ -43,7 +43,7 @@ test.describe.serial("doctor", () => {
 
   test("goes ahead with a written reason, which is kept", async () => {
     await goAheadWith(page, REASON);
-    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByText(/^signed$/i).first()).toBeVisible();
     const c = await record();
     expect(c.completed_at).not.toBeNull();
     expect(c.rx_no).toMatch(/^RX-/);
@@ -55,10 +55,10 @@ test.describe.serial("doctor", () => {
     const c = await record();
     const [visit] = await sql(h.tenantId, "SELECT appointment_id FROM hms.consultations WHERE id = $1", [c.id]);
     await page.goto(`/consult/${visit.appointment_id}`);
-    await expect(page.getByText(/notes are locked|visit completed/i).first()).toBeVisible();
-    await expect(page.getByRole("textbox", { name: /^diagnosis/i })).toBeDisabled();
+    await expect(page.getByText(/^signed$/i).first()).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /^diagnosis/i })).toHaveCount(0); // a signed note is read, or corrected as a new version
     await look(page, "signed");
-    expect((await paper(page, () => page.getByRole("button", { name: /print rx|prescription.*pdf|print prescription/i }).first().click())).length).toBeGreaterThan(1_000);
+    expect((await paper(page, () => page.getByRole("button", { name: /print prescription/i }).first().click())).length).toBeGreaterThan(1_000);
     await page.goto(`/verify/${h.tenantId}/${c.rx_code}`);
     await expect(page.getByText(new RegExp(c.rx_no)).first()).toBeVisible();
     await look(page, "check a prescription");

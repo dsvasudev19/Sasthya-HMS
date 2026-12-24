@@ -18,11 +18,11 @@ test.describe.serial("front desk", () => {
     expect(patient).toMatchObject({ fullName: NAME, gender: "FEMALE", dobEstimated: true });
 
     await open(page, "/patients", /^patients$/i);
-    await page.getByRole("button", { name: /(register|new|add) patient/i }).first().click();
+    await page.getByRole("button", { name: /(register|new|add) (a )?patient/i }).first().click();
     const d = page.getByRole("dialog").last();
     await d.getByLabel(/full name/i).fill("Deviika Sample"); await d.getByLabel(/mobile/i).fill("9876501234");
     await d.getByRole("button", { name: /^register patient$/i }).click();
-    await expect(page.getByRole("dialog", { name: /possible duplicate/i })).toContainText(patient.patientNo);
+    await expect(page.getByRole("dialog", { name: /already registered/i })).toContainText(patient.patientNo);
     await look(page, "possible duplicate");
     expect(await ok(api("GET", "/patients?q=9876501234"))).toHaveLength(1);
   });
@@ -36,8 +36,8 @@ test.describe.serial("front desk", () => {
   });
 
   test("checks the patient in and the bill is there", async () => {
-    await checkIn(page, patient.patientNo);
-    await expect(page.getByRole("status").filter({ hasText: NAME })).toContainText(/checked in/i);
+    await checkIn(page, patient);
+    await expect(page.getByRole("region", { name: /^checked in$/i })).toContainText(/still to be paid/i);
     await look(page, "checked in");
     const row = await visitRow(page, NAME);
     await expect(row).toContainText(/waiting/i);
@@ -54,7 +54,7 @@ test.describe.serial("front desk", () => {
     const after = await ok(api("GET", `/invoices/${bill.id}`));
     expect(after).toMatchObject({ status: "PAID", paidPaise: 20_000, duePaise: 0 });
     expect(after.payments.map((p: { method: string; amountPaise: number }) => [p.method, p.amountPaise])).toEqual([["CASH", 5_000], ["UPI", 15_000]]);
-    expect((await paper(page, () => open1.getByRole("button", { name: /^pdf$/i }).click())).length).toBeGreaterThan(1_000);
+    expect((await paper(page, () => open1.getByRole("button", { name: /open pdf/i }).click())).length).toBeGreaterThan(1_000);
   });
 
   test("cannot open what belongs to the laboratory or the owner", async () => {

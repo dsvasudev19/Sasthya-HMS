@@ -1,15 +1,16 @@
 // Front office: registering, booking, checking in.
 import { expect, type Page } from "@playwright/test";
-import { choosePatient, dialog, look, open, pick, todayIst } from "./kit";
+import { choose } from "./billing";
+import { choosePatient, dialog, look, open, pick, settled, todayIst } from "./kit";
 
 export async function registerPatient(page: Page, p: { fullName: string; phone?: string; gender?: "Female" | "Male"; years?: number }) {
   await open(page, "/patients", /^patients$/i);
-  await page.getByRole("button", { name: /(register|new|add) patient/i }).first().click();
+  await page.getByRole("button", { name: /(register|new|add) (a )?patient/i }).first().click();
   const d = dialog(page);
   await d.getByLabel(/full name/i).fill(p.fullName);
   if (p.phone) await d.getByLabel(/mobile/i).fill(p.phone);
-  if (p.gender) await pick(d, /gender/i, new RegExp(`^${p.gender}$`));
-  if (p.years) { await d.getByRole("button", { name: /age only/i }).click(); await d.getByLabel(/^years/i).fill(String(p.years)); }
+  if (p.gender) await choose(d, /gender/i, new RegExp(`^${p.gender}$`));
+  if (p.years) await d.getByLabel(/^age in years/i).fill(String(p.years));
   await look(page, "register patient");
   await d.getByRole("button", { name: /^register patient$/i }).click();
   await expect(d).toBeHidden();
@@ -30,7 +31,7 @@ export async function book(page: Page, o: { patient: { fullName: string; patient
 /** The row of a patient in today's list. */
 export async function visitRow(page: Page, patient: string) {
   await open(page, "/appointments", /appointments/i);
-  await page.getByRole("button", { name: /list view/i }).or(page.getByRole("tab", { name: /^list/i })).first().click();
+  await page.getByRole("radiogroup", { name: /show as/i }).getByRole("radio", { name: /^list$/i }).click();
   const row = page.getByRole("row", { name: new RegExp(patient) }).first();
   await expect(row).toBeVisible();
   return row;
@@ -40,9 +41,14 @@ export async function rowAction(page: Page, patient: string, action: RegExp) {
   await row.getByRole("button", { name: /actions/i }).click();
   await page.getByRole("button", { name: action }).or(page.getByRole("menuitem", { name: action })).first().click();
 }
-/** Check-in at the desk by typing the patient's number into the box where a scanner writes. */
-export async function checkIn(page: Page, code: string) {
-  await open(page, "/checkin", /front desk|check.?in/i);
-  const box = page.getByRole("textbox", { name: /scan or type/i });
-  await box.fill(code); await box.press("Enter");
+/** Check-in at the desk: the patient is found by what is typed into the box where a scanner writes too, and pays now or later. */
+export async function checkIn(page: Page, patient: { fullName: string; patientNo: string }, pays: RegExp = /^pay later/i) {
+  await page.goto("/checkin"); await settled(page);
+  const box = page.getByRole("combobox", { name: /find a patient/i });
+  await box.fill(patient.patientNo); await box.press("Enter");
+  const sheet = page.getByRole("region", { name: /^check in$/i });
+  await expect(sheet).toContainText(patient.fullName);
+  await look(page, "arrival sheet");
+  await sheet.getByRole("button", { name: pays }).click();
+  await expect(page.getByRole("region", { name: /^checked in$/i })).toContainText(patient.fullName);
 }

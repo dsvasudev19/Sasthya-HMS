@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { apiAs, at, hospital, look, noTroubles, ok, open, paper, sql, type Client } from "../pages/kit";
+import { apiAs, at, dialog, hospital, look, noTroubles, ok, open, paper, sql, type Client } from "../pages/kit";
 import { enterResults, openOrder, orderTests } from "../pages/lab";
 
 // Laboratory: order, sample, a critical result that somebody has to answer for, verified by a second person, released, and amended with the old value kept.
@@ -11,7 +11,7 @@ test.describe.serial("laboratory", () => {
   test.afterAll(async () => { await tech.context().close(); await checker.context().close(); noTroubles(); });
 
   test("orders two tests at the counter, paid", async () => {
-    await orderTests(tech, patient, [/^haemoglobin/i, /^serum creatinine/i]);
+    await orderTests(tech, patient, ["Haemoglobin", "Serum creatinine"]);
     order = await now();
     expect(order).toMatchObject({ status: "ORDERED" });
     expect((await sql(h.tenantId, "SELECT status, total_paise FROM hms.invoices WHERE source = 'LAB'"))[0]).toMatchObject({ status: "PAID", total_paise: 20_000 });
@@ -19,12 +19,14 @@ test.describe.serial("laboratory", () => {
 
   test("collects the sample and enters a critical value", async () => {
     const d = await openOrder(tech, order.order_no);
-    await d.getByRole("button", { name: /sample collected/i }).click();
+    await d.getByRole("button", { name: /sample taken/i }).click();
     await enterResults(d, { Haemoglobin: "5.2", "Serum creatinine": "0.9" });
     await look(tech, "results");
-    await d.getByRole("button", { name: /save results/i }).click();
-    await expect(d.getByText(/critical/i).first()).toBeVisible();
-    expect((await now()).status).toBe("RESULTED");
+    await d.getByRole("button", { name: /save the results/i }).click();
+    const check = dialog(tech, /check the critical value/i); // asked once more before a doctor is alarmed
+    await look(tech, "check a critical value");
+    await check.getByRole("button", { name: /it is right, save it/i }).click();
+    await expect.poll(async () => (await now()).status).toBe("RESULTED");
     const [alert] = await sql(h.tenantId, "SELECT kind, status FROM hms.lab_result_alerts");
     expect(alert).toMatchObject({ kind: "CRITICAL", status: "OPEN" });
   });
@@ -55,16 +57,16 @@ test.describe.serial("laboratory", () => {
     await expect(d.getByText(/final report/i).first()).toBeVisible();
     await look(checker, "released report");
     expect(await now()).toMatchObject({ status: "RELEASED", report_version: 1, verification: "SECOND_PERSON" });
-    expect((await paper(checker, () => d.getByRole("button", { name: /report pdf|pdf report/i }).first().click())).length).toBeGreaterThan(1_000);
+    expect((await paper(checker, () => d.getByRole("button", { name: /^open$/i }).click())).length).toBeGreaterThan(1_000);
   });
 
   test("amends the report: a new version, the old value stays", async () => {
     const d = await openOrder(checker, order.order_no);
-    await d.getByRole("button", { name: /amend report/i }).click();
+    await d.getByRole("button", { name: /correct the report/i }).click();
     await enterResults(d, { Haemoglobin: "8.1" });
-    await d.getByLabel(/why is the report amended/i).fill("Repeat run on the same sample");
-    await d.getByRole("button", { name: /issue version 2/i }).click();
-    await expect(d.getByText(/amended report, version 2/i)).toBeVisible();
+    await d.getByLabel(/why is the report corrected/i).fill("Repeat run on the same sample");
+    await d.getByRole("button", { name: /release version 2/i }).click();
+    await expect(d.getByText(/corrected report, version 2/i)).toBeVisible();
     expect(await now()).toMatchObject({ status: "RELEASED", report_version: 2 });
     const values = await sql(h.tenantId, "SELECT r.result_value::float AS v, r.revision FROM hms.lab_result_revisions r JOIN hms.lab_order_items i ON i.tenant_id = r.tenant_id AND i.id = r.item_id WHERE i.test_name = 'Haemoglobin' ORDER BY r.revision");
     expect(values.map((x) => x.v)).toEqual([5.2, 8.1]);

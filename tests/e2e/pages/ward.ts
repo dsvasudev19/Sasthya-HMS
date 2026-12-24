@@ -3,31 +3,40 @@ import { expect, type Page } from "@playwright/test";
 import { dialog, look, pick } from "./kit";
 
 export async function recordVitals(page: Page, v: Record<string, string>) {
-  await page.getByRole("button", { name: /^vitals/i }).or(page.getByRole("tab", { name: /^vitals/i })).first().click();
-  for (const [k, x] of Object.entries(v)) await page.getByLabel(new RegExp(`^${k}`, "i")).first().fill(x);
-  await page.getByRole("button", { name: /record vitals|save readings|save vitals/i }).click();
+  await page.getByRole("button", { name: /^record observations/i }).click();
+  const d = dialog(page, /^observations for/i);
+  for (const [k, x] of Object.entries(v)) await d.getByLabel(new RegExp(`^${k}`, "i")).first().fill(x);
+  await look(page, "observations");
+  await d.getByRole("button", { name: /save observations/i }).click();
+  await expect(d).toBeHidden();
 }
 export async function writeNote(page: Page, kind: RegExp, text: string) {
-  await pick(page, /kind of note/i, kind);
-  await page.getByRole("textbox", { name: /note|round|order/i }).or(page.locator("textarea")).first().fill(text);
-  await page.getByRole("button", { name: /^save/i }).first().click();
+  await page.getByRole("tab", { name: /^notes/i }).click();
+  const which = page.getByRole("group", { name: /kind of entry/i }).getByRole("button", { name: kind });
+  if (await which.isVisible().catch(() => false)) await which.click();
+  await page.getByRole("textbox", { name: kind }).fill(text);
+  await page.getByRole("button", { name: /^save$/i }).click();
   await expect(page.getByText(text).first()).toBeVisible();
 }
 export async function takeDeposit(page: Page, rupees: number) {
   await page.getByRole("button", { name: /take a deposit/i }).click();
   const d = dialog(page);
   await d.getByLabel(/amount/i).first().fill(String(rupees));
+  await d.getByRole("button", { name: /^cash$/i }).click();
   await look(page, "deposit");
-  await d.getByRole("button", { name: /^(take|receive|record|collect|save)/i }).last().click();
+  await d.getByRole("button", { name: /^take ₹/i }).click();
 }
-export async function discharge(page: Page, o: { diagnosis: string; course: string; medicines: string }) {
-  await page.getByRole("button", { name: /^discharge$/i }).first().click();
-  const d = dialog(page, /^discharge/i);
-  await d.getByLabel(/final diagnosis/i).fill(o.diagnosis); await d.getByLabel(/course in hospital/i).fill(o.course); await d.getByLabel(/medicines to take/i).fill(o.medicines);
+/** The discharge page from top to bottom: the summary, the medicines to take home, and a last look before it is signed. */
+export async function discharge(page: Page, o: { diagnosis: string; course: string; medicine: { name: string; dose: string; howOften: string; days: number } }) {
+  await page.getByRole("tab", { name: /^discharge/i }).click();
+  await page.getByLabel(/final diagnosis/i).fill(o.diagnosis); await page.getByLabel(/course in hospital/i).fill(o.course);
+  await page.getByRole("combobox", { name: /name of the medicine/i }).fill(o.medicine.name);
+  await page.getByRole("option", { name: new RegExp(o.medicine.name) }).first().click();
+  await page.getByLabel(/^dose/i).fill(o.medicine.dose); await page.getByLabel(/^how often/i).fill(o.medicine.howOften); await page.getByLabel(/^days/i).fill(String(o.medicine.days));
   await look(page, "discharge");
-  await d.getByRole("button", { name: /^discharge$/i }).click();
-  await d.getByRole("button", { name: /^yes, discharge/i }).click();
-  await expect(page.getByRole("dialog", { name: /discharged/i })).toBeVisible();
+  await page.getByRole("button", { name: /^discharge$/i }).click();
+  await page.getByRole("button", { name: /^yes, discharge/i }).click();
+  await expect(page.getByRole("dialog", { name: /^discharged/i })).toBeVisible();
 }
 export async function finalBill(page: Page, method: RegExp) {
   await page.getByRole("button", { name: /prepare the final bill/i }).first().click();

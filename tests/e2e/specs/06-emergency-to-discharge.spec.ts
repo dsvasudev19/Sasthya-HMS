@@ -12,7 +12,7 @@ test.describe.serial("emergency to discharge", () => {
   const bed = async () => (await sql(h.tenantId, "SELECT status FROM hms.beds WHERE code = 'G-1'"))[0].status;
 
   test("the nurse registers the arrival as an emergency", async () => {
-    await arrival(nurse, { patient, complaint: "Severe chest pain since an hour", level: /emergent/i });
+    await arrival(nurse, { patient, complaint: "Severe chest pain since an hour", level: /very urgent/i });
     await expect(onBoard(nurse, patient.fullName)).toContainText(/chest pain/i);
     expect((await sql(h.tenantId, "SELECT triage, status FROM hms.er_visits"))[0]).toMatchObject({ triage: 2 });
   });
@@ -44,10 +44,10 @@ test.describe.serial("emergency to discharge", () => {
 
   test("the doctor discharges, the bed is free for cleaning, and the summary prints", async () => {
     await open(doctor, `/ipd/${stay.id}`, patient.fullName);
-    await discharge(doctor, { diagnosis: "Unstable angina, stabilised", course: "Settled with treatment. No further pain.", medicines: "Aspirin 75 mg once a day" });
+    await discharge(doctor, { diagnosis: "Unstable angina, stabilised", course: "Settled with treatment. No further pain.", medicine: { name: h.medicines[0].name, dose: "1 tablet", howOften: "Once a day", days: 5 } });
     expect((await sql(h.tenantId, "SELECT status, bill_status FROM hms.admissions WHERE id = $1", [stay.id]))[0]).toMatchObject({ status: "DISCHARGED", bill_status: "PENDING" });
     expect(await bed()).toBe("CLEANING");
-    expect((await paper(doctor, () => dialog(doctor).getByRole("button", { name: /discharge summary/i }).click())).length).toBeGreaterThan(1_000);
+    expect((await paper(doctor, () => dialog(doctor).getByRole("button", { name: /print the summary/i }).click())).length).toBeGreaterThan(1_000);
   });
 
   test("one final bill: emergency and ward together, the deposit used, the rest paid", async () => {

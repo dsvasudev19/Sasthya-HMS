@@ -13,7 +13,7 @@ test.describe.serial("new hospital", () => {
 
   test("signs up and lands on a hospital that is ready to be set up", async () => {
     await signUp(page, { hospital: "Sunrise Sample Hospital", owner: "Olivia Owner", phone, password, plan: /starter/i });
-    await expect(page.getByRole("heading", { name: /get ready to go live/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /get ready for your first patient/i })).toBeVisible();
     await look(page, "setup list");
     api = await apiAs({ login: phone, password });
     const me = await ok(api("GET", "/me"));
@@ -21,8 +21,7 @@ test.describe.serial("new hospital", () => {
   });
 
   test("enters its address for bills", async () => {
-    await open(page, "/settings?tab=profile", /^settings/i);
-    await page.getByRole("button", { name: /hospital profile/i }).or(page.getByRole("tab", { name: /hospital profile/i })).first().click();
+    await open(page, "/settings?tab=profile", /^name and address/i);
     const address = page.getByLabel(/^address/i).first();
     await address.fill("12 Sample Road, Nagpur 440001");
     await look(page, "hospital profile");
@@ -34,8 +33,8 @@ test.describe.serial("new hospital", () => {
     await registerPatient(page, { fullName: NAME, phone: "9811122233", gender: "Male", years: 51 });
     const [p] = await ok(api("GET", "/patients?q=9811122233"));
     await book(page, { patient: p, doctor: /any available/i });
-    await checkIn(page, p.patientNo);
-    await expect(page.getByRole("status").filter({ hasText: NAME })).toContainText(/checked in/i);
+    await checkIn(page, p);
+    await expect(page.getByRole("region", { name: /^checked in$/i })).toContainText(/still to be paid/i);
     const [visit] = (await ok(api("GET", "/dashboard/today"))).appointments;
     expect(visit).toMatchObject({ status: "CHECKED_IN", tokenNo: 1, invoice: { status: "UNPAID" } });
   });
@@ -43,10 +42,11 @@ test.describe.serial("new hospital", () => {
   test("makes a bill by hand and takes the money", async () => {
     const [p] = await ok(api("GET", "/patients?q=9811122233"));
     const d = await newBill(page, p, { find: "Tele", name: /tele-consultation/i });
-    await d.getByRole("button", { name: /^(create bill|collect)/i }).last().click();
+    await d.getByRole("button", { name: /^cash$/i }).click();
+    await d.getByRole("button", { name: /^take ₹/i }).click();
     const bill = dialog(page, /(receipt|bill|invoice) \S+\d/i);
     await expect(bill).toBeVisible();
-    if (await bill.getByRole("button", { name: /^take all/i }).isVisible().catch(() => false)) await collect(bill);
+    if (await bill.getByRole("region", { name: /take a payment/i }).isVisible().catch(() => false)) await collect(bill);
     const bills = await ok(api("GET", `/invoices?patientId=${p.id}`));
     expect(bills.map((b: { totalPaise: number; status: string }) => [b.totalPaise, b.status]).sort()).toEqual([[15_000, "PAID"], [20_000, "UNPAID"]]);
     const numbers = bills.map((b: { invoiceNo: string }) => Number(/\d+$/.exec(b.invoiceNo)![0])).sort();

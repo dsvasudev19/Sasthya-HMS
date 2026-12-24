@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join, setUpSecondStep } from "../pages/account";
 import { findHospital, invoicesPage, onboard, payInvoice } from "../pages/console";
-import { apiAs, desk, look, noTroubles, ok, operator, OPS, settled, signIn, sql, type Client } from "../pages/kit";
+import { apiAs, desk, dialog, look, noTroubles, ok, operator, OPS, settled, signIn, sql, type Client } from "../pages/kit";
 
 // The operator: takes on a hospital, bills it, and what happens when it does not pay. Whatever happens, patients already in care are looked after.
 test.describe.serial("operator", () => {
@@ -38,15 +38,19 @@ test.describe.serial("operator", () => {
     // Two months go by for this hospital: only its dates are moved.
     await sql(id, "UPDATE platform.tenants SET created_at = now() - interval '70 days' WHERE id = $1", [id]);
     await invoicesPage(ops);
-    await ops.getByRole("button", { name: /generate invoices/i }).click();
-    await expect(ops.getByText(/\d+ invoices? created/i)).toBeVisible();
-    await expect(ops.getByRole("row", { name: new RegExp(NAME) })).toContainText(/₹\s?20,000.*DUE/);
+    await ops.getByRole("button", { name: /^more$/i }).click();
+    await ops.getByRole("menuitem", { name: /make the invoices of a month/i }).click();
+    await dialog(ops).getByRole("button", { name: /make the invoices/i }).click();
+    await expect(ops.getByText(/\d+ invoices? made for/i)).toBeVisible();
+    await expect(ops.getByRole("row", { name: new RegExp(NAME) })).toContainText(/₹\s?20,000/);
     await sql(id, "UPDATE platform.platform_invoices SET due_date = current_date - 45 WHERE tenant_id = $1", [id]);
-    await ops.getByRole("button", { name: /run dunning/i }).click();
-    await expect(ops.getByText(/1 (hospital )?suspended/i)).toBeVisible();
+    await ops.getByRole("button", { name: /^more$/i }).click();
+    await ops.getByRole("menuitem", { name: /check trials and overdue/i }).click();
+    await dialog(ops).getByRole("button", { name: /check now/i }).click();
+    await expect(ops.getByText(/1 account made read-only/i)).toBeVisible();
     expect(await status()).toEqual({ status: "SUSPENDED", suspended_reason: "unpaid_invoice" });
     await findHospital(ops, NAME);
-    await expect(ops.getByText(/suspended/i).first()).toBeVisible();
+    await expect(ops.getByText(/read-only/i).first()).toBeVisible();
     await look(ops, "suspended");
   });
 

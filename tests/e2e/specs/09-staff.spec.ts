@@ -10,10 +10,10 @@ test.describe.serial("staff", () => {
   test.afterAll(async () => { await admin.context().close(); await nina.context().close(); noTroubles(); });
 
   test("the administrator invites a receptionist", async () => {
-    await open(admin, "/settings?tab=team", /^(settings|staff|team)/i);
+    await open(admin, "/staff", /^staff/i);
     await admin.getByRole("button", { name: /invite someone/i }).click();
     const d = dialog(admin);
-    await d.getByLabel(/full name/i).fill("Nina Newcomer"); await d.getByLabel("Mobile number", { exact: true }).fill(PHONE);
+    await d.getByLabel(/full name/i).fill("Nina Newcomer"); await d.getByLabel(/^mobile number/i).fill(PHONE);
     await d.getByRole("button", { name: /^reception$/i }).or(d.getByRole("checkbox", { name: /^reception$/i })).first().click();
     await look(admin, "invite");
     await d.getByRole("button", { name: /^invite$/i }).click();
@@ -24,7 +24,7 @@ test.describe.serial("staff", () => {
 
   test("she joins with a password nobody else has seen", async () => {
     await join(nina, link, PASSWORD);
-    await expect(nina.getByText("Nina Newcomer").first()).toBeVisible();
+    await expect(nina.getByRole("button", { name: /your menu: nina newcomer/i })).toBeVisible();
     await expect(nina.getByRole("link", { name: /^patients$/i }).first()).toBeVisible();
   });
 
@@ -49,8 +49,9 @@ test.describe.serial("staff", () => {
   test("once removed, her open screen is of no use any more", async () => {
     const api = await apiAs({ login: PHONE, password: PASSWORD });
     await nina.goto("/patients");
-    await open(admin, "/settings?tab=team", /^(settings|staff|team)/i);
-    await admin.getByRole("row", { name: /nina newcomer/i }).getByRole("button", { name: /remove/i }).click();
+    await open(admin, "/staff", /^staff/i);
+    await admin.getByRole("row", { name: /nina newcomer/i }).getByRole("button", { name: /^actions/i }).click();
+    await admin.getByRole("menuitem", { name: /remove from the staff/i }).click();
     const d = dialog(admin);
     const reason = d.getByRole("textbox"); if (await reason.first().isVisible().catch(() => false)) await reason.first().fill("Left the hospital");
     await look(admin, "remove");

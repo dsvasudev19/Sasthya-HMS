@@ -1,20 +1,22 @@
 // Signing up, joining, signing in with a second step.
 import { createHmac } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
-import { look, pick } from "./kit";
+import { look } from "./kit";
 
 export async function signUp(page: Page, o: { hospital: string; owner: string; phone: string; password: string; plan: RegExp }) {
   await page.goto("/signup");
-  await page.getByLabel(/hospital or clinic name/i).fill(o.hospital);
+  await page.getByRole("radio", { name: /^hospital/i }).click();
+  await page.getByLabel(/^name of the hospital/i).fill(o.hospital);
   await page.getByLabel(/^your name/i).fill(o.owner);
   await page.getByLabel(/mobile number/i).fill(o.phone);
-  await pick(page, /plan after the trial/i, o.plan);
+  await page.getByRole("button", { name: /^change$/i }).click();
+  await page.getByRole("radiogroup", { name: /plan after the trial/i }).getByRole("radio", { name: o.plan }).click();
   await look(page, "");
-  await page.getByRole("button", { name: /send verification code/i }).click();
+  await page.getByRole("button", { name: /send me the code/i }).click();
   await expect(page.getByLabel(/code sent to your phone/i)).toHaveValue(/^\d{6}$/); // filled in by itself where codes are not really sent
   await page.getByLabel(/choose a password/i).fill(o.password);
   await look(page, "code sent");
-  await page.getByRole("button", { name: /create my hospital/i }).click();
+  await page.getByRole("button", { name: /open my account/i }).click();
   await expect(page.getByRole("navigation").first()).toBeVisible();
 }
 /** Opens an invitation as somebody who has never used Swasthya. */
