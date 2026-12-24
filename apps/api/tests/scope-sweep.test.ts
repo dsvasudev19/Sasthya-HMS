@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { CHECKLIST } from "@hms/clinical-safety/surgery";
 import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
@@ -84,6 +85,9 @@ before(async () => {
   id.labMachine = (await make("/lab/machines", { name: "Counter 1", protocol: "HL7" })).machine.id; id.labMachine2 = (await make("/lab/machines", { name: "Counter 2", protocol: "HL7" })).machine.id;
   const fromMachine = (status: string, more: object) => inTenant(T, async (tx) => (await tx.labMachineResult.create({ data: { tenantId: T.tenantId, machineId: id.labMachine!, branchId: branchB, label: "T-1", code: "HGB", rawValue: "13", fingerprint: `${status}${JSON.stringify(more)}`, status, ...more } })).id);
   id.labSentLost = await fromMachine("EXCEPTION", { why: "UNKNOWN_LABEL" }); id.labSentLost2 = await fromMachine("EXCEPTION", { why: "NO_LABEL" }); const early = await order(); id.labSent = await fromMachine("WAITING", { orderId: early.id, itemId: early.items[0].id, resultValue: 13 });
+  assert.equal((await call(boss, "PUT", "/offline/settings", { on: true, hours: 24 }, branchB)).status, 200);
+  const spare = await make("/offline/computers", { label: "Counter 3" }); id.offlineComputer = spare.id;
+  id.offlineEntry = await inTenant(T, async (tx) => (await tx.offlineEntry.create({ data: { tenantId: T.tenantId, clientId: randomUUID(), computerId: spare.id, branchId: branchB, actorId: T.doctor.id, kind: "ARRIVAL", localNo: "OFF-01-0001", capturedAt: new Date(), payload: {}, fingerprint: "x", status: "HELD", reason: "UNREADABLE", message: "Not readable" } })).id);
   id.labControl = (await make("/lab/qc/controls", { name: "Tri-level", level: "1", lot: "9", expiresOn: "2030-01-31" })).id;
   assert.equal((await call(boss, "PUT", `/lab/qc/controls/${id.labControl}/targets`, { targets: [{ testId: id.labTest, mean: 10, sd: 0.5 }] }, branchB)).status, 200);
   const qcTarget = await inTenant(T, (tx) => tx.labControlTarget.findFirstOrThrow()), failedControl = async () => (await make("/lab/qc/results", { entries: [{ targetId: qcTarget.id, value: 20 }] })).results[0].id; id.labControlValue = await failedControl(); id.labControlValue2 = await failedControl();
@@ -368,6 +372,8 @@ const rows: Row[] = [
   ["GET /lab/orders/:id/bench", "labOrder", "branch"], ["GET /lab/machines/:id/codes", "labMachine", "branch"], ["PATCH /lab/machines/:id", "labMachine", "branch", () => ({ model: "X-1" })], ["PUT /lab/machines/:id/codes", "labMachine", "branch", () => ({ code: "WBC", testId: id.labTest })], ["POST /lab/machines/:id/key", "labMachine", "branch", () => ({})], ["DELETE /lab/machines/:id", "labMachine2", "branch"],
   ["POST /lab/machine-results/:id/retry", "labSentLost", "branch", () => ({})], ["POST /lab/machine-results/:id/dismiss", "labSentLost2", "branch", () => ({ reason: "Trial run" })], ["POST /lab/machine-results/:id/repeat", "labSent", "branch", () => ({ reason: "Clot" })],
   ["PATCH /lab/qc/controls/:id", "labControl", "branch", () => ({ name: "Tri-level A" })], ["PUT /lab/qc/controls/:id/targets", "labControl", "branch", () => ({ targets: [{ testId: id.labTest, mean: 10, sd: 0.6 }] })], ["POST /lab/qc/results/:id/action", "labControlValue", "branch", () => ({ action: "Calibrated" })], ["POST /lab/qc/results/:id/withdraw", "labControlValue2", "branch", () => ({ reason: "Typing mistake" })],
+  // records from internet cuts
+  ["DELETE /offline/computers/:id", "offlineComputer", "branch"], ["POST /offline/entries/:id/settle", "offlineEntry", "branch", () => ({ do: "DISMISS", note: "Entered again by hand" })],
   ["PATCH /lab/tests/:id", "labTest", "hospital", () => ({ pricePaise: 8_000 })], ["PUT /lab/tests/:id/ranges", "labTest", "hospital", () => ({ ranges: [] })],
   // radiology
   ["PATCH /radiology/studies/:id", "study", "hospital", () => ({ turnaroundHours: 12 })], ["PATCH /radiology/rooms/:id", "scanRoom", "branch", () => ({ aeTitle: "MR1" })],
@@ -552,7 +558,7 @@ describe("a record is found only where it belongs", () => {
   });
 
   it("knows every id that a form can carry", () => {
-    const NOT_TRIED: Record<string, string> = { companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", cursor: "where a list of the hospital's own goes on", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only", offerId: "operators only",
+    const NOT_TRIED: Record<string, string> = { clientId: "made up by the computer; offline.test.ts", personId: "opens nothing without that person's key; offline.test.ts", companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", cursor: "where a list of the hospital's own goes on", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only", offerId: "operators only",
       actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above", noteId: "in the address, above", lineId: "in the address, above", partId: "in the address, above",
       documentId: "lab-outside: see the tests of the laboratory", replacesId: "only leaves one order out of the check", machineResultId: "has to wait beside the same order; lab-machines.test.ts", staffId: "an unknown person is answered like a wrong password; ward-medicines.test.ts" };
     const src = new URL("../src/", import.meta.url), files = [...readdirSync(new URL("routes/", src)).map((n) => new URL(`routes/${n}`, src)), new URL("companies.ts", src), new URL("../../../packages/contracts/src/index.ts", import.meta.url)];

@@ -10,6 +10,13 @@ const from = (s: string) => Prisma.sql`k.key >= ${s} AND k.key < ${`${s}\u{10FFF
  */
 export async function findByKey(tx: TenantTx, tenantId: string, kind: "patient" | "invoice" | "customer" | "lab_order", q: string, limit: number, before?: Before): Promise<string[]> {
   const text = q.trim().toLowerCase().slice(0, 60), digits = text.replace(/\D/g, "");
+  // The number on a paper from an internet cut, whole or its beginning.
+  if (/^off-[\w-]+$/.test(text)) {
+    const w = { provisionalNo: { startsWith: text.toUpperCase() } }, args = { where: w, orderBy: NEWEST_FIRST, take: limit };
+    if (kind === "invoice") return (await tx.invoice.findMany({ ...args, select: { id: true } })).map((r) => r.id);
+    if (kind === "patient") return [...new Set((await tx.appointment.findMany({ ...args, select: { patientId: true } })).map((r) => r.patientId))];
+    return [];
+  }
   // Every bill begins with the same letters, so a bill or an order is looked for once there are two digits to go by.
   if (!text || ((kind === "invoice" || kind === "lab_order") && digits.length < 2)) return [];
   const asPhone = kind === "patient" && digits.length >= 3 && /^[+\d\s-]+$/.test(text) ? digits.slice(-10) : null;

@@ -8,6 +8,7 @@ Software for clinics and small to middle-sized hospitals in India: appointments 
 |---|---|
 | [docs/GO-LIVE.md](docs/GO-LIVE.md) | The owner: every step from hosting to the first week |
 | [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | Staff: how to do the daily work at each desk |
+| [docs/OFFLINE.md](docs/OFFLINE.md) | How work goes on through an internet cut, and what lies on the computer |
 | [docs/DEMO.md](docs/DEMO.md) | Showing it with a made-up hospital |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/OPERATIONS.md](docs/OPERATIONS.md) | Whoever runs the server |
 | [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/legal-templates](docs/legal-templates) | Laws, data, limits of the safety checks; drafts for your lawyer |
@@ -258,7 +259,7 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 - **Diagnosis codes:** a short list of common ICD-10-CM diagnoses comes with it. A full list has to be loaded by the hospital under its own licence.
 - **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
 - **Not in this version:** e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
-- **Without a network** the staff app keeps some entries until later. The web screens do not work.
+- **Without a network** the staff app keeps some entries until later. On the web, computers that were made ready go on with arrivals, vitals and medicine sales ([docs/OFFLINE.md](docs/OFFLINE.md)); everything else needs the connection. Tried in a test browser with its network cut, never in a hospital, nor with a real receipt printer.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, WhatsApp, the file for Tally, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.
 

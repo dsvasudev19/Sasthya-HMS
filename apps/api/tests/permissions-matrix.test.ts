@@ -15,6 +15,7 @@ import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp
 const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH", T: "ACCOUNTANT", I: "DIETITIAN", K: "KITCHEN", B: "BIOMEDICAL", S: "CSSD", X: "RADIOLOGIST", G: "RADIOGRAPHER", M: "MRD" };
 const EVERYONE = "OADNRPCHLTIKBSXGM";
 const HAS: Record<string, string> = {
+  "offline:use": "OANRPC", "offline:settle": "OA", "offline:manage": "OA",
   "patients:read": "OADNRPCHLIXGM", "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
   "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
   "clinical:read": "OADNM", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
@@ -37,7 +38,7 @@ const HAS: Record<string, string> = {
 
 const ROUTES: Record<string, string> = {
   // What everyone on the staff does for themselves, whatever their role.
-  "signed-in": "GET /announcements/active, GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace, GET /equipment/lookup, POST /equipment/faults, DELETE /analytics/day-summary/subscribe",
+  "signed-in": "GET /offline/settings, GET /announcements/active, GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace, GET /equipment/lookup, POST /equipment/faults, DELETE /analytics/day-summary/subscribe",
   "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf, GET /patients/:id/whatsapp, GET /patients/:id/abdm",
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, DELETE /patients/:id/app-access/own/:linkId, PATCH /patients/:id, PUT /patients/:id/whatsapp, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
@@ -122,6 +123,9 @@ const ROUTES: Record<string, string> = {
   "lab:qc": "POST /lab/qc/controls, PATCH /lab/qc/controls/:id, PUT /lab/qc/controls/:id/targets, POST /lab/qc/results/:id/withdraw",
   "lab:write|lab:qc": "POST /lab/qc/results, POST /lab/qc/results/:id/action, POST /lab/qc/notes",
   "lab:read & lab:machines|lab:write|lab:verify": "GET /lab/machines, GET /lab/machines/:id/codes, GET /lab/machine-results",
+  "offline:use": "POST /offline/key, POST /offline/pack, POST /offline/entries",
+  "offline:use|offline:settle": "GET /offline/entries, POST /offline/entries/:id/settle",
+  "offline:manage": "PUT /offline/settings, GET /offline/computers, POST /offline/computers, DELETE /offline/computers/:id",
   "lab:machines": "POST /lab/machines, PATCH /lab/machines/:id, POST /lab/machines/:id/key, DELETE /lab/machines/:id, PUT /lab/machines/:id/codes",
   "lab:catalogue": "POST /lab/tests, PATCH /lab/tests/:id, PUT /lab/tests/:id/ranges",
   "pharmacy:read": "GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard, GET /tax/options, GET /pharmacy/tax-check",

@@ -18,6 +18,9 @@ async function readInvoice(tx: TenantTx, tenantId: string, id: string, branchIds
 }
 
 /** Everything a printed bill shows. A bill made before this version has no seller on it, so today's details stand in, and it keeps the plain title it had. */
+/** For a bill that was made after the sale: when the sale really was. */
+const stamp = (d: Date) => d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+
 async function billOf(db: PrismaClient, tx: TenantTx, tenant: Tenant, inv: Awaited<ReturnType<typeof readInvoice>>): Promise<Bill> {
   const old = inv.docType === "INVOICE";
   const seller = (inv.seller as unknown as Seller | null) ?? (await issuerOf(tx, tenant.id, inv.branchId)).seller;
@@ -34,7 +37,7 @@ async function billOf(db: PrismaClient, tx: TenantTx, tenant: Tenant, inv: Await
   return {
     title: old && inv.taxPaise > 0 && seller.gstin ? DOC_TITLE.TAX_INVOICE : DOC_TITLE[inv.docType as DocType | "INVOICE"], number: inv.invoiceNo, date: inv.createdAt, seller, logo: await logoOf(tx, tenant.id), gst, taxed: inv.taxPaise > 0,
     buyer: { name: inv.patient?.fullName ?? inv.customerName ?? "Walk-in customer", lines: [inv.patient ? `Patient no. ${inv.patient.patientNo}` : "", inv.patient?.phone ?? inv.customerPhone ?? "", inv.customerAddress ?? "", inv.customerGstin ? `GSTIN ${inv.customerGstin}` : ""].filter(Boolean) },
-    meta: [...(inv.placeOfSupply ? ([["Place of supply", stateText(inv.placeOfSupply)!]] as [string, string][]) : []), ...(by ? ([["Billed by", by]] as [string, string][]) : [])],
+    meta: [...(inv.provisionalNo && inv.occurredAt ? ([["Provisional no.", inv.provisionalNo], [inv.source === "PHARMACY" ? "Sold" : "Taken", stamp(inv.occurredAt)]] as [string, string][]) : []), ...(inv.placeOfSupply ? ([["Place of supply", stateText(inv.placeOfSupply)!]] as [string, string][]) : []), ...(by ? ([["Billed by", by]] as [string, string][]) : [])],
     lines, taxRows: taxBreakup(inv), stateTax: stateTaxName(seller.stateCode), subtotalPaise: inv.subtotalPaise, discountPaise: inv.discountPaise, totalPaise: inv.totalPaise, taxPaise: inv.taxPaise,
     payments: inv.payments.map((p) => ({ method: p.method, amountPaise: p.amountPaise })), credits, payer: payer ? { label: payer.name, paise: payer.paise } : null, refundedPaise: inv.refundedPaise, duePaise: dueOn(inv), status: inv.status,
     notes: [...(inv.note && !/^Prescriber: /.test(inv.note) ? [inv.note] : []), ...(who.company ? [`${rupees(who.company.sharePaise)} of this bill is for ${who.company.name}${who.company.gstin ? `, GSTIN ${who.company.gstin},` : ""} to pay`] : [])], pharmacy: false, scheduled: false,

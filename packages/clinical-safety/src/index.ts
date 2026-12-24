@@ -1,4 +1,4 @@
-import { BETA_LACTAM_OTHER, CLASSES, COMBINATIONS, COX2, INGREDIENTS, NEGATIVE, NON_DRUG, NSAID_CROSS, REFERENCE_VERSION, RELATIONS, type DrugClass, type Ingredient } from "./reference";
+import { BETA_LACTAM_OTHER, CLASSES, COMBINATIONS, COX2, INGREDIENTS, NEGATIVE, NON_DRUG, NSAID_CROSS, RELATIONS, type DrugClass, type Ingredient } from "./reference";
 
 export { REFERENCE_VERSION } from "./reference";
 export * from "./blood";

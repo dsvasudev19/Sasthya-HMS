@@ -8,7 +8,7 @@ import { withPatientDue } from "../credits";
 import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
-import { openShift } from "./pos";
+import { openShift } from "../sales";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday } from "../stock";
 import { medicineTax } from "./pharmacy";

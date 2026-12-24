@@ -7,6 +7,7 @@ import Select from '../components/Select'
 import Abdm from './settings/Abdm'
 import Branches from './settings/Branches'
 import Doctors from './settings/Doctors'
+import InternetCuts from './settings/InternetCuts'
 import MoneyLimits from './settings/MoneyLimits'
 import Plan from './settings/Plan'
 import PriceList from './settings/PriceList'
@@ -33,6 +34,7 @@ const GROUPS: { title: string; pages: Page[] }[] = [
   ] },
   { title: 'Access and records', pages: [
     { k: 'signin', label: 'Sign-in rules', perm: 'security:manage', sub: 'When an unused screen locks, and whether everyone needs two-step sign-in.', view: SignInRules },
+    { k: 'offline', label: 'Internet cuts', perm: 'offline:manage', sub: 'Which computers can go on with arrivals, vitals and medicine sales when there is no connection.', view: InternetCuts },
     { k: 'records', label: 'Download records', perm: 'patients:export', sub: 'Everything the hospital holds, as spreadsheets.', view: Records },
     { k: 'abdm', label: 'ABDM', perm: 'abdm:read', sub: 'Your registration with the national health record network.', view: Abdm, hospital: true, feature: 'abdm' },
   ] },

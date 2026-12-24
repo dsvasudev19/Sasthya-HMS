@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createPatientInput, readBirth } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { checkIn } from "../appointments";
+import { arrivalInput, arrive } from "../arrivals";
 import { hasPermission, inAnyBranch, inScope, need, seesResults } from "../authz";
 import { consultationFee, dueOn, recordPayment } from "../billing";
 import { doctorSlots, nextToken } from "../booking";
@@ -97,65 +98,17 @@ export default async function deskRoutes(app: FastifyInstance, { db }: { db: Pri
     });
   });
 
-  const arrival = z.object({
-    /** Exactly one of these: someone new, someone already registered, or a visit that was booked. */
-    patient: createPatientInput.optional(), patientId: z.string().uuid().optional(), appointmentId: z.string().uuid().optional(),
-    /** Null: whichever doctor is free. Has to be said for a visit that was not booked. */
-    doctorId: z.string().uuid().nullable().optional(),
-    reason: z.string().trim().max(300).optional(),
-    /** The person is already here for one visit today and needs another. */
-    another: z.boolean().default(false),
-    /** Left out when the money is taken later. The way it was paid is always said, never assumed. */
-    payment: z.object({ method: z.enum(["CASH", "UPI", "CARD", "BANK_TRANSFER", "CHEQUE"]), reference: z.string().trim().max(80).optional(), /** What the desk told the patient. Nothing is saved when the fee is something else by now. */ amountPaise: z.number().int().min(1) }).optional(),
-  }).refine((v) => [v.patient, v.patientId, v.appointmentId].filter(Boolean).length === 1, { message: "Say who has arrived", path: ["patientId"] })
-    .refine((v) => !!v.appointmentId || v.doctorId !== undefined, { message: "Choose the doctor, or any available doctor", path: ["doctorId"] });
-
   /**
    * Someone is at the desk: registers them if they are new, books them for now if they were not booked, checks them in, raises the consultation bill and takes
    * the fee. All of it or none of it. Send an Idempotency-Key, so that a lost answer can be asked for again without a second patient, visit or payment.
    */
   app.post("/desk/arrivals", { config: { care: "normal" }, preHandler: staffGuard("appointments:write") }, async (req, reply) => {
-    const i = arrival.parse(req.body), { tid: tenantId, sub: by } = staff(req), branch = req.access!.allowed.find((b) => b.id === req.access!.branchId)!;
+    const i = arrivalInput.parse(req.body), { tid: tenantId, sub: by } = staff(req), branch = req.access!.allowed.find((b) => b.id === req.access!.branchId)!;
     if (i.patient) await need(req, "patients:write");
     if (i.payment) await need(req, "billing:write", { amountPaise: i.payment.amountPaise });
     if (i.doctorId && !(await seeingPatients(db, tenantId)).some((d) => d.id === i.doctorId)) throw httpError(404, "Doctor not found");
-    const prefix = (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase(), { from, to } = dayRange(todayIst());
-    return once(db, req, reply, 201, async (tx) => {
-      let visit = i.appointmentId ? await tx.appointment.findFirst({ where: { id: i.appointmentId, ...inScope(req) } }) : null;
-      if (i.appointmentId && !visit) throw httpError(404, "Appointment not found");
-      let registered = false, walkIn = false;
-      if (visit) {
-        await holdVisit(tx, visit.id);
-        visit = await tx.appointment.findUniqueOrThrow({ where: { id: visit.id } });
-        if (visit.channel === "TELE") throw httpError(409, "This is a video visit. The patient joins from their phone.", { code: "NOT_POSSIBLE" });
-        if (visit.status !== "SCHEDULED") throw httpError(409, visit.status === "CHECKED_IN" || visit.status === "IN_PROGRESS" ? "This patient is already checked in" : "This visit is closed", { code: "ALREADY" });
-        if (visit.scheduledAt < from || visit.scheduledAt >= to) throw httpError(409, "This visit is booked for another day. Move it to today first.", { code: "NOT_TODAY" });
-      } else {
-        let patientId = i.patientId;
-        if (i.patient) {
-          const { notDuplicate, erVisitId: _, ageYears, ageMonths, birthYear, dateOfBirth, ...person } = i.patient;
-          patientId = (await registerPatient(tx, { tenantId, prefix, by, person, birth: readBirth({ ageYears, ageMonths, birthYear, dateOfBirth }), notDuplicate })).id; registered = true;
-        } else {
-          // Two desks, or two presses, for the same person: the second one sees the first one's visit.
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`arrival:${patientId}`}, 0))`;
-          if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
-          const open = i.another ? null : await tx.appointment.findFirst({ where: { patientId, ...inScope(req), scheduledAt: { gte: from, lt: to }, channel: "IN_PERSON", status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } }, select: { id: true, status: true, tokenNo: true, doctorId: true, doctor: { select: { fullName: true } } }, orderBy: { scheduledAt: "asc" } });
-          if (open) throw httpError(409, open.status === "SCHEDULED" ? `This patient has an appointment today${open.doctorId ? ` with ${drName(open.doctor?.fullName)}` : ""}, token ${open.tokenNo}. Check them in for that one.` : `This patient is already here with token ${open.tokenNo}.`, { code: "HAS_VISIT", appointmentId: open.id, status: open.status });
-        }
-        const now = new Date(); walkIn = true;
-        visit = await tx.appointment.create({ data: { tenantId, branchId: branch.id, patientId: patientId!, doctorId: i.doctorId ?? null, scheduledAt: now, tokenNo: await nextToken(tx, tenantId, branch.code, now), channel: "IN_PERSON", reason: i.reason || "Walk-in" } });
-      }
-      const done = await checkIn(tx, visit, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === visit!.branchId)!, createdBy: by });
-      const inv = done.invoice, due = inv ? dueOn(inv) : 0;
-      if (i.payment) {
-        if (due !== i.payment.amountPaise) throw httpError(409, due === 0 ? "There is nothing to pay for this visit any more. Look at the fee again." : `The fee is ₹${(due / 100).toLocaleString("en-IN")}, not ₹${(i.payment.amountPaise / 100).toLocaleString("en-IN")}. Look at it again before you take the money.`, { code: "FEE_CHANGED", feePaise: due });
-        await assertPatientPart(tx, await tx.invoice.findUniqueOrThrow({ where: { id: inv!.id } }), due);
-        await recordPayment(tx, tenantId, inv!.id, { amountPaise: due, method: i.payment.method, reference: i.payment.reference || undefined, receivedBy: by });
-      }
-      await tx.auditLog.create({ data: { tenantId, actorIdentityId: by, action: walkIn ? "appointment.walkin" : "appointment.checkin", entity: "appointment", entityId: visit.id, meta: { via: "desk", ...(registered ? { registered: true } : {}), ...(i.payment ? { paid: i.payment.method } : {}) } } });
-      const { invoice, ...appointment } = await tx.appointment.findUniqueOrThrow({ where: { id: visit.id }, include: appointmentInclude });
-      return { appointment: { ...appointment, ...(hasPermission(req, "billing:read") ? { invoice } : {}) }, registered, walkIn, duePaise: invoice ? dueOn(invoice) : 0, paidPaise: i.payment ? due : 0, method: i.payment?.method ?? null };
-    });
+    const prefix = (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase();
+    return once(db, req, reply, 201, (tx) => arrive(tx, req, i, { tenantId, by, prefix, branch }));
   });
 
   // ── the calendar ──

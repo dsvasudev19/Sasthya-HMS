@@ -6,8 +6,8 @@ export const PAGE_NEEDS: Record<string, string[]> = {
   '/blood': ['blood:read'], '/diet': ['diet:read', 'diet:serve'], '/ambulance': ['ambulance:read'], '/payroll': ['payroll:read'], '/payslips': [],
   '/equipment': [], '/sterile-supply': ['cssd:read', 'cssd:use'], '/waste': ['waste:read'],
   '/staff': [], '/feedback': ['feedback:read'], '/exports': ['exports:read'], '/security': [], '/audit': ['audit:read'],
-  '/settings': ['team:manage', 'security:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety', 'billing:close', 'abdm:read', 'patients:export'],
-  '/messages': ['messages:read'], '/consultations': ['appointments:read'], '/cards': ['cards:read'], '/consult': ['clinical:read', 'vitals:write'],
+  '/settings': ['team:manage', 'security:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety', 'billing:close', 'abdm:read', 'patients:export', 'offline:manage'],
+  '/offline-records': ['offline:use', 'offline:settle'], '/messages': ['messages:read'], '/consultations': ['appointments:read'], '/cards': ['cards:read'], '/consult': ['clinical:read', 'vitals:write'],
 }
 
 /** The page a path belongs to. */

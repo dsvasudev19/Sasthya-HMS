@@ -5,6 +5,7 @@ import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
 import { BranchSwitcher, PersonMenu } from '../../components/Layout'
+import { OfflineBar } from '../../components/OfflineBar'
 import { UnconfirmedSends } from '../../components/Money'
 import SetupCard from '../../components/SetupCard'
 import { navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
@@ -77,6 +78,7 @@ export default function PharmacyApp() {
           <AccountBanner />
           <ModuleNotice feature="pharmacy" />
           <UnconfirmedSends />
+          <OfflineBar />
           <header className="mb-4 flex shrink-0 flex-wrap items-center gap-2 border-b border-line pb-3">
             <button onClick={() => setMenu(true)} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
             <div className="mr-auto min-w-0"><p className="truncate text-sm font-semibold">{me?.tenant.name}</p><p className="text-xs text-muted">Pharmacy workspace</p></div>
