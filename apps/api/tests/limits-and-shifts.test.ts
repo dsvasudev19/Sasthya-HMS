@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { doctorStatement } from "../src/payouts";
+import { addStaff, admin, appDb, staffToken } from "./helpers";
+import { hospital, inDays, type Hospital, type Res } from "./moneyKit";
+
+/** Limits that must hold whichever way the step is taken, and working days that do not end at midnight. */
+let h: Hospital;
+const DAY = 86_400_000;
+const istToday = () => new Date(Date.now() + 19_800_000).toISOString().slice(0, 10);
+const as = async (role: string, name: string) => { const p = await addStaff(h.T, role, name); return { id: p.id, token: await staffToken(h.app, p.phone) }; };
+before(async () => { h = await hospital("limits"); });
+after(async () => { await h.done(); });
+
+describe("a limit on write-offs", () => {
+  it("also holds when the whole amount is written off without typing it", async () => {
+    await h.ok(h.call(h.owner, "POST", "/policies", { name: "Large write-offs", permission: "insurance:writeoff", appliesToRoles: ["ADMIN"], conditions: [{ attr: "amountPaise", op: "gt", value: 100_000 }], message: "Ask the owner to write this off" }));
+    const p = await h.patient("Short Paid"), inv = await h.bill(p.id, 5_000);
+    const payer = await h.ok(h.call(h.adm, "POST", "/insurance/payers", { name: "Limit Insurer", kind: "INSURER" }));
+    const pol = await h.ok(h.call(h.rec, "POST", `/patients/${p.id}/policies`, { payerId: payer.id, policyNo: "L-1", validFrom: inDays(-100), validUntil: inDays(200), sumInsuredPaise: 50_000_000 }));
+    const c = await h.ok(h.call(h.rec, "POST", "/insurance/claims", { patientId: p.id, payerId: payer.id, policyId: pol.id, kind: "CASHLESS", preauthRequestedPaise: 500_000, invoiceId: inv.id }));
+    const act = (body: object) => h.ok(h.call(h.adm, "POST", `/insurance/claims/${c.id}/act`, body), 200);
+    await act({ action: "approve_preauth", amountPaise: 500_000 }); await act({ action: "submit" }); await act({ action: "approve", amountPaise: 200_000, note: "Room rent above the limit" });
+    const d = (await h.call(h.adm, "GET", `/insurance/claims/${c.id}`)).body.deductions[0];
+    const off = (token: string, body: object = {}) => h.call(token, "POST", `/insurance/claims/${c.id}/deductions/${d.id}/decide`, { bearer: "WRITE_OFF", reason: "Not worth chasing", ...body });
+    assert.equal((await off(h.adm, { amountPaise: 300_000 })).status, 403);
+    assert.equal((await off(h.adm)).status, 403);
+    assert.equal((await off(h.adm, { amountPaise: 50_000 })).status, 200);
+    assert.equal((await off(h.owner)).status, 200);
+  });
+});
+
+describe("exceptions to a role", () => {
+  it("cannot be lifted by the person they are for, nor by someone without the permission", async () => {
+    await admin.tenantRole.create({ data: { tenantId: h.T.tenantId, key: "HR_HEAD", name: "HR head", permissions: ["team:manage", "roles:manage", "billing:refund"] } });
+    const [a, b] = [await as("HR_HEAD", "First Head"), await as("HR_HEAD", "Second Head")];
+    const stop = async (id: string) => (await h.ok(h.call(h.owner, "POST", `/team/${id}/overrides`, { permission: "billing:refund", effect: "REVOKE", reason: "Under review" }))).id as string;
+    const [forA, forB] = [await stop(a.id), await stop(b.id)];
+    assert.equal((await h.app.inject({ method: "DELETE", url: `/team/${a.id}/overrides/${forA}`, headers: { authorization: `Bearer ${a.token}` } })).statusCode, 409);
+    assert.equal((await h.app.inject({ method: "DELETE", url: `/team/${b.id}/overrides/${forB}`, headers: { authorization: `Bearer ${a.token}` } })).statusCode, 403);
+    assert.equal((await h.app.inject({ method: "DELETE", url: `/team/${a.id}/overrides/${forA}`, headers: { authorization: `Bearer ${h.owner}` } })).statusCode, 200);
+  });
+});
+
+describe("the theatre", () => {
+  it("an operation completed twice at once is charged once", async () => {
+    const p = await h.patient("Day Care"), at = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString();
+    const t = await h.ok(h.call(h.adm, "POST", "/ot/theatres", { name: "OT 1" }));
+    const s = await h.ok(h.call(h.adm, "POST", "/ot/surgeries", { theatreId: t.id, patientId: p.id, procedure: "Cataract", surgeonId: h.T.doctor.id, start: at(1), end: at(2) }));
+    await h.ok(h.call(h.adm, "POST", `/ot/surgeries/${s.id}/act`, { action: "start" }), 200);
+    const started: Promise<Res>[] = [], body = { action: "complete", outcome: "Uneventful", charges: [{ description: "Surgeon's fee", unitPaise: 500_000, quantity: 1 }] };
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.tenant_id', ${h.T.tenantId}, true)`;
+      await tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${s.id}::uuid FOR UPDATE`;
+      for (const token of [h.adm, h.owner]) { started.push(h.call(token, "POST", `/ot/surgeries/${s.id}/act`, body)); await new Promise((r) => setTimeout(r, 350)); }
+    }, { timeout: 20_000 });
+    assert.deepEqual((await Promise.all(started)).map((r) => r.status).sort(), [200, 409]);
+    assert.deepEqual((await h.raw((tx) => tx.invoice.findMany({ where: { patientId: p.id } }))).map((i) => i.totalPaise), [500_000]);
+  });
+});
+
+describe("attendance", () => {
+  const line = (identityId: string, date: string, checkInAt: Date) => h.raw(async (tx) => tx.attendance.create({ data: { tenantId: h.T.tenantId, branchId: (await tx.branch.findFirstOrThrow()).id, identityId, date: new Date(date), checkInAt } }));
+  const yesterday = () => new Date(Date.now() + 19_800_000 - DAY).toISOString().slice(0, 10);
+  it("signing out in the morning ends the night shift that began the evening before", async () => {
+    const n = await as("NURSE", "Night Nurse");
+    // Signed in ten hours ago, on what was yesterday's date.
+    await line(n.id, yesterday(), new Date(Date.now() - 10 * 3_600_000));
+    assert.equal((await h.call(n.token, "GET", "/attendance/me")).body.checkedIn, true);
+    assert.equal((await h.call(n.token, "POST", "/attendance/punch")).body.checkedIn, false);
+    const rows = await h.raw((tx) => tx.attendance.findMany({ where: { identityId: n.id } }));
+    assert.equal(rows.length, 1); assert.ok(rows[0]!.checkOutAt);
+    assert.equal((await h.call(n.token, "POST", "/attendance/punch")).body.checkedIn, true, "the next evening is a new line");
+  });
+  it("a day someone forgot to sign out of is left alone", async () => {
+    const n = await as("NURSE", "Day Nurse");
+    await line(n.id, yesterday(), new Date(Date.now() - 23 * 3_600_000));
+    assert.equal((await h.call(n.token, "POST", "/attendance/punch")).body.checkedIn, true);
+    assert.equal((await h.raw((tx) => tx.attendance.findMany({ where: { identityId: n.id, date: new Date(istToday()) } }))).length, 1);
+  });
+});
+
+describe("a doctor's share", () => {
+  it("shows a month in which money was only given back, and never approves less than nothing", async () => {
+    const p = await h.patient("Refunded Later"), period = new Date(Date.now() + 19_800_000 - 32 * DAY).toISOString().slice(0, 7);
+    await h.ok(h.call(h.owner, "PUT", "/payouts/shares", { doctorId: h.T.doctor.id, source: "CONSULTATION", percent: 50, effectiveFrom: "2020-01-01" }), 200);
+    await h.raw((tx) => tx.feeItem.updateMany({ where: { code: "CONSULT_IN_PERSON" }, data: { pricePaise: 60_000 } }));
+    const a = await h.ok(h.call(h.rec, "POST", "/appointments", { patientId: p.id, doctorId: h.T.doctor.id, scheduledAt: new Date(Date.now() + 60_000).toISOString() }));
+    const inv = (await h.ok(h.call(h.rec, "PATCH", `/appointments/${a.id}`, { status: "CHECKED_IN" }), 200)).invoice;
+    await h.ok(h.call(h.rec, "POST", `/invoices/${inv.id}/payments`, { method: "CASH", amountPaise: 60_000 }));
+    await h.ok(h.call(h.adm, "POST", `/invoices/${inv.id}/refunds`, { amountPaise: 60_000, method: "CASH", reason: "Not seen" }));
+    await h.raw((tx) => tx.refund.updateMany({ where: { invoiceId: inv.id }, data: { businessDate: new Date(`${period}-10`) } }));
+    const s = (await doctorStatement(appDb, h.T.tenantId, period)).find((x) => x.doctorId === h.T.doctor.id);
+    assert.equal(s?.sharePaise, -30_000);
+    const r = await h.call(h.owner, "POST", "/payouts/approve", { period, doctorId: h.T.doctor.id });
+    assert.equal(r.status, 409, JSON.stringify(r.body)); assert.match(r.body.error, /refunded/);
+  });
+});
