@@ -9,7 +9,7 @@ import PatientAllergies from '../components/AllergyEditor'
 import AbhaModal from '../components/AbhaModal'
 import AppAccess from '../components/AppAccess'
 import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
-import InvoiceModal from '../components/InvoiceModal'
+import InvoiceModal, { BILL_STATUS } from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
 import Select from '../components/Select'
 import NewInvoiceModal from '../components/NewInvoiceModal'
@@ -17,9 +17,12 @@ import PatientRecord from '../components/PatientRecord'
 import EditPatientModal from '../components/EditPatientModal'
 import { DuplicateBanner, MergeModal } from '../components/MergePatients'
 import { LoadError, Loading, Problem } from '../components/States'
+import PatientPackages from '../components/PatientPackages'
+import Policies from '../components/Policies'
 import { Avatar, Button } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageText, fmtDate, fmtDob, rupees } from '../lib/format'
+import { dueOf } from '../lib/money'
 import type { AppointmentRow, Coverage, InvoiceRow, PatientRow } from '../lib/types'
 
 interface Detail extends PatientRow {
@@ -31,18 +34,19 @@ interface Detail extends PatientRow {
   invoices: Omit<InvoiceRow, 'patient'>[]
   /** Null for people whose work does not include bills. */
   outstandingPaise: number | null
+  /** On top of that, what companies owe on this patient's bills. */
+  companyDuePaise: number
   sees: { visits: boolean; bills: boolean }
   /** This record was a duplicate and was joined into another one. Only its name and number come back. */
   mergedInto?: { id: string; patientNo: string; fullName: string }
 }
 
-const BADGE = { PAID: 'bg-brand-100 text-brand-700', PARTIAL: 'bg-amber-100 text-amber-700', UNPAID: 'bg-red-100 text-red-600', REFUNDED: 'bg-stone-200 text-stone-600', VOID: 'bg-stone-200 text-stone-600' } as const
 
 export default function PatientDetail() {
   const { id } = useParams()
-  const { can } = useAuth()
+  const { can, hasFeature, isReadOnly } = useAuth()
   const clinical = can('clinical:read')
-  const [chosen, setTab] = useState<'visits' | 'bills' | 'record' | null>(null)
+  const [chosen, setTab] = useState<'visits' | 'bills' | 'packages' | 'insurance' | 'record' | null>(null)
   const [booking, setBooking] = useState(false)
   const [billing, setBilling] = useState(false)
   const [abhaOpen, setAbhaOpen] = useState(false)
@@ -64,7 +68,7 @@ export default function PatientDetail() {
     </div>
   )
   const age = ageText(p)
-  const tabs = [...(p.sees.visits ? [['visits', `Visits (${p.appointments.length})`]] : []), ...(p.sees.bills ? [['bills', `Bills (${p.invoices.length})`]] : []), ...(clinical ? [['record', 'Medical record']] : [])] as [NonNullable<typeof chosen>, string][]
+  const tabs = [...(p.sees.visits ? [['visits', `Visits (${p.appointments.length})`]] : []), ...(p.sees.bills ? [['bills', `Bills (${p.invoices.length})`]] : []), ...(can('billing:read') ? [['packages', 'Packages']] : []), ...(can('insurance:read') && (hasFeature('insurance') || isReadOnly('insurance')) ? [['insurance', 'Insurance']] : []), ...(clinical ? [['record', 'Medical record']] : [])] as [NonNullable<typeof chosen>, string][]
   const tab = tabs.some(([k]) => k === chosen) ? chosen : tabs[0]?.[0]
   const cov = p.coverage
 
@@ -79,6 +83,7 @@ export default function PatientDetail() {
           <p className="mt-1 text-sm text-muted">{p.patientNo}{p.phone ? ` · ${p.phone}` : ''}{age ? ` · ${age}` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''}{p.dateOfBirth && !p.dobEstimated ? ` · born ${fmtDob(p.dateOfBirth)}` : p.dobEstimated ? ' · age is an estimate' : ' · age not recorded'}{p.bloodGroup ? ` · ${p.bloodGroup}` : ''}</p>
           {!!p.formerNos?.length && <p className="mt-0.5 text-xs text-muted">Earlier {p.formerNos.length === 1 ? 'number' : 'numbers'}: {p.formerNos.join(', ')}</p>}
           {!!p.outstandingPaise && p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-red-600">Outstanding {rupees(p.outstandingPaise)}</p>}
+          {p.companyDuePaise > 0 && <p className="mt-1 text-sm text-muted">{rupees(p.companyDuePaise)} more is for their company to pay</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           {can('patients:write') && <Button variant="ghost" onClick={() => setEditing(true)}><Pencil size={16} /> Edit</Button>}
@@ -137,23 +142,23 @@ export default function PatientDetail() {
       {can('patients:write') && <AppAccess patientId={p.id} name={p.fullName} />}
 
       <div>
-        {tabs.length > 0 && <div className="mb-4 flex rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
+        {tabs.length > 0 && <div className="mb-4 flex max-w-full overflow-x-auto rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
           {tabs.map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
+            <button key={k} onClick={() => setTab(k)} className={clsx('whitespace-nowrap rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
           ))}
         </div>}
         {tab === 'record' ? (
           <PatientRecord patientId={p.id} />
-        ) : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
+        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
           <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
             <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
+              <thead className="bg-surface text-xs font-semibold"><tr>{['Bill', 'Date', 'Total', 'Paid', 'Due', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-line">
                 {p.invoices.map((i) => (
                   <tr key={i.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(i.id)}>
                     <td className="px-4 py-3.5 font-semibold"><button className="outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="px-4 py-3.5 text-muted">{fmtDate(i.createdAt)}</td>
-                    <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{rupees(i.paidPaise)}</td>
-                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BADGE[i.status]}`}>{i.status}</span></td>
+                    <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{rupees(i.paidPaise)}</td><td className="px-4 py-3.5 font-semibold">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
+                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BILL_STATUS[i.status].cls}`}>{BILL_STATUS[i.status].label}</span></td>
                   </tr>
                 ))}
               </tbody>

@@ -58,8 +58,8 @@ export async function receiveBatch(
 }
 
 /** Puts returned units back on the batch they came from (never above what was received). */
-export async function restock(tx: TenantTx, o: { tenantId: string; branchId: string; batchId: string; medicineId: string; qty: number; by?: string; refId: string }) {
+export async function restock(tx: TenantTx, o: { tenantId: string; branchId: string; batchId: string; medicineId: string; qty: number; by?: string; refId: string; refType?: "sale_return" | "void" }) {
   const rows = await tx.$executeRaw`UPDATE hms.stock_batches SET qty_on_hand = qty_on_hand + ${o.qty} WHERE id = ${o.batchId}::uuid AND qty_on_hand + ${o.qty} <= qty_received`;
   if (rows === 0) throw httpError(409, "Returned quantity does not fit the batch it came from");
-  await tx.stockMovement.create({ data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchId: o.batchId, type: "RETURN", qty: o.qty, refType: "sale_return", refId: o.refId, createdBy: o.by } });
+  await tx.stockMovement.create({ data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicineId, batchId: o.batchId, type: "RETURN", qty: o.qty, refType: o.refType ?? "sale_return", refId: o.refId, createdBy: o.by } });
 }

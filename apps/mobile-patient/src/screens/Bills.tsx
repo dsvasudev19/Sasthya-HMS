@@ -32,6 +32,8 @@ export function BillPage({ bill }: { bill: Bill }) {
   const { me, t, err, lang } = useMe(), act = useAction(), file = useOpenFile()
   const [link, setLink] = useState<{ url: string; due: number; at: number } | null>(null)
   const d = useData<Bill>(core, `/patient/invoices/${bill.hospital.id}/${bill.id}`, { every: link ? 5000 : undefined }), b = d.data ?? bill
+  // What the server leaves out of "to pay" although it is still open: the part a company account pays.
+  const others = b.status === 'VOID' || b.status === 'REFUNDED' ? 0 : b.totalPaise - (b.creditedPaise ?? 0) - b.paidPaise - b.duePaise
   const h = me.hospitals.find((x) => x.tenantId === b.hospital.id), got = !!link && b.duePaise < link.due, long = !!link && core.client.now() - link.at > 3 * 60_000
   const pay = () => act.run(async () => { const l = link ?? { ...(await post<{ url: string }>(`/patient/invoices/${b.hospital.id}/${b.id}/payment-link`)), due: b.duePaise, at: core.client.now() }; setLink(l); await openPage(l.url) })
   return (
@@ -43,8 +45,10 @@ export function BillPage({ bill }: { bill: Bill }) {
         {b.lines.map((l) => <Row key={l.id} between style={{ flexWrap: 'nowrap' }}><T style={{ flex: 1 }}>{l.description}</T><T>{rupees(l.amountPaise)}</T></Row>)}
         {b.discountPaise > 0 ? <Row between><T>{t('discount')}</T><T>{`- ${rupees(b.discountPaise)}`}</T></Row> : null}
         <Row between><T bold>{t('total')}</T><T bold>{rupees(b.totalPaise)}</T></Row>
+        {b.creditedPaise > 0 ? <Row between><T>{t('returned')}</T><T>{`- ${rupees(b.creditedPaise)}`}</T></Row> : null}
         {b.payments.map((p) => <Row key={p.id} between><Muted>{`${t(METHOD[p.method as keyof typeof METHOD] ?? 'mOTHER')}, ${longDate(p.receivedAt, lang)}`}</Muted><Muted>{rupees(p.amountPaise)}</Muted></Row>)}
         {b.paidPaise > 0 && b.duePaise > 0 ? <Row between><T>{t('paidSoFar')}</T><T>{rupees(b.paidPaise)}</T></Row> : null}
+        {others > 0 ? <Row between><T>{t('notYours')}</T><T>{rupees(others)}</T></Row> : null}
         {b.duePaise > 0 ? <Row between><T bold>{t('due')}</T><T bold>{rupees(b.duePaise)}</T></Row> : null}
       </Card>
       {b.note ? <Muted>{b.note}</Muted> : null}

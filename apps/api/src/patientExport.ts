@@ -9,12 +9,15 @@ export const PATIENT_TABLES = {
   lab_orders: "Lab orders", lab_order_items: "Lab results", lab_result_revisions: "Lab results, every entry", lab_report_versions: "Lab reports issued", lab_result_alerts: "Critical result alerts", admissions: "Admissions", admission_notes: "Inpatient notes, vitals and orders", bed_stays: "Beds used", er_visits: "Emergency visits", surgeries: "Surgeries",
   care_charges: "Emergency and theatre charges", admission_charges: "Inpatient charges", charge_decisions: "Care given without charge", patient_merges: "Patient records joined",
   documents: "Documents (list)", dispenses: "Medicines dispensed", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
-  invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", credit_notes: "Credit notes", credit_note_lines: "Credit note items", patient_advances: "Deposits", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
+  invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", credit_notes: "Credit notes", credit_note_lines: "Credit note items", patient_advances: "Deposits", advance_refunds: "Deposits given back", advance_allocations: "Deposits used on bills", discount_approvals: "Discount approvals", unmatched_payments: "Online payments without a bill", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
+  eligibility_checks: "Insurance eligibility checks", claim_queries: "Insurance queries and answers", claim_documents: "Papers sent with claims", claim_settlements: "Insurance money received", claim_deductions: "Insurance amounts not allowed", claim_appeals: "Insurance appeals", invoice_credits: "Tax deducted and amounts written off",
+  company_members: "Company employees and dependants", company_charges: "Bills to companies", company_statement_lines: "Bills on company statements", company_allocations: "Company money by bill",
+  patient_packages: "Packages bought", patient_package_items: "What each package included", package_uses: "Package use",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
   audit_logs: "Audit trail",
   // What the ids in the sheets above stand for.
-  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers",
+  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */

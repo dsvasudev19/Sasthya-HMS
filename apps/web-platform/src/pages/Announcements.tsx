@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Field, inputCls, Select } from '@hms/ui-web'
+import { Button, Field, inputCls, Select, useAsk } from '@hms/ui-web'
 import { api } from '../lib/api'
 
 interface Ann { id: string; title: string; body: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; allTenants: boolean; tenantIds: string[]; startsAt: string; endsAt: string | null }
 const TONE = { INFO: 'bg-sky-100 text-sky-700', WARNING: 'bg-amber-100 text-amber-700', CRITICAL: 'bg-red-100 text-red-600' } as const
 
 export default function Announcements() {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { data = [] } = useQuery({ queryKey: ['announcements'], queryFn: () => api<Ann[]>('/platform/announcements') })
   const { data: hospitals = [] } = useQuery({ queryKey: ['hospitals', '', ''], queryFn: () => api<{ id: string; name: string }[]>('/platform/tenants') })
@@ -40,7 +41,7 @@ export default function Announcements() {
             <li key={a.id} className="flex items-start gap-3 rounded-2xl p-4 ring-1 ring-line">
               <div className="min-w-0 flex-1 text-sm"><p className="font-semibold"><span className={`mr-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${TONE[a.severity]}`}>{a.severity}</span>{a.title}</p><p className="mt-1 text-muted">{a.body}</p>
                 <p className="mt-2 text-xs text-muted">{a.allTenants ? 'All hospitals' : `${a.tenantIds.length} hospital(s)`} · from {new Date(a.startsAt).toLocaleDateString('en-IN')}{a.endsAt ? ` until ${new Date(a.endsAt).toLocaleDateString('en-IN')}` : ''}</p></div>
-              <button aria-label="Remove" onClick={() => confirm('Remove this announcement?') && del.mutate(a.id)} className="text-muted hover:text-red-600"><Trash2 size={16} /></button>
+              <button aria-label="Remove" onClick={() => void ask({ title: 'Remove this announcement?', body: a.title, yes: 'Remove', danger: true, run: () => del.mutateAsync(a.id) })} className="text-muted hover:text-red-600"><Trash2 size={16} /></button>
             </li>
           ))}
           {data.length === 0 && <p className="text-sm text-muted">Nothing published.</p>}

@@ -1,15 +1,16 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { billCareInput, chargeQuantityInput, chargesInput, chargeSettingsInput, feeItemInput, feeItemPatch, FEE_CATEGORIES, noChargeInput } from "@hms/contracts";
+import { billCareInput, chargeQuantityInput, chargesInput, chargeSettingsInput, stayChargesInput, feeItemInput, feeItemPatch, FEE_CATEGORIES, noChargeInput } from "@hms/contracts";
 import { withTenant, type FeeItem, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, hasPermission, inScope, need } from "../authz";
 import { consultationInvoice, createInvoice } from "../billing";
 import { applyCoverage } from "../cards";
-import { activeAdmission, addCharges, addErDefaults, billPending, careTax, chargesOf, decideNoCharge, getChargeSettings, moveToAdmission, priceLines, saveChargeSettings, type CareSource } from "../charges";
+import { addCharges, addErDefaults, billPending, careTax, chargesOf, decideNoCharge, getChargeSettings, moveToAdmission, openStay, priceLines, saveChargeSettings, type CareSource } from "../charges";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { once } from "../idempotency";
+import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays } from "../ipdBill";
 import { checkRate } from "../tax";
-import { stayDays } from "./ipd";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -87,9 +88,9 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     if (!s) throw httpError(404, "Surgery not found");
     return { source: { kind, id } as CareSource, branchId: s.branchId, patientId: s.patientId as string | null, label: s.patient.fullName, note: `Day-care surgery: ${s.procedure}`, admissionId: s.admissionId, visit: null, done: s.status === "COMPLETED" || s.status === "IN_PROGRESS" };
   };
-  /** The stay these charges belong to, while it is still running. */
+  /** The stay these charges belong to, until its final bill is raised. */
   const stayOf = async (tx: TenantTx, c: { patientId: string | null; admissionId: string | null }) => {
-    const a = c.patientId ? await activeAdmission(tx, c.patientId) : null;
+    const a = c.patientId ? await openStay(tx, c.patientId) : null;
     return a && (!c.admissionId || c.admissionId === a.id) ? a.id : null;
   };
 
@@ -102,17 +103,17 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     // Noted as it is done. An unpaid or even an unbilled charge never holds up the next step of the patient's care.
     app.post(`${base}/:id/charges`, { config: { care: "always" }, preHandler: [gate, staffGuard(work, "billing:write")] }, async (req, reply) => {
       const { id } = idParam.parse(req.params);
-      const { items } = chargesInput.parse(req.body);
-      return reply.code(201).send(await withTenant(db, staff(req).tid, async (tx) => {
+      const { items, ...under } = chargesInput.parse(req.body);
+      return once(db, req, reply, 201, async (tx) => {
         const c = await open(tx, req, kind, id);
         if (kind === "OT" && !c.done) throw httpError(409, "Start the surgery before adding what was used");
         if (kind === "ER" && c.visit!.status === "LWBS") throw httpError(409, "This patient left without being seen");
-        await addCharges(tx, req, c.source, c.branchId, await priceLines(tx, req, items));
+        await addCharges(tx, req, c.source, c.branchId, await priceLines(tx, req, items, under));
         const stay = c.visit && ["WAITING", "IN_TREATMENT", "OBSERVATION"].includes(c.visit.status) ? null : await stayOf(tx, c);
         if (stay) await moveToAdmission(tx, req, c.source, stay);
         await audit(tx, req, "charge.add", "charge", id, { kind, items: items.length });
         return chargesOf(tx, c.source);
-      }));
+      });
     });
     app.patch(`${base}/:id/charges/:chargeId`, { config: { care: "always" }, preHandler: [gate, staffGuard(work, "billing:write")] }, async (req) => {
       const { id, chargeId } = z.object({ id: z.string().uuid(), chargeId: z.string().uuid() }).parse(req.params);
@@ -127,20 +128,22 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     });
     app.post(`${base}/:id/bill`, { config: { care: "always" }, preHandler: [gate, staffGuard("billing:write")] }, async (req, reply) => {
       const { id } = idParam.parse(req.params);
-      return reply.code(201).send(await billCare(req, kind, id, billCareInput.parse(req.body ?? {})));
+      return billCare(req, reply, kind, id, billCareInput.parse(req.body ?? {}));
     });
   }
 
   type BillInput = z.infer<typeof billCareInput>;
-  const billCare = async (req: FastifyRequest, kind: "ER" | "OT", id: string, i: BillInput) => {
+  const billCare = async (req: FastifyRequest, reply: FastifyReply, kind: "ER" | "OT", id: string, i: BillInput) => {
     const tenantPrefix = await prefixOf(db, staff(req).tid);
-    return withTenant(db, staff(req).tid, async (tx) => {
+    return once(db, req, reply, (r) => ((r as { invoice?: unknown }).invoice === null ? 200 : 201), async (tx) => {
       const c = await open(tx, req, kind, id);
       if (!c.done && kind === "OT") throw httpError(409, "This surgery has not taken place");
-      if (i.items.length) await addCharges(tx, req, c.source, c.branchId, await priceLines(tx, req, i.items));
+      if (i.items.length) await addCharges(tx, req, c.source, c.branchId, await priceLines(tx, req, i.items, i));
       if (c.visit) await addErDefaults(tx, req, c.visit);
-      const invoice = await billPending(tx, req, c.source, { patientId: c.patientId, label: c.label, branch: branchOf(req, c.branchId), tenantPrefix, note: c.note }, i.payment);
-      if (!invoice) throw httpError(409, "There is nothing to bill yet. Add what was done.", { code: "NOTHING_TO_BILL" });
+      const billed = await billPending(tx, req, c.source, { patientId: c.patientId, label: c.label, branch: branchOf(req, c.branchId), tenantPrefix, note: c.note }, i.payment);
+      if (!billed) throw httpError(409, "There is nothing to bill yet. Add what was done.", { code: "NOTHING_TO_BILL" });
+      const { invoice, included } = billed;
+      if (!invoice) { await audit(tx, req, "charge.included", "charge", id, { type: kind, packages: included }); return { invoice: null, included }; }
       authorize(req, "billing:write", { amountPaise: invoice.totalPaise });
       await audit(tx, req, "charge.bill", "invoice", invoice.id, { type: kind, sourceId: id });
       return invoice;
@@ -149,46 +152,55 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
 
   // ── an inpatient's running charges ──
   const ipd = featureGate(db, "ipd");
-  const admission = async (tx: TenantTx, req: FastifyRequest, id: string) => {
-    const a = await tx.admission.findFirst({ where: { id, ...inScope(req) }, include: { stays: { orderBy: { fromAt: "asc" } } } });
-    if (!a) throw httpError(404, "Admission not found");
-    return a;
-  };
+  /** What the ward sees: every charge of the stay with what became of it, and what the bill comes to so far. The billing desk's fuller view is /account. */
   const runningCharges = async (tx: TenantTx, req: FastifyRequest, id: string) => {
-    const a = await admission(tx, req, id);
+    const a = await tx.admission.findFirst({ where: { id, ...inScope(req) } });
+    if (!a) throw httpError(404, "Admission not found");
+    const acc = await stayAccount(tx, a), billed = a.billStatus === "BILLED" || a.billStatus === "NOTHING_TO_BILL";
     const rows = await tx.admissionCharge.findMany({ where: { admissionId: id }, include: { invoice: { select: { invoiceNo: true } } }, orderBy: { createdAt: "asc" } });
-    const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdBy))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-    const end = a.dischargedAt ?? new Date();
-    const beds = a.stays.map((s) => { const days = stayDays(s.fromAt, s.toAt ?? end); return { ward: s.wardName, bed: s.bedCode, days, unitPaise: s.dailyRatePaise, amountPaise: days * s.dailyRatePaise }; });
-    const pending = rows.filter((r) => r.status === "PENDING").reduce((x, r) => x + r.quantity * r.unitPaise, 0), bed = beds.reduce((x, b) => x + b.amountPaise, 0);
-    return { charges: rows.map((r) => ({ ...r, amountPaise: r.quantity * r.unitPaise, byName: who.get(r.createdBy) ?? null })), beds, bedPaise: bed, pendingPaise: pending, totalSoFarPaise: pending + (a.invoiceId ? 0 : bed) };
+    // Noted in the theatre or the emergency department and still on its way here.
+    const waiting = acc.charges.filter((c) => !c.onStay).map((c) => ({ id: c.id, sourceType: c.source, description: c.description, quantity: c.quantity, unitPaise: c.unitPaise, status: "PENDING", reason: null, invoiceId: null, invoice: null, createdBy: c.createdBy, createdAt: c.createdAt, waiting: true }));
+    const all = [...rows.map((r) => ({ ...r, waiting: false })), ...waiting];
+    const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(all.map((r) => r.createdBy))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+    const bed = acc.beds.reduce((x, b) => x + b.amountPaise, 0);
+    return { charges: all.map((r) => ({ ...r, amountPaise: r.quantity * r.unitPaise, inPackage: acc.charges.find((c) => c.id === r.id)?.inPackage?.quantity ?? 0, byName: who.get(r.createdBy) ?? null })), beds: acc.beds.map((b) => ({ ward: b.ward, bed: b.bed, days: b.quantity, unitPaise: b.unitPaise, amountPaise: b.amountPaise, inPackage: b.inPackage?.quantity ?? 0 })), bedPaise: bed, pendingPaise: acc.stayPaise - bed, totalSoFarPaise: acc.stayPaise - (billed ? bed : 0), billStatus: a.billStatus };
   };
   app.get("/ipd/admissions/:id/charges", { preHandler: [ipd, staffGuard("ipd:read")] }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, (tx) => runningCharges(tx, req, id));
   });
+  // Charges are noted as they happen, so nothing has to be remembered on the last day. They can still be added after discharge, until the bill is raised.
   app.post("/ipd/admissions/:id/charges", { config: { care: "always" }, preHandler: [ipd, staffGuard("ipd:write", "billing:write")] }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const { items, requestId } = chargesInput.parse(req.body);
+    const { items, requestId, surgeryId, ...under } = stayChargesInput.parse(req.body);
     const { tid: tenantId, sub } = staff(req);
-    return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
-      // The row lock means a charge is either on the final bill or refused, never added behind a discharge that is being made.
-      await tx.$queryRaw`SELECT id FROM hms.admissions WHERE id = ${id}::uuid FOR UPDATE`;
-      const a = await admission(tx, req, id);
-      if (a.status !== "ADMITTED") throw httpError(409, "This admission is closed");
-      const lines = await priceLines(tx, req, items);
+    return once(db, req, reply, 201, async (tx) => {
+      // The row lock means a charge is either on the final bill or refused, never added behind a bill that is being made.
+      const a = await lockAdmission(tx, id, req.access!.branchIds);
+      if (a.billStatus !== "OPEN" && a.billStatus !== "PENDING") throw httpError(409, "The final bill of this stay has been raised. Make a new bill for this.", { code: "STAY_BILLED" });
+      const lines = await priceLines(tx, req, items, under);
+      if (surgeryId) {
+        // Noted on the operation itself, so that the theatre and the desk see the same thing, and carried over at once.
+        const s = await tx.surgery.findFirst({ where: { id: surgeryId, admissionId: id } });
+        if (!s) throw httpError(404, "That operation is not part of this stay");
+        const source: CareSource = { kind: "OT", id: surgeryId };
+        await addCharges(tx, req, source, s.branchId, lines);
+        await moveToAdmission(tx, req, source, id);
+        await audit(tx, req, "charge.add", "charge", surgeryId, { kind: "OT", items: items.length });
+        return runningCharges(tx, req, id);
+      }
       // The same press of Save sent twice makes the same source ids, and the database keeps one.
       const [ids] = await tx.$queryRaw<{ ids: string[] }[]>`SELECT array_agg(CASE WHEN ${requestId ?? null}::uuid IS NULL THEN gen_random_uuid() ELSE md5(${requestId ?? ""} || ':' || n)::uuid END::text ORDER BY n) AS ids FROM generate_series(1, ${lines.length}::int) n`;
       const made = await tx.admissionCharge.createMany({ data: lines.map((l, n) => ({ tenantId, admissionId: id, sourceType: "MANUAL", sourceId: ids!.ids[n]!, ...l, createdBy: sub })), skipDuplicates: true });
       if (made.count) await audit(tx, req, "ipd.charge_add", "admission", id, { items: lines.map((l) => ({ description: l.description, quantity: l.quantity, unitPaise: l.unitPaise })) });
       return runningCharges(tx, req, id);
-    }));
+    });
   });
-  app.post("/ipd/admissions/:id/charges/:chargeId/waive", { config: { care: "always" }, preHandler: [ipd, staffGuard("billing:close")] }, async (req) => {
+  app.post("/ipd/admissions/:id/charges/:chargeId/waive", { config: { care: "always" }, preHandler: [ipd, staffGuard("billing:close")] }, async (req, reply) => {
     const { id, chargeId } = z.object({ id: z.string().uuid(), chargeId: z.string().uuid() }).parse(req.params);
     const { reason } = noChargeInput.parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      await admission(tx, req, id);
+    return once(db, req, reply, 200, async (tx) => {
+      await lockAdmission(tx, id, req.access!.branchIds);
       const c = await tx.admissionCharge.findFirst({ where: { id: chargeId, admissionId: id } });
       if (!c) throw httpError(404, "Charge not found");
       authorize(req, "billing:close", { amountPaise: c.quantity * c.unitPaise });
@@ -202,7 +214,7 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   // ── care given, not billed ──
   const TYPES = ["CONSULTATION", "ER", "OT", "LAB", "PHARMACY", "IPD"] as const;
   type Type = (typeof TYPES)[number];
-  interface Unbilled { type: Type; id: string; at: Date; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null }
+  interface Unbilled { type: Type; id: string; at: Date; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null; /** A stay whose final bill has not been raised. */ finalBill?: boolean }
 
   const findUnbilled = async (tx: TenantTx, req: FastifyRequest, days: number): Promise<Unbilled[]> => {
     const since = new Date(Date.now() - days * DAY), scope = inScope(req), who = { select: { id: true, fullName: true, patientNo: true } };
@@ -217,18 +229,25 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
       include: { patient: who, doctor: { select: { fullName: true } } }, orderBy: { scheduledAt: "desc" }, take: 200,
     });
     for (const a of visits) out.push({ type: "CONSULTATION", id: a.id, at: a.scheduledAt, patient: person(a.patient), what: a.channel === "TELE" ? "Video consultation" : "Consultation", doctor: a.doctor?.fullName ?? null, pendingPaise: 0, branch: code(a.branchId) });
+    // Emergency and theatre care of a stay goes on its final bill, so it is not listed by itself until that bill is raised without it.
+    const inStay = new Set((await tx.admission.findMany({ where: { ...scope, billStatus: { in: ["OPEN", "PENDING"] } }, select: { id: true } })).map((a) => a.id));
+    const own = (x: { admissionId: string | null }) => !x.admissionId || !inStay.has(x.admissionId);
     const er = await tx.erVisit.findMany({ where: { ...scope, arrivedAt: { gte: since }, status: { in: CLOSED_ER } }, include: { patient: who, charges: true }, orderBy: { arrivedAt: "desc" }, take: 500 });
-    for (const v of er) if (v.charges.some((c) => c.status === "PENDING") || v.charges.length === 0) out.push({ type: "ER", id: v.id, at: v.closedAt ?? v.arrivedAt, patient: v.patient ? person(v.patient) : { id: null, name: v.patientLabel, patientNo: null }, what: `Emergency ${v.arrivalNo}`, doctor: null, pendingPaise: sum(v.charges), branch: code(v.branchId) });
+    for (const v of er) if (own(v) && (v.charges.some((c) => c.status === "PENDING") || v.charges.length === 0)) out.push({ type: "ER", id: v.id, at: v.closedAt ?? v.arrivedAt, patient: v.patient ? person(v.patient) : { id: null, name: v.patientLabel, patientNo: null }, what: `Emergency ${v.arrivalNo}`, doctor: null, pendingPaise: sum(v.charges), branch: code(v.branchId) });
     const ot = await tx.surgery.findMany({ where: { ...scope, status: "COMPLETED", scheduledStart: { gte: since } }, include: { patient: who, charges: true }, orderBy: { scheduledStart: "desc" }, take: 300 });
-    for (const s of ot) if (s.charges.some((c) => c.status === "PENDING") || s.charges.length === 0) out.push({ type: "OT", id: s.id, at: s.endedAt ?? s.scheduledStart, patient: person(s.patient), what: s.procedure, doctor: null, pendingPaise: sum(s.charges), branch: code(s.branchId) });
+    for (const s of ot) if (own(s) && (s.charges.some((c) => c.status === "PENDING") || s.charges.length === 0)) out.push({ type: "OT", id: s.id, at: s.endedAt ?? s.scheduledStart, patient: person(s.patient), what: s.procedure, doctor: null, pendingPaise: sum(s.charges), branch: code(s.branchId) });
     const labs = await tx.labOrder.findMany({ where: { ...scope, createdAt: { gte: since }, invoiceId: null, status: { not: "CANCELLED" } }, include: { patient: who, items: { select: { id: true, testName: true, pricePaise: true } } }, orderBy: { createdAt: "desc" }, take: 300 });
     const onStay = new Set((await tx.admissionCharge.findMany({ where: { sourceType: "LAB", sourceId: { in: labs.flatMap((l) => l.items.map((i) => i.id)) } }, select: { sourceId: true } })).map((c) => c.sourceId));
     for (const l of labs) if (!l.items.some((i) => onStay.has(i.id))) out.push({ type: "LAB", id: l.id, at: l.createdAt, patient: person(l.patient), what: `${l.orderNo}: ${l.items.map((i) => i.testName).join(", ")}`, doctor: null, pendingPaise: l.items.reduce((a, i) => a + i.pricePaise, 0), branch: code(l.branchId) });
     const medicines = await tx.dispense.findMany({ where: { ...scope, createdAt: { gte: since }, invoiceId: null }, include: { patient: who, lines: { select: { amountPaise: true } } }, orderBy: { createdAt: "desc" }, take: 200 });
     for (const d of medicines) out.push({ type: "PHARMACY", id: d.id, at: d.createdAt, patient: d.patient ? person(d.patient) : { id: null, name: d.customerName ?? "Walk-in", patientNo: null }, what: "Medicines handed over", doctor: null, pendingPaise: d.lines.reduce((a, l) => a + l.amountPaise, 0), branch: code(d.branchId) });
-    // Whatever was still on the running charges when the patient went home.
-    const left = await tx.admission.findMany({ where: { ...scope, status: "DISCHARGED", charges: { some: { status: "PENDING" } } }, include: { patient: who, charges: true }, orderBy: { dischargedAt: "desc" }, take: 200 });
-    for (const a of left) out.push({ type: "IPD", id: a.id, at: a.dischargedAt ?? a.admittedAt, patient: person(a.patient), what: `Left over from stay ${a.admissionNo}: ${a.charges.filter((c) => c.status === "PENDING").map((c) => c.description).join(", ")}`, doctor: null, pendingPaise: sum(a.charges), branch: code(a.branchId) });
+    // Patients who have gone home without their final bill, however long ago.
+    const toBill = await tx.admission.findMany({ where: { ...scope, billStatus: "PENDING" }, include: { patient: who }, orderBy: { dischargedAt: "asc" }, take: 200 });
+    const doctors = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(toBill.map((a) => a.doctorId))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+    for (const a of toBill) out.push({ type: "IPD", id: a.id, at: a.dischargedAt ?? a.admittedAt, patient: person(a.patient), what: `Final bill of stay ${a.admissionNo}`, doctor: doctors.get(a.doctorId) ?? null, pendingPaise: (await stayAccount(tx, a)).stayPaise, branch: code(a.branchId), finalBill: true });
+    // Something that reached the stay after its bill was made, like a theatre charge noted late.
+    const left = await tx.admission.findMany({ where: { ...scope, billStatus: { in: ["BILLED", "NOTHING_TO_BILL"] }, charges: { some: { status: "PENDING" } } }, include: { patient: who, charges: { where: { status: "PENDING" } } }, orderBy: { dischargedAt: "desc" }, take: 200 });
+    for (const a of left) out.push({ type: "IPD", id: a.id, at: a.dischargedAt ?? a.admittedAt, patient: person(a.patient), what: `After the final bill of stay ${a.admissionNo}: ${a.charges.map((c) => c.description).join(", ")}`, doctor: null, pendingPaise: sum(a.charges), branch: code(a.branchId) });
     return out.filter((u) => !decided.has(`${u.type}:${u.id}`)).sort((a, b) => b.at.getTime() - a.at.getTime());
   };
 
@@ -251,10 +270,10 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     const { type, id } = typed.parse(req.params);
     const input = billCareInput.parse(req.body ?? {});
     const { tid: tenantId, sub } = staff(req);
-    if (type === "ER" || type === "OT") return reply.code(201).send(await billCare(req, type, id, input));
+    if (type === "ER" || type === "OT") return billCare(req, reply, type, id, input);
     const tenantPrefix = await prefixOf(db, tenantId);
-    return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
-      await pending(tx, req, type, id);
+    return once(db, req, reply, 201, async (tx) => {
+      const row = await pending(tx, req, type, id);
       let invoice;
       if (type === "CONSULTATION") {
         const a = await tx.appointment.findFirstOrThrow({ where: { id, ...inScope(req) } });
@@ -265,8 +284,14 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
         const o = await tx.labOrder.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { items: true } });
         invoice = await createInvoice(tx, { tenantId, tenantPrefix, branch: branchOf(req, o.branchId), patientId: o.patientId, source: "LAB", createdBy: sub, payment: input.payment, lines: o.items.map((i) => ({ kind: "LAB" as const, description: i.testName, quantity: 1, unitPaise: i.pricePaise })) });
         await tx.labOrder.update({ where: { id }, data: { invoiceId: invoice.id } });
+      } else if (type === "IPD" && row.finalBill) {
+        // The same final bill as on the stay's own page, with the usual choices: deposits are used, nothing is taken off.
+        const a = await lockAdmission(tx, id, req.access!.branchIds);
+        if (a.billStatus !== "PENDING") throw httpError(409, "This has already been billed or settled. Refresh the list.", { code: "SETTLED" });
+        invoice = (await raiseFinalBill(tx, req, a, finalBillInput.parse({ payment: input.payment }), tenantPrefix)).invoice;
+        if (!invoice) throw httpError(409, "Nothing on this stay has a price. Say why there is no charge.", { code: "NOTHING_TO_BILL" });
       } else if (type === "IPD") {
-        await tx.$queryRaw`SELECT id FROM hms.admissions WHERE id = ${id}::uuid FOR UPDATE`;
+        await lockAdmission(tx, id, req.access!.branchIds);
         const a = await tx.admission.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { charges: { where: { status: "PENDING" }, include: { feeItem: true } } } });
         invoice = await createInvoice(tx, { tenantId, tenantPrefix, branch: branchOf(req, a.branchId), patientId: a.patientId, source: "IPD", createdBy: sub, payment: input.payment, note: `Further charges, stay ${a.admissionNo}`, lines: a.charges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: c.quantity, unitPaise: c.unitPaise, ...careTax(c, true) })) });
         await tx.admissionCharge.updateMany({ where: { id: { in: a.charges.map((c) => c.id) } }, data: { status: "BILLED", invoiceId: invoice.id, decidedBy: sub, decidedAt: new Date() } });
@@ -274,17 +299,19 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
       authorize(req, "billing:write", { amountPaise: invoice.totalPaise });
       await audit(tx, req, "charge.bill", "invoice", invoice.id, { type, sourceId: id });
       return invoice;
-    }));
+    });
   });
 
-  app.post("/billing/unbilled/:type/:id/no-charge", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req) => {
+  app.post("/billing/unbilled/:type/:id/no-charge", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const { type, id } = typed.parse(req.params);
     const { reason } = noChargeInput.parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
+    return once(db, req, reply, 200, async (tx) => {
       const row = await pending(tx, req, type, id);
       // Tests with a price, and charges already noted, are money given up; that takes the permission to waive.
       if (row.pendingPaise > 0) await need(req, "billing:close", { amountPaise: row.pendingPaise });
       if (type === "IPD") {
+        await lockAdmission(tx, id, req.access!.branchIds);
+        if (row.finalBill) await tx.admission.updateMany({ where: { id, billStatus: "PENDING" }, data: { billStatus: "NOTHING_TO_BILL" } });
         await tx.admissionCharge.updateMany({ where: { admissionId: id, status: "PENDING" }, data: { status: "WAIVED", reason, decidedBy: staff(req).sub, decidedAt: new Date() } });
         await audit(tx, req, "ipd.charge_waive", "admission", id, { amountPaise: row.pendingPaise, reason });
       } else await decideNoCharge(tx, req, type, id, reason);

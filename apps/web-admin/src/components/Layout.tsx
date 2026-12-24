@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
   BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, Inbox, LayoutGrid,
-  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu,
+  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu, Package,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -10,6 +10,7 @@ import { useAuth } from '../auth'
 import { AccountBanner, ModuleNotice } from './AccountNotices'
 import Announcements from './Announcements'
 import CommandPalette from './CommandPalette'
+import { UnconfirmedSends } from './Money'
 import NewAppointmentModal from './NewAppointmentModal'
 import NewInvoiceModal from './NewInvoiceModal'
 import NewPatientModal from './NewPatientModal'
@@ -29,6 +30,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, feature: 'scan' },
       { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} /> },
       { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
+      { to: '/packages', label: 'Packages', icon: <Package size={18} /> },
       { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
       { to: '/executive', label: 'Executive', icon: <Gauge size={18} />, feature: 'reports' },
       { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
@@ -214,8 +216,9 @@ export default function Layout() {
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-6">
           <AccountBanner />
           <Announcements />
+          <UnconfirmedSends />
           <Topbar onSearch={() => setPalette(true)} onMenu={() => setMenu(true)} />
-          <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1 pt-6 outline-none">
+          <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pl-px pr-1 pt-6 outline-none">
             <ModuleNotice feature={featureOf(pathname)} />
             {canOpen(pathname, can) ? <Outlet /> : <NoAccess />}
           </div>

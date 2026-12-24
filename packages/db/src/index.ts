@@ -22,12 +22,13 @@ export async function withTenant<T>(
   db: PrismaClient,
   tenantId: string,
   fn: (tx: TenantTx) => Promise<T>,
+  opts?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
   if (!UUID.test(tenantId)) throw new Error("Invalid tenant id");
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
     return fn(tx);
-  });
+  }, opts);
 }
 
 /** Owner-role client for migrations tooling, seeds and test fixtures. Never use it in request handling. */

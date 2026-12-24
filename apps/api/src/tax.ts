@@ -76,6 +76,13 @@ async function nextNumber(tx: TenantTx, tenantId: string, branch: { id: string; 
   try { return documentNumber(series, kind, fy, seq); } catch (e) { throw httpError(409, (e as Error).message); }
 }
 
+/** Papers about money that are not tax documents: deposit receipts and vouchers, packages, claims, statements. One run for the hospital, by financial year. */
+const PAPERS = { ADV: "advance", DR: "advance-refund", PKG: "package", CLM: "claim", CST: "company-statement" } as const;
+export async function paperNumber(tx: TenantTx, tenantId: string, paper: keyof typeof PAPERS, on = new Date()): Promise<string> {
+  const fy = financialYear(on);
+  return `${paper}-${fy}-${String(await nextSeq(tx, tenantId, `${PAPERS[paper]}:${fy}`)).padStart(5, "0")}`;
+}
+
 // ───────────── tax on a new bill ─────────────
 
 export interface LineTax { taxCategory: TaxCategory; gstPercent: number; hsnSac?: string | null }

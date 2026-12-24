@@ -15,7 +15,7 @@ export interface Visit {
   canCancel: boolean; canMove: boolean; joinFrom: string | null; joinUntil: string | null
 }
 export interface Bill {
-  id: string; invoiceNo: string; status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'VOID'; totalPaise: number; paidPaise: number; duePaise: number; discountPaise: number; note: string | null; createdAt: string; hospital: Place; patient: Who | null
+  id: string; invoiceNo: string; status: 'UNPAID' | 'PARTIAL' | 'PAID' | 'REFUNDED' | 'VOID'; totalPaise: number; paidPaise: number; duePaise: number; /** Returned medicines, taken off the bill. */ creditedPaise: number; discountPaise: number; note: string | null; createdAt: string; hospital: Place; patient: Who | null
   lines: { id: string; description: string; amountPaise: number }[]; payments: { id: string; amountPaise: number; method: string; receivedAt: string }[]
 }
 export interface Rx { id: string; rxNo: string | null; date: string; hospital: Place; patient: Who | null; doctor: string | null; diagnosis: string | null; advice: string | null; followUpOn: string | null; items: { id: string; name: string; dose: string | null; frequency: string | null; durationDays: number | null; instructions: string | null }[] }

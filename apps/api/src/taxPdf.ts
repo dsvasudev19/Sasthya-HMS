@@ -14,7 +14,7 @@ export interface Bill {
   /** False on the receipt of a hospital that is not registered: then no word about GST appears anywhere. */ gst: boolean;
   /** Some line carries tax. */ taxed: boolean;
   lines: BillLine[]; taxRows: TaxRow[]; stateTax: string; subtotalPaise: number; discountPaise: number; totalPaise: number; taxPaise: number;
-  payments: { method: string; amountPaise: number }[]; refundedPaise: number; duePaise: number; status: string; notes: string[];
+  payments: { method: string; amountPaise: number }[]; /** Settled without money: returned goods, tax a payer deducted, an amount written off. */ credits: { label: string; amountPaise: number }[]; /** A company or an insurer that pays part of it. */ payer?: { label: string; paise: number } | null; refundedPaise: number; duePaise: number; status: string; notes: string[];
   pharmacy: boolean; scheduled: boolean; prescriber?: string | null;
   /** Prices on the operator's invoice are before tax; everywhere else they include it. */ pricesBeforeTax?: boolean;
 }
@@ -170,8 +170,10 @@ export async function a4BillPdf(b: Bill, barcode: Buffer): Promise<Buffer> {
   }
   totals.push([b.taxed ? "Total, with GST" : "Total", rs(b.totalPaise), true]);
   for (const x of b.payments) totals.push([paidBy(x.method), rs(x.amountPaise)]);
+  for (const c of b.credits) totals.push([c.label, rs(-c.amountPaise)]);
   if (b.refundedPaise) totals.push(["Refunded", rs(b.refundedPaise)]);
   if (b.duePaise > 0) totals.push(["Balance due", rs(b.duePaise), true]);
+  if (b.duePaise > 0 && b.payer) totals.push([`${b.payer.label} pays`, rs(b.payer.paise)], ["Patient pays", rs(b.duePaise - b.payer.paise)]);
   const tall = Math.max(totals.reduce((a, t) => a + (t[2] ? 17 : 13), 0), b.taxRows.length * 12 + 14);
   if (y + tall > BOTTOM - 20) y = newPage();
   y += 4;
@@ -291,8 +293,10 @@ export async function rollReceiptPdf(b: Bill, barcode: Buffer): Promise<Buffer> 
     if (b.discountPaise) { two("Subtotal", num(b.subtotalPaise)); two("Discount", `-${num(b.discountPaise)}`); }
     two("TOTAL", rs(b.totalPaise), true, 11);
     for (const x of b.payments) two(paidBy(x.method), num(x.amountPaise));
+    for (const c of b.credits) two(c.label, `-${num(c.amountPaise)}`);
     if (b.refundedPaise) two("Refunded", num(b.refundedPaise));
     if (b.duePaise > 0) two("Balance due", rs(b.duePaise), true);
+    if (b.duePaise > 0 && b.payer) { two(`${b.payer.label} pays`, num(b.payer.paise)); two("Patient pays", num(b.duePaise - b.payer.paise)); }
     if (b.taxRows.length) {
       dash();
       for (const t of b.taxRows) { two(`GST ${t.gstPercent}% on ${num(t.taxablePaise)}`, num(t.cgstPaise + t.sgstPaise + t.igstPaise)); two(t.igstPaise ? `  IGST ${num(t.igstPaise)}` : `  CGST ${num(t.cgstPaise)} + ${b.stateTax} ${num(t.sgstPaise)}`, "", false, 7.2); }

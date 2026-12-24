@@ -1,15 +1,16 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { bookingTimeProblem, joinHospitalInput, patientBookingInput, patientRescheduleInput, readBirth, ymdSchema } from "@hms/contracts";
-import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
+import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import type { PaymentGateway } from "@hms/billing-core";
 import { assertBookable, doctorSlots, istDateOf, nextToken } from "../booking";
 import { listDoctors } from "../doctorList";
-import { voidIfUnpaid } from "../billing";
+import { dueOn, voidIfUnpaid } from "../billing";
 import { coverageFor, releaseCoverage } from "../cards";
 import { bookTele } from "../charges";
 import { onceFromPhone } from "../deviceEntries";
 import { featuresOf, tenantInfo } from "../gates";
+import { whoPays } from "../credits";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
 import { amendmentsOf } from "../labReport";
 import { confirmAppointment, forgetReminder } from "../notify";
@@ -222,7 +223,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       if (a.scheduledAt < dayRange(todayIst()).from) throw httpError(409, "The day of this visit has passed");
       // A video visit may have been billed, or a card visit used, when it was booked.
       await releaseCoverage(tx, id);
-      const settled = await voidIfUnpaid(tx, { appointmentId: id });
+      const settled = await voidIfUnpaid(tx, { appointmentId: id, reason: "Cancelled by the patient" });
       await forgetReminder(tx, a);
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: me, action: "appointment.cancel.patient", entity: "appointment", entityId: id } });
       const done = await tx.appointment.update({ where: { id }, data: { status: "CANCELLED", feeWaived: false } });
@@ -264,28 +265,30 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     if (!gateway) throw httpError(503, "Online payments are not available at this hospital yet");
     const { tenantId, id } = both.parse(req.params);
     const link = await mySelf(db, patient(req).sub, tenantId);
-    return withTenant(db, tenantId, async (tx) => {
+    const made = await withTenant(db, tenantId, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id }, include: { patient: true } });
       if (!inv || !(await mayOpen(tx, patient(req).sub, link.patientId, inv.patientId))) throw httpError(404, "Bill not found");
-      const due = inv.totalPaise - inv.paidPaise;
+      const due = (await whoPays(tx, inv)).patientDuePaise; // a company's part is not the patient's to pay
       if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this bill");
       const pl = await gateway.createPaymentLink({
         amountPaise: due, reference: inv.id, description: `${link.tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName,
         customerPhone: inv.patient?.phone ? `+91${inv.patient.phone}` : undefined, notes: { tenantId, invoiceId: inv.id },
       });
       await tx.paymentLink.create({ data: { tenantId, invoiceId: inv.id, gatewayRef: pl.gatewayRef, url: pl.url, amountPaise: due } });
-      return reply.code(201).send({ url: pl.url, amountPaise: due });
+      return { url: pl.url, amountPaise: due };
     });
+    return reply.code(201).send(made); // only once the link is saved: a payment on it has to find it
   });
 
   // Bills and receipts across all of the patient's hospitals. What is due is worked out here, so that no phone does its own arithmetic about money.
   const billParts = { lines: true, payments: { select: { id: true, amountPaise: true, method: true, receivedAt: true }, orderBy: { receivedAt: "asc" as const } } };
-  const bill = <T extends { status: string; totalPaise: number; paidPaise: number }>(i: T, h: { id: string; name: string }, of: ReturnType<typeof who> | null) => ({ ...i, duePaise: i.status === "VOID" || i.status === "REFUNDED" ? 0 : Math.max(0, i.totalPaise - i.paidPaise), hospital: h, patient: of });
+  // Returned medicines and a company's part are off it. What an insurer may pay stays on it, as on the hospital's own screen, until the insurer has paid.
+  const bill = async <T extends Parameters<typeof whoPays>[1]>(tx: TenantTx, i: T, h: { id: string; name: string }, of: ReturnType<typeof who> | null) => ({ ...i, duePaise: dueOn(i) > 0 ? (await whoPays(tx, i)).patientDuePaise : 0, hospital: h, patient: of });
   app.get("/patient/invoices", { preHandler: patientGuard }, async (req) => {
     const q = page.parse(req.query);
     const lists = await eachHospital(db, req, q, async (tx, h) => {
       const rows = await tx.invoice.findMany({ where: { patientId: { in: h.ids }, ...(q.before ? { createdAt: { lt: q.before } } : {}) }, include: billParts, orderBy: { createdAt: "desc" }, take: q.limit });
-      return rows.map((i) => bill(i, { id: h.tenant.id, name: h.tenant.name }, h.of(i.patientId)));
+      return Promise.all(rows.map((i) => bill(tx, i, { id: h.tenant.id, name: h.tenant.name }, h.of(i.patientId))));
     });
     return lists.flat().sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, q.limit);
   });
@@ -297,7 +300,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       const i = await tx.invoice.findFirst({ where: { id }, include: billParts });
       const p = i && (await peopleAt(tx, patient(req).sub, link.patientId)).find((x) => x.patientId === i.patientId);
       if (!i || !p) throw httpError(404, "Bill not found");
-      return bill(i, { id: tenantId, name: link.tenant.name }, who(p));
+      return bill(tx, i, { id: tenantId, name: link.tenant.name }, who(p));
     });
   });
 

@@ -23,6 +23,7 @@ export const session = {
   /** True when the last attempt to carry on a session was refused because the screen had been left unused. */
   wasIdle: () => { try { return wasIdle || sessionStorage.getItem('hms.idle') === '1' } catch { return wasIdle } },
   noteIdle: (v: boolean) => { wasIdle = v; try { if (v) sessionStorage.setItem('hms.idle', '1'); else sessionStorage.removeItem('hms.idle') } catch { /* private mode */ } },
+  branch: () => branchHeader,
 }
 
 export class ApiError extends Error {

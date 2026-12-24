@@ -1,12 +1,14 @@
 import { withTenant, type PrismaClient } from "@hms/db";
 import { taxOf, splitTax } from "@hms/billing-core";
-import { istDay } from "./billing";
+import { dueOn, istDay } from "./billing";
+import { receivable } from "./claims";
 import { gstLedger, gstSummary } from "./gstReports";
+import { MOVES } from "./money";
 import { doctorStatement } from "./payouts";
 
-export const REPORTS = ["COLLECTIONS", "GST_REGISTER", "DOCTOR_SHARE", "RECEIVABLES", "CLAIMS", "GST_B2B", "GST_B2C", "GST_HSN", "GST_EXEMPT", "GST_CREDIT_NOTES", "GST_DOCUMENTS", "GST_PURCHASES"] as const;
+export const REPORTS = ["COLLECTIONS", "DISCOUNTS", "GST_REGISTER", "DOCTOR_SHARE", "RECEIVABLES", "CLAIMS", "GST_B2B", "GST_B2C", "GST_HSN", "GST_EXEMPT", "GST_CREDIT_NOTES", "GST_DOCUMENTS", "GST_PURCHASES"] as const;
 export type ReportName = (typeof REPORTS)[number];
-export const REPORT_LABEL: Record<ReportName, string> = { COLLECTIONS: "Collections", GST_REGISTER: "GST sales register", DOCTOR_SHARE: "Doctor revenue share", RECEIVABLES: "Unpaid bills", CLAIMS: "Insurance claims",
+export const REPORT_LABEL: Record<ReportName, string> = { COLLECTIONS: "Collections", DISCOUNTS: "Discounts given", GST_REGISTER: "GST sales register", DOCTOR_SHARE: "Doctor revenue share", RECEIVABLES: "Unpaid bills", CLAIMS: "Insurance claims",
   GST_B2B: "GST: sales to businesses", GST_B2C: "GST: sales to patients, by rate", GST_HSN: "GST: HSN and SAC summary", GST_EXEMPT: "GST: exempt and nil-rated sales", GST_CREDIT_NOTES: "GST: credit notes", GST_DOCUMENTS: "GST: document numbers used", GST_PURCHASES: "GST on purchases" };
 
 export type Cell = string | number | null;
@@ -57,17 +59,27 @@ export async function buildReport(db: PrismaClient, tenantId: string, report: Re
   const scope = branchIds ? { branchId: { in: branchIds } } : {};
   return withTenant(db, tenantId, async (tx) => {
     switch (report as Exclude<ReportName, "GST_REGISTER" | "GST_B2B" | "GST_B2C" | "GST_HSN" | "GST_EXEMPT" | "GST_CREDIT_NOTES" | "GST_DOCUMENTS">) {
+      // Every movement of money once: bills, deposits and refunds, on the day it counts for. A deposit used on a bill is not money of that day.
       case "COLLECTIONS": {
-        const p = await tx.payment.findMany({ where: { receivedAt: { gte: A, lt: Z }, invoice: scope }, include: { invoice: { select: { invoiceNo: true, source: true, customerName: true, patient: { select: { fullName: true, patientNo: true } }, branch: { select: { code: true } } } } }, orderBy: { receivedAt: "asc" } });
-        return { header: ["Date", "Branch", "Invoice", "Patient no", "Patient", "Source", "Method", "Reference", "Amount (Rs)"], rows: p.map((x) => [d(x.receivedAt), x.invoice.branch.code, x.invoice.invoiceNo, x.invoice.patient?.patientNo ?? "", x.invoice.patient?.fullName ?? x.invoice.customerName ?? "Walk-in", x.invoice.source, x.method, x.reference ?? "", rs(x.amountPaise)]) };
+        const p = await tx.$queryRaw<{ day: Date; code: string; no: string; patient_no: string | null; name: string | null; source: string | null; kind: string; method: string; reference: string | null; amount: number }[]>`
+          SELECT m.business_date AS day, b.code, COALESCE(i.invoice_no, a.receipt_no) AS no, t.patient_no, COALESCE(t.full_name, i.customer_name) AS name, i.source::text AS source, m.kind, m.method, m.reference, m.amount
+          FROM ${MOVES} m JOIN hms.branches b ON b.id = m.branch_id LEFT JOIN hms.invoices i ON i.id = m.invoice_id LEFT JOIN hms.patient_advances a ON a.id = m.advance_id LEFT JOIN hms.patients t ON t.id = COALESCE(i.patient_id, a.patient_id)
+          WHERE m.business_date BETWEEN ${from}::date AND ${to}::date AND (${branchIds === undefined} OR m.branch_id = ANY(${branchIds ?? []}::uuid[])) ORDER BY m.business_date, m.at`;
+        const KIND: Record<string, string> = { BILL: "Bill payment", DEPOSIT: "Deposit", REFUND: "Refund", DEPOSIT_REFUND: "Deposit returned", CHEQUE_RETURNED: "Cheque returned" };
+        return { header: ["Date", "Branch", "Bill or receipt", "Patient no", "Patient", "Source", "Type", "Method", "Reference", "Amount (Rs)"], rows: p.map((x) => [x.day.toISOString().slice(0, 10), x.code, x.no, x.patient_no ?? "", x.name ?? "Walk-in", x.source ?? "", KIND[x.kind] ?? x.kind, x.method, x.reference ?? "", rs(x.amount)]) };
+      }
+      case "DISCOUNTS": {
+        const i = await tx.invoice.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z }, discountPaise: { gt: tx.invoice.fields.agreedPaise } }, include: { patient: { select: { fullName: true } }, branch: { select: { code: true } } }, orderBy: { createdAt: "asc" } });
+        const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(i.flatMap((x) => [x.createdBy, x.discountApprovedBy]).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((x) => [x.id, x.fullName]));
+        return { header: ["Date", "Branch", "Invoice", "Customer", "Source", "Status", "Bill (Rs)", "Discount (Rs)", "Discount %", "Reason", "Given by", "Approved by"], rows: i.map((x) => [d(x.createdAt), x.branch.code, x.invoiceNo, x.patient?.fullName ?? x.customerName ?? "Walk-in", x.source, x.status, rs(x.subtotalPaise), rs(x.discountPaise - x.agreedPaise), Math.round(((x.discountPaise - x.agreedPaise) / x.subtotalPaise) * 10_000) / 100, x.discountReason ?? "", who.get(x.createdBy ?? "") ?? "", who.get(x.discountApprovedBy ?? "") ?? ""]) };
       }
       case "RECEIVABLES": {
         const i = await tx.invoice.findMany({ where: { ...scope, status: { in: ["UNPAID", "PARTIAL"] } }, include: { patient: { select: { fullName: true, phone: true } } }, orderBy: { createdAt: "asc" } });
-        return { header: ["Invoice", "Date", "Customer", "Phone", "Source", "Total (Rs)", "Paid (Rs)", "Due (Rs)", "Age (days)", "Bucket"], rows: i.map((x) => { const age = Math.floor((Date.now() - x.createdAt.getTime()) / DAY); return [x.invoiceNo, d(x.createdAt), x.patient?.fullName ?? x.customerName ?? "Walk-in", x.patient?.phone ?? x.customerPhone ?? "", x.source, rs(x.totalPaise), rs(x.paidPaise), rs(x.totalPaise - x.paidPaise), age, age <= 7 ? "0-7" : age <= 30 ? "8-30" : "30+"]; }) };
+        return { header: ["Invoice", "Date", "Customer", "Phone", "Source", "Total (Rs)", "Paid (Rs)", "Due (Rs)", "Age (days)", "Bucket"], rows: i.map((x) => { const age = Math.floor((Date.now() - x.createdAt.getTime()) / DAY); return [x.invoiceNo, d(x.createdAt), x.patient?.fullName ?? x.customerName ?? "Walk-in", x.patient?.phone ?? x.customerPhone ?? "", x.source, rs(x.totalPaise - x.creditedPaise), rs(x.paidPaise), rs(dueOn(x)), age, age <= 7 ? "0-7" : age <= 30 ? "8-30" : "30+"]; }) };
       }
       case "CLAIMS": {
         const c = await tx.claim.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z } }, include: { patient: { select: { fullName: true } }, payer: { select: { name: true } } }, orderBy: { createdAt: "asc" } });
-        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(Math.max(0, x.approvedPaise - x.settledPaise)), rs(x.disallowedPaise), d(x.submittedAt)]) };
+        return { header: ["Claim", "Opened", "Patient", "Payer", "Kind", "Status", "Billed (Rs)", "Approved (Rs)", "Settled (Rs)", "Outstanding (Rs)", "Disallowed (Rs)", "Submitted", "Tax deducted (Rs)", "Claimed (Rs)", "Insurer's claim no", "Paid to"], rows: c.map((x) => [x.claimNo, d(x.createdAt), x.patient.fullName, x.payer.name, x.kind, x.status, rs(x.billedPaise), rs(x.approvedPaise), rs(x.settledPaise), rs(receivable(x)), rs(x.disallowedPaise), d(x.submittedAt), rs(x.tdsPaise), rs(x.claimedPaise), x.payerClaimNo ?? "", x.payTo === "PATIENT" ? "Patient" : "Hospital"]) };
       }
       case "GST_PURCHASES": {
         const g = await tx.goodsReceipt.findMany({ where: { ...scope, createdAt: { gte: A, lt: Z } }, include: { supplier: { select: { name: true, gstin: true } }, branch: { select: { code: true } }, lines: { include: { medicine: { select: { name: true, strength: true, hsnCode: true } } } } }, orderBy: { createdAt: "asc" } });

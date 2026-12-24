@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IdleWarning, LockScreen, tabChannel, useIdle, type LockReason } from '@hms/ui-web'
 import { api, ApiError, refreshSession, session, whoKey } from './lib/api'
+import { moneyUser } from './lib/money'
 
 export interface Tenant {
   id: string
@@ -80,6 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const apply = useCallback((r: Me & { token: string }) => {
     session.setToken(r.token)
+    moneyUser(r.user.id)
     const next: Me = { user: r.user, tenant: r.tenant, permissions: r.permissions ?? [], branches: r.branches ?? [], mustChangePassword: r.mustChangePassword, security: r.security, idleMinutes: r.idleMinutes }
     session.show(whoKey(next))
     session.setLocked(false)
