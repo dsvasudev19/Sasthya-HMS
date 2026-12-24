@@ -39,7 +39,7 @@ export default function Documents() {
         {data.map((d) => (
           <button key={d.id} onClick={() => setViewing(d)} className="flex items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line transition hover:bg-brand-50 hover:ring-brand-300">
             <DocThumb id={d.id} mimeType={d.mimeType} className="size-14" />
-            <span className="min-w-0 flex-1"><b className="block truncate text-sm">{d.title}</b><span className="block truncate text-xs text-muted">{d.patient.fullName} · {d.patient.patientNo}</span><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.createdAt)}{d.uploadedByName ? ` · ${d.uploadedByName}` : ''}</span></span>
+            <span className="min-w-0 flex-1"><b className="block truncate text-sm">{d.title}</b><span className="block truncate text-xs text-muted">{d.patient.fullName} · {d.patient.patientNo}</span><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.createdAt)}{d.fromPatient ? ' · sent by the patient' : d.uploadedByName ? ` · ${d.uploadedByName}` : ''}</span></span>
           </button>
         ))}
         {isLoading && <Loading />}

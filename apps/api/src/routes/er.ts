@@ -3,6 +3,7 @@ import { z } from "zod";
 import { noChargeField, optionalCharges } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import { hasPermission, inScope, need } from "../authz";
+import { onceFromPhone } from "../deviceEntries";
 import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
@@ -59,14 +60,14 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     if (i.vitals && Object.keys(i.vitals).length) await need(req, "er:treat");
     if (!i.patientId && !i.patientLabel) throw httpError(400, "Give the patient's name, or describe them if they are unidentified");
     const tenantId = staff(req).tid;
-    const v = await withTenant(db, tenantId, async (tx) => {
+    const v = await withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "ER_ARRIVAL", {}, async () => {
       let label = i.patientLabel ?? "";
       if (i.patientId) { const p = await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }); if (!p) throw httpError(404, "Patient not found"); label = p.fullName; if (await tx.erVisit.count({ where: { patientId: p.id, status: { in: OPEN_ER } } })) throw httpError(409, "This patient is already in the emergency department"); }
       const year = istYear();
       const v = await tx.erVisit.create({ data: { tenantId, branchId: req.access!.branchId, arrivalNo: `ER-${year}-${String(await nextSeq(tx, tenantId, `er:${year}`)).padStart(5, "0")}`, patientId: i.patientId, patientLabel: label, complaint: i.complaint, triage: i.triage, arrivalMode: i.arrivalMode, vitals: i.vitals as never, notes: i.notes, createdBy: staff(req).sub } });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "er.register", entity: "er_visit", entityId: v.id, meta: { triage: i.triage } } });
       return v;
-    });
+    }, (vid) => tx.erVisit.findUniqueOrThrow({ where: { id: vid } })));
     return reply.code(201).send(v);
   });
 

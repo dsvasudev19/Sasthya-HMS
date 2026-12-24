@@ -1,102 +1,103 @@
-import { useCallback, useEffect, useState } from 'react'
-import { RefreshControl, ScrollView, Text, View } from 'react-native'
-import { Button, Card, colors, ErrorText, Muted, Row, StatusBadge, TextField, Title } from '@hms/ui-native'
-import { api } from '../api'
-import { useSession } from '../session'
-import RxScanner from './RxScanner'
-import type { Appt, Status } from '../types'
+import { useMemo, useState } from 'react'
+import { View } from 'react-native'
+import { clock, istToday, stamp, useAction, useData, useWaiting, VISIT_VITALS } from '@hms/mobile-core'
+import { Button, Card, Chips, Confirm, Empty, Field, Heading, Muted, Note, Row, Screen, T, Tag } from '@hms/ui-native'
+import { closedFor } from '../access'
+import { Call, dr, Head, PendingNote, ReadingsRow, rupees, Show, useGo, usePending, VitalsForm } from '../bits'
+import { core, patch } from '../core'
+import { useMe } from '../session'
+import type { Appt, Consult, Status, Today } from '../types'
 
-const NEXT: Partial<Record<Status, { label: string; to: Status }>> = {
-  SCHEDULED: { label: 'Check in', to: 'CHECKED_IN' },
-  CHECKED_IN: { label: 'Start consultation', to: 'IN_PROGRESS' },
-  IN_PROGRESS: { label: 'Complete', to: 'COMPLETED' },
-}
-const VITALS: { key: string; label: string }[] = [
-  { key: 'bpSystolic', label: 'BP high (mmHg)' }, { key: 'bpDiastolic', label: 'BP low (mmHg)' }, { key: 'pulse', label: 'Pulse (/min)' },
-  { key: 'tempC', label: 'Temperature (°C)' }, { key: 'spo2', label: 'SpO₂ (%)' }, { key: 'weightKg', label: 'Weight (kg)' },
-]
+const STATUS: Record<Status, { label: string; tone: 'info' | 'good' | 'warn' | 'plain' }> = { SCHEDULED: { label: 'To come', tone: 'plain' }, CHECKED_IN: { label: 'Waiting', tone: 'warn' }, IN_PROGRESS: { label: 'With the doctor', tone: 'info' }, COMPLETED: { label: 'Done', tone: 'good' }, CANCELLED: { label: 'Cancelled', tone: 'plain' }, NO_SHOW: { label: 'Did not come', tone: 'plain' } }
+const ORDER: Status[] = ['IN_PROGRESS', 'CHECKED_IN', 'SCHEDULED', 'COMPLETED', 'NO_SHOW', 'CANCELLED']
+const endOfDay = () => Date.parse(`${istToday(core.client.now())}T23:59:59+05:30`)
+const path = '/dashboard/today'
 
-function VitalsForm({ id, onDone }: { id: string; onDone: (msg: string) => void }) {
-  const [v, setV] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const save = async () => {
-    setBusy(true); setError(null)
-    try {
-      const body = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== '').map(([k, x]) => [k, Number(x)]))
-      await api(`/appointments/${id}/vitals`, { method: 'PUT', body: JSON.stringify(body) })
-      onDone('Vitals saved')
-    } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
-  }
+export function Queue() {
+  const nav = useGo(), { me } = useMe(), d = useData<Today>(core, path, { every: 20_000 }), { entries } = useWaiting(core)
+  const [view, setView] = useState<'now' | 'come' | 'done'>('now'), [find, setFind] = useState(''), [mine, setMine] = useState<boolean | null>(null)
+  const all = d.data?.appointments ?? [], own = all.some((a) => a.doctor?.id === me.user.id), onlyMine = mine ?? own
+  const list = useMemo(() => {
+    const q = find.trim().toLowerCase()
+    return all.filter((a) => (q ? `${a.patient.fullName} ${a.patient.patientNo} ${a.tokenNo ?? ''} ${a.patient.phone ?? ''}`.toLowerCase().includes(q) : view === 'now' ? a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS' : view === 'come' ? a.status === 'SCHEDULED' : ['COMPLETED', 'CANCELLED', 'NO_SHOW'].includes(a.status)) && (!onlyMine || a.doctor?.id === me.user.id))
+      .sort((x, y) => ORDER.indexOf(x.status) - ORDER.indexOf(y.status) || Date.parse(x.scheduledAt) - Date.parse(y.scheduledAt))
+  }, [all, find, view, onlyMine, me.user.id])
+  const count = (...s: Status[]) => all.filter((a) => s.includes(a.status) && (!onlyMine || a.doctor?.id === me.user.id)).length
   return (
-    <View style={{ gap: 10, marginTop: 6 }}>
-      {VITALS.map((f) => <TextField key={f.key} label={f.label} keyboardType="decimal-pad" value={v[f.key] ?? ''} onChangeText={(t) => setV((x) => ({ ...x, [f.key]: t.replace(/[^\d.]/g, '') }))} />)}
-      <ErrorText>{error}</ErrorText>
-      <Button title="Save vitals" onPress={save} loading={busy} disabled={Object.values(v).every((x) => !x)} />
-    </View>
+    <Screen onRefresh={d.reload}>
+      <Field label="Find in today's list" placeholder="Name, token or phone" value={find} onChangeText={setFind} autoCorrect={false} />
+      {!find.trim() ? <Chips value={view} onChange={setView} options={[{ value: 'now', label: `Here now ${count('CHECKED_IN', 'IN_PROGRESS')}` }, { value: 'come', label: `To come ${count('SCHEDULED')}` }, { value: 'done', label: `Done ${count('COMPLETED', 'CANCELLED', 'NO_SHOW')}` }]} /> : null}
+      {own ? <Chips value={onlyMine ? 'mine' : 'all'} onChange={(v) => setMine(v === 'mine')} options={[{ value: 'mine', label: 'My patients' }, { value: 'all', label: 'Everyone' }]} /> : null}
+      <Show d={d}>{() => (list.length ? <>{list.map((a) => {
+        const waiting = entries.some((e) => e.kind === 'check-in' && e.path === `/appointments/${a.id}`)
+        return (
+          <Card key={a.id} onPress={() => nav.open({ at: 'visit', id: a.id })} label={`Token ${a.tokenNo ?? 'none'}, ${a.patient.fullName}, ${waiting ? 'check-in waiting to be sent' : STATUS[a.status].label}`}>
+            <Row between style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+              <T size="head" bold color="brandText">{a.tokenNo ? `#${a.tokenNo}` : '-'}</T>
+              <View style={{ flex: 1 }}><T bold>{a.patient.fullName}</T><Muted>{[clock(a.scheduledAt), dr(a.doctor?.fullName) ?? 'Any doctor', a.channel === 'TELE' ? 'video' : null].filter(Boolean).join(' · ')}</Muted></View>
+              <Tag label={waiting ? 'Not sent yet' : STATUS[a.status].label} tone={waiting ? 'warn' : STATUS[a.status].tone} />
+            </Row>
+            {a.patient.allergies?.length ? <T size="small" color="red" bold>{`Allergic to: ${a.patient.allergies.join(', ')}`}</T> : null}
+          </Card>
+        )
+      })}</> : <Empty icon="people-outline" title={find.trim() ? 'Nobody in today\'s list matches' : view === 'now' ? 'Nobody is waiting' : view === 'come' ? 'Nobody else is expected' : 'No finished visits yet'}>{find.trim() ? 'Look under Patients to search the whole hospital.' : undefined}</Empty>)}</Show>
+    </Screen>
   )
 }
 
-const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+export function Visit({ id }: { id: string }) {
+  const nav = useGo(), { me, can, has } = useMe(), d = useData<Today>(core, path, { every: 30_000 })
+  const clinical = can('clinical:read'), c = useData<{ consultation: Consult | null }>(core, clinical ? `/appointments/${id}/consultation` : null)
+  const mark = usePending(`/appointments/${id}`), readings = usePending(`/appointments/${id}/vitals`)
+  const act = useAction()
+  const [typing, setTyping] = useState(false), [said, setSaid] = useState<{ tone: 'good' | 'warn'; text: string } | null>(null), [sure, setSure] = useState<'COMPLETED' | 'NO_SHOW' | 'CANCELLED' | null>(null)
+  const closed = closedFor(me.tenant, core.client.now())
 
-export default function Queue() {
-  const { can } = useSession()
-  const canAdvance = can('appointments:write')
-  const canVitals = can('vitals:write')
-  const [vitalsFor, setVitalsFor] = useState<string | null>(null)
-  const [scanFor, setScanFor] = useState<string | null>(null)
-  const canScan = can('documents:write')
-  const [data, setData] = useState<{ total: number; completed: number; appointments: Appt[] } | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
-  const [note, setNote] = useState<string | null>(null)
-  const [busyId, setBusyId] = useState<string | null>(null)
-
-  const load = useCallback(async () => { setData(await api<{ total: number; completed: number; appointments: Appt[] }>('/dashboard/today').catch(() => null)) }, [])
-  useEffect(() => { load(); const t = setInterval(load, 20_000); return () => clearInterval(t) }, [load])
-
-  const advance = async (a: Appt, to: Status) => {
-    setBusyId(a.id); setNote(null)
-    try {
-      const r = await api<Appt>(`/appointments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ status: to }) })
-      if (to === 'CHECKED_IN') setNote(r.feeWaived ? `${a.patient.fullName}: consultation covered by health card` : `${a.patient.fullName}: collect the consultation fee`)
-      await load()
-    } catch (e) { setNote((e as Error).message) } finally { setBusyId(null) }
-  }
+  const checkIn = (a: Appt) => act.run(async () => {
+    const r = await core.submit({ kind: 'check-in', method: 'PATCH', path: `/appointments/${id}`, body: { status: 'CHECKED_IN' }, title: 'Check-in', who: a.patient.fullName, until: endOfDay() })
+    if (r.state === 'waiting') return setSaid({ tone: 'warn', text: 'No connection. The arrival is kept on this phone and goes by itself. The bill is made when it arrives.' })
+    const v = r.result as Appt, due = v.invoice ? v.invoice.totalPaise - v.invoice.paidPaise : 0
+    setSaid({ tone: 'good', text: v.feeWaived ? 'Checked in. Covered by the health card, nothing to collect.' : due > 0 ? `Checked in. Collect ${rupees(due)} at the desk.` : 'Checked in.' })
+    await d.reload()
+  }, 'in')
+  const move = (status: Status) => act.run(async () => { await patch(`/appointments/${id}`, { status }); setSure(null); setSaid({ tone: 'good', text: status === 'IN_PROGRESS' ? 'With the doctor now.' : `Visit marked: ${STATUS[status].label.toLowerCase()}.` }); await d.reload() }, 'move')
+  const saveVitals = (a: Appt, v: Record<string, number>) => act.run(async () => {
+    const r = await core.submit({ kind: 'visit-vitals', method: 'PUT', path: `/appointments/${id}/vitals`, body: v, title: 'Vitals', who: a.patient.fullName })
+    setTyping(false)
+    setSaid(r.state === 'sent' ? { tone: 'good', text: 'Vitals saved.' } : { tone: 'warn', text: 'No connection. The vitals are kept on this phone with the time you took them, and go by themselves.' })
+    if (r.state === 'sent' && clinical) await c.reload()
+  }, 'vitals')
 
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.surface }} contentContainerStyle={{ padding: 20, gap: 12 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false) }} />}>
-      <Title>Patients today: <Text style={{ color: colors.brand700 }}>{data?.completed ?? 0}</Text><Text style={{ fontSize: 16, color: colors.muted }}>/{data?.total ?? 0}</Text></Title>
-      {note ? <Card style={{ backgroundColor: colors.brand100 }}><Text style={{ color: colors.brand800, fontWeight: '600' }}>{note}</Text></Card> : null}
-      {data?.appointments.map((a) => {
-        const next = NEXT[a.status]
+    <Screen onRefresh={async () => { await d.reload(); await c.reload() }}>
+      <Show d={d}>{(day) => {
+        const a = day.appointments.find((x) => x.id === id)
+        if (!a) return <Empty title="This visit is not in today's list">It may have been moved to another day.</Empty>
+        const here = a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS', sent = mark.find((e) => e.kind === 'check-in'), done = c.data?.consultation, writes = can('appointments:write')
         return (
-          <Card key={a.id} highlight={a.status === 'IN_PROGRESS'} style={{ gap: 8 }}>
-            <Row style={{ justifyContent: 'space-between' }}>
-              <Text style={{ fontSize: 17, fontWeight: '700', color: colors.ink, flex: 1 }}>#{a.tokenNo} {a.patient.fullName}</Text>
-              <StatusBadge status={a.status} />
-            </Row>
-            <Muted>{time(a.scheduledAt)} · {a.channel === 'TELE' ? 'Tele' : 'In person'} · {a.reason ?? 'No reason given'}</Muted>
-            {a.feeWaived ? <Muted>Covered by health card</Muted> : null}
-            {canVitals && (a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS') && (
-              vitalsFor === a.id
-                ? <VitalsForm id={a.id} onDone={(m) => { setNote(`${a.patient.fullName}: ${m}`); setVitalsFor(null) }} />
-                : <View style={{ marginTop: 4 }}><Button title="Record vitals" variant="ghost" onPress={() => setVitalsFor(a.id)} /></View>
-            )}
-            {canScan && a.status !== 'COMPLETED' && a.status !== 'CANCELLED' && (
-              scanFor === a.id
-                ? <RxScanner patientId={a.patient.id} appointmentId={a.id} onDone={(m) => { setNote(`${a.patient.fullName}: ${m}`); setScanFor(null) }} />
-                : <View style={{ marginTop: 4 }}><Button title="Scan prescription" variant="ghost" onPress={() => setScanFor(a.id)} /></View>
-            )}
-            {canAdvance && next && (
-              <View style={{ marginTop: 4 }}>
-                <Button title={next.label} onPress={() => advance(a, next.to)} loading={busyId === a.id} />
-              </View>
-            )}
-          </Card>
+          <>
+            <Head p={a.patient} onAllergies={can('vitals:write') ? () => nav.open({ at: 'allergies', id: a.patient.id }) : undefined} />
+            <Row><Tag label={sent ? 'Check-in not sent yet' : STATUS[a.status].label} tone={sent ? 'warn' : STATUS[a.status].tone} /><Muted>{[a.tokenNo ? `Token ${a.tokenNo}` : null, clock(a.scheduledAt), dr(a.doctor?.fullName) ?? 'Any doctor', a.channel === 'TELE' ? 'Video visit' : null].filter(Boolean).join(' · ')}</Muted></Row>
+            {a.reason ? <T>{a.reason}</T> : null}
+            {a.invoice && a.invoice.totalPaise > a.invoice.paidPaise && a.status !== 'CANCELLED' ? <Muted>{`To collect: ${rupees(a.invoice.totalPaise - a.invoice.paidPaise)}`}</Muted> : a.feeWaived ? <Muted>Covered by the health card</Muted> : null}
+            {said && (said.tone === 'good' || mark.length + readings.length) ? <Note tone={said.tone}>{said.text}</Note> : null}
+            {said?.tone !== 'warn' ? <PendingNote entries={[...mark, ...readings]} /> : <PendingNote entries={[...mark, ...readings].filter((e) => e.state === 'refused')} />}
+            {act.error && !typing && !sure ? <Note tone="bad">{act.error.message}</Note> : null}
+            {a.status === 'SCHEDULED' && writes && !sent ? (closed ? <Note tone="warn">{closed}</Note> : <Button title="Check in" icon="log-in" loading={act.busy === 'in'} onPress={() => void checkIn(a)} />) : null}
+
+            {done?.vitals && Object.keys(done.vitals).length ? <Card><Heading>Vitals</Heading><ReadingsRow fields={VISIT_VITALS} values={done.vitals} />{done.vitalsAt ? <Muted>{`Taken ${stamp(done.vitalsAt, core.client.now())}`}</Muted> : null}</Card> : null}
+            {here && can('vitals:write') && !done?.completedAt ? (typing ? <Card><Heading>New vitals</Heading><VitalsForm fields={VISIT_VITALS} busy={act.busy === 'vitals'} error={act.error?.message} onSave={(v) => void saveVitals(a, v)} onCancel={() => { act.clear(); setTyping(false) }} /></Card> : <Button title="Record vitals" kind={a.status === 'CHECKED_IN' ? 'primary' : 'ghost'} icon="pulse" onPress={() => { act.clear(); setSaid(null); setTyping(true) }} />) : null}
+            {can('documents:write') && has('documents') && (here || a.status === 'SCHEDULED') ? <Button title="Scan a paper" kind="ghost" icon="camera" onPress={() => nav.open({ at: 'pages', patientId: a.patient.id, name: a.patient.fullName, appointmentId: a.id })} /> : null}
+            <Button title="Open the patient's record" kind="ghost" icon="person" onPress={() => nav.open({ at: 'patient', id: a.patient.id })} />
+            <Call phone={a.patient.phone} name={a.patient.fullName} />
+            {writes && a.status === 'CHECKED_IN' ? <Button title="Send in to the doctor" kind="ghost" icon="arrow-forward" loading={act.busy === 'move'} onPress={() => void move('IN_PROGRESS')} /> : null}
+            {/* The doctor finishes a visit by signing the note, in the web app. The desk closes only a visit without one; the server checks. */}
+            {writes && a.status === 'IN_PROGRESS' && !can('clinical:write') ? <Button title="Close the visit" kind="quiet" onPress={() => { act.clear(); setSure('COMPLETED') }} /> : null}
+            {writes && a.status === 'SCHEDULED' && !sent ? <><Button title="Did not come" kind="quiet" onPress={() => { act.clear(); setSure('NO_SHOW') }} /><Button title="Cancel the visit" kind="quiet" onPress={() => { act.clear(); setSure('CANCELLED') }} /></> : null}
+            {sure ? <Confirm title={sure === 'COMPLETED' ? 'Close this visit?' : sure === 'NO_SHOW' ? 'Mark as did not come?' : 'Cancel this visit?'} yes={sure === 'COMPLETED' ? 'Close the visit' : sure === 'NO_SHOW' ? 'Did not come' : 'Cancel the visit'} no="Go back" danger busy={act.busy === 'move'} error={act.error?.message} onYes={() => void move(sure)} onNo={() => setSure(null)}>{sure === 'COMPLETED' ? `${a.patient.fullName}'s visit ends without a prescription. Nothing more can be written in it.` : `${a.patient.fullName}, ${clock(a.scheduledAt)}. An unpaid bill for this visit is cancelled too.`}</Confirm> : null}
+          </>
         )
-      })}
-      {data && data.appointments.length === 0 && <Muted>No appointments today.</Muted>}
-    </ScrollView>
+      }}</Show>
+    </Screen>
   )
 }

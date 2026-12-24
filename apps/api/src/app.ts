@@ -60,6 +60,7 @@ import analyticsRoutes from "./routes/analytics";
 import documentRoutes from "./routes/documents";
 import historyRoutes from "./routes/history";
 import patientClinicalRoutes from "./routes/patientClinical";
+import patientFamilyRoutes from "./routes/patientFamily";
 import rxRoutes from "./routes/rx";
 import printableRoutes from "./routes/printables";
 import abdmRoutes from "./routes/abdm";
@@ -194,5 +195,6 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(rxRoutes, { db });
   await app.register(teleRoutes, { db });
   await app.register(patientClinicalRoutes, { db, store });
+  await app.register(patientFamilyRoutes, { db });
   return app;
 }

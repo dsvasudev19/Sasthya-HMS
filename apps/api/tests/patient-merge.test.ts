@@ -45,7 +45,7 @@ describe("joining two records of one person", () => {
     for (const p of [keep, old]) await call(rec, "POST", `/patients/${p.id}/policies`, { payerId: payer, policyNo: "SAME-1" });
     const pol = await inTenant((tx) => tx.patientPolicy.findFirstOrThrow({ where: { patientId: old.id } }));
     await call(rec, "POST", "/insurance/claims", { patientId: old.id, payerId: payer, policyId: pol.id, kind: "REIMBURSEMENT" });
-    const app1 = await patientToken(app, phone); await call(app1, "POST", `/patient/hospitals/${T.tenantId}/join`, {});
+    const app1 = await patientToken(app, phone); await call(app1, "POST", `/patient/hospitals/${T.tenantId}/join`, { confirmYear: 1975 });
 
     for (const t of [rec, doc]) assert.equal((await merge(keep.id, old.id, t)).status, 403);
     const look = (await call(adm, "GET", `/patients/${keep.id}/merge/${old.id}`)).body;

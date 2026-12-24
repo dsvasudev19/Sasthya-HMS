@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import {
-  BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
+  BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, Inbox, LayoutGrid,
   MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu, Package,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -53,6 +53,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
     title: 'Communication',
     items: [
       { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
+      { to: '/patient-requests', label: 'Patient requests', icon: <Inbox size={18} /> },
       { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
       { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
       { to: '/security', label: 'Security', icon: <Lock size={18} /> },

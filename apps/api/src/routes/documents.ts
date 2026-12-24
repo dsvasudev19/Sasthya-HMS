@@ -15,9 +15,9 @@ import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
-const KIND_TITLE: Record<string, string> = { PRESCRIPTION_SCAN: "Scanned prescription", LAB_REPORT: "Lab report", IMAGING: "Imaging", DISCHARGE_SUMMARY: "Discharge summary", ID_PROOF: "ID proof", CONSENT: "Consent form", INSURANCE: "Insurance", OTHER: "Document" };
+export const KIND_TITLE: Record<string, string> = { PRESCRIPTION_SCAN: "Scanned prescription", LAB_REPORT: "Lab report", IMAGING: "Imaging", DISCHARGE_SUMMARY: "Discharge summary", ID_PROOF: "ID proof", CONSENT: "Consent form", INSURANCE: "Insurance", OTHER: "Document" };
 
-const listSelect = { id: true, patientId: true, appointmentId: true, consultationId: true, kind: true, title: true, note: true, fileName: true, mimeType: true, sizeBytes: true, visibleToPatient: true, uploadedBy: true, createdAt: true } as const;
+const listSelect = { id: true, patientId: true, appointmentId: true, consultationId: true, kind: true, title: true, note: true, fileName: true, mimeType: true, sizeBytes: true, visibleToPatient: true, uploadedBy: true, fromPatient: true, createdAt: true } as const;
 
 type Kind = z.infer<typeof documentKindSchema>;
 /**
@@ -37,35 +37,41 @@ export async function audit(tx: TenantTx, tenantId: string, actor: string, actio
   await tx.auditLog.create({ data: { tenantId, actorIdentityId: actor, action, entity: "document", entityId, meta } });
 }
 
+/** One uploaded file with its fields, checked: size, real type by its content, and a name that is safe to store. For staff and for the patient app alike. */
+export async function readUpload(req: FastifyRequest) {
+  const fields: Record<string, string> = {};
+  let file: { name: string; bytes: Buffer } | null = null;
+  try {
+    for await (const part of req.parts()) {
+      if (part.type === "file") {
+        if (file) throw httpError(400, "Upload one file at a time");
+        file = { name: part.filename, bytes: await part.toBuffer() };
+      } else fields[part.fieldname] = String(part.value);
+    }
+  } catch (e) {
+    if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") throw httpError(413, "That file is larger than 10 MB. Use a smaller scan or photo.");
+    throw e;
+  }
+  if (!file || file.bytes.length === 0) throw httpError(400, "Choose a file to upload");
+  const input = documentFieldsInput.parse(fields);
+  const mime = sniffMime(file.bytes);
+  if (!mime) throw httpError(415, "Only PDF, JPEG, PNG or WebP files can be added");
+  const sha = createHash("sha256").update(file.bytes).digest("hex");
+  return { file, input, mime, sha, safeName: file.name.replace(/[^\w.\- ()]/g, "_").slice(-100) || "document" };
+}
+export const uploadLimits = { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 8, fieldSize: 2000, parts: 12 } };
+
 /** Scanned prescriptions, outside reports and other files in a patient's record. Bytes are encrypted at rest and only ever served through here. */
 export default async function documentRoutes(app: FastifyInstance, { db, store }: { db: PrismaClient; store: FileStore }) {
   app.addHook("preHandler", featureGate(db, "documents"));
-  await app.register(multipart, { limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 8, fieldSize: 2000, parts: 12 } });
+  await app.register(multipart, uploadLimits);
 
   const names = async (ids: string[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
   app.post("/patients/:id/documents", { config: { care: uploadCare }, preHandler: staffGuard("documents:write") }, async (req, reply) => {
     const { id: patientId } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
-    const fields: Record<string, string> = {};
-    let file: { name: string; bytes: Buffer } | null = null;
-    try {
-      for await (const part of req.parts()) {
-        if (part.type === "file") {
-          if (file) throw httpError(400, "Upload one file at a time");
-          file = { name: part.filename, bytes: await part.toBuffer() };
-        } else fields[part.fieldname] = String(part.value);
-      }
-    } catch (e) {
-      if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") throw httpError(413, "That file is larger than 10 MB. Use a smaller scan or photo.");
-      throw e;
-    }
-    if (!file || file.bytes.length === 0) throw httpError(400, "Choose a file to upload");
-    const input = documentFieldsInput.parse(fields);
-    const mime = sniffMime(file.bytes);
-    if (!mime) throw httpError(415, "Only PDF, JPEG, PNG or WebP files can be added");
-    const sha = createHash("sha256").update(file.bytes).digest("hex");
-    const safeName = file.name.replace(/[^\w.\- ()]/g, "_").slice(-100) || "document";
+    const { file, input, mime, sha, safeName } = await readUpload(req);
 
     // Checked and stored first, recorded after: a slow document storage must not hold a database transaction open.
     const check = async (tx: TenantTx) => {
@@ -86,7 +92,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
       const { same, consultationId } = await check(tx);
       if (same || !storageKey) return { doc: same!, duplicate: true };
       const doc = await tx.patientDocument.create({
-        data: { tenantId, patientId, appointmentId: input.appointmentId, consultationId, kind: input.kind, title: input.title || KIND_TITLE[input.kind] || "Document", note: input.note, fileName: safeName, mimeType: mime, sizeBytes: file!.bytes.length, sha256: sha, storageKey, visibleToPatient: input.visibleToPatient === "true", uploadedBy: staff(req).sub },
+        data: { tenantId, patientId, appointmentId: input.appointmentId, consultationId, kind: input.kind, title: input.title || KIND_TITLE[input.kind] || "Document", note: input.note, fileName: safeName, mimeType: mime, sizeBytes: file.bytes.length, sha256: sha, storageKey, visibleToPatient: input.visibleToPatient === "true", uploadedBy: staff(req).sub },
         select: listSelect,
       });
       await audit(tx, tenantId, staff(req).sub, "document.upload", doc.id, { kind: doc.kind, patientId, bytes: doc.sizeBytes });

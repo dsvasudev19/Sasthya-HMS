@@ -19,6 +19,7 @@ import Login from './pages/Login'
 import ResetPassword from './pages/ResetPassword'
 import Messages from './pages/Messages'
 import PatientDetail from './pages/PatientDetail'
+import PatientRequests from './pages/PatientRequests'
 import Patients from './pages/Patients'
 import Documents from './pages/Documents'
 import AdmissionDetail from './pages/ipd/AdmissionDetail'
@@ -75,6 +76,7 @@ export default function App() {
               <Route index element={<Workspace />} />
               <Route path="patients" element={<Patients />} />
               <Route path="patients/:id" element={<PatientDetail />} />
+              <Route path="patient-requests" element={<PatientRequests />} />
               <Route path="appointments" element={<Appointments />} />
               <Route path="cards" element={<Cards />} />
               <Route path="billing" element={<Billing />} />

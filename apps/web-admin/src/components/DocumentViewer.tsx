@@ -14,6 +14,8 @@ export interface DocRow {
   createdAt: string
   note?: string | null
   uploadedByName?: string | null
+  /** Sent from the patient app, so nobody at the hospital has checked it. */
+  fromPatient?: boolean
   appointmentId?: string | null
 }
 
@@ -38,7 +40,7 @@ export default function DocumentViewer({ doc, onClose }: { doc: DocRow; onClose:
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
           <span className="rounded-full bg-surface px-3 py-1 font-semibold ring-1 ring-line">{KIND_LABEL[doc.kind] ?? doc.kind}</span>
-          <span>{fmtDate(doc.createdAt)}{doc.uploadedByName ? ` · added by ${doc.uploadedByName}` : ''} · {(doc.sizeBytes / 1024).toFixed(0)} KB</span>
+          <span>{fmtDate(doc.createdAt)}{doc.fromPatient ? ' · sent by the patient, not checked by the hospital' : doc.uploadedByName ? ` · added by ${doc.uploadedByName}` : ''} · {(doc.sizeBytes / 1024).toFixed(0)} KB</span>
           <span className="ml-auto inline-flex items-center gap-1">
             {!isPdf && <>
               <button className="rounded-full p-2 hover:bg-surface" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}><Minus size={15} /></button>

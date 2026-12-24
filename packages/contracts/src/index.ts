@@ -104,7 +104,7 @@ export const createAppointmentInput = z.object({
 });
 export type CreateAppointmentInput = z.infer<typeof createAppointmentInput>;
 
-export const updateAppointmentStatusInput = z.object({ status: appointmentStatusSchema });
+export const updateAppointmentStatusInput = z.object({ status: appointmentStatusSchema, /** When it was done, if a phone without a connection sends it later. */ recordedAt: z.coerce.date().optional() });
 
 const phone = z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
 export const otpRequestInput = z.object({ phone });
@@ -123,6 +123,11 @@ export const renewCardInput = z.object({ paymentMethod: paymentMethodSchema });
 export const addMemberInput = z.object({ patientId: z.string().uuid() });
 
 export const joinHospitalInput = z.object({
+  /** When several people are registered under this phone number: which one is signing in. */
+  patientId: z.string().uuid().optional(),
+  confirmYear: z.number().int().min(1850).max(2200).optional(),
+  /** None of the people already registered under this number: make a new record. */
+  notListed: z.boolean().optional(),
   fullName: z.string().trim().min(2).max(120).optional(),
   gender: genderSchema.optional(),
   ...birthFields,
@@ -134,7 +139,34 @@ export const patientBookingInput = z.object({
   scheduledAt: z.coerce.date(),
   channel: z.enum(["IN_PERSON", "TELE"]).default("IN_PERSON"),
   reason: z.string().trim().max(300).optional(),
+  /** Who the visit is for: the person signed in, or someone in their family they may act for. */
+  patientId: z.string().uuid().optional(),
 });
+export const patientRescheduleInput = z.object({ scheduledAt: z.coerce.date(), doctorId: z.string().uuid().optional() });
+
+// ── families and requests, from the patient app ──
+export const relationSchema = z.enum(["SPOUSE", "CHILD", "PARENT", "SIBLING", "OTHER"]);
+export type Relation = z.infer<typeof relationSchema>;
+export const familyAddInput = z.object({
+  relation: relationSchema,
+  /** Someone the hospital already has under this phone number. */
+  patientId: z.string().uuid().optional(),
+  /** What shows that the person adding them knows them: the year of birth on the hospital's record. */
+  confirmYear: z.number().int().min(1850).max(2200).optional(),
+  /** Or someone the hospital has never seen: a new record. */
+  fullName: z.string().trim().min(2).max(120).optional(),
+  gender: genderSchema.optional(),
+  ...birthFields,
+}).refine((v) => !!v.patientId !== !!v.fullName, { message: "Choose someone from the list, or give the name of a new person" }).refine(oneBirth, ONE_BIRTH).refine(yearIsPossible, BIRTH_YEAR);
+export const familyRequestInput = z.object({ relation: relationSchema, fullName: z.string().trim().min(2, "Write their name").max(120), patientNo: z.string().trim().max(30).optional(), note: z.string().trim().max(300).optional() });
+export const patientRequestInput = z.object({ kind: z.enum(["DATA_COPY", "CORRECTION", "CLOSE_ACCOUNT"]), note: z.string().trim().max(1000).optional() })
+  .refine((v) => v.kind !== "CORRECTION" || (v.note?.length ?? 0) >= 5, { message: "Say what is wrong and what it should be", path: ["note"] });
+export const patientRequestDecision = z.object({
+  approve: z.boolean(),
+  answer: z.string().trim().max(500).optional(),
+  /** For a family member: which record it is. */
+  patientId: z.string().uuid().optional(),
+}).refine((v) => v.approve || (v.answer?.length ?? 0) >= 5, { message: "Say why, so the patient knows what to do", path: ["answer"] });
 
 // ── GST ──
 export const taxCategorySchema = z.enum(["TAXABLE", "NIL", "EXEMPT", "UNSPECIFIED"]);
@@ -200,6 +232,10 @@ export const vitalsSchema = z.object({
   heightCm: num(20, 260).optional(),
 });
 export type Vitals = z.infer<typeof vitalsSchema>;
+/** Vitals as a phone sends them: with the time they were taken when that was earlier, and the nurse's yes to replacing newer ones. */
+export const vitalsEntryInput = vitalsSchema.extend({ recordedAt: z.coerce.date().optional(), replaceNewer: z.boolean().optional() })
+  .refine((v) => Object.keys(vitalsSchema.shape).some((k) => v[k as keyof Vitals] !== undefined), "Enter at least one reading")
+  .refine((v) => v.bpSystolic === undefined || v.bpDiastolic === undefined || v.bpSystolic > v.bpDiastolic, { message: "The upper blood pressure must be higher than the lower one", path: ["bpSystolic"] });
 
 export const prescriptionItemInput = z.object({
   medicineId: z.string().uuid().optional(),

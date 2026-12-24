@@ -1,9 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { consultationCompleteInput, consultationInput, vitalsSchema, labOrderInput } from "@hms/contracts";
+import { consultationCompleteInput, consultationInput, labOrderInput, vitalsEntryInput } from "@hms/contracts";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { visitOrderCare } from "../care";
+import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { createLabOrder } from "../lab";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
@@ -67,6 +68,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
           doctorId: staff(req).sub,
           complaints: input.complaints,
           vitals: input.vitals ? { ...((c.vitals as object | null) ?? {}), ...input.vitals } : undefined,
+          ...(input.vitals && Object.entries(input.vitals).some(([k, v]) => v !== undefined && (c.vitals as Record<string, unknown> | null)?.[k] !== v) ? { vitalsAt: new Date(), vitalsBy: staff(req).sub } : {}),
           diagnosis: input.diagnosis,
           advice: input.advice,
           followUpOn: input.followUpOn === undefined ? undefined : input.followUpOn ? new Date(`${input.followUpOn}T00:00:00Z`) : null,
@@ -84,16 +86,26 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  // Nurses record vitals before the doctor sees the patient.
+  // Nurses record vitals before the doctor sees the patient. A phone without a connection sends them later, with the time they were taken: they never
+  // replace newer ones unless the nurse has looked at both and says so.
   app.put("/appointments/:id/vitals", { config: { care: "always" }, preHandler: staffGuard("vitals:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const vitals = vitalsSchema.parse(req.body);
+    const { recordedAt: at, replaceNewer, ...vitals } = vitalsEntryInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const appt = await loadAppointment(tx, id, req.access!.branchIds);
-      const c = await ensureConsultation(tx, tenantId, appt);
-      assertEditable(appt.status, c.completedAt);
-      return tx.consultation.update({ where: { id: c.id }, data: { vitals: { ...((c.vitals as object | null) ?? {}), ...vitals } }, include: consultInclude });
+      const find = (cid: string) => tx.consultation.findUniqueOrThrow({ where: { id: cid }, include: consultInclude });
+      return onceFromPhone(tx, req, "VISIT_VITALS", { recordedAt: at }, async () => {
+        const taken = recordedAt(at) ?? new Date();
+        const appt = await loadAppointment(tx, id, req.access!.branchIds);
+        await ensureConsultation(tx, tenantId, appt);
+        await lockConsultation(tx, id);
+        const c = await tx.consultation.findUniqueOrThrow({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
+        assertEditable(appt.status, c.completedAt);
+        const older = at && c.vitalsAt && c.vitalsAt > taken;
+        const clash = older ? Object.keys(vitals).filter((k) => (c.vitals as Record<string, unknown> | null)?.[k] !== undefined && (c.vitals as Record<string, unknown>)[k] !== vitals[k as keyof typeof vitals]) : [];
+        if (clash.length && !replaceNewer) throw httpError(409, "Newer vitals were saved for this visit while your phone was offline. Yours were not saved over them.", { code: "NEWER_READINGS", saved: c.vitals, savedAt: c.vitalsAt, yours: vitals, yoursAt: taken });
+        return tx.consultation.update({ where: { id: c.id }, data: { vitals: { ...((c.vitals as object | null) ?? {}), ...vitals }, vitalsAt: older && !replaceNewer ? c.vitalsAt : taken, vitalsBy: staff(req).sub }, include: consultInclude });
+      }, find);
     });
   });
 

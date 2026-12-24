@@ -5,10 +5,11 @@ import {
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
+import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
-import { assertBookable, nextToken } from "../booking";
+import { assertBookable, istDateOf, nextToken } from "../booking";
 import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permissionsFor } from "../authz";
 import { consultationInvoice, createInvoice, dueOn, voidIfUnpaid } from "../billing";
 import { once } from "../idempotency";
@@ -197,13 +198,19 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
 
   app.patch("/appointments/:id", { config: { care: visitStatusCare }, preHandler: staffGuard("appointments:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const { status } = updateAppointmentStatusInput.parse(req.body);
+    const { status, recordedAt: enteredAt } = updateAppointmentStatusInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await tenantPrefix(tenantId);
-    return withTenant(db, tenantId, async (tx) => {
+    return withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "VISIT_STATUS", { recordedAt: enteredAt }, async () => {
+      const at = recordedAt(enteredAt);
       const appt = await tx.appointment.findFirst({ where: { id, ...inScope(req) } });
       if (!appt) throw httpError(404, "Appointment not found");
+      // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.
+      if (at && istDateOf(at) !== todayIst()) throw httpError(409, "This was entered on another day, so it was not saved. Check the visit and enter it at the desk.", { code: "TOO_OLD" });
+      if (appt.status === status) throw httpError(409, status === "CHECKED_IN" ? "This patient is already checked in" : `This visit is already ${status.toLowerCase().replace("_", " ")}`, { code: "ALREADY" });
       if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
+      // Closing the visit locks the doctor's note. One that has been started must be signed first, or the prescription in it never reaches the patient.
+      if (status === "COMPLETED" && (await tx.consultation.count({ where: { appointmentId: id, completedAt: null, OR: [{ items: { some: {} } }, ...(["complaints", "diagnosis", "advice"] as const).map((k) => ({ [k]: { not: null, notIn: [""] } }))] } }))) throw httpError(409, "The doctor's note for this visit is not signed yet. The doctor completes the visit from the consultation screen.", { code: "NOTE_OPEN" });
       let feeWaived = appt.feeWaived, moneyHeld = false;
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
       if (status === "CANCELLED" || status === "NO_SHOW") {
@@ -216,7 +223,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       const done = await tx.appointment.update({ where: { id }, data: { status, feeWaived }, include: appointmentInclude });
       // Money already taken for a visit that will not happen: whoever cancels it should know there is a refund to make.
       return moneyHeld ? { ...done, refundDue: true } : done;
-    });
+    }, (aid) => tx.appointment.findUniqueOrThrow({ where: { id: aid }, include: appointmentInclude })));
   });
 
   app.get("/dashboard/today", { preHandler: staffGuard("appointments:read") }, async (req) => {

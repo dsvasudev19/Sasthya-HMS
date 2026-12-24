@@ -140,6 +140,12 @@ before(async () => {
   await make(`/insurance/claims/${id.claim}/documents`, { documentIds: [id.document] });
   id.claimPaper = (await inTenant(T, (tx) => tx.claimDocument.findFirstOrThrow({ where: { claimId: id.claim } }))).id;
 
+  // A family member's access and a request, as the patient app makes them.
+  await inTenant(T, async (tx) => {
+    id.familyLink = (await tx.familyLink.create({ data: { tenantId: T.tenantId, identityId: T.receptionist.id, patientId: id.patient!, relation: "PARENT", via: "PHONE" } })).id;
+    id.request = (await tx.patientRequest.create({ data: { tenantId: T.tenantId, identityId: T.receptionist.id, patientId: id.patient!, kind: "DATA_COPY" } })).id;
+  });
+
   // The other hospital's own people and places, for forms that carry ids.
   foreign.patient = (await call(away, "POST", "/patients", { fullName: "Foreign Patient" })).body.id;
   foreign.doctor = O.doctor.id;
@@ -172,6 +178,7 @@ const rows: Row[] = [
   ["GET /documents/:id/file", "document", "hospital"], ["PATCH /documents/:id", "document", "hospital", () => ({ note: "Seen" })],
   ["GET /consultations/:id/prescription.pdf", "consultation", "hospital"], ["GET /consultations/:id/fhir", "consultation", "branch"],
   ["GET /cards/:id", "card", "hospital"], ["POST /cards/:id/renew", "card", "hospital", () => ({ paymentMethod: "CASH" })], ["POST /cards/:id/members", "card", "hospital", () => ({ patientId: id.patient3 })],
+  ["GET /patients/:id/app-access", "patient", "hospital"], ["DELETE /patients/:id/app-access/:linkId", "patient,familyLink", "hospital", () => ({ reason: "Phone number changed" })], ["POST /patient-requests/:id/decide", "request", "hospital", () => ({ approve: true, answer: "Collect it at the desk" })],
   // visits
   ["PATCH /appointments/:id", "tele", "branch", () => ({ status: "CHECKED_IN" })], ["GET /appointments/:id/slip.pdf", "appointment", "branch"], ["GET /appointments/:id/tele", "tele", "branch"],
   ["GET /appointments/:id/consultation", "appointment", "branch"], ["PUT /appointments/:id/vitals", "appointment", "branch", () => ({ pulse: 80 })], ["POST /appointments/:id/safety-check", "appointment", "branch", () => ({ items: [] })],

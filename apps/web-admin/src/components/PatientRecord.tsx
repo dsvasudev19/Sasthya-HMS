@@ -155,7 +155,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
               <li key={`d${e.id}`} className="rounded-2xl bg-surface p-4 text-sm ring-1 ring-line"><div className="flex items-center gap-2"><Pill size={15} className="text-brand-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Bought at the pharmacy</span></div><p className="mt-1 text-xs text-muted">{e.items.map((i) => `${i.name} × ${i.qty}`).join(', ')}</p></li>
             )
             return (
-              <li key={`f${e.id}`}><button onClick={() => setViewing(e)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50"><FileText size={16} className="text-amber-700" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{e.title}</b><span className="text-xs text-muted">{fmtDate(e.at)} · {KIND_LABEL[e.kind]}{e.uploadedByName ? ` · ${e.uploadedByName}` : ''}</span></span></button></li>
+              <li key={`f${e.id}`}><button onClick={() => setViewing(e)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50"><FileText size={16} className="text-amber-700" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{e.title}</b><span className="text-xs text-muted">{fmtDate(e.at)} · {KIND_LABEL[e.kind]}{e.fromPatient ? ' · sent by the patient' : e.uploadedByName ? ` · ${e.uploadedByName}` : ''}</span></span></button></li>
             )
           })}
           {h.events.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-2" size={22} />This is the patient's first visit. Nothing on record yet.</li>}

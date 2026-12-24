@@ -189,6 +189,10 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         if (asks) alerts.push({ key: "discount-asks", severity: "critical", title: `${asks} discount${asks > 1 ? "s" : ""} waiting for your approval`, detail: "Someone is at the desk now.", href: "/billing?tab=discounts", count: asks });
       }
     });
+    if (hasPermission(req, "patients:write")) {
+      const n = await withTenant(db, tenantId, (tx) => tx.patientRequest.count({ where: { status: "OPEN" } }));
+      if (n) alerts.push({ key: "patient-requests", severity: "warning", title: `${n} request${n > 1 ? "s" : ""} from patients`, detail: "Sent from the patient app. They are waiting for an answer.", href: "/patient-requests", count: n });
+    }
     if (hasPermission(req, "subscription:manage") || hasPermission(req, "team:manage")) {
       const t = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
       const due = await db.platformInvoice.findFirst({ where: { tenantId, status: "DUE" }, orderBy: { dueDate: "asc" } });

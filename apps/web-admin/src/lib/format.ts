@@ -30,5 +30,8 @@ export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-
 export const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'
 
+/** Who somebody is to the person who added them in the patient app: "their child". */
+export const RELATION: Record<string, string> = { SPOUSE: 'husband or wife', CHILD: 'child', PARENT: 'parent', SIBLING: 'brother or sister', OTHER: 'relative' }
+
 /** Where a bill came from, in words. */
 export const BILL_SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', ER: 'Emergency', OT: 'Day-care surgery', PHARMACY: 'Pharmacy', LAB: 'Laboratory', PACKAGE: 'Packages', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }

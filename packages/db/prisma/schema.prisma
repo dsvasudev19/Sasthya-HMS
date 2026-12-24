@@ -183,6 +183,9 @@ model Tenant {
   careCharges            CareCharge[]
   admissionCharges       AdmissionCharge[]
   chargeDecisions        ChargeDecision[]
+  deviceEntries          DeviceEntry[]
+  familyLinks            FamilyLink[]
+  patientRequests        PatientRequest[]
 
   @@map("tenants")
   @@schema("platform")
@@ -190,14 +193,16 @@ model Tenant {
 
 // A person known to the platform (verified by email or phone OTP). One identity can belong to many tenants.
 model Identity {
-  id                 String   @id @default(uuid(7)) @db.Uuid
-  email              String?  @unique
-  phone              String?  @unique
-  fullName           String?  @map("full_name")
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  email              String?   @unique
+  phone              String?   @unique
+  fullName           String?   @map("full_name")
   // Staff sign in with email + password; patients use phone OTP or email.
-  passwordHash       String?  @map("password_hash")
-  mustChangePassword Boolean  @default(false) @map("must_change_password")
-  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  passwordHash       String?   @map("password_hash")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // The person closed their app account at their last hospital. Name, phone and email are then empty.
+  closedAt           DateTime? @map("closed_at") @db.Timestamptz(3)
 
   memberships         TenantMembership[]
   appointments        Appointment[]
@@ -319,6 +324,9 @@ model Patient {
   formerRecords     Patient[]             @relation("MergedPatient")
   mergesKept        PatientMerge[]        @relation("MergeKept")
   mergesRetired     PatientMerge[]        @relation("MergeRetired")
+  familyLinks       FamilyLink[]
+  appRequests       PatientRequest[]      @relation("Asker")
+  linkedBy          PatientRequest[]      @relation("LinkedMember")
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -848,6 +856,9 @@ model Consultation {
   complaints    String?
   // { bpSystolic, bpDiastolic, pulse, tempC, spo2, weightKg, heightCm }, validated in the API.
   vitals        Json?
+  // When the vitals were taken and by whom. An older reading that arrives late does not replace a newer one.
+  vitalsAt      DateTime? @map("vitals_at") @db.Timestamptz(3)
+  vitalsBy      String?   @map("vitals_by") @db.Uuid
   diagnosis     String?
   advice        String?
   followUpOn    DateTime? @map("follow_up_on") @db.Date
@@ -2273,6 +2284,8 @@ model PatientDocument {
   storageKey       String          @map("storage_key")
   visibleToPatient Boolean         @default(true) @map("visible_to_patient")
   uploadedBy       String          @map("uploaded_by") @db.Uuid
+  // Sent by the patient from the app.
+  fromPatient      Boolean         @default(false) @map("from_patient")
   createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   removedAt        DateTime?       @map("removed_at") @db.Timestamptz(3)
   removedBy        String?         @map("removed_by") @db.Uuid
@@ -2726,14 +2739,16 @@ model BedStay {
 
 // Nursing observations, vitals and doctor's rounds. Append-only: a correction is a new note.
 model AdmissionNote {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  admissionId String   @map("admission_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  admissionId String    @map("admission_id") @db.Uuid
   kind        String // NOTE, VITALS, ROUND, ORDER
   text        String?
   vitals      Json?
-  authorId    String   @map("author_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  authorId    String    @map("author_id") @db.Uuid
+  // When it was made at the bedside, if a phone without a connection sent it later.
+  recordedAt  DateTime? @map("recorded_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant    Tenant    @relation(fields: [tenantId], references: [id])
   admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
@@ -3362,6 +3377,79 @@ model ChargeDecision {
   @@unique([tenantId, id])
   @@unique([tenantId, sourceType, sourceId])
   @@map("charge_decisions")
+  @@schema("hms")
+}
+
+/// Work a phone saved without a connection and sent later, each once: the same id again gets the same answer. Append-only.
+model DeviceEntry {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  clientId    String    @map("client_id") @db.Uuid
+  actorId     String    @map("actor_id") @db.Uuid
+  kind        String
+  fingerprint String
+  resultId    String    @map("result_id") @db.Uuid
+  recordedAt  DateTime? @map("recorded_at") @db.Timestamptz(3)
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientId])
+  @@map("device_entries")
+  @@schema("hms")
+}
+
+/// Whose records, besides their own, someone signed in to the patient app may open at this hospital.
+model FamilyLink {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  identityId  String    @map("identity_id") @db.Uuid
+  patientId   String    @map("patient_id") @db.Uuid
+  relation    String // SPOUSE, CHILD, PARENT, SIBLING, OTHER
+  via         String // PHONE (the patient's number here is the one they proved), HOSPITAL (staff confirmed), REGISTERED (they made the record)
+  confirmedBy String?   @map("confirmed_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy     String?   @map("ended_by") @db.Uuid
+  endedReason String?   @map("ended_reason")
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, identityId])
+  @@index([tenantId, patientId])
+  @@map("family_links")
+  @@schema("hms")
+}
+
+/// Something a patient asked the hospital for in the app: a family member's record, a copy, a correction, or closing the account.
+model PatientRequest {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  identityId      String    @map("identity_id") @db.Uuid
+  patientId       String    @map("patient_id") @db.Uuid
+  kind            String // FAMILY_LINK, DATA_COPY, CORRECTION, CLOSE_ACCOUNT
+  note            String?
+  relation        String?
+  memberName      String?   @map("member_name")
+  memberPatientNo String?   @map("member_patient_no")
+  status          String    @default("OPEN") // OPEN, DONE, REFUSED, WITHDRAWN
+  answer          String?
+  linkedPatientId String?   @map("linked_patient_id") @db.Uuid
+  decidedBy       String?   @map("decided_by") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  patient Patient  @relation("Asker", fields: [tenantId, patientId], references: [tenantId, id])
+  linked  Patient? @relation("LinkedMember", fields: [tenantId, linkedPatientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, identityId])
+  @@map("patient_requests")
   @@schema("hms")
 }
 
