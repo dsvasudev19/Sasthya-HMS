@@ -8,7 +8,10 @@
   "type": "module",
   "private": true,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./news2": "./src/news2.ts",
+    "./doses": "./src/doses.ts",
+    "./surgery": "./src/surgery.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

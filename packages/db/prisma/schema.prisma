@@ -186,6 +186,15 @@ model Tenant {
   deviceEntries          DeviceEntry[]
   familyLinks            FamilyLink[]
   patientRequests        PatientRequest[]
+  observationPlans       ObservationPlan[]
+  deteriorationAlerts    DeteriorationAlert[]
+  medicineOrders         MedicineOrder[]
+  medicineDoses          MedicineDose[]
+  fluidEntries           FluidEntry[]
+  shiftHandovers         ShiftHandover[]
+  dischargePlans         DischargePlan[]
+  erEntries              ErEntry[]
+  surgeryChecks          SurgeryCheck[]
 
   @@map("tenants")
   @@schema("platform")
@@ -939,31 +948,38 @@ model PatientAllergy {
 
 // Why someone went ahead despite a safety alert, with the alert, medicine and allergy as they were. Append-only.
 model SafetyOverride {
-  id             String   @id @default(uuid(7)) @db.Uuid
-  tenantId       String   @map("tenant_id") @db.Uuid
-  patientId      String?  @map("patient_id") @db.Uuid
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  patientId       String?  @map("patient_id") @db.Uuid
   // PRESCRIBE (a doctor signing) or DISPENSE (the counter handing over).
-  stage          String
-  consultationId String?  @map("consultation_id") @db.Uuid
-  dispenseId     String?  @map("dispense_id") @db.Uuid
-  alertKey       String   @map("alert_key")
-  kind           String
-  level          String
-  title          String
-  detail         String
-  medicine       String?
-  allergy        String?
-  source         String?
-  reason         String?
-  createdBy      String   @map("created_by") @db.Uuid
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  stage           String
+  consultationId  String?  @map("consultation_id") @db.Uuid
+  dispenseId      String?  @map("dispense_id") @db.Uuid
+  // An order on the ward or in emergency, or the medicines to take home from a stay.
+  medicineOrderId String?  @map("medicine_order_id") @db.Uuid
+  admissionId     String?  @map("admission_id") @db.Uuid
+  alertKey        String   @map("alert_key")
+  kind            String
+  level           String
+  title           String
+  detail          String
+  medicine        String?
+  allergy         String?
+  source          String?
+  reason          String?
+  reasonCode      String?  @map("reason_code")
+  createdBy       String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant       Tenant        @relation(fields: [tenantId], references: [id])
-  patient      Patient?      @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  consultation Consultation? @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  dispense     Dispense?     @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  patient       Patient?       @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  consultation  Consultation?  @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  dispense      Dispense?      @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
+  medicineOrder MedicineOrder? @relation(fields: [tenantId, medicineOrderId], references: [tenantId, id])
+  admission     Admission?     @relation(fields: [tenantId, admissionId], references: [tenantId, id])
 
   @@unique([tenantId, id])
+  @@index([tenantId, medicineOrderId])
   @@index([tenantId, consultationId])
   @@index([tenantId, dispenseId])
   @@index([tenantId, patientId])
@@ -1061,6 +1077,7 @@ model Medicine {
   purchaseOrderLines PurchaseOrderLine[]
   goodsReceiptLines  GoodsReceiptLine[]
   invoiceLines       InvoiceLine[]
+  orders             MedicineOrder[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name, strength])
@@ -1922,40 +1939,41 @@ model Branch {
   active        Boolean  @default(true)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant            Tenant             @relation(fields: [tenantId], references: [id])
-  appointments      Appointment[]
-  invoices          Invoice[]
-  dailyClosings     DailyClosing[]
-  stockBatches      StockBatch[]
-  stockMovements    StockMovement[]
-  dispenses         Dispense[]
-  labOrders         LabOrder[]
-  labAlerts         LabResultAlert[]
-  staffBranches     StaffBranch[]
-  doctorSchedules   DoctorSchedule[]
-  purchaseOrders    PurchaseOrder[]
-  goodsReceipts     GoodsReceipt[]
-  saleReturns       SaleReturn[]
-  posShifts         PosShift[]
-  wards             Ward[]
-  admissions        Admission[]
-  theatres          Theatre[]
-  surgeries         Surgery[]
-  erVisits          ErVisit[]
-  claims            Claim[]
-  remittances       PayerRemittance[]
-  companyCharges    CompanyCharge[]
-  companyStatements CompanyStatement[]
-  companyReceipts   CompanyReceipt[]
-  packageSales      PatientPackage[]
-  payments          Payment[]
-  refunds           Refund[]
-  advances          PatientAdvance[]
-  advanceRefunds    AdvanceRefund[]
-  discountApprovals DiscountApproval[]
-  unmatchedPayments UnmatchedPayment[]
-  careCharges       CareCharge[]
-  creditNotes       CreditNote[]
+  tenant              Tenant               @relation(fields: [tenantId], references: [id])
+  appointments        Appointment[]
+  invoices            Invoice[]
+  dailyClosings       DailyClosing[]
+  stockBatches        StockBatch[]
+  stockMovements      StockMovement[]
+  dispenses           Dispense[]
+  labOrders           LabOrder[]
+  labAlerts           LabResultAlert[]
+  staffBranches       StaffBranch[]
+  doctorSchedules     DoctorSchedule[]
+  purchaseOrders      PurchaseOrder[]
+  goodsReceipts       GoodsReceipt[]
+  saleReturns         SaleReturn[]
+  posShifts           PosShift[]
+  wards               Ward[]
+  admissions          Admission[]
+  theatres            Theatre[]
+  surgeries           Surgery[]
+  erVisits            ErVisit[]
+  claims              Claim[]
+  remittances         PayerRemittance[]
+  companyCharges      CompanyCharge[]
+  companyStatements   CompanyStatement[]
+  companyReceipts     CompanyReceipt[]
+  packageSales        PatientPackage[]
+  payments            Payment[]
+  refunds             Refund[]
+  advances            PatientAdvance[]
+  advanceRefunds      AdvanceRefund[]
+  discountApprovals   DiscountApproval[]
+  unmatchedPayments   UnmatchedPayment[]
+  careCharges         CareCharge[]
+  creditNotes         CreditNote[]
+  deteriorationAlerts DeteriorationAlert[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2690,19 +2708,26 @@ model Admission {
   /// OPEN, PENDING (discharged, final bill not raised), BILLED or NOTHING_TO_BILL.
   billStatus           String          @default("OPEN") @map("bill_status")
 
-  tenant       Tenant            @relation(fields: [tenantId], references: [id])
-  branch       Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  bed          Bed?              @relation(fields: [tenantId, bedId], references: [tenantId, id])
-  stays        BedStay[]
-  notes        AdmissionNote[]
-  claims       Claim[]
-  surgeries    Surgery[]
-  erVisit      ErVisit[]
-  packageSales PatientPackage[]
-  packageUses  PackageUse[]
-  charges      AdmissionCharge[]
-  advances     PatientAdvance[]
+  tenant           Tenant               @relation(fields: [tenantId], references: [id])
+  branch           Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient          Patient              @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  bed              Bed?                 @relation(fields: [tenantId, bedId], references: [tenantId, id])
+  stays            BedStay[]
+  notes            AdmissionNote[]
+  claims           Claim[]
+  surgeries        Surgery[]
+  erVisit          ErVisit[]
+  packageSales     PatientPackage[]
+  packageUses      PackageUse[]
+  charges          AdmissionCharge[]
+  advances         PatientAdvance[]
+  observationPlans ObservationPlan[]
+  alerts           DeteriorationAlert[]
+  medicineOrders   MedicineOrder[]
+  fluids           FluidEntry[]
+  handovers        ShiftHandover[]
+  dischargePlan    DischargePlan?
+  overrides        SafetyOverride[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, admissionNo])
@@ -2749,10 +2774,22 @@ model AdmissionNote {
   // When it was made at the bedside, if a phone without a connection sent it later.
   recordedAt  DateTime? @map("recorded_at") @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // The early-warning score as it was worked out when the readings were saved (packages/clinical-safety/src/news2.ts).
+  score       Json?
+  // A correction points at the entry it replaces and says why. Withdrawn: the entry should not have been made at all.
+  correctsId  String?   @map("corrects_id") @db.Uuid
+  reason      String?
+  withdrawn   Boolean   @default(false)
 
-  tenant    Tenant    @relation(fields: [tenantId], references: [id])
-  admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  tenant      Tenant               @relation(fields: [tenantId], references: [id])
+  admission   Admission            @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  corrects    AdmissionNote?       @relation("NoteCorrection", fields: [tenantId, correctsId], references: [tenantId, id])
+  correctedBy AdmissionNote?       @relation("NoteCorrection")
+  alerts      DeteriorationAlert[]
 
+  @@unique([tenantId, id])
+  @@unique([tenantId, correctsId])
+  @@index([admissionId, kind, createdAt])
   @@index([tenantId, admissionId, createdAt])
   @@map("admission_notes")
   @@schema("hms")
@@ -2941,18 +2978,22 @@ model Surgery {
   status         String    @default("SCHEDULED") // SCHEDULED, IN_PROGRESS, COMPLETED, CANCELLED, POSTPONED
   startedAt      DateTime? @map("started_at") @db.Timestamptz(3)
   endedAt        DateTime? @map("ended_at") @db.Timestamptz(3)
+  // Into the theatre and out of it; started and ended are the operation itself.
+  arrivedAt      DateTime? @map("arrived_at") @db.Timestamptz(3)
+  leftAt         DateTime? @map("left_at") @db.Timestamptz(3)
   anaesthesia    String?
   notes          String?
   outcome        String?
   createdBy      String    @map("created_by") @db.Uuid
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  tenant    Tenant       @relation(fields: [tenantId], references: [id])
-  branch    Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  theatre   Theatre      @relation(fields: [tenantId, theatreId], references: [tenantId, id])
-  patient   Patient      @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  tenant    Tenant         @relation(fields: [tenantId], references: [id])
+  branch    Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  theatre   Theatre        @relation(fields: [tenantId, theatreId], references: [tenantId, id])
+  patient   Patient        @relation(fields: [tenantId, patientId], references: [tenantId, id])
   charges   CareCharge[]
-  admission Admission?   @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  admission Admission?     @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  checks    SurgeryCheck[]
 
   @@unique([tenantId, id])
   @@index([tenantId, theatreId, scheduledStart])
@@ -2982,12 +3023,17 @@ model ErVisit {
   admissionId  String?   @map("admission_id") @db.Uuid
   notes        String?
   createdBy    String    @map("created_by") @db.Uuid
+  // Empty until someone who may triage has done it; such an arrival is treated as level 1.
+  triagedAt    DateTime? @map("triaged_at") @db.Timestamptz(3)
+  triagedBy    String?   @map("triaged_by") @db.Uuid
 
-  tenant    Tenant       @relation(fields: [tenantId], references: [id])
-  branch    Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient   Patient?     @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  tenant    Tenant          @relation(fields: [tenantId], references: [id])
+  branch    Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient   Patient?        @relation(fields: [tenantId, patientId], references: [tenantId, id])
   charges   CareCharge[]
-  admission Admission?   @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  admission Admission?      @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  entries   ErEntry[]
+  orders    MedicineOrder[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, arrivalNo])
@@ -4440,5 +4486,256 @@ model PackageUse {
   @@index([tenantId, labOrderId])
   @@index([tenantId, appointmentId])
   @@map("package_uses")
+  @@schema("hms")
+}
+
+// ───────────── Inpatient care ─────────────
+
+/// How a patient is watched. The newest row counts; older ones stay as the history of who decided what.
+model ObservationPlan {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  admissionId     String   @map("admission_id") @db.Uuid
+  spo2Scale       Int      @default(1) @map("spo2_scale")
+  pregnant        Boolean?
+  intervalMinutes Int?     @map("interval_minutes")
+  intervalLevel   Int?     @map("interval_level")
+  reason          String?
+  setBy           String   @map("set_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, admissionId, createdAt])
+  @@map("observation_plans")
+  @@schema("hms")
+}
+
+/// Someone has to come and see this patient. One open per stay; it stays open until a named person says what they did.
+model DeteriorationAlert {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  branchId       String    @map("branch_id") @db.Uuid
+  admissionId    String    @map("admission_id") @db.Uuid
+  noteId         String    @map("note_id") @db.Uuid
+  level          Int // 2 one reading scores 3, 3 total 5 or 6, 4 total 7 or more
+  score          Int
+  complete       Boolean
+  status         String    @default("OPEN") // OPEN, ACKNOWLEDGED, SUPERSEDED, CLOSED
+  since          DateTime  @db.Timestamptz(3)
+  raisedAt       DateTime  @default(now()) @map("raised_at") @db.Timestamptz(3)
+  reminders      Int       @default(0)
+  acknowledgedBy String?   @map("acknowledged_by") @db.Uuid
+  acknowledgedAt DateTime? @map("acknowledged_at") @db.Timestamptz(3)
+  actionTaken    String?   @map("action_taken")
+
+  tenant    Tenant        @relation(fields: [tenantId], references: [id])
+  branch    Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  admission Admission     @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  note      AdmissionNote @relation(fields: [tenantId, noteId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, branchId])
+  @@index([tenantId, admissionId])
+  @@map("deterioration_alerts")
+  @@schema("hms")
+}
+
+/// A medicine ordered for someone in a bed or in emergency. Never edited: a change stops this one and writes another.
+model MedicineOrder {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  admissionId   String?   @map("admission_id") @db.Uuid
+  erVisitId     String?   @map("er_visit_id") @db.Uuid
+  medicineId    String?   @map("medicine_id") @db.Uuid
+  name          String
+  dose          String
+  route         String
+  kind          String // REGULAR, PRN, ONCE
+  times         String[]  @default([])
+  everyDays     Int       @default(1) @map("every_days")
+  startAt       DateTime  @map("start_at") @db.Timestamptz(3)
+  stopAt        DateTime? @map("stop_at") @db.Timestamptz(3)
+  prnReason     String?   @map("prn_reason")
+  prnMaxPerDay  Int?      @map("prn_max_per_day")
+  prnGapMinutes Int?      @map("prn_gap_minutes")
+  instructions  String?
+  secondCheck   Boolean   @default(false) @map("second_check")
+  safetyCheck   Json?     @map("safety_check")
+  replacesId    String?   @map("replaces_id") @db.Uuid
+  orderedBy     String    @map("ordered_by") @db.Uuid
+  writtenBy     String    @map("written_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  stoppedAt     DateTime? @map("stopped_at") @db.Timestamptz(3)
+  stoppedBy     String?   @map("stopped_by") @db.Uuid
+  stopReason    String?   @map("stop_reason")
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  admission  Admission?       @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  erVisit    ErVisit?         @relation(fields: [tenantId, erVisitId], references: [tenantId, id])
+  medicine   Medicine?        @relation(fields: [tenantId, medicineId], references: [tenantId, id])
+  replaces   MedicineOrder?   @relation("OrderChange", fields: [tenantId, replacesId], references: [tenantId, id])
+  replacedBy MedicineOrder?   @relation("OrderChange")
+  doses      MedicineDose[]
+  overrides  SafetyOverride[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, replacesId])
+  @@index([tenantId, admissionId])
+  @@index([tenantId, erVisitId])
+  @@map("medicine_orders")
+  @@schema("hms")
+}
+
+/// What happened to one dose: given, withheld or refused. A mistake is corrected by a second row.
+model MedicineDose {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  orderId          String    @map("order_id") @db.Uuid
+  dueAt            DateTime? @map("due_at") @db.Timestamptz(3)
+  outcome          String // GIVEN, WITHHELD, REFUSED, and NOT_DONE for an entry that should not have been made
+  at               DateTime  @db.Timestamptz(3)
+  dose             String?
+  reason           String?
+  recordedBy       String    @map("recorded_by") @db.Uuid
+  secondBy         String?   @map("second_by") @db.Uuid
+  correctsId       String?   @map("corrects_id") @db.Uuid
+  correctionReason String?   @map("correction_reason")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id])
+  order       MedicineOrder @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  corrects    MedicineDose? @relation("DoseCorrection", fields: [tenantId, correctsId], references: [tenantId, id])
+  correctedBy MedicineDose? @relation("DoseCorrection")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, correctsId])
+  @@index([tenantId, orderId, at])
+  @@map("medicine_doses")
+  @@schema("hms")
+}
+
+/// Intake and output, in millilitres.
+model FluidEntry {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  admissionId      String   @map("admission_id") @db.Uuid
+  direction        String // IN, OUT
+  kind             String // ORAL, IV, BLOOD, TUBE_FEED / URINE, VOMIT, DRAIN, STOOL, ASPIRATE / OTHER
+  ml               Int
+  at               DateTime @db.Timestamptz(3)
+  note             String?
+  recordedBy       String   @map("recorded_by") @db.Uuid
+  correctsId       String?  @map("corrects_id") @db.Uuid
+  correctionReason String?  @map("correction_reason")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+  admission   Admission   @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  corrects    FluidEntry? @relation("FluidCorrection", fields: [tenantId, correctsId], references: [tenantId, id])
+  correctedBy FluidEntry? @relation("FluidCorrection")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, correctsId])
+  @@index([tenantId, admissionId, at])
+  @@map("fluid_entries")
+  @@schema("hms")
+}
+
+model ShiftHandover {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  admissionId String    @map("admission_id") @db.Uuid
+  shift       String // MORNING, EVENING, NIGHT: the shift that is ending
+  shiftDate   DateTime  @map("shift_date") @db.Date
+  situation   String
+  watchFor    String?   @map("watch_for")
+  toDo        String?   @map("to_do")
+  givenBy     String    @map("given_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  takenBy     String?   @map("taken_by") @db.Uuid
+  takenAt     DateTime? @map("taken_at") @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, admissionId, createdAt])
+  @@map("shift_handovers")
+  @@schema("hms")
+}
+
+/// The discharge while it is being prepared. One per stay.
+model DischargePlan {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  admissionId String    @map("admission_id") @db.Uuid
+  draft       Json?
+  version     Int       @default(0)
+  draftBy     String?   @map("draft_by") @db.Uuid
+  draftAt     DateTime? @map("draft_at") @db.Timestamptz(3)
+  wardChecks  Json?     @map("ward_checks")
+  wardBy      String?   @map("ward_by") @db.Uuid
+  wardAt      DateTime? @map("ward_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant    @relation(fields: [tenantId], references: [id])
+  admission Admission @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, admissionId])
+  @@map("discharge_plans")
+  @@schema("hms")
+}
+
+/// The emergency treatment log: what was seen and done, in order.
+model ErEntry {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  erVisitId  String   @map("er_visit_id") @db.Uuid
+  kind       String // NOTE, READINGS, TRIAGE, IDENTITY, WITHDRAWN
+  text       String?
+  vitals     Json?
+  at         DateTime @db.Timestamptz(3)
+  by         String   @db.Uuid
+  correctsId String?  @map("corrects_id") @db.Uuid
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  visit       ErVisit  @relation(fields: [tenantId, erVisitId], references: [tenantId, id])
+  corrects    ErEntry? @relation("ErCorrection", fields: [tenantId, correctsId], references: [tenantId, id])
+  correctedBy ErEntry? @relation("ErCorrection")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, correctsId])
+  @@index([tenantId, erVisitId, at])
+  @@map("er_entries")
+  @@schema("hms")
+}
+
+/// One of the three stops of the surgical safety checklist (packages/clinical-safety/src/surgery.ts).
+model SurgeryCheck {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  surgeryId  String   @map("surgery_id") @db.Uuid
+  phase      String // SIGN_IN, TIME_OUT, SIGN_OUT
+  answers    Json
+  note       String?
+  by         String   @db.Uuid
+  correctsId String?  @map("corrects_id") @db.Uuid
+  reason     String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant      Tenant        @relation(fields: [tenantId], references: [id])
+  surgery     Surgery       @relation(fields: [tenantId, surgeryId], references: [tenantId, id])
+  corrects    SurgeryCheck? @relation("CheckCorrection", fields: [tenantId, correctsId], references: [tenantId, id])
+  correctedBy SurgeryCheck? @relation("CheckCorrection")
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, correctsId])
+  @@map("surgery_checks")
   @@schema("hms")
 }

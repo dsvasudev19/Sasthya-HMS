@@ -421,6 +421,9 @@ importers:
       '@hms/billing-core':
         specifier: workspace:*
         version: link:../../packages/billing-core
+      '@hms/clinical-safety':
+        specifier: workspace:*
+        version: link:../../packages/clinical-safety
       '@hms/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
