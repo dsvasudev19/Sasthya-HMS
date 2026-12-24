@@ -9,7 +9,7 @@ const ADMIN_EMAIL = (process.env["PLATFORM_ADMIN_EMAIL"] ?? process.env["SUPERAD
 const ADMIN_PHONE = process.env["PLATFORM_ADMIN_PHONE"] ?? process.env["SUPERADMIN_PHONE"] ?? "9000000000";
 // No default password: this repository is public, so a built-in one would open every installation that forgot to change it.
 const GIVEN = process.env["PLATFORM_ADMIN_PASSWORD"] ?? process.env["SUPERADMIN_PASSWORD"];
-const problem = GIVEN === undefined ? null : passwordProblem(GIVEN);
+const problem = GIVEN === undefined ? null : passwordProblem(GIVEN, [ADMIN_EMAIL, ADMIN_PHONE]);
 if (problem) { console.error(`PLATFORM_ADMIN_PASSWORD: ${problem}`); process.exit(1); }
 const ADMIN_NAME = process.env["PLATFORM_ADMIN_NAME"] ?? "Swasthya Platform Admin";
 
@@ -33,6 +33,13 @@ async function seedPlatformAdmin() {
       data: { email: ADMIN_EMAIL, phone: ADMIN_PHONE, fullName: ADMIN_NAME, ...secret },
     });
   }
+
+  // For an operator who has lost both their phone and their recovery codes: they set the second step up again at the next sign-in.
+  if (process.env["PLATFORM_ADMIN_RESET_SECOND_STEP"] === "true") {
+    await db.identityMfa.deleteMany({ where: { identityId: identity.id } });
+    console.log("Two-step sign-in was reset for this operator.");
+  }
+  if (password) await db.session.updateMany({ where: { identityId: identity.id, endedAt: null }, data: { endedAt: new Date(), endedReason: "password_changed" } });
 
   await db.platformAdmin.upsert({
     where: { identityId: identity.id },
