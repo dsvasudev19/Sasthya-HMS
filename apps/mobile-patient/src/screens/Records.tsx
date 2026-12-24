@@ -17,7 +17,7 @@ export default function RecordsScreen() {
     setError(null)
     try { const r = await api<{ url: string }>(path, { method: 'POST' }); await Linking.openURL(r.url) } catch (e) { setError((e as Error).message) }
   }
-  useEffect(() => { api<Records>('/patient/records').then(setData).catch(() => setData({ consultations: [], labReports: [] })); api<NonNullable<typeof files>>('/patient/documents').then(setFiles).catch(() => setFiles([])) }, [])
+  useEffect(() => { api<Records>('/patient/records').then(setData).catch(() => setData({ consultations: [], labReports: [], scanReports: [] })); api<NonNullable<typeof files>>('/patient/documents').then(setFiles).catch(() => setFiles([])) }, [])
   return (
     <Screen>
       <Title>My records</Title>
@@ -69,6 +69,19 @@ export default function RecordsScreen() {
           </Card>
         ))}
         {data && data.labReports.length === 0 && <Muted>No lab reports released yet.</Muted>}
+      </View>
+      <Text style={{ fontWeight: '700', color: colors.ink }}>Scan reports</Text>
+      <View style={{ gap: 10 }}>
+        {data?.scanReports?.map((r) => (
+          <Card key={r.id} style={{ gap: 6 }}>
+            <Text style={{ fontWeight: '700', color: colors.ink }}>{r.study}</Text>
+            <Muted>{r.hospital.name} · {fmtDate(r.date)} · {r.accessionNo}</Muted>
+            {r.version > 1 ? <Text style={{ color: colors.red, fontWeight: '700' }}>Amended report, version {r.version}. This replaces what you saw before.{r.amendedBecause ? ` Reason: ${r.amendedBecause}` : ''}</Text> : null}
+            <Text style={{ color: colors.ink }}>{r.impression}</Text>
+            <Button title="Open report (PDF)" variant="ghost" onPress={() => open(`/patient/scans/${r.hospital.id}/${r.id}/link`)} />
+          </Card>
+        ))}
+        {data && !data.scanReports?.length && <Muted>No scan reports released yet.</Muted>}
       </View>
     </Screen>
   )

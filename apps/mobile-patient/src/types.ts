@@ -57,6 +57,7 @@ export interface Records {
     followUpOn: string | null
     items: { id: string; name: string; dose: string | null; frequency: string | null; durationDays: number | null; instructions: string | null; quantity: number }[]
   }[]
+  scanReports: { id: string; accessionNo: string; study: string; date: string; hospital: { id: string; name: string }; version: number; impression: string; amendedBecause: string | null }[]
   labReports: {
     id: string
     orderNo: string
