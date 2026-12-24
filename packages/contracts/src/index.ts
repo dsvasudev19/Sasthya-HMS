@@ -247,10 +247,12 @@ export const prescriptionItemInput = z.object({
   instructions: z.string().trim().max(160).optional(),
   quantity: z.number().int().min(1).max(1000).default(1),
 });
+/** In a note, an emptied box takes the reading out again: null is "remove", not sent is "leave". */
+const vitalsEdit = z.object(Object.fromEntries(Object.entries(vitalsSchema.shape).map(([k, v]) => [k, v.nullable()])) as { [K in keyof typeof vitalsSchema.shape]: z.ZodNullable<(typeof vitalsSchema.shape)[K]> });
 const noteFields = {
   complaints: z.string().trim().max(2000).optional(),
   findings: z.string().trim().max(4000).optional(),
-  vitals: vitalsSchema.optional(),
+  vitals: vitalsEdit.optional(),
   diagnosis: z.string().trim().max(1000).optional(),
   advice: z.string().trim().max(2000).optional(),
   items: z.array(prescriptionItemInput).max(30).optional(),

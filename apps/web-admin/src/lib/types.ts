@@ -289,25 +289,35 @@ export interface LabTest extends LabLimits {
   turnaroundHours?: number | null
   active?: boolean
 }
-export interface Consultation {
+export interface NoteVersion { complaints: string | null; findings: string | null; diagnosis: string | null; advice: string | null; followUpOn: string | null; vitals: Vitals | null; items: RxItem[] }
+export interface Amendment { version: number; reason: string; changed: string[]; before: NoteVersion & { signedAt: string }; amendedAt: string; amendedByName: string | null }
+export interface Consultation extends NoteVersion {
   id: string
-  complaints: string | null
-  vitals: Vitals | null
-  diagnosis: string | null
-  advice: string | null
-  followUpOn: string | null
+  vitalsAt?: string | null
+  vitalsByName?: string | null
   completedAt: string | null
+  doctorId: string | null
+  doctorName?: string | null
   rxNo?: string | null
-  items: RxItem[]
+  /** Counts the saves of a draft; a save names the one it started from. */
+  draftRev: number
+  savedAt: string | null
+  savedBy: string | null
+  savedByName?: string | null
+  noteVersion: number
+  amendments?: Amendment[]
   /** Alerts the doctor went ahead with, and why. */
   overrides?: { id: string; level: string; title: string; reason: string | null }[]
   labOrders: LabOrder[]
-  doctor?: { fullName: string | null } | null
 }
+export interface RunningMedicine { name: string; dose: string | null; frequency: string | null; durationDays: number; rxNo: string | null; until: string }
 export interface ConsultationBundle {
   appointment: AppointmentRow
   consultation: Consultation | null
-  history: (Consultation & { createdAt: string })[]
+  /** The last five signed visits, newest first. */
+  history: (NoteVersion & { id: string; completedAt: string; doctorName: string | null; rxNo: string | null })[]
+  running: RunningMedicine[]
+  nextVisit: { id: string; scheduledAt: string; doctor: { fullName: string | null } | null } | null
 }
 export interface Medicine {
   id: string

@@ -47,11 +47,11 @@ async function writeItems(tx: TenantTx, tenantId: string, consultationId: string
   await tx.prescriptionItem.deleteMany({ where: { consultationId } });
   if (items.length) await tx.prescriptionItem.createMany({ data: items.map((i, position) => ({ tenantId, consultationId, ...line(i), position })) });
 }
-/** New readings laid over the old ones. A box that is not sent keeps its value; which readings are new decides whose name and time they carry. */
-function withVitals(old: unknown, input: Vitals | undefined, by: string) {
+/** New readings laid over the old ones. A box that is not sent keeps its value, one sent as null loses it; which readings are new decides whose name and time they carry. */
+function withVitals(old: unknown, input: NoteInput["vitals"], by: string) {
   if (!input) return {};
-  const had = (old as Vitals | null) ?? {}, next = { ...had, ...input };
-  const moved = Object.entries(input).some(([k, v]) => v !== undefined && had[k] !== v);
+  const had = (old as Vitals | null) ?? {}, next = Object.fromEntries(Object.entries({ ...had, ...input }).filter(([, v]) => v !== null && v !== undefined));
+  const moved = Object.entries(input).some(([k, v]) => v !== undefined && (had[k] ?? null) !== v);
   return { vitals: next, ...(moved ? { vitalsAt: new Date(), vitalsBy: by } : {}) };
 }
 export function assertPressure(vitals: unknown) {
@@ -109,7 +109,7 @@ export async function amendNote(tx: TenantTx, o: { tenantId: string; id: string;
 
   const before = { complaints: c.complaints, findings: c.findings, vitals: c.vitals as Vitals | null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: day(c.followUpOn), items: c.items.map(line) };
   const changed: NoteField[] = (["complaints", "findings", "diagnosis", "advice"] as const).filter((k) => text[k] !== undefined && text[k] !== (before[k] ?? ""));
-  if (vitals && Object.entries(vitals).some(([k, v]) => v !== undefined && before.vitals?.[k] !== v)) changed.push("vitals");
+  if (vitals && Object.entries(vitals).some(([k, v]) => v !== undefined && (before.vitals?.[k] ?? null) !== v)) changed.push("vitals");
   if (followUpOn !== undefined && followUpOn !== before.followUpOn) changed.push("followUpOn");
   if (items && JSON.stringify(items.map(line)) !== JSON.stringify(before.items)) changed.push("items");
   if (!changed.length) throw httpError(400, "Nothing was changed", { code: "NOTHING_CHANGED" });

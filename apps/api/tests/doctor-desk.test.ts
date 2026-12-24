@@ -85,6 +85,7 @@ describe("the draft", () => {
     await ok(nurse, "PUT", `${v.at}/vitals`, { bpSystolic: 130, bpDiastolic: 84 });
     const c = await ok(doc, "PUT", `${v.at}/consultation`, { diagnosis: "Anaemia", vitals: { pulse: 88 }, expectedRev: 1 });
     assert.deepEqual(c.vitals, { bpSystolic: 130, bpDiastolic: 84, pulse: 88 });
+    assert.deepEqual((await ok(doc, "PUT", `${v.at}/consultation`, { vitals: { pulse: null, tempC: 37.2 }, expectedRev: 2 })).vitals, { bpSystolic: 130, bpDiastolic: 84, tempC: 37.2 }, "an emptied box takes the reading out");
     assert.equal((await call(nurse, "PUT", `${v.at}/vitals`, { bpDiastolic: 140 })).status, 400, "the lower pressure cannot end up above the upper one");
   });
 

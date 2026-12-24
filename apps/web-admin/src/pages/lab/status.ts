@@ -7,3 +7,6 @@ export const ORDER_STATUS = {
 } as const
 
 export const STATUS_WORD = { ORDERED: 'To collect', COLLECTED: 'Collected', RESULTED: 'To verify', RELEASED: 'Released', CANCELLED: 'Cancelled' } as const
+
+/** Where an order stands, for the person who asked for it. */
+export const STAND = { ORDERED: 'Sample to be taken', COLLECTED: 'In the laboratory', RESULTED: 'Results being checked', RELEASED: 'Report ready', CANCELLED: 'Cancelled' } as const
