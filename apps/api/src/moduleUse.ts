@@ -6,9 +6,10 @@ export interface ModuleUse { feature: Feature; label: string; /** It holds recor
 
 const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "cards"];
 /** Modules that are in no plan and keep records. Most hospitals never have them, so they are looked at by themselves and cost the others next to nothing. */
-const ADD_ONS: Feature[] = ["blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste"];
+const ADD_ONS: Feature[] = ["blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste", "radiology", "records"];
 type Row = Record<string, boolean | number>;
 const uses = (list: Feature[], r: Row): ModuleUse[] => list.map((feature) => ({ feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r[feature], activePatients: Number(r[`${feature}_n`] ?? 0) }));
+/** A case file opens by itself at every discharge, so only what somebody did with one counts. */
 async function addOnUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
   const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Row[]>`SELECT
     EXISTS (SELECT 1 FROM hms.blood_units) OR EXISTS (SELECT 1 FROM hms.blood_donors) OR EXISTS (SELECT 1 FROM hms.blood_requests) AS blood_bank,
@@ -20,7 +21,11 @@ async function addOnUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]
     EXISTS (SELECT 1 FROM hms.payroll_runs) AS payroll,
     EXISTS (SELECT 1 FROM hms.assets) OR EXISTS (SELECT 1 FROM hms.device_events) AS equipment,
     EXISTS (SELECT 1 FROM hms.instrument_sets) OR EXISTS (SELECT 1 FROM hms.surgery_items) AS cssd,
-    EXISTS (SELECT 1 FROM hms.waste_bags) OR EXISTS (SELECT 1 FROM hms.waste_accidents) AS waste`);
+    EXISTS (SELECT 1 FROM hms.waste_bags) OR EXISTS (SELECT 1 FROM hms.waste_accidents) AS waste,
+    EXISTS (SELECT 1 FROM hms.imaging_orders) AS radiology,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.imaging_orders WHERE status NOT IN ('RELEASED', 'CANCELLED')) AS radiology_n,
+    EXISTS (SELECT 1 FROM hms.mlc_cases) OR EXISTS (SELECT 1 FROM hms.birth_register) OR EXISTS (SELECT 1 FROM hms.death_register) OR EXISTS (SELECT 1 FROM hms.record_releases)
+      OR EXISTS (SELECT 1 FROM hms.record_movements) OR EXISTS (SELECT 1 FROM hms.record_file_items) OR EXISTS (SELECT 1 FROM hms.record_deficiencies) AS records`);
   return uses(ADD_ONS, r!);
 }
 

@@ -62,6 +62,8 @@ const AssetPage = page(() => import('./pages/plant/AssetPage'))
 const Equipment = page(() => import('./pages/plant/Equipment'))
 const SterileSupply = page(() => import('./pages/plant/Cssd'))
 const Waste = page(() => import('./pages/plant/Waste'))
+const Radiology = page(() => import('./pages/Radiology'))
+const Records = page(() => import('./pages/Records'))
 const WaitingScreens = page(() => import('./pages/WaitingScreens'))
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
@@ -108,6 +110,8 @@ export default function App() {
               <Route path="billing" element={<Billing />} />
               <Route path="consult/:appointmentId" element={<Consultation />} />
               <Route path="lab" element={<Lab />} />
+              <Route path="radiology" element={<Radiology />} />
+              <Route path="records" element={<Records />} />
               <Route path="documents" element={<Documents />} />
               <Route path="queue-display" element={<WaitingScreens />} />
               <Route path="checkin" element={<DeskPage />} />

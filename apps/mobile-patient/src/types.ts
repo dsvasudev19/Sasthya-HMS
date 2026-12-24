@@ -25,6 +25,8 @@ export interface Report {
   amendments: { version: number; date: string; reason: string; changes: { itemId: string; testName: string; from: string; to: string }[] }[]
   items: { id: string; testName: string; unit: string | null; refRange: string | null; resultValue: string | null; resultText: string | null; flag: Flag | null; notes: string | null }[]
 }
+/** A released scan report: what the doctor concluded. The whole report is in the PDF. */
+export interface ScanReport { id: string; accessionNo: string; study: string; date: string; hospital: Place; patient: Who | null; version: number; impression: string; amendedBecause: string | null }
 export interface Paper { id: string; kind: string; title: string; note: string | null; mimeType: string; fromPatient: boolean; createdAt: string; hospital: Place; patient: Who | null }
 export interface PatientCard { hospital: Place; patient: Who | null; cardNo: string; status: string; planName: string; type: 'INDIVIDUAL' | 'FAMILY'; members: string[]; coverage: { subscriptionId: string | null; endsAt: string | null; remaining: { inPerson: number; tele: number }; limits: { inPerson: number; tele: number } } | null }
 export interface Ask { token: string; createdAt: string; hospital: Place; patient: Who | null }

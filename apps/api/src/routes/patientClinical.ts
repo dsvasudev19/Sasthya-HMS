@@ -12,6 +12,7 @@ import { patientBillPdf } from "../patientBill";
 import { inUse } from "../patients";
 import { limit, throttleKey } from "../throttle";
 import { audit, KIND_TITLE, readUpload, uploadLimits } from "./documents";
+import { scanReport } from "./radiology";
 import { buildPrescription } from "./rx";
 import { ensureTeleSession } from "./tele";
 import { joinWindow, noVideo, teleJoinUrl } from "../tele";
@@ -21,7 +22,7 @@ import { httpError } from "../util";
 const both = z.object({ tenantId: z.string().uuid(), id: z.string().uuid() });
 
 /** What one of these links opens. */
-type What = "rx" | "doc" | "lab" | "bill";
+type What = "rx" | "doc" | "lab" | "scan" | "bill";
 const inline = (reply: FastifyReply, type: string, name: string, bytes: Buffer) =>
   reply.header("content-type", type).header("content-disposition", `inline; filename="${name.replace(/"/g, "")}"`).header("cache-control", "private, no-store").send(bytes);
 
@@ -34,9 +35,10 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   const check = async (tx: TenantTx, me: string, selfId: string, what: What, id: string): Promise<string> => {
     const of = what === "rx" ? (await tx.consultation.findFirst({ where: { id, completedAt: { not: null } }, select: { patientId: true } }))?.patientId
       : what === "doc" ? (await tx.patientDocument.findFirst({ where: { id, removedAt: null, visibleToPatient: true }, select: { patientId: true } }))?.patientId
+        : what === "scan" ? (await tx.imagingOrder.findFirst({ where: { id, status: "RELEASED" }, select: { patientId: true } }))?.patientId
         : what === "lab" ? (await tx.labOrder.findFirst({ where: { id, status: "RELEASED" }, select: { patientId: true } }))?.patientId
           : (await tx.invoice.findFirst({ where: { id, status: { not: "VOID" } }, select: { patientId: true } }))?.patientId;
-    if (!of || !(await mayOpen(tx, me, selfId, of))) throw httpError(404, { rx: "Prescription not found", doc: "Document not found", lab: "Report not found", bill: "Bill not found" }[what]);
+    if (!of || !(await mayOpen(tx, me, selfId, of))) throw httpError(404, { rx: "Prescription not found", doc: "Document not found", lab: "Report not found", scan: "Report not found", bill: "Bill not found" }[what]);
     return of;
   };
   const send = async (reply: FastifyReply, me: string, tenantId: string, what: What, id: string) => {
@@ -44,6 +46,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     if ((await tenantInfo(db, tenantId)).demo) markDemoPaper();
     const of = await withTenant(db, tenantId, (tx) => check(tx, me, self.patientId, what, id));
     if (what === "lab") { const r = await labReport(db, tenantId, { id, patientId: of, status: "RELEASED" }, false); return inline(reply, "application/pdf", `lab-report-${r.orderNo}.pdf`, r.pdf); }
+    if (what === "scan") { const r = await scanReport(db, tenantId, { id, patientId: of, status: "RELEASED" }, false); return inline(reply, "application/pdf", `report-${r.accessionNo}.pdf`, r.pdf); }
     if (what === "bill") { const b = await patientBillPdf(db, tenantId, id); return inline(reply, "application/pdf", `${b.name}.pdf`, b.pdf); }
     if (what === "rx") { const out = await withTenant(db, tenantId, (tx) => buildPrescription(db, tenantId, tx, id, { completedOnly: true })); return inline(reply, "application/pdf", `${out.name}.pdf`, out.bytes); }
     const doc = await withTenant(db, tenantId, async (tx) => { await audit(tx, tenantId, me, "document.view.patient", id); return tx.patientDocument.findUniqueOrThrow({ where: { id } }); });
@@ -104,11 +107,13 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   app.post("/patient/lab-reports/:tenantId/:id/link", linkRoute, linkTo("lab"));
   app.post("/patient/invoices/:tenantId/:id/link", linkRoute, linkTo("bill"));
 
+  app.post("/patient/scans/:tenantId/:id/link", linkRoute, linkTo("scan"));
+
   app.get("/dl/:token", async (req, reply) => {
     const { token } = z.object({ token: z.string().min(20).max(2000) }).parse(req.params);
     let c: { kind?: string; what?: string; tid?: string; rid?: string; sub?: string };
     try { c = app.jwt.verify(token); } catch { throw httpError(410, "This link has expired. Open it again from the app."); }
-    if (c.kind !== "dl" || !c.tid || !c.rid || !c.sub || !["rx", "doc", "lab", "bill"].includes(c.what ?? "")) throw httpError(403, "Not allowed");
+    if (c.kind !== "dl" || !c.tid || !c.rid || !c.sub || !["rx", "doc", "lab", "scan", "bill"].includes(c.what ?? "")) throw httpError(403, "Not allowed");
     return send(reply, c.sub, c.tid, c.what as What, c.rid);
   });
 

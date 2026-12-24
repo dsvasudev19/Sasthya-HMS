@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { prescriptionPdf } from "../pdf";
+import { getRecordSettings } from "../recordFile";
 import { staff, staffGuard } from "../guards";
 import { IN_ORDER } from "../safety";
 import { headOf } from "../tax";
@@ -35,6 +36,8 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
   // A signed prescription shows the allergies it was signed against; anything recorded since is added in its own line, never slipped in.
   const at = note.safetyCheck as { allergyStatus: string; allergies: { text: string }[] } | null;
   const then = at ? at.allergies.map((a) => a.text) : c.patient.allergies;
+  // The words stay as the doctor wrote them. Codes are added only where the hospital wants them on paper, and only to the version that stands.
+  const codes = !old && (await getRecordSettings(tx, tenantId)).printCodes ? (await tx.diagnosis.findMany({ where: { consultationId: c.id, endedAt: null, code: { not: null }, certainty: { not: "RULED_OUT" } }, orderBy: [{ role: "asc" }, { position: "asc" }] })).map((x) => `${x.code} ${x.text}`) : [];
   const since = at && !old ? c.patient.allergies.filter((a) => !then.some((t) => t.toLowerCase() === a.toLowerCase())) : [];
   const bytes = await prescriptionPdf({
     hospital: await headOf(tx, tenantId, c.appointment.branchId),
@@ -42,7 +45,7 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
     patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: then, allergyStatus: at?.allergyStatus ?? c.patient.allergyStatus, since, bloodGroup: c.patient.bloodGroup },
     safetyNotes: (old ? [] : c.overrides.filter((o) => o.rxVersion === c.rxVersion)).map((o) => ({ title: o.title, reason: o.reason })),
     date: c.completedAt ?? c.appointment.scheduledAt, rxNo: c.rxNo, signed, channel: c.appointment.channel, vitals: (note.vitals as Record<string, number> | null) ?? null,
-    complaints: note.complaints, findings: note.findings, diagnosis: note.diagnosis, advice: note.advice, followUpOn: note.followUpOn, items: note.items, qrPng, verifyCode: c.rxCode,
+    complaints: note.complaints, findings: note.findings, diagnosis: [note.diagnosis, codes.length ? `Codes: ${codes.join("; ")}` : null].filter(Boolean).join("\n") || null, advice: note.advice, followUpOn: note.followUpOn, items: note.items, qrPng, verifyCode: c.rxCode,
     correction: old ? { version: wanted, replacedBy: c.noteVersion } : made ? { version: wanted, at: made.amendedAt, by: by?.fullName ?? null, reason: made.reason, changed: made.changed.map((k) => FIELD_WORDS[k as NoteField] ?? k) } : undefined,
   });
   return { bytes, name: `${c.rxNo ?? `draft-${c.id.slice(0, 8)}`}${c.noteVersion > 1 ? `-v${wanted}` : ""}` };

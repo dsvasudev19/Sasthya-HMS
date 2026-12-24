@@ -6,7 +6,9 @@ import { whileOn } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { drawHead, type Letterhead } from "../letter";
 import { Paper } from "../paper";
+import { headOf } from "../tax";
 import { inUse, noteView } from "../patients";
 import { audit, dayOf, idParam, namesOf, nextNo, sendCsv, sendPdf, toDate } from "../plant";
 import { httpError } from "../util";
@@ -30,11 +32,11 @@ function sections(e: { eventNo: string; eventOn: Date; eventKind: string; seriou
   ];
 }
 
-async function eventPdf(title: string, body: ReturnType<typeof sections>): Promise<Buffer> {
+async function eventPdf(no: string, head: Letterhead, body: ReturnType<typeof sections>): Promise<Buffer> {
+  const title = `Device incident ${no}`;
   const p = new Paper("A4", title), L = 44, W = 507;
-  let y = 40;
+  let y = drawHead(p, { name: head.name, about: [head.branch, head.address], logo: head.logo, title: "Device incident", strong: no, right: [] }, { x: L, w: W, top: 36 });
   const room = (h: number) => { if (y + h > 790) { p.pdf.addPage(); y = 40; } };
-  y += p.text(title, L, y, { width: W, size: 14, bold: true, color: "#0f5a5b" });
   y += p.text("Filled from the hospital's records, in the order of the Medical Device Adverse Event Reporting Form (Materiovigilance Programme of India, version 1.2). The hospital sends the report itself. Reporting does not say who or what was at fault.", L, y, { width: W, size: 8, color: "#5b6470" }) + 10;
   for (const [name, rows] of body) {
     room(50); p.box(L, y, W, 17, "#e6f4f3"); p.text(name, L + 6, y + 3, { size: 9.5, bold: true, color: "#0f5a5b" }); y += 22;
@@ -128,7 +130,7 @@ export default async function deviceEventRoutes(app: FastifyInstance, { db }: { 
     const { id } = idParam.parse(req.params);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid }, select: { name: true } });
     const { e, branch } = await withTenant(db, staff(req).tid, async (tx) => { const e = await find(tx, req, id); await noteView(tx, req, "device_event.print", "device_event", id); return { e, branch: await tx.branch.findUniqueOrThrow({ where: { id: e.branchId } }) }; });
-    return sendPdf(reply, e.eventNo, await eventPdf(`Device incident ${e.eventNo}`, sections(e, e.form as DeviceForm, { name: [tenant.name, branch.name].filter((x, n, all) => all.indexOf(x) === n).join(", "), address: branch.address ?? "" })));
+    return sendPdf(reply, e.eventNo, await eventPdf(e.eventNo, await withTenant(db, staff(req).tid, (tx) => headOf(tx, staff(req).tid, e.branchId)), sections(e, e.form as DeviceForm, { name: [tenant.name, branch.name].filter((x, n, all) => all.indexOf(x) === n).join(", "), address: branch.address ?? "" })));
   });
   // Counts and dates for the safety committee. Nothing here names a patient.
   app.get("/equipment/incidents.csv", pre, async (req, reply) => {

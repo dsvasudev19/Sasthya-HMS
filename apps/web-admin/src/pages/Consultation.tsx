@@ -6,6 +6,8 @@ import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { AllergyEditor } from '../components/AllergyEditor'
 import LabAlerts from '../components/LabAlerts'
+import ScanAlerts from '../components/ScanAlerts'
+import PatientScans from '../components/ScanOrder'
 import NewAppointmentModal from '../components/NewAppointmentModal'
 import ScanModal from '../components/ScanModal'
 import { Load, Notice, Problem } from '../components/States'
@@ -162,7 +164,9 @@ function Visit({ b }: { b: ConsultationBundle }) {
         {tele && <div className="min-w-0 xl:sticky xl:top-28 xl:z-10 xl:col-start-2 xl:row-start-1 xl:self-start"><TeleCall appointmentId={a.id} locked={signed} wide={wide} onWide={() => setWide(!wide)} /></div>}
         <div className={clsx('min-w-0 space-y-5 xl:col-start-1 xl:row-start-1', tele && 'xl:row-span-2')}>
           {can('lab:read') && <div className="empty:hidden"><LabAlerts patientId={p.id} /></div>}
+          <div className="empty:hidden"><ScanAlerts patientId={p.id} /></div>
           {mainPart}
+          {here || signed ? <PatientScans patient={{ id: p.id, fullName: p.fullName }} from={{ appointmentId: a.id }} canOrder={here && doctor && !signed} /> : null}
         </div>
         <aside aria-label="Patient record" className={clsx('min-w-0 xl:col-start-2', tele && 'xl:row-start-2')}><SidePanel q={record} onScan={onScan} /></aside>
       </div>

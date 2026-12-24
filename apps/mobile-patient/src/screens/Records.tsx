@@ -5,17 +5,17 @@ import { Button, Card, Chips, Field, Muted, Note, Row, Screen, T, Tag } from '@h
 import { drName, More, PersonPick, Show, useGo, useGuard, useOpenFile, usePages } from '../bits'
 import { core } from '../core'
 import { useMe } from '../session'
-import type { Flag, Paper, Report, Rx } from '../types'
+import type { Flag, Paper, Report, Rx, ScanReport } from '../types'
 
 const flagKey = (f: Flag | null) => (f === null || f === 'NORMAL' ? null : ({ LOW: 'low', HIGH: 'high', CRITICAL_LOW: 'veryLow', CRITICAL_HIGH: 'veryHigh', ABNORMAL: 'unusual' } as const)[f] ?? 'unusual')
 export default function Records() {
-  const { me, t, err, lang } = useMe(), nav = useGo(), [kind, setKind] = useState<'rx' | 'lab' | 'papers'>('rx'), [who, setWho] = useState<string | null>(null), file = useOpenFile()
+  const { me, t, err, lang } = useMe(), nav = useGo(), [kind, setKind] = useState<'rx' | 'lab' | 'scan' | 'papers'>('rx'), [who, setWho] = useState<string | null>(null), file = useOpenFile()
   const of = who ? `patientId=${who}` : ''
-  const rx = usePages<Rx>(`/patient/records?only=visits${of && `&${of}`}`, (a) => a.consultations as Rx[], (r) => r.date), lab = usePages<Report>(`/patient/records?only=labs${of && `&${of}`}`, (a) => a.labReports as Report[], (r) => r.date), papers = usePages<Paper>(`/patient/documents${of && `?${of}`}`, (a) => a as Paper[], (r) => r.createdAt)
+  const rx = usePages<Rx>(`/patient/records?only=visits${of && `&${of}`}`, (a) => a.consultations as Rx[], (r) => r.date), lab = usePages<Report>(`/patient/records?only=labs${of && `&${of}`}`, (a) => a.labReports as Report[], (r) => r.date), scans = usePages<ScanReport>(`/patient/records?only=scans${of && `&${of}`}`, (a) => (a.scanReports ?? []) as ScanReport[], (r) => r.date), papers = usePages<Paper>(`/patient/documents${of && `?${of}`}`, (a) => a as Paper[], (r) => r.createdAt)
   const name = (p: { relation: string; name: string } | null) => (p && p.relation !== 'SELF' ? p.name : null)
   return (
-    <Screen onRefresh={async () => { await Promise.all([rx.d.reload(), lab.d.reload(), papers.d.reload()]) }}>
-      <Chips value={kind} onChange={setKind} options={[{ value: 'rx', label: t('prescriptions') }, { value: 'lab', label: t('labReports') }, { value: 'papers', label: t('papers') }]} />
+    <Screen onRefresh={async () => { await Promise.all([rx.d.reload(), lab.d.reload(), scans.d.reload(), papers.d.reload()]) }}>
+      <Chips value={kind} onChange={setKind} options={[{ value: 'rx', label: t('prescriptions') }, { value: 'lab', label: t('labReports') }, ...(scans.all.length || kind === 'scan' ? [{ value: 'scan' as const, label: t('scanReports') }] : []), { value: 'papers', label: t('papers') }]} />
       <PersonPick all value={who} onChange={setWho} hospitals={me.hospitals} />
       {file.error ? <Note tone="bad">{err(file.error)}</Note> : null}
       {kind === 'rx' ? <Show d={rx.d} isEmpty={() => !rx.all.length} empty={{ icon: 'medical-outline', title: t('noRx') }}>{() => (
@@ -40,6 +40,14 @@ export default function Records() {
           </Card>
         ))}<More p={lab} /></>
       )}</Show> : null}
+      {kind === 'scan' ? <><Muted>{t('askDoctor')}</Muted>{scans.all.map((r) => (
+        <Card key={r.id}>
+          <Row between><T bold>{r.study}</T>{r.version > 1 ? <Tag tone="warn" label={t('corrected')} /> : null}</Row><Muted>{[longDate(r.date, lang), name(r.patient), r.accessionNo, r.hospital.name].filter(Boolean).join(' · ')}</Muted>
+          {r.amendedBecause ? <Note tone="warn">{t('scanCorrected', { reason: r.amendedBecause })}</Note> : null}
+          <T>{r.impression}</T>
+          <Button small kind="ghost" icon="document-text" title={t('openPdf')} loading={file.busy === r.id} onPress={() => void file.open(`/patient/scans/${r.hospital.id}/${r.id}`, r.id)} />
+        </Card>
+      ))}<More p={scans} /></> : null}
       {kind === 'papers' ? (
         <>
           {me.hospitals.some((h) => h.takes.files) ? <Button kind="ghost" icon="cloud-upload" title={t('upload')} onPress={() => nav.open({ at: 'upload' })} /> : null}

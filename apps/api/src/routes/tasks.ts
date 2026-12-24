@@ -14,6 +14,7 @@ import { openLabOrders } from "../lab";
 import { wardInbox } from "../wardInbox";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { moduleInbox } from "../moduleInbox";
+import { imagingInbox, seesFindings } from "../imaging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -61,6 +62,14 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     // A query already has its own task. This brings back one that is late even if that task was closed or put aside.
     const late = await tx.claimQuery.findMany({ where: { answeredAt: null, dueOn: { lt: today }, claim: { branchId: { in: branchIds } } }, include: { claim: { select: { id: true, claimNo: true, patientId: true, payer: { select: { name: true } }, patient: { select: { fullName: true } } } } }, orderBy: { dueOn: "asc" }, take: 20 });
     for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${dayWords(q.dueOn!)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
+  }
+  if (can("radiology:read")) {
+    const slow = await tx.imagingOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["PERFORMED", "REPORTED"] }, performedAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, orderBy: { performedAt: "asc" }, take: 15 });
+    for (const o of slow) out.push({ key: `scan:${o.id}`, kind: "SCAN", title: `Scan report pending: ${o.accessionNo}`, detail: `${o.patient.fullName}'s ${o.studyName} was done over a day ago and the report is not released.`, href: `/radiology?order=${o.id}`, patientId: o.patientId, priority: "HIGH" });
+  }
+  if (can("records:manage")) {
+    const requests = await tx.recordRelease.findMany({ where: { branchId: { in: branchIds }, status: "REQUESTED", dueAt: { lt: new Date(now.getTime() + DAY) } }, orderBy: { dueAt: "asc" }, take: 15 });
+    for (const r of requests) out.push({ key: `release:${r.id}`, kind: "RECORDS", title: `Copies of records due: ${r.requestNo}`, detail: r.dueAt < now ? "The 72 hours are over." : "Less than a day is left of the 72 hours.", href: "/records?tab=copies", patientId: r.patientId, priority: r.dueAt < now ? "URGENT" : "HIGH" });
   }
   if (can("equipment:write")) {
     const today = new Date(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10));
@@ -172,6 +181,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
       }
       if (hasPermission(req, "ipd:read") && hasPermission(req, "clinical:read")) alerts.push(...(await wardInbox(tx, req)));
       if (seesResults(req)) alerts.push(...(await labInbox(tx, req)));
+      if (seesFindings(req)) alerts.push(...(await imagingInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`
           SELECT (SELECT count(*) FROM hms.medicines m LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${ids}::uuid[]) AND expiry_date > ${todayIst()}::date GROUP BY 1) b ON b.medicine_id = m.id WHERE m.active AND COALESCE(b.qty, 0) <= m.reorder_level) AS low,

@@ -2,7 +2,7 @@
 export const PAGE_NEEDS: Record<string, string[]> = {
   '/': [], '/patients': ['patients:read'], '/patient-requests': ['patients:write'], '/checkin': ['appointments:write'], '/appointments': ['appointments:read'], '/billing': ['billing:read'], '/packages': ['billing:read'], '/insurance': ['insurance:read'],
   '/executive': ['executive:read'], '/reports': ['reports:read'], '/organization': ['team:manage'], '/tasks': [], '/queue-display': ['settings:write'],
-  '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
+  '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/radiology': ['radiology:read'], '/records': ['records:read', 'records:mlc'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
   '/blood': ['blood:read'], '/diet': ['diet:read', 'diet:serve'], '/ambulance': ['ambulance:read'], '/payroll': ['payroll:read'], '/payslips': [],
   '/equipment': [], '/sterile-supply': ['cssd:read', 'cssd:use'], '/waste': ['waste:read'],
   '/staff': [], '/feedback': ['feedback:read'], '/exports': ['exports:read'], '/security': [], '/audit': ['audit:read'],

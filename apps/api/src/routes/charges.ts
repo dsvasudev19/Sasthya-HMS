@@ -212,7 +212,7 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // ── care given, not billed ──
-  const TYPES = ["CONSULTATION", "ER", "OT", "LAB", "PHARMACY", "IPD"] as const;
+  const TYPES = ["CONSULTATION", "ER", "OT", "LAB", "IMAGING", "PHARMACY", "IPD"] as const;
   type Type = (typeof TYPES)[number];
   interface Unbilled { type: Type; id: string; at: Date; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null; /** A stay whose final bill has not been raised. */ finalBill?: boolean }
 
@@ -239,6 +239,10 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
     const labs = await tx.labOrder.findMany({ where: { ...scope, createdAt: { gte: since }, invoiceId: null, status: { not: "CANCELLED" } }, include: { patient: who, items: { select: { id: true, testName: true, pricePaise: true } } }, orderBy: { createdAt: "desc" }, take: 300 });
     const onStay = new Set((await tx.admissionCharge.findMany({ where: { sourceType: "LAB", sourceId: { in: labs.flatMap((l) => l.items.map((i) => i.id)) } }, select: { sourceId: true } })).map((c) => c.sourceId));
     for (const l of labs) if (!l.items.some((i) => onStay.has(i.id))) out.push({ type: "LAB", id: l.id, at: l.createdAt, patient: person(l.patient), what: `${l.orderNo}: ${l.items.map((i) => i.testName).join(", ")}`, doctor: null, pendingPaise: l.items.reduce((a, i) => a + i.pricePaise, 0), branch: code(l.branchId) });
+    // A scan that was done and is on no bill: billed at the end of the visit, or nobody had priced it.
+    const scans = await tx.imagingOrder.findMany({ where: { ...scope, performedAt: { gte: since }, invoiceId: null, status: { not: "CANCELLED" } }, include: { patient: who }, orderBy: { performedAt: "desc" }, take: 300 });
+    const scansOnStay = new Set((await tx.admissionCharge.findMany({ where: { sourceType: "IMAGING", sourceId: { in: scans.map((s) => s.id) } }, select: { sourceId: true } })).map((c) => c.sourceId));
+    for (const s of scans) if (!scansOnStay.has(s.id)) out.push({ type: "IMAGING", id: s.id, at: s.performedAt!, patient: person(s.patient), what: `${s.accessionNo}: ${s.studyName}`, doctor: null, pendingPaise: s.pricePaise, branch: code(s.branchId) });
     const medicines = await tx.dispense.findMany({ where: { ...scope, createdAt: { gte: since }, invoiceId: null }, include: { patient: who, lines: { select: { amountPaise: true } } }, orderBy: { createdAt: "desc" }, take: 200 });
     for (const d of medicines) out.push({ type: "PHARMACY", id: d.id, at: d.createdAt, patient: d.patient ? person(d.patient) : { id: null, name: d.customerName ?? "Walk-in", patientNo: null }, what: "Medicines handed over", doctor: null, pendingPaise: d.lines.reduce((a, l) => a + l.amountPaise, 0), branch: code(d.branchId) });
     // Patients who have gone home without their final bill, however long ago.
@@ -290,6 +294,12 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
         if (a.billStatus !== "PENDING") throw httpError(409, "This has already been billed or settled. Refresh the list.", { code: "SETTLED" });
         invoice = (await raiseFinalBill(tx, req, a, finalBillInput.parse({ payment: input.payment }), tenantPrefix)).invoice;
         if (!invoice) throw httpError(409, "Nothing on this stay has a price. Say why there is no charge.", { code: "NOTHING_TO_BILL" });
+      } else if (type === "IMAGING") {
+        const o = await tx.imagingOrder.findFirstOrThrow({ where: { id, ...inScope(req) } });
+        const own = o.pricePaise === 0 ? (await priceLines(tx, req, input.items)).map((l) => ({ kind: "SERVICE" as const, ...l })) : [{ kind: "SERVICE" as const, description: o.studyName, quantity: 1, unitPaise: o.pricePaise }];
+        if (own.length === 0) throw httpError(409, "This scan has no price. Add what to charge for it.", { code: "NO_PRICE" });
+        invoice = await createInvoice(tx, { tenantId, tenantPrefix, branch: branchOf(req, o.branchId), patientId: o.patientId, source: "RADIOLOGY", createdBy: sub, payment: input.payment, note: o.accessionNo, lines: own });
+        await tx.imagingOrder.update({ where: { id }, data: { invoiceId: invoice.id } });
       } else if (type === "IPD") {
         await lockAdmission(tx, id, req.access!.branchIds);
         const a = await tx.admission.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { charges: { where: { status: "PENDING" }, include: { feeItem: true } } } });

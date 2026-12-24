@@ -9,6 +9,9 @@ import LabAlerts from '../../components/LabAlerts'
 import PatientPackages from '../../components/PatientPackages'
 import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
+import Diagnoses from '../../components/Diagnoses'
+import ScanAlerts from '../../components/ScanAlerts'
+import PatientScans from '../../components/ScanOrder'
 import Select from '../../components/Select'
 import { Load, Pill, Problem, Tabs } from '../../components/States'
 import { Button, Fact, Field, inputCls, Modal, PageHeader, RowMenu, toast } from '../../components/ui'
@@ -53,6 +56,18 @@ const Card = ({ title, go, children }: { title: string; go?: { label: string; op
 )
 
 type Tab = 'overview' | 'observations' | 'medicines' | 'fluids' | 'notes' | 'handover' | 'discharge' | 'record'
+/** What the patient came in with, and what it turned out to be, with their codes: medical records codes the stay by the final one. */
+function CodedDiagnoses({ id, open }: { id: string; open: boolean }) {
+  const { can, hasFeature, isReadOnly } = useAuth(), [stage, setStage] = useState<'PROVISIONAL' | 'FINAL'>(open ? 'PROVISIONAL' : 'FINAL')
+  if (!hasFeature('records') && !isReadOnly('records')) return null
+  return (
+    <Card title="Coded diagnoses">
+      <div className="mb-3 flex gap-2" role="group" aria-label="Which diagnoses">{([['PROVISIONAL', 'On admission'], ['FINAL', 'Final']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={stage === k} onClick={() => setStage(k)} className={clsx('min-h-9 rounded-lg px-3 text-sm outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200', stage === k ? 'bg-brand-700 font-semibold text-white ring-brand-700' : 'bg-white ring-line hover:bg-surface')}>{l}</button>)}</div>
+      <Diagnoses key={stage} path={`/ipd/admissions/${id}/diagnoses`} stage={stage} title={stage === 'FINAL' ? 'Final diagnosis' : 'Diagnosis on admission'} canEdit={hasFeature('records') && can('clinical:write', 'records:code')} />
+    </Card>
+  )
+}
+
 export default function AdmissionDetail() {
   const { id = '' } = useParams()
   const q = useQuery({ queryKey: ['ipd', 'admission', id], queryFn: () => api<Adm>(`/ipd/admissions/${id}`), refetchInterval: 60_000 })
@@ -89,6 +104,7 @@ function Stay({ a }: { a: Adm }) {
         {open && w?.alert && <AlertBar a={a} alert={w.alert} points={latest?.score?.points} />}
         {clinical && obs.error && !obs.data && <Problem error={obs.error} retry={() => void obs.refetch()} />}
         {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
+        <ScanAlerts patientId={a.patient.id} />
         {clinical && <Tabs value={tab} onChange={setTab} tabs={tabs} />}
         {tab === 'observations' && <Observations a={a} />}
         {tab === 'medicines' && <Medicines a={a} />}
@@ -109,6 +125,8 @@ function Stay({ a }: { a: Adm }) {
                   <ul className="divide-y divide-line">{due.map(({ o, s }) => <li key={`${o.id}-${s.dueAt}`} className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"><span className={clsx('w-20 shrink-0 font-semibold tabular-nums', s.state === 'LATE' ? 'text-red-700' : 'text-amber-800')}>{fmtTime(s.dueAt)}</span><span className="min-w-0 flex-1"><b>{o.name}</b> {o.dose}, {how(o.route)}{s.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(s.dueAt))} late</span>}</span>{chart.data.may.give && <Button size="sm" variant="ghost" onClick={() => setGiving({ orderId: o.id, name: o.name, dose: o.dose, route: o.route, instructions: o.instructions, secondCheck: o.secondCheck, dueAt: s.dueAt })}>Give</Button>}</li>)}</ul>)}
               </Card>}
               {clinical && <Card title="Latest note" go={{ label: 'All notes', open: () => setTab('notes') }}>{lastNote ? <><p className="line-clamp-6 whitespace-pre-wrap">{lastNote.text}</p><p className="mt-1 text-xs text-muted">{lastNote.author}, {when(lastNote.recordedAt)}</p></> : <p className="text-muted">Nothing written yet.</p>}</Card>}
+              {clinical && <CodedDiagnoses id={a.id} open={open} />}
+              <PatientScans patient={{ id: a.patient.id, fullName: a.patient.fullName }} from={{ admissionId: a.id }} canOrder={open} only={(x) => x.admissionId === a.id} />
             </div>
             <aside className="space-y-4">
               {can('billing:read') ? <AccountPanel stay={a} /> : <RunningCharges admissionId={a.id} open={open} />}

@@ -19,7 +19,7 @@ import { ageIn } from "../lab";
 import { chargeForModule, uncharge } from "../moduleCharge";
 import { staffNames } from "../names";
 import { inUse } from "../patients";
-import { issuerOf } from "../tax";
+import { headOf } from "../tax";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -452,10 +452,10 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
     const o = await run(req, async (tx) => {
       const x = await tx.bloodIssue.findFirst({ where: { id, ...inScope(req) }, include: { unit: true, patient: { select: PATIENT }, crossmatch: true, override: true, request: true } });
       if (!x) throw httpError(404, "Issued unit not found");
-      return { x, centre: await tx.bloodCentre.findFirst({ where: { branchId: x.branchId } }), seller: (await issuerOf(tx, tenantId, x.branchId)).seller };
+      return { x, centre: await tx.bloodCentre.findFirst({ where: { branchId: x.branchId } }), hospital: await headOf(tx, tenantId, x.branchId) };
     });
     const who = await staffNames(db, [o.x.issuedBy, o.x.crossmatch?.testedBy, o.x.override?.doctorId, o.x.request.requestedBy]);
-    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="blood-${o.x.unit.unitNo.replace(/[^\w-]/g, "-")}.pdf"`).send(await compatibilityPdf(o.x, o.centre, o.seller, who));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="blood-${o.x.unit.unitNo.replace(/[^\w-]/g, "-")}.pdf"`).send(await compatibilityPdf(o.x, o.centre, o.hospital, who));
   });
 
   /** Two people, each signed in as themselves, read the wristband and the bag. What they read is compared here and not on the screen. */

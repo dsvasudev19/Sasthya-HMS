@@ -163,6 +163,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.admissionCharge.deleteMany();
     await tx.advanceAllocation.deleteMany();
     await tx.advanceRefund.deleteMany();
+    for (const t of ["imagingFile", "imagingAlert", "imagingReport", "imagingFormF", "imagingOrder", "imagingRoom", "imagingStudy", "codeFavourite", "diagnosisCode", "codeSet", "diagnosis", "procedureDone", "recordDeficiency", "recordFileItem", "recordMovement", "recordAmendment", "recordRelease", "recordFile", "registerChange", "mlcCase", "birthEntry", "deathEntry"] as const) await (tx[t] as { deleteMany(): Promise<unknown> }).deleteMany();
     await tx.claimEvent.deleteMany();
     await tx.claim.deleteMany();
     await tx.patientPolicy.deleteMany();

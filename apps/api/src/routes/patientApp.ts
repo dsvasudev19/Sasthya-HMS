@@ -303,24 +303,29 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     });
   });
 
-  // Prescriptions from completed visits and released lab reports, across the patient's hospitals.
+  // Prescriptions from completed visits and released lab and scan reports, across the patient's hospitals.
   app.get("/patient/records", { preHandler: patientGuard }, async (req) => {
-    const q = page.extend({ only: z.enum(["visits", "labs"]).optional() }).parse(req.query);
+    const q = page.extend({ only: z.enum(["visits", "labs", "scans"]).optional() }).parse(req.query);
     const parts = await eachHospital(db, req, q, async (tx, h) => {
       const hospital = { id: h.tenant.id, name: h.tenant.name };
-      const consultations = q.only === "labs" ? [] : await tx.consultation.findMany({
+      const consultations = q.only === "labs" || q.only === "scans" ? [] : await tx.consultation.findMany({
         where: { patientId: { in: h.ids }, completedAt: q.before && q.only ? { lt: q.before } : { not: null } },
         include: { items: { orderBy: IN_ORDER }, doctor: { select: { fullName: true } } },
         orderBy: { completedAt: "desc" },
         take: q.limit,
       });
-      const labReports = q.only === "visits" ? [] : await tx.labOrder.findMany({
+      const labReports = q.only === "visits" || q.only === "scans" ? [] : await tx.labOrder.findMany({
         where: { patientId: { in: h.ids }, status: "RELEASED", ...(q.before && q.only ? { releasedAt: { lt: q.before } } : {}) },
         include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } },
         orderBy: { releasedAt: "desc" },
         take: q.limit,
       });
+      const scans = q.only === "visits" || q.only === "labs" ? [] : await tx.imagingOrder.findMany({
+        where: { patientId: { in: h.ids }, status: "RELEASED", ...(q.before && q.only ? { releasedAt: { lt: q.before } } : {}) },
+        include: { reports: { where: { reportVersion: { not: null } }, orderBy: { revision: "desc" }, take: 1 } }, orderBy: { releasedAt: "desc" }, take: q.limit,
+      });
       return {
+        scanReports: scans.map((o) => ({ id: o.id, accessionNo: o.accessionNo, study: o.studyName, date: o.releasedAt, hospital, patient: h.of(o.patientId), version: o.reportVersion, impression: o.reports[0]?.impression ?? "", amendedBecause: o.reportVersion > 1 ? o.reports[0]?.reason ?? null : null })),
         consultations: consultations.map((c) => ({ id: c.id, rxNo: c.rxNo, date: c.completedAt, hospital, patient: h.of(c.patientId), doctor: c.doctor?.fullName ?? null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, vitals: c.vitals, items: c.items, version: c.noteVersion })),
         // Only what the printed report says. An amended report says so, why, and what each value was before.
         labReports: labReports.map((o) => ({
@@ -332,6 +337,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     });
     return {
       consultations: parts.flatMap((p) => p.consultations).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)).slice(0, q.limit),
+      scanReports: parts.flatMap((p) => p.scanReports).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)).slice(0, q.limit),
       labReports: parts.flatMap((p) => p.labReports).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)).slice(0, q.limit),
     };
   });

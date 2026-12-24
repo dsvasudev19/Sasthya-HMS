@@ -1,26 +1,17 @@
-/**
- * Common diagnoses offered while a diagnosis is typed. ICD-10-CM, the United States' clinical modification of ICD-10, kept by CDC/NCHS: each code and
- * title is as given by the US National Library of Medicine's service (https://clinicaltables.nlm.nih.gov/apidoc/icd10cm/v3/doc.html), read 24 Dec 2026.
- * WHO's own ICD-10 is licensed by WHO and is not here. A diagnosis can always be typed in the doctor's own words, without a code.
- */
-export const DIAGNOSES: { code: string; title: string; /** What people call it, only to find it. */ also?: string }[] = [
-  { code: 'R50.9', title: 'Fever, unspecified' }, { code: 'R53.83', title: 'Other fatigue', also: 'weakness tiredness' }, { code: 'B34.9', title: 'Viral infection, unspecified', also: 'viral fever' },
-  { code: 'Z00.00', title: 'Encounter for general adult medical examination without abnormal findings', also: 'check-up healthy' }, { code: 'A09', title: 'Infectious gastroenteritis and colitis, unspecified', also: 'loose motions diarrhoea diarrhea' },
-  { code: 'A90', title: 'Dengue fever [classical dengue]' }, { code: 'A01.00', title: 'Typhoid fever, unspecified', also: 'enteric' }, { code: 'J06.9', title: 'Acute upper respiratory infection, unspecified', also: 'urti cold cough' },
-  { code: 'J00', title: 'Acute nasopharyngitis [common cold]' }, { code: 'J02.9', title: 'Acute pharyngitis, unspecified', also: 'sore throat' }, { code: 'J20.9', title: 'Acute bronchitis, unspecified', also: 'cough' },
-  { code: 'J45.909', title: 'Unspecified asthma, uncomplicated', also: 'wheeze' }, { code: 'J44.9', title: 'Chronic obstructive pulmonary disease, unspecified', also: 'copd' }, { code: 'J18.9', title: 'Pneumonia, unspecified organism' },
-  { code: 'J30.9', title: 'Allergic rhinitis, unspecified', also: 'sneezing' }, { code: 'I10', title: 'Essential (primary) hypertension', also: 'bp high blood pressure htn' },
-  { code: 'I25.10', title: 'Atherosclerotic heart disease of native coronary artery without angina pectoris', also: 'ihd cad' }, { code: 'I20.9', title: 'Angina pectoris, unspecified', also: 'chest pain' }, { code: 'I50.9', title: 'Heart failure, unspecified', also: 'ccf' },
-  { code: 'E11.9', title: 'Type 2 diabetes mellitus without complications', also: 'sugar dm t2dm' }, { code: 'E11.65', title: 'Type 2 diabetes mellitus with hyperglycemia', also: 'sugar dm uncontrolled hyperglycaemia' }, { code: 'E10.9', title: 'Type 1 diabetes mellitus without complications', also: 'sugar dm' },
-  { code: 'E03.9', title: 'Hypothyroidism, unspecified', also: 'thyroid' }, { code: 'E78.5', title: 'Hyperlipidemia, unspecified', also: 'cholesterol hyperlipidaemia' }, { code: 'E66.9', title: 'Obesity, unspecified' },
-  { code: 'K29.70', title: 'Gastritis, unspecified, without bleeding', also: 'acidity' }, { code: 'K21.9', title: 'Gastro-esophageal reflux disease without esophagitis', also: 'gerd acidity heartburn' }, { code: 'K30', title: 'Functional dyspepsia', also: 'indigestion gas' },
-  { code: 'K58.9', title: 'Irritable bowel syndrome, unspecified', also: 'ibs' }, { code: 'K59.00', title: 'Constipation, unspecified' }, { code: 'K76.0', title: 'Fatty (change of) liver, not elsewhere classified', also: 'nafld' },
-  { code: 'R51.9', title: 'Headache, unspecified' }, { code: 'G43.909', title: 'Migraine, unspecified, not intractable, without status migrainosus' }, { code: 'G44.209', title: 'Tension-type headache, unspecified, not intractable' }, { code: 'R42', title: 'Dizziness and giddiness', also: 'vertigo' },
-  { code: 'M54.50', title: 'Low back pain, unspecified', also: 'backache lumbago' }, { code: 'M54.2', title: 'Cervicalgia', also: 'neck pain' }, { code: 'M79.10', title: 'Myalgia, unspecified site', also: 'body ache' },
-  { code: 'N39.0', title: 'Urinary tract infection, site not specified', also: 'uti urine infection' }, { code: 'N20.0', title: 'Calculus of kidney', also: 'kidney stone' }, { code: 'N20.1', title: 'Calculus of ureter', also: 'stone' }, { code: 'N18.9', title: 'Chronic kidney disease, unspecified', also: 'ckd' },
-  { code: 'L30.9', title: 'Dermatitis, unspecified', also: 'eczema' }, { code: 'L50.9', title: 'Urticaria, unspecified', also: 'hives rash' }, { code: 'B35.9', title: 'Dermatophytosis, unspecified', also: 'ringworm tinea fungal' }, { code: 'L70.0', title: 'Acne vulgaris', also: 'pimples' },
-  { code: 'D50.9', title: 'Iron deficiency anemia, unspecified', also: 'anaemia' }, { code: 'H10.9', title: 'Unspecified conjunctivitis', also: 'red eye' }, { code: 'H66.90', title: 'Otitis media, unspecified, unspecified ear', also: 'ear infection' },
-]
+import { SHORT_LIST } from '@hms/contracts'
+
+/** What people call a diagnosis on the short list (packages/contracts/src/diagnosisCodes.ts says where that list comes from), only to find it. */
+const ALSO: Record<string, string> = {
+  'R53.83': 'weakness tiredness', 'B34.9': 'viral fever', 'Z00.00': 'check-up healthy', A09: 'loose motions diarrhoea diarrhea', 'A01.00': 'enteric',
+  'J06.9': 'urti cold cough', 'J02.9': 'sore throat', 'J20.9': 'cough', 'J45.909': 'wheeze', 'J44.9': 'copd', 'J30.9': 'sneezing',
+  I10: 'bp high blood pressure htn', 'I25.10': 'ihd cad', 'I20.9': 'chest pain', 'I50.9': 'ccf', 'E11.9': 'sugar dm t2dm',
+  'E11.65': 'sugar dm uncontrolled hyperglycaemia', 'E10.9': 'sugar dm', 'E03.9': 'thyroid', 'E78.5': 'cholesterol hyperlipidaemia',
+  'K29.70': 'acidity', 'K21.9': 'gerd acidity heartburn', K30: 'indigestion gas', 'K58.9': 'ibs', 'K76.0': 'nafld', R42: 'vertigo',
+  'M54.50': 'backache lumbago', 'M54.2': 'neck pain', 'M79.10': 'body ache', 'N39.0': 'uti urine infection', 'N20.0': 'kidney stone', 'N20.1': 'stone',
+  'N18.9': 'ckd', 'L30.9': 'eczema', 'L50.9': 'hives rash', 'B35.9': 'ringworm tinea fungal', 'L70.0': 'pimples', 'D50.9': 'anaemia',
+  'H10.9': 'red eye', 'H66.90': 'ear infection',
+}
+const DIAGNOSES = SHORT_LIST.map((d) => ({ code: d.code, title: d.title, also: ALSO[d.code] }))
 export const findDiagnoses = (q: string, take = 7) => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   return words.length ? DIAGNOSES.filter((d) => { const t = `${d.code} ${d.code.replace('.', '')} ${d.title} ${d.also ?? ''}`.toLowerCase(); return words.every((w) => t.includes(w)) }).slice(0, take) : []

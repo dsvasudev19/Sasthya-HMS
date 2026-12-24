@@ -1,4 +1,5 @@
-import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
+import PDFDocument from "./pdfDoc";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { addDaysTo, istDate, ymdSchema } from "@hms/contracts";
@@ -45,17 +46,15 @@ export const rs = (paise: number) => (paise / 100).toFixed(2);
 /** Sticky labels of the size the sample labels use, for a machine, an instrument set or a waste bag. */
 export async function labelPdf(o: { code: string; title: string; lines: string[]; copies?: number }): Promise<Buffer> {
   const barcode = await barcodePng(o.code, { height: 10 });
-  // The built-in fonts print Latin letters only; the number and its barcode are what the label is for.
-  const plain = (s: string) => s.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").trim();
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: o.code, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: o.code, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     for (let i = 0; i < (o.copies ?? 1); i++) {
       pdf.addPage({ size: [180, 90], margin: 0 });
-      pdf.fillColor("#000").font("Helvetica-Bold").fontSize(9).text(plain(o.title), 6, 5, { width: 168, height: 11, ellipsis: true });
+      pdf.fillColor("#000").font("Helvetica-Bold").fontSize(9).text(o.title, 6, 5, { width: 168, height: 11, ellipsis: true });
       pdf.font("Helvetica").fontSize(7);
-      o.lines.slice(0, 2).forEach((l, n) => pdf.text(plain(l), 6, 17 + n * 9, { width: 168, height: 9, ellipsis: true }));
+      o.lines.slice(0, 2).forEach((l, n) => pdf.text(l, 6, 17 + n * 9, { width: 168, height: 9, ellipsis: true }));
       pdf.image(barcode, 10, 38, { width: 160, height: 40 });
       pdf.font("Helvetica-Bold").fontSize(7.5).text(o.code, 6, 80, { width: 168, align: "center", lineBreak: false });
     }

@@ -1,13 +1,14 @@
+import { createHash } from "node:crypto";
 import { createDb, withTenant, type PrismaClient } from "@hms/db";
 import { createBlobs, createFileStore, type Blobs, type SealedStore } from "./storage";
 
 /** Every stored file of every hospital, a page at a time, whatever the hospital's status: papers outlive the account. */
 export async function* storedKeys(db: PrismaClient, page = 200): AsyncGenerator<string> {
-  for (const t of await db.tenant.findMany({ select: { id: true }, orderBy: { id: "asc" } })) for (const kind of ["patients", "equipment"] as const) {
+  for (const t of await db.tenant.findMany({ select: { id: true }, orderBy: { id: "asc" } })) for (const kind of ["patients", "equipment", "scans"] as const) {
     let after: string | undefined;
     for (;;) {
       const next = { select: { id: true, storageKey: true }, orderBy: { id: "asc" as const }, take: page, ...(after ? { cursor: { id: after }, skip: 1 } : {}) };
-      const rows = await withTenant(db, t.id, (tx) => (kind === "patients" ? tx.patientDocument.findMany(next) : tx.assetDocument.findMany(next)));
+      const rows = await withTenant(db, t.id, (tx) => (kind === "patients" ? tx.patientDocument.findMany(next) : kind === "equipment" ? tx.assetDocument.findMany(next) : tx.imagingFile.findMany(next)));
       for (const r of rows) yield r.storageKey;
       if (rows.length < page) break;
       after = rows.at(-1)!.id;
@@ -22,9 +23,10 @@ export async function eachFile(db: PrismaClient, work: (key: string) => Promise<
 }
 export const reseal = (db: PrismaClient, store: SealedStore) => eachFile(db, (k) => store.reseal(k));
 /** Opens every file, so a missing or damaged one is found before somebody needs it. */
-export const verify = (db: PrismaClient, store: SealedStore) => eachFile(db, async (k) => { await store.get(k); return false; });
+export const verify = (db: PrismaClient, store: SealedStore) => eachFile(db, async (k) => { for await (const _ of await store.getStream(k)) { /* each piece is checked as it comes */ } return false; });
+const print = async (b: Blobs, key: string) => { const h = createHash("sha256"); for await (const c of await b.getStream(key)) h.update(c as Buffer); return h.digest("hex"); };
 /** Copies the encrypted files as they are, skipping those already there and equal. */
-export const copy = (db: PrismaClient, from: Blobs, to: Blobs) => eachFile(db, async (k) => { const b = await from.get(k); const have = await to.get(k).catch(() => null); if (have?.equals(b)) return false; await to.put(k, b); return true; });
+export const copy = (db: PrismaClient, from: Blobs, to: Blobs) => eachFile(db, async (k) => { const had = await print(to, k).catch(() => null); if (had && had === (await print(from, k))) return false; await to.putStream(k, await from.getStream(k)); return true; });
 
 const [, script, command, target] = process.argv;
 if (script && /documentsCli\.(ts|js)$|documents\.js$/.test(script)) {

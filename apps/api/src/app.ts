@@ -74,6 +74,10 @@ import abdmRoutes from "./routes/abdm";
 import abdmGatewayRoutes from "./routes/abdmGateway";
 import type { AbdmGateway } from "./abdm/gateway";
 import scanRoutes from "./routes/scan";
+import radiologyRoutes from "./routes/radiology";
+import imagingFileRoutes from "./routes/imagingFiles";
+import recordsRoutes from "./routes/records";
+import codingRoutes from "./routes/coding";
 import setupRoutes from "./routes/setup";
 import rateLimit from "@fastify/rate-limit";
 import safetyRoutes from "./routes/safety";
@@ -158,7 +162,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
     }
     const status = err.statusCode ?? 500;
     if (status >= 500) { _req.log.error({ err }, "request failed"); noteError(_req, err); }
-    return reply.code(status).send({ error: status >= 500 && !(status === 503 && err.statusCode) ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
+    return reply.code(status).send({ error: status >= 500 && !([502, 503].includes(status) && err.statusCode) ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
   });
 
   if (opts.systemLog !== false) registerRequestLogging(app);
@@ -217,6 +221,10 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(surgerySupplyRoutes, { db });
   await app.register(wasteRoutes, { db });
   await app.register(historyRoutes, { db });
+  await app.register(radiologyRoutes, { db, secret: opts.jwtSecret });
+  await app.register(imagingFileRoutes, { db, store, secret: opts.jwtSecret });
+  await app.register(codingRoutes, { db });
+  await app.register(recordsRoutes, { db });
   await app.register(safetyRoutes, { db });
   await app.register(shortcutRoutes, { db });
   await app.register(analyticsRoutes, { db });

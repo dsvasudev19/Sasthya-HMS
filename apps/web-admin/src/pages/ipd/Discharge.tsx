@@ -1,3 +1,4 @@
+import DiagnosisBox from '../../components/DiagnosisBox'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Check, Circle, FileText, LogOut, Plus, ReceiptText, X } from 'lucide-react'
@@ -167,7 +168,7 @@ function Writing({ a, plan, openAccount, onDone }: { a: Adm; plan: Plan; openAcc
       {d.state.clash && <Notice title={`${d.state.clash.who}.`}><p>Only one version can stay.</p><div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="ghost" onClick={d.theirs}>Use theirs</Button><Button size="sm" variant="ghost" onClick={d.mine}>Keep mine</Button></div></Notice>}
       <Hold m={go} className="space-y-4">
         <Part n={1} title="Summary" done={written} note={written ? 'Written' : 'For the patient and the next doctor'}>
-          <div className="grid gap-3 sm:grid-cols-2"><Field label="Outcome" group><Select value={f.type} onChange={(type) => set({ type })} ariaLabel="Outcome" options={OUTCOMES.map(([value, label]) => ({ value, label }))} /></Field><Field label="Final diagnosis" required><input className={inputCls} maxLength={300} value={f.diagnosis} onChange={(e) => set({ diagnosis: e.target.value })} /></Field></div>
+          <div className="grid gap-3 sm:grid-cols-2"><Field label="Outcome" group><Select value={f.type} onChange={(type) => set({ type })} ariaLabel="Outcome" options={OUTCOMES.map(([value, label]) => ({ value, label }))} /></Field><Field label="Final diagnosis" required group><DiagnosisBox label="Final diagnosis" max={300} value={f.diagnosis} onChange={(diagnosis) => set({ diagnosis })} last={a.provisionalDiagnosis} /></Field></div>
           {area('course', 'Course in hospital', 4, 'Why the patient came, what was found, how it went', 3000)}
           {area('treatment', dead ? 'Treatment given' : 'Treatment and procedures', 3, 'IV fluids, antibiotics for 3 days, appendix removed on 22 Dec', 3000)}
           {!dead && <>

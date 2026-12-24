@@ -1,3 +1,6 @@
+import Diagnoses from '../../components/Diagnoses'
+import ScanAlerts from '../../components/ScanAlerts'
+import PatientScans from '../../components/ScanOrder'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { AlertTriangle, ArrowLeft, HeartPulse, IdCard, Pill as PillIcon, StickyNote } from 'lucide-react'
@@ -99,7 +102,7 @@ function Log({ d }: { d: Detail }) {
 
 /** One emergency patient: who, how urgent, what was done, and what comes next. */
 export default function VisitPage({ id, doing }: { id: string; doing: (v: Visit) => Doing }) {
-  const { can } = useAuth(), q = useQuery({ queryKey: ['er', 'visit', id], queryFn: () => api<Detail>(`/er/visits/${id}`), refetchInterval: 20_000 }), [form, setForm] = useState<'note' | 'readings' | 'medicine'>('note')
+  const { can, hasFeature, isReadOnly } = useAuth(), q = useQuery({ queryKey: ['er', 'visit', id], queryFn: () => api<Detail>(`/er/visits/${id}`), refetchInterval: 20_000 }), [form, setForm] = useState<'note' | 'readings' | 'medicine'>('note')
   const back = <Link to="/emergency" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Emergency board</Link>
   if (!q.data) return <div><div className="mb-3 text-sm text-muted">{back}</div><Load q={q} what="This visit" /></div>
   const d = q.data, open = isOpen(d), treats = can('er:treat'), sees = treats || can('clinical:read'), act = doing(d)
@@ -118,6 +121,9 @@ export default function VisitPage({ id, doing }: { id: string; doing: (v: Visit)
             <section aria-label="Treatment log" className="min-w-0"><h2 className="mb-2 text-sm font-semibold">Treatment log{open ? '' : `, ${fmtDate(d.arrivedAt)}`}</h2><Log d={d} /></section>
           </div>
         )}
+        {d.patient && <ScanAlerts patientId={d.patient.id} />}
+        {d.patient && can('clinical:read') && (hasFeature('records') || isReadOnly('records')) && <section className="rounded-2xl p-4 ring-1 ring-line"><Diagnoses path={`/er/visits/${d.id}/diagnoses`} title="Diagnosis" canEdit={can('clinical:write') && hasFeature('records')} /></section>}
+        {d.patient && <PatientScans patient={{ id: d.patient.id, fullName: d.patientLabel }} from={{ erVisitId: d.id }} canOrder={open} only={(x) => x.erVisitId === d.id} />}
       </div>
     </div>
   )

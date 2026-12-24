@@ -165,6 +165,22 @@ export const allergyTerms = (): { label: string; group: "class" | "ingredient" |
   ...["Latex", "Peanuts", "Egg", "Milk", "Shellfish", "Dust", "Pollen"].map((label) => ({ label, group: "other" as const })),
 ];
 
+// ───────────── contrast ─────────────
+
+/** Contrast media by the names they are recorded under: the generic names in ATC group V08 (https://atcddd.fhi.no/atc_ddd_index/?code=V08) and everyday words. */
+const CONTRAST = /\b(contrast|dye|iohexol|iopamidol|iopromide|iodixanol|ioversol|iomeprol|iobitridol|ioxaglate|ioxitalamic|diatrizoate|amidotrizoate|gadolinium|gadobutrol|gadoter\w*|gadopentet\w*|gadodiamide|gadoxet\w*|gadobenic|omnipaque|visipaque|ultravist|urografin|gadovist|magnevist|dotarem)\b/i;
+export interface ContrastConcern { allergy: string | null; level: "STOP" | "CHECK"; text: string }
+/** What the recorded allergies say about giving contrast. Anything that cannot be read is named, never passed over. */
+export function contrastConcerns(status: AllergyStatus, entries: AllergyEntry[]): ContrastConcern[] {
+  if (!entries.length) return status === "NONE_KNOWN" ? [] : [{ allergy: null, level: "CHECK", text: "Nobody has recorded whether this patient has allergies. Ask before contrast is given." }];
+  return entries.flatMap((e): ContrastConcern[] => {
+    const said = [e.reaction, e.severity?.toLowerCase()].filter(Boolean).join(", ");
+    if (CONTRAST.test(e.text)) return [{ allergy: e.text, level: "STOP", text: `Recorded allergy to contrast: ${e.text}${said ? ` (${said})` : ""}.` }];
+    if (/\biod/i.test(e.text)) return [{ allergy: e.text, level: "CHECK", text: `Recorded allergy: ${e.text}. Ask whether it was to contrast or to something put on the skin.` }];
+    return readAllergy(e.text).kind === "UNREADABLE" ? [{ allergy: e.text, level: "CHECK", text: `Recorded allergy "${e.text}" is not recognised. Ask whether it was to contrast.` }] : [];
+  });
+}
+
 // ───────────── hospital rules ─────────────
 
 /** A rule names an ingredient ("warfarin") or an ATC group ("M01A"). Returns how it was understood, or null when it could never match anything. */

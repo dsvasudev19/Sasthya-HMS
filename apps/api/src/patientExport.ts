@@ -17,6 +17,9 @@ export const PATIENT_TABLES = {
   patient_packages: "Packages bought", patient_package_items: "What each package included", package_uses: "Package use",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   family_links: "Family members who may see this record", patient_requests: "Requests from the patient app", messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  imaging_orders: "Scan orders", imaging_reports: "Scan reports, every version", imaging_alerts: "Critical finding alerts", imaging_form_f: "Form F particulars", imaging_files: "Scan images (list)",
+  diagnoses: "Diagnoses", procedures_done: "Procedures", record_files: "Case files", record_file_items: "Case file checklist", record_deficiencies: "Missing from case files", record_movements: "Case file movements", record_amendments: "Late additions to records", record_releases: "Copies of records given out",
+  mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register", register_changes: "Corrections in the registers",
   blood_requests: "Blood requests", blood_overrides: "Exceptions a doctor allowed for blood", blood_groupings: "Blood groups tested", blood_crossmatches: "Cross-matches", blood_issues: "Blood given", blood_reactions: "Transfusion reactions",
   diet_orders: "Diet orders", diet_servings: "Meals given and refused", diet_notes: "Diet notes", ambulance_trips: "Ambulance calls",
   audit_logs: "Audit trail",
@@ -24,7 +27,7 @@ export const PATIENT_TABLES = {
   fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
   stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts",
   // What the ids in the sheets above stand for.
-  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", instrument_sets: "Instrument sets", sterile_packs: "Sterile sets, by load", sterile_cycles: "Sterilising loads", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list", blood_units: "Blood bags", diet_types: "Diet list", ambulance_vehicles: "Ambulances", ambulance_drivers: "Ambulance drivers",
+  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", imaging_studies: "Scan list", health_card_plans: "Health card plans", theatres: "Theatres", instrument_sets: "Instrument sets", sterile_packs: "Sterile sets, by load", sterile_cycles: "Sterilising loads", payers: "Insurers and payers", company_accounts: "Company accounts", company_statements: "Company statements", company_receipts: "Company receipts", care_packages: "Package list", blood_units: "Blood bags", diet_types: "Diet list", ambulance_vehicles: "Ambulances", ambulance_drivers: "Ambulance drivers",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
@@ -35,7 +38,7 @@ const PAGE = 500;
 const STAFF = `(SELECT i.id, i.full_name FROM platform.identities i WHERE i.id IN (
   SELECT identity_id FROM platform.tenant_memberships WHERE tenant_id = hms.current_tenant_id() UNION SELECT doctor_id FROM hms.appointments UNION SELECT doctor_id FROM hms.consultations
   UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT recorded_by FROM hms.medicine_doses UNION SELECT second_by FROM hms.medicine_doses UNION SELECT ordered_by FROM hms.medicine_orders UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
-  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs UNION SELECT requested_by FROM hms.blood_requests UNION SELECT ordered_by FROM hms.diet_orders
+  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs UNION SELECT requested_by FROM hms.blood_requests UNION SELECT ordered_by FROM hms.diet_orders UNION SELECT ordered_by FROM hms.imaging_orders UNION SELECT written_by FROM hms.imaging_reports UNION SELECT recorded_by FROM hms.diagnoses UNION SELECT examined_by FROM hms.mlc_cases UNION SELECT certified_by FROM hms.death_register
 )) AS staff`;
 const source = (t: PatientTable) => (t === "staff" ? STAFF : `hms.${t}`);
 

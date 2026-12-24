@@ -1,3 +1,4 @@
+import DiagnosisBox from '../../components/DiagnosisBox'
 import { whyNoScore } from '@hms/clinical-safety/news2'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -27,7 +28,7 @@ export function StayFields({ f, set, person, wards }: { f: StayForm; set: (p: Pa
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bed" group error={wards && !free.length ? 'No bed is free. Free one on the bed board first.' : null}><Select value={f.bedId} onChange={(bedId) => set({ bedId })} ariaLabel="Bed" placeholder="Choose a free bed" options={free} /></Field>
         <Field label="Doctor in charge" group><Select value={f.doctorId} onChange={(doctorId) => set({ doctorId })} ariaLabel="Doctor in charge" placeholder="Choose a doctor" options={doctors.options} /></Field>
-        <Field label="Provisional diagnosis"><input className={inputCls} maxLength={300} value={f.provisionalDiagnosis} onChange={(e) => set({ provisionalDiagnosis: e.target.value })} /></Field>
+        <Field label="Provisional diagnosis" group><DiagnosisBox label="Provisional diagnosis" max={300} value={f.provisionalDiagnosis} onChange={(provisionalDiagnosis) => set({ provisionalDiagnosis })} /></Field>
         <Field label="Expected to leave"><input type="date" className={inputCls} min={new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)} value={f.expectedDischargeOn} onChange={(e) => set({ expectedDischargeOn: e.target.value })} /></Field>
       </div>
       {ask && <Field label="Is the patient pregnant?" group hint="If you do not know, leave it. The nurse is asked with the first observations."><div className="flex gap-2">{([[false, 'No'], [true, 'Yes']] as const).map(([v, l]) => <button key={l} type="button" aria-pressed={f.pregnant === v} className={clsx('min-h-11 rounded-xl px-5 text-sm font-medium ring-1', f.pregnant === v ? 'bg-brand-700 text-white ring-brand-700' : 'ring-line hover:bg-surface')} onClick={() => set({ pregnant: f.pregnant === v ? null : v })}>{l}</button>)}</div></Field>}

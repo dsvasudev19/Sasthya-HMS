@@ -1,8 +1,8 @@
 import { monthText } from "@hms/billing-core";
 import type { PayslipLine } from "@hms/db";
 import type { FullSlip } from "./payrollRun";
+import { drawHead, type Letterhead } from "./letter";
 import { Paper } from "./paper";
-import type { Seller } from "./tax";
 
 const rs = (p: number) => (p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const days = (half: number) => (half % 2 ? `${(half - 1) / 2}½` : String(half / 2));
@@ -11,13 +11,9 @@ const days = (half: number) => (half % 2 ? `${(half - 1) / 2}½` : String(half /
  * What the wage slip of the Code on Wages (Central) Rules, 2026 (rule 52, Form V) asks for: the establishment, the employee with designation, UAN and bank account,
  * the wage period, attendance, each earning, each deduction, and the net wages paid. The account number is shown by its last four digits.
  */
-export function payslipPdf(s: FullSlip, o: { seller: Seller; uan: string | null; esiNo: string | null; accountLast4: string | null; bankName: string | null; paidOn: Date | null; kind: string; draft: boolean }): Promise<Buffer> {
+export function payslipPdf(s: FullSlip, o: { hospital: Letterhead; uan: string | null; esiNo: string | null; accountLast4: string | null; bankName: string | null; paidOn: Date | null; kind: string; draft: boolean }): Promise<Buffer> {
   const p = new Paper("A4", `Payslip ${s.period} ${s.employeeNo}`), L = 44, W = 507;
-  let y = 40;
-  y += p.text(o.seller.name, L, y, { width: W, size: 15, bold: true, color: "#0f5a5b" });
-  if (o.seller.address) y += p.text(o.seller.address, L, y, { width: W, size: 8.5, color: "#5b6470" });
-  y += 8; p.line(L, y, L + W); y += 10;
-  y += p.text(`${o.kind === "FINAL" ? "Final settlement" : "Payslip"} for ${monthText(s.period)}`, L, y, { size: 13, bold: true }) + 6;
+  let y = drawHead(p, { name: o.hospital.name, about: [o.hospital.branch, o.hospital.address], logo: o.hospital.logo, title: o.kind === "FINAL" ? "Final settlement" : "Payslip", strong: monthText(s.period), right: [] }, { x: L, w: W, top: 36 });
   if (o.draft) y += p.text("Not approved yet. These figures can still change.", L, y, { size: 9, bold: true, color: "#b45309" }) + 6;
   const facts: [string, string][] = [["Name", s.name], ["Employee no.", s.employeeNo], ["Designation", s.designation ?? "-"], ["UAN", o.uan ?? "-"], ["ESI no.", o.esiNo ?? "-"], ["Paid by", s.payMode === "BANK" ? `Bank${o.bankName ? `, ${o.bankName}` : ""}${o.accountLast4 ? `, account ending ${o.accountLast4}` : ""}` : s.payMode === "CASH" ? "Cash" : "Cheque"], ["Days paid", `${days(s.paidHalfDays)} of ${s.daysInMonth}`], ["Paid on", o.paidOn ? o.paidOn.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "-"]];
   for (let i = 0; i < facts.length; i += 2) { const h = [0, 1].map((n) => { const f = facts[i + n]; if (!f) return 0; const x = L + n * 256; p.text(f[0], x, y, { size: 8.5, color: "#5b6470" }); return p.text(f[1], x + 74, y, { width: 175, size: 9.5 }); }); y += Math.max(...h) + 4; }

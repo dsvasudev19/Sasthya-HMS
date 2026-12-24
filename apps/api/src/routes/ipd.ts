@@ -10,6 +10,7 @@ import { withPatientDue } from "../credits";
 import { admissionCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { areDoctors } from "../doctorList";
+import { recordWritten } from "../dxText";
 import { featureGate, moduleOn } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { once } from "../idempotency";
@@ -256,6 +257,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });
       await tx.admission.update({ where: { id }, data: { status: "DISCHARGED", dischargedAt: now, dischargeType: input.type, dischargedBy: staff(req).sub, summary: input.summary as never, billStatus: "PENDING" } });
+      await recordWritten(tx, { tenantId, branchId: a.branchId, patientId: a.patientId, link: { admissionId: id }, stage: "FINAL", text: input.summary.diagnosis, by: staff(req).sub });
       const bill = mayBill && !input.billLater ? await raiseFinalBill(tx, req, { ...a, dischargedAt: now }, input, tenant.slug.slice(0, 3).toUpperCase()) : null;
       if (!bill) {
         // Nothing to charge and nothing noted: there is no bill to wait for.

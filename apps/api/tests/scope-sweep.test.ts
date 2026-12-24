@@ -5,6 +5,7 @@ import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
 import { OPTIONAL_FEATURES, SUGGESTED_RULES } from "@hms/billing-core";
 import type { TenantTx } from "@hms/db";
+import { upload } from "./dicomFile";
 import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 /**
@@ -220,6 +221,28 @@ before(async () => {
     id.request = (await tx.patientRequest.create({ data: { tenantId: T.tenantId, identityId: T.receptionist.id, patientId: id.patient!, kind: "DATA_COPY" } })).id;
   });
 
+  // Radiology: one order of each kind the sweep needs, since most steps can be taken once.
+  await make("/patients", { fullName: "Sweep Scan" }).then((p) => { id.scanPatient = p.id; }); await noKnownAllergies(T, { id: id.scanPatient! });
+  id.study = (await make("/radiology/studies", { code: "MRKNEE", name: "MRI knee", modality: "MR", pricePaise: 0 })).id; id.scanRoom = (await make("/radiology/rooms", { name: "MRI", modality: "MR" })).id;
+  const scan = async () => (await make("/radiology/orders", { patientId: id.scanPatient, studyId: id.study, clinicalQuestion: "Tear?" })).id as string;
+  const text = { stage: "PRELIMINARY", findings: "Seen", impression: "Seen", critical: true, criticalText: "Fracture", expectedRevision: 0 };
+  id.scan = await scan(); id.scanBooked = await scan(); id.scanDone = await scan(); id.scanReported = await scan(); id.scanOut = await scan();
+  for (const k of ["scanDone", "scanReported", "scanOut"]) await make(`/radiology/orders/${id[k]}/perform`, {});
+  for (const k of ["scanReported", "scanOut"]) assert.equal((await call(boss, "PUT", `/radiology/orders/${id[k]}/report`, text, branchB)).status, 200);
+  await make(`/radiology/orders/${id.scanOut}/release`, { revision: 1, force: true }, await staffToken(app, (await addStaff(T, "OWNER", "Second Boss")).phone));
+  id.scanAlert = (await inTenant(T, (tx) => tx.imagingAlert.findFirstOrThrow({ where: { orderId: id.scanReported } }))).id;
+  const scanPaper = upload("a.pdf", Buffer.from("%PDF-1.4 x")), sent = await app.inject({ method: "POST", url: `/radiology/orders/${id.scanDone}/files`, headers: { ...auth(boss), ...scanPaper.headers, "x-branch-id": branchB }, payload: scanPaper.payload }); assert.equal(sent.statusCode, 201, sent.body);
+  id.scanFile = sent.json().id;
+  // Medical records: a stay that is over, with its file, and one entry in each register.
+  id.oldStay = (await make("/ipd/admissions", { patientId: id.scanPatient, bedId: beds[3]!.id, doctorId: T.doctor.id, reason: "Fever" })).id; await make(`/ipd/admissions/${id.oldStay}/discharge`, { type: "RECOVERED", summary: { diagnosis: "Better" } });
+  id.recordFile = (await inTenant(T, (tx) => tx.recordFile.findFirstOrThrow({ where: { admissionId: id.oldStay } }))).id;
+  id.deficiency = (await make(`/records/files/${id.recordFile}/deficiencies`, { itemKey: "notes", doctorId: T.doctor.id })).deficiencies[0].id;
+  id.mlc = (await make("/records/mlc", { admissionId: id.oldStay, nature: "FALL", history: "Fell at home", examinedAt: new Date().toISOString() })).id;
+  id.birth = (await make("/records/births", { motherId: id.scanPatient, bornAt: new Date().toISOString(), sex: "FEMALE", deliveryMode: "NORMAL", attendedBy: "Dr Sweep" })).id;
+  id.death = (await make("/records/deaths", { patientId: id.patient3, diedAt: new Date().toISOString(), immediateCause: "Sepsis", manner: "NATURAL" })).id;
+  id.release = (await make("/records/releases", { patientId: id.scanPatient, requestedBy: "Asha", authority: "PATIENT", asked: "Summary" })).id;
+  id.favourite = (await make("/codes/favourites", { system: "ICD10CM", version: "x", code: "I10", title: "Hypertension" })).id;
+
   // The other hospital's own people and places, for forms that carry ids.
   foreign.patient = (await call(away, "POST", "/patients", { fullName: "Foreign Patient" })).body.id;
   foreign.doctor = O.doctor.id;
@@ -318,6 +341,22 @@ const rows: Row[] = [
   ["POST /lab/orders/:id/sample-reject", "labOrder", "branch", () => ({ reason: "Clotted" })], ["POST /lab/orders/:id/cancel", "labOrder", "branch", () => ({ reason: "Not needed" })],
   ["POST /lab/alerts/:id/phone", "labAlert", "branch", () => ({ informedName: "Sister", informedAt: new Date().toISOString(), readBack: true })], ["POST /lab/alerts/:id/acknowledge", "labAlert", "branch", () => ({ action: "Told the doctor" })],
   ["PATCH /lab/tests/:id", "labTest", "hospital", () => ({ pricePaise: 8_000 })], ["PUT /lab/tests/:id/ranges", "labTest", "hospital", () => ({ ranges: [] })],
+  // radiology
+  ["PATCH /radiology/studies/:id", "study", "hospital", () => ({ turnaroundHours: 12 })], ["PATCH /radiology/rooms/:id", "scanRoom", "branch", () => ({ aeTitle: "MR1" })],
+  ["GET /radiology/orders/:id", "scan", "branch"], ["GET /radiology/orders/:id/report.pdf", "scanReported", "branch"], ["GET /radiology/orders/:id/form-f.pdf", "scan", "branch"], ["GET /radiology/orders/:id/fhir", "scanOut", "branch"], ["GET /radiology/orders/:id/pacs", "scan", "branch"],
+  ["POST /radiology/orders/:id/schedule", "scanBooked", "branch", () => ({ roomId: id.scanRoom, start: new Date(Date.now() + 3_600_000).toISOString() })], ["POST /radiology/orders/:id/arrive", "scanBooked", "branch", () => ({})], ["POST /radiology/orders/:id/perform", "scanBooked", "branch", () => ({})], ["POST /radiology/orders/:id/cancel", "scan", "branch", () => ({ reason: "Not needed" })],
+  ["PUT /radiology/orders/:id/form-f", "scan", "branch", () => ({ ageYears: 30, children: [], relativeName: "Ravi", address: "12 Main Road", selfReferral: true, weeks: 12, indications: [2] })], ["POST /radiology/orders/:id/form-f/declare", "scan", "branch", () => ({ registrationNo: "KMC 1" })],
+  ["PUT /radiology/orders/:id/report", "scanDone", "branch", () => ({ stage: "DRAFT", expectedRevision: 0, findings: "Seen", impression: "Seen" })], ["POST /radiology/orders/:id/release", "scanReported", "branch", () => ({ revision: 1 })], ["POST /radiology/orders/:id/amend", "scanOut", "branch", () => ({ expectedRevision: 2, findings: "Other", impression: "Other", reason: "Read again" })],
+  ["POST /radiology/orders/:id/pacs-import", "scanDone", "branch", () => ({ studyUid: "1.2.3" })], ["POST /radiology/orders/:id/pacs-send", "scanDone", "branch", () => ({})], ["GET /radiology/files/:id/content", "scanFile", "branch"], ["DELETE /radiology/files/:id", "scanFile", "branch", () => ({ reason: "Wrong paper" })],
+  ["POST /radiology/alerts/:id/phone", "scanAlert", "branch", () => ({ informedName: "Sister", informedAt: new Date().toISOString(), readBack: true })], ["POST /radiology/alerts/:id/acknowledge", "scanAlert", "branch", () => ({ action: "Told the doctor" })],
+  // diagnoses and medical records
+  ["GET /appointments/:id/diagnoses", "appointment", "branch"], ["PUT /appointments/:id/diagnoses", "appointment", "branch", () => ({ basedOn: [], diagnoses: [{ text: "Cold" }] })], ["GET /er/visits/:id/diagnoses", "er", "branch"], ["PUT /er/visits/:id/diagnoses", "er", "branch", () => ({ basedOn: [], diagnoses: [{ text: "Sprain" }] })],
+  ["GET /ipd/admissions/:id/diagnoses", "oldStay", "branch"], ["PUT /ipd/admissions/:id/diagnoses", "oldStay", "branch", () => ({ basedOn: [], diagnoses: [{ text: "Fever" }] })], ["GET /ipd/admissions/:id/procedures", "oldStay", "branch"], ["PUT /ipd/admissions/:id/procedures", "oldStay", "branch", () => ({ basedOn: [], procedures: [{ text: "Drip", doneOn: day(0) }] })],
+  ["DELETE /codes/favourites/:id", "favourite", "hospital"],
+  ["GET /records/files/:id", "recordFile", "branch"], ["PUT /records/files/:id/items", "recordFile", "branch", () => ({ itemKey: "consent", state: "PRESENT" })], ["POST /records/files/:id/deficiencies", "recordFile", "branch", () => ({ itemKey: "notes", doctorId: T.doctor.id })], ["POST /records/deficiencies/:id/remind", "deficiency", "branch", () => ({})], ["POST /records/deficiencies/:id/withdraw", "deficiency", "branch", () => ({ reason: "Found it" })],
+  ["POST /records/files/:id/move", "recordFile", "branch", () => ({ kind: "RECEIVED" })], ["POST /records/files/:id/hold", "recordFile", "branch", () => ({ reason: "Court case" })], ["POST /records/files/:id/unhold", "recordFile", "branch", () => ({ reason: "Case closed" })], ["POST /records/files/:id/lock", "recordFile", "branch", () => ({})], ["POST /records/files/:id/amend", "recordFile", "branch", () => ({ text: "Late note", reason: "Forgotten" })],
+  ["GET /records/mlc/:id", "mlc", "branch"], ["PATCH /records/mlc/:id", "mlc", "branch", () => ({ marks: "Scar", reason: "Seen later" })], ["GET /records/mlc/:id/extract.pdf", "mlc", "branch"], ["GET /records/births/:id", "birth", "branch"], ["PATCH /records/births/:id", "birth", "branch", () => ({ fatherName: "Ravi", reason: "Told later" })], ["GET /records/births/:id/extract.pdf", "birth", "branch"],
+  ["GET /records/deaths/:id", "death", "branch"], ["PATCH /records/deaths/:id", "death", "branch", () => ({ bodyGivenTo: "Brother", reason: "Told later" })], ["GET /records/deaths/:id/extract.pdf", "death", "branch"], ["POST /records/releases/:id/decide", "release", "branch", () => ({ decision: "REFUSED", refusal: "No proof" })],
   // pharmacy
   ["DELETE /pos/held/:id", "heldBill", "branch"], ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
@@ -385,7 +424,7 @@ const ELSEWHERE: Record<string, string> = {
   "POST /invoices/:id/payment-link": "needs a payment gateway; money.test.ts", "POST /subscription/invoices/:id/pay-link": "needs a payment gateway; accounts.test.ts", "GET /subscription/invoices/:id/pdf": "invoices-pdf.test.ts",
   "DELETE /team/:id": "accounts.test.ts", "POST /team/:id/reset-password": "accounts.test.ts", "POST /team/:id/overrides": "access-v2.test.ts", "DELETE /team/:id/overrides/:oid": "access-v2.test.ts", "POST /security/mfa/:identityId/reset": "accounts and sign-in tests",
   "PUT /clinical/shortcuts/:id": "one person's own; doctor-desk.test.ts", "DELETE /clinical/shortcuts/:id": "one person's own; doctor-desk.test.ts",
-  "POST /billing/unbilled/:type/:id/bill": "charge-capture.test.ts", "POST /billing/unbilled/:type/:id/no-charge": "charge-capture.test.ts",
+  "POST /radiology/orders/:id/files": "a file upload, below", "POST /billing/unbilled/:type/:id/bill": "charge-capture.test.ts", "POST /billing/unbilled/:type/:id/no-charge": "charge-capture.test.ts",
 };
 const urlOf = ([route, ids]: Row) => { const keys = ids.split(","); return route.split(" ")[1]!.replace(/:\w+/g, () => id[keys.length > 1 ? keys.shift()! : keys[0]!]!); };
 
@@ -421,6 +460,7 @@ describe("a record is found only where it belongs", () => {
     assert.ok([404, 409].includes((await call(away, "POST", `/pharmacy/receivables/${id.patient}/collect`, { amountPaise: 1, method: "CASH" })).status));
     const b = "----x", payload = Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="c.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 y\r\n--${b}--\r\n`);
     assert.equal((await app.inject({ method: "POST", url: `/patients/${id.patient}/documents`, headers: { ...auth(away), "content-type": `multipart/form-data; boundary=${b}` }, payload })).statusCode, 404);
+    const image = upload("a.pdf", Buffer.from("%PDF-1.4 z")); for (const t of [away, here]) assert.equal((await app.inject({ method: "POST", url: `/radiology/orders/${id.scanDone}/files`, headers: { ...auth(t), ...image.headers }, payload: image.payload })).statusCode, 404);
     // The bills and visits of a patient who also goes to another branch stay with that branch.
     const seen = (await call(here, "GET", `/patients/${id.patient}`)).body;
     assert.deepEqual([seen.fullName, seen.appointments.length, seen.invoices.length, seen.outstandingPaise], ["Sweep Patient", 0, 0, 0]);

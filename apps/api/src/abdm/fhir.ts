@@ -153,7 +153,7 @@ export function buildFhirDocumentBundle(d: FhirVisit, now = new Date()) {
     period: { start: c.startedAt.toISOString(), end: c.completedAt?.toISOString() },
     serviceProvider: ref(hospital.id),
   });
-  // Free text only: the record holds no coded diagnosis or medicine, so none is claimed.
+  // Free text only: the coded diagnoses and medicines of the record are not put into this file yet, so no coding is claimed.
   if (diagnosis) add("Condition", conditionId, { category: [{ coding: [{ system: `${THO}/condition-category`, code: "encounter-diagnosis", display: "Encounter Diagnosis" }] }], code: { text: diagnosis }, subject, encounter });
   for (const x of vitals) add("Observation", x.id, x.fields);
   for (const i of c.items) {

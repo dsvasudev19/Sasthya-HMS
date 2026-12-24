@@ -1,4 +1,5 @@
 import type { FastifyRequest } from "fastify";
+import { recordWritten } from "./dxText";
 import { z } from "zod";
 import { ymdSchema } from "@hms/contracts";
 import { nextSeq, type Admission, type TenantTx } from "@hms/db";
@@ -25,6 +26,7 @@ export async function admit(tx: TenantTx, req: FastifyRequest, i: z.infer<typeof
   const adm = await tx.admission.create({ data: { tenantId, branchId: bed.ward.branchId, patientId: i.patientId, bedId: bed.id, doctorId: i.doctorId, admissionNo: `ADM-${year}-${String(seq).padStart(5, "0")}`, reason: i.reason, provisionalDiagnosis: i.provisionalDiagnosis, expectedDischargeOn: i.expectedDischargeOn ? new Date(i.expectedDischargeOn) : undefined, createdBy: sub } })
     .catch((e) => { throw (e as { code?: string }).code === "P2002" ? httpError(409, "This patient is already admitted") : e; });
   await tx.bedStay.create({ data: { tenantId, admissionId: adm.id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, wardKind: bed.ward.kind, dailyRatePaise: bed.ward.dailyRatePaise } });
+  await recordWritten(tx, { tenantId, branchId: adm.branchId, patientId: i.patientId, link: { admissionId: adm.id }, stage: "PROVISIONAL", text: i.provisionalDiagnosis, certain: false, by: sub });
   if (i.pregnant !== undefined) await tx.observationPlan.create({ data: { tenantId, admissionId: adm.id, pregnant: i.pregnant, setBy: sub } });
   await tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: "ipd.admit", entity: "admission", entityId: adm.id, meta: { admissionNo: adm.admissionNo, bed: bed.code } } });
   return adm;

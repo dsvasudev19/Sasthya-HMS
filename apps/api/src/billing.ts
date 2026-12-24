@@ -35,7 +35,7 @@ export interface NewInvoice {
   /** State code of the customer, when goods go to another State. */
   customerState?: string;
   appointmentId?: string;
-  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT" | "PACKAGE";
+  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT" | "PACKAGE" | "RADIOLOGY";
   lines: LineInput[];
   discountPaise?: number;
   /** The part of the discount that a health card or a package gives, which nobody decided at the desk. */

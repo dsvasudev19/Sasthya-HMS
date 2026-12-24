@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync, copyFileSync, existsSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { after, before, describe, it } from "node:test";
 import { copy, reseal, verify } from "../src/documentsCli";
 import { S3Client, signV4 } from "../src/s3";
@@ -53,6 +54,17 @@ describe("document storage", () => {
     failNext = 3; await assert.rejects(store.get(key), /answered 503/); failNext = 0;
     await assert.rejects(new S3Client({ endpoint, bucket: "hospital-files", ...cfg, secretAccessKey: "wrong" }).get(key), /403 SignatureDoesNotMatch/);
     const n = objects.size; await store.check(); assert.equal(objects.size, n, "the test file is taken away again");
+  });
+
+  it("carries a large file through in pieces, on the disk and in the S3 store, and gives it the newest key", async () => {
+    const all = async (r: Readable) => { const c: Buffer[] = []; for await (const x of r) c.push(x as Buffer); return Buffer.concat(c); }, big = randomBytes(2_500_000), d = dir();
+    const s3Store = createFileStore(env()), onS3 = await s3Store.putStream(TENANT, Readable.from([big.subarray(0, 700_000), big.subarray(700_000)])), kept = objects.get(`/hospital-files/${onS3}`)!;
+    assert.ok(kept.length > big.length && !kept.includes(big.subarray(0, 64))); assert.ok((await all(await s3Store.getStream(onS3))).equals(big)); assert.ok((await s3Store.get(onS3)).equals(big));
+    const n = objects.size; await assert.rejects(s3Store.putStream(TENANT, new Readable({ read() { this.destroy(new Error("the line dropped")); } }))); assert.equal(objects.size, n, "half a file is not stored"); await s3Store.discard(onS3); assert.equal(objects.size, n - 1);
+    const old = new SealedStore(new DiskBlobs(d), readKeys({ DOCUMENTS_KEY: OLD })), both = new SealedStore(new DiskBlobs(d), readKeys({ DOCUMENTS_KEYS: `next:${NEW}`, DOCUMENTS_KEY: OLD })), next = new SealedStore(new DiskBlobs(d), readKeys({ DOCUMENTS_KEYS: `next:${NEW}` }));
+    const a = await old.putStream(TENANT, Readable.from([big])), b = await old.putStream(TENANT, Readable.from([Buffer.from("small")]));
+    assert.equal(await both.reseal(a), true); assert.equal(await both.reseal(a), false); assert.ok((await all(await next.getStream(a))).equals(big)); await assert.rejects(next.get(b), /not in DOCUMENTS_KEYS/);
+    copyFileSync(path.join(d, b), path.join(d, a)); await assert.rejects(async () => all(await old.getStream(a)), undefined, "a file in another's place does not open");
   });
 
   it("a file that was changed, or put in another's place, does not open", async () => {

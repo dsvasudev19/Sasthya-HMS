@@ -1,19 +1,15 @@
 import { BLOOD_COMPONENTS, groupText, type BloodComponent } from "@hms/clinical-safety";
 import type { BloodCentre, BloodCrossmatch, BloodIssue, BloodOverride, BloodRequest, BloodUnit } from "@hms/db";
+import { drawHead, type Letterhead } from "./letter";
 import { Paper } from "./paper";
-import type { Seller } from "./tax";
 
 type Row = BloodIssue & { unit: BloodUnit; crossmatch: BloodCrossmatch | null; override: BloodOverride | null; request: BloodRequest; patient: { fullName: string; patientNo: string; gender: string | null; dateOfBirth: Date | null } };
 const at = (d: Date) => d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 
 /** One A5 page: whose blood this is, what was tested, and room for the two people at the bedside to sign if the screen cannot be used. */
-export function compatibilityPdf(x: Row, centre: BloodCentre | null, seller: Seller, who: (id: string | null | undefined) => string | null): Promise<Buffer> {
+export function compatibilityPdf(x: Row, centre: BloodCentre | null, hospital: Letterhead, who: (id: string | null | undefined) => string | null): Promise<Buffer> {
   const p = new Paper("A5", `Compatibility report ${x.unit.unitNo}`), L = 32, W = 356;
-  let y = 28;
-  y += p.text(seller.name, L, y, { width: W, size: 13, bold: true, color: "#0f5a5b" });
-  y += p.text([centre?.name, centre?.licenceNo ? `${centre.kind === "LICENSED" ? "Licence" : "Approval"} ${centre.licenceNo}` : "", seller.address].filter(Boolean).join(" · "), L, y, { width: W, size: 8 }) + 6;
-  p.line(L, y, L + W); y += 8;
-  y += p.text("Compatibility report", L, y, { size: 12, bold: true }) + 6;
+  let y = drawHead(p, { name: hospital.name, about: [hospital.branch, hospital.address, centre?.name, centre?.licenceNo && `${centre.kind === "LICENSED" ? "Licence" : "Approval"} ${centre.licenceNo}`], logo: hospital.logo, title: "Compatibility report", strong: x.unit.unitNo, right: [] }, { x: L, w: W, top: 24 });
   const matched = x.crossmatch?.result === "COMPATIBLE", need = ["RED_CELLS", "WHOLE_BLOOD"].includes(x.component);
   if (need && !matched) { p.box(L, y, W, 34, "#fee2e2"); p.text("NOT CROSS-MATCHED. Given on a doctor's written word:", L + 8, y + 5, { size: 9.5, bold: true, color: "#991b1b" }); p.text(`${who(x.override?.doctorId) ?? ""}: ${x.override?.reason ?? ""}`.slice(0, 95), L + 8, y + 18, { width: W - 16, size: 8, color: "#991b1b" }); y += 42; }
   const row = (label: string, value: string, bold = false) => { p.text(label, L, y, { size: 8.5, color: "#5b6470" }); y += Math.max(12, p.text(value, L + 120, y, { width: W - 120, size: bold ? 11 : 9, bold })) + 5; };

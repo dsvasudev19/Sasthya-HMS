@@ -10,7 +10,7 @@ import { staffNames } from "../names";
 import { calculate, FINISHED, holdPayroll, lastDay, rulesFor, statutory } from "../payrollRun";
 import { payslipPdf } from "../payslipPdf";
 import { seal, unseal } from "../sealed";
-import { issuerOf } from "../tax";
+import { headOf } from "../tax";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -331,10 +331,10 @@ export default async function payrollRoutes(app: FastifyInstance, { db, secret }
       const s = await tx.payslip.findFirst({ where, include: { ...slipInclude, run: { select: { status: true, kind: true, paidOn: true } } } });
       if (!s) throw httpError(404, "Payslip not found");
       const p = await tx.payProfile.findFirst({ where: { identityId: s.identityId } });
-      return { s, p, seller: (await issuerOf(tx, staff(req).tid, p?.branchId ?? req.access!.branchId)).seller };
+      return { s, p, hospital: await headOf(tx, staff(req).tid, p?.branchId ?? req.access!.branchId) };
     });
     const { s, p } = o, done = FINISHED.includes(s.run.status);
-    return reply.header("content-type", "application/pdf").header("cache-control", "no-store").header("content-disposition", `inline; filename="payslip-${s.period}-${s.employeeNo.replace(/[^\w-]/g, "-")}.pdf"`).send(await payslipPdf(s, { seller: o.seller, uan: p?.uan ?? null, esiNo: p?.esiNo ?? null, accountLast4: done ? s.accountLast4 : p?.accountLast4 ?? null, bankName: done ? s.bankName : p?.bankName ?? null, paidOn: s.run.paidOn, kind: s.run.kind, draft: !done }));
+    return reply.header("content-type", "application/pdf").header("cache-control", "no-store").header("content-disposition", `inline; filename="payslip-${s.period}-${s.employeeNo.replace(/[^\w-]/g, "-")}.pdf"`).send(await payslipPdf(s, { hospital: o.hospital, uan: p?.uan ?? null, esiNo: p?.esiNo ?? null, accountLast4: done ? s.accountLast4 : p?.accountLast4 ?? null, bankName: done ? s.bankName : p?.bankName ?? null, paidOn: s.run.paidOn, kind: s.run.kind, draft: !done }));
   };
   app.get("/payroll/slips/:id/pdf", read, async (req, reply) => slipPdf(req, reply, { id: idParam.parse(req.params).id }));
 

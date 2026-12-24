@@ -9,6 +9,7 @@ import ButtonLink from '../components/ButtonLink'
 import { useAuth } from '../auth'
 import { Panel } from '../components/charts'
 import LabAlerts from '../components/LabAlerts'
+import ScanAlerts from '../components/ScanAlerts'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
 import { Empty, Load, Pill, Problem, Tabs } from '../components/States'
@@ -74,6 +75,7 @@ export default function Tasks() {
     <div className="pb-6">
       <PageHeader title="Tasks" sub="Follow-ups and errands, for you and your team."><Button onClick={() => setCreating({})}><Plus size={16} /> New task</Button></PageHeader>
       {can('lab:read') && <div className="mb-5 empty:hidden"><LabAlerts mine /></div>}
+      <div className="mb-5 empty:hidden"><ScanAlerts /></div>
       <div className={clsx('grid gap-5', manager && 'xl:grid-cols-[minmax(0,1fr)_360px]')}>
         <div className="min-w-0">
           <Tabs value={scope} onChange={setScope} tabs={[{ key: 'mine' as const, label: 'For me' }, { key: 'created' as const, label: 'Added by me' }, ...(manager ? [{ key: 'all' as const, label: 'Everyone' }] : [])]} />

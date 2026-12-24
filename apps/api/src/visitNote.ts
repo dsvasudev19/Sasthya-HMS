@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import type { consultationAmendInput, consultationInput } from "@hms/contracts";
 import type { TenantTx } from "@hms/db";
+import { recordWritten } from "./dxText";
 import { IN_ORDER, requireAnswers, runCheck, snapshot, type Acknowledgements } from "./safety";
 import { httpError } from "./util";
 
@@ -98,7 +99,9 @@ export async function signNote(tx: TenantTx, o: { tenantId: string; id: string; 
   if (c.doctorId && c.doctorId !== o.by) await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "consultation.sign_for", entity: "consultation", entityId: c.id, meta: { draftedBy: c.doctorId } } });
   // Signing off numbers the prescription and gives it a code anyone can verify. After this the note changes only by a correction that keeps this version.
   await tx.consultation.update({ where: { id: c.id }, data: { doctorId: o.by, completedAt: new Date(), safetyCheck, rxNo: await o.rxNo(), rxCode: randomBytes(6).toString("hex").toUpperCase() } });
+  await recordWritten(tx, { tenantId: o.tenantId, branchId: await branchOfVisit(tx, c.appointmentId), patientId: c.patientId, link: { consultationId: c.id }, stage: "PROVISIONAL", text: c.diagnosis, by: o.by });
 }
+const branchOfVisit = async (tx: TenantTx, id: string) => (await tx.appointment.findUniqueOrThrow({ where: { id }, select: { branchId: true } })).branchId;
 
 type AmendInput = z.infer<typeof consultationAmendInput>;
 /** Corrects a signed note. The version before it is kept whole, with who changed it, when and why. */
@@ -122,6 +125,7 @@ export async function amendNote(tx: TenantTx, o: { tenantId: string; id: string;
   await tx.consultationAmendment.create({ data: { tenantId: o.tenantId, consultationId: c.id, version, reason, changed, before: { ...before, signedAt: c.completedAt.toISOString(), safetyCheck: c.safetyCheck } as object, amendedBy: o.by } });
   const next = await tx.consultation.update({ where: { id: c.id }, data: { ...text, ...withVitals(c.vitals, vitals, o.by), followUpOn: followUpOn === undefined ? undefined : asDay(followUpOn), noteVersion: version, ...(medicines ? { rxVersion: version } : {}) } });
   assertPressure(next.vitals);
+  if (changed.includes("diagnosis")) await recordWritten(tx, { tenantId: o.tenantId, branchId: await branchOfVisit(tx, c.appointmentId), patientId: c.patientId, link: { consultationId: c.id }, stage: "PROVISIONAL", before: before.diagnosis, text: next.diagnosis, by: o.by });
   if (medicines) {
     await writeItems(tx, o.tenantId, c.id, items!);
     await tx.consultation.update({ where: { id: c.id }, data: { safetyCheck: await checkMedicines(tx, { tenantId: o.tenantId, id: c.id, patientId: c.patientId, by: o.by, overrides, rxVersion: version }) } });

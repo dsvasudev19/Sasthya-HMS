@@ -15,10 +15,10 @@ import { fmtDate, rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
 import { FinalBillModal } from '../ipd/Account'
 
-type Type = 'CONSULTATION' | 'ER' | 'OT' | 'LAB' | 'PHARMACY' | 'IPD'
+type Type = 'CONSULTATION' | 'ER' | 'OT' | 'LAB' | 'IMAGING' | 'PHARMACY' | 'IPD'
 interface Item { type: Type; id: string; at: string; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null; /** A patient who has gone home without the final bill. */ finalBill?: boolean }
 interface List { items: Item[]; count: number; pendingPaise: number; may: { bill: boolean; waive: boolean } }
-const TYPE: Record<Type, string> = { CONSULTATION: 'Visit', ER: 'Emergency', OT: 'Operation', LAB: 'Lab', PHARMACY: 'Pharmacy', IPD: 'Inpatient' }
+const TYPE: Record<Type, string> = { CONSULTATION: 'Visit', ER: 'Emergency', OT: 'Operation', LAB: 'Lab', IMAGING: 'Scan', PHARMACY: 'Pharmacy', IPD: 'Inpatient' }
 
 /** Emergency visits and operations can have charges added right here; the other kinds already know their price. */
 function BillModal({ item, onClose, onBilled }: { item: Item; onClose: () => void; onBilled: (invoiceId: string) => void }) {

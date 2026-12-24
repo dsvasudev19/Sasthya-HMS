@@ -12,6 +12,14 @@ import { httpError } from "../util";
 const idParam = z.object({ id: z.string().uuid() });
 
 /** A patient's whole story in one place: visits, prescriptions, vitals over time, lab results, medicines bought and every file. */
+type Recorded = { id: string; code: string | null; system: string | null; text: string; certainty: string; recordedAt: Date; admission: { admissionNo: string } | null; erVisit: { arrivalNo: string } | null };
+/** What this patient has been diagnosed with, each once, newest first. The same code, or the same words where there is no code, is the same problem; the last word on it counts. */
+function problemList(rows: Recorded[]) {
+  const by = new Map<string, Recorded[]>();
+  for (const r of rows) { const k = r.code ? `${r.system}|${r.code}` : r.text.trim().toLowerCase(); by.set(k, [...(by.get(k) ?? []), r]); }
+  return [...by.values()].filter((l) => l[0]!.certainty !== "RULED_OUT").map((l) => ({ code: l[0]!.code, system: l[0]!.system, text: l[0]!.text, certainty: l[0]!.certainty, first: l.at(-1)!.recordedAt, last: l[0]!.recordedAt, times: l.length, where: l[0]!.admission?.admissionNo ?? l[0]!.erVisit?.arrivalNo ?? "Visit" }));
+}
+
 export default async function historyRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.get("/patients/:id/history", { preHandler: staffGuard("clinical:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
@@ -27,15 +35,17 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
         orderBy: { createdAt: "desc" }, take: 60,
       });
       const labs = await tx.labOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } }, orderBy: { createdAt: "desc" }, take: 40 });
+      const scans = await tx.imagingOrder.findMany({ where: { patientId: id, status: { not: "CANCELLED" } }, include: { reports: { where: { reportVersion: { not: null } }, orderBy: { revision: "desc" }, take: 1 }, _count: { select: { files: { where: { removedAt: null } } } } }, orderBy: { createdAt: "desc" }, take: 40 });
+      const diagnoses = await tx.diagnosis.findMany({ where: { patientId: id, endedAt: null }, include: { admission: { select: { admissionNo: true } }, erVisit: { select: { arrivalNo: true } } }, orderBy: { recordedAt: "desc" }, take: 300 });
       const dispenses = await tx.dispense.findMany({ where: { patientId: id, voidedAt: null }, include: { lines: true }, orderBy: { createdAt: "desc" }, take: 30 });
       const meds = dispenses.length ? await tx.medicine.findMany({ where: { id: { in: [...new Set(dispenses.flatMap((d) => d.lines.map((l) => l.medicineId)))] } }, select: { id: true, name: true, strength: true } }) : [];
       const docs = withDocs ? await tx.patientDocument.findMany({ where: { patientId: id, removedAt: null }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, appointmentId: true, fromPatient: true, createdAt: true, uploadedBy: true }, orderBy: { createdAt: "desc" }, take: 100 }) : [];
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "history.view", entity: "patient", entityId: id } });
-      return { patient, consultations, labs, dispenses, meds, docs };
+      return { patient, consultations, labs, scans, diagnoses, dispenses, meds, docs };
     });
     const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([...data.consultations.map((c) => c.doctorId), ...data.docs.map((d) => d.uploadedBy), ...data.consultations.flatMap((c) => c.amendments.map((a) => a.amendedBy))].filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
-    type Event = { type: "VISIT" | "LAB" | "DISPENSE" | "DOCUMENT"; at: Date; [k: string]: unknown };
+    type Event = { type: "VISIT" | "LAB" | "IMAGING" | "DISPENSE" | "DOCUMENT"; at: Date; [k: string]: unknown };
     const events: Event[] = [
       ...data.consultations.map((c): Event => ({
         type: "VISIT", at: c.completedAt ?? c.createdAt, id: c.id, appointmentId: c.appointmentId, completed: !!c.completedAt, channel: c.appointment.channel, branch: c.appointment.branch.name,
@@ -43,6 +53,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
         items: c.items.map((i) => ({ name: i.name, dose: i.dose, frequency: i.frequency, durationDays: i.durationDays, instructions: i.instructions, quantity: i.quantity })),
       })),
       ...data.labs.map((o): Event => ({ type: "LAB", at: o.releasedAt ?? o.createdAt, id: o.id, orderNo: o.orderNo, status: o.status, version: o.reportVersion, amendments: amendmentsOf(o).map((a) => ({ version: a.version, at: a.at, reason: a.reason, changes: a.changes.map((c) => ({ testName: c.testName, from: c.from, to: c.to })) })), items: o.items.map((i) => ({ id: i.id, testName: i.testName, result: i.resultText ?? (i.resultValue === null ? null : String(i.resultValue)), unit: i.unit, refRange: i.refRange, flag: i.flag })) })),
+      ...data.scans.map((o): Event => ({ type: "IMAGING", at: o.releasedAt ?? o.performedAt ?? o.createdAt, id: o.id, accessionNo: o.accessionNo, study: o.studyName, modality: o.modality, status: o.status, version: o.reportVersion, impression: o.reports[0]?.impression ?? null, critical: o.reports[0]?.critical ?? false, images: o._count.files })),
       ...data.dispenses.map((d): Event => ({ type: "DISPENSE", at: d.createdAt, id: d.id, items: d.lines.map((l) => { const m = data.meds.find((x) => x.id === l.medicineId); return { name: m ? `${m.name}${m.strength ? ` ${m.strength}` : ""}` : "Medicine", qty: l.qty }; }) })),
       ...data.docs.map((d): Event => ({ type: "DOCUMENT", at: d.createdAt, ...d, uploadedByName: people.get(d.uploadedBy) ?? null })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime());
@@ -56,7 +67,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
     const p = data.patient;
     return {
       patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, dobEstimated: p.dobEstimated, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, allergyStatus: p.allergyStatus, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
-      events, vitals,
+      events, vitals, problems: problemList(data.diagnoses),
       counts: { visits: data.consultations.filter((c) => c.completedAt).length, labs: data.labs.length, documents: data.docs.length },
     };
   });

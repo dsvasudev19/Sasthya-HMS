@@ -39,6 +39,7 @@
     "@prisma/adapter-pg": "^7.10.0",
     "@prisma/client": "^7.10.0",
     "bwip-js": "^4.11.4",
+    "dicom-parser": "1.8.21",
     "fastify": "^5.12.7",
     "ioredis": "^6.2.0",
     "nodemailer": "^11.1.0",
