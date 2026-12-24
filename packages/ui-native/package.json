@@ -1,19 +1,27 @@
 {
   "name": "@hms/ui-native",
   "version": "0.0.0",
-  "main": "src/index.tsx",
+  "main": "src/index.ts",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/palette.test.ts"
   },
   "type": "module",
   "private": true,
-  "types": "src/index.tsx",
+  "types": "src/index.ts",
   "peerDependencies": {
+    "@expo/vector-icons": "*",
     "react": "*",
     "react-native": "*"
   },
   "devDependencies": {
+    "@expo/vector-icons": "^15.1.1",
+    "@types/node": "^20.19.43",
     "@types/react": "~19.2.18",
+    "expo": "~57.0.28",
+    "react": "19.2.3",
+    "react-native": "0.86.3",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
 }
