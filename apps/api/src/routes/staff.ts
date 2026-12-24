@@ -207,6 +207,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (!appt) throw httpError(404, "Appointment not found");
       // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.
       if (at && istDateOf(at) !== todayIst()) throw httpError(409, "This was entered on another day, so it was not saved. Check the visit and enter it at the desk.", { code: "TOO_OLD" });
+      // One change at a time: checking in and cancelling at the same moment must not leave a bill for a visit that is off.
+      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${id}::uuid FOR UPDATE`;
       if (appt.status === status) throw httpError(409, status === "CHECKED_IN" ? "This patient is already checked in" : `This visit is already ${status.toLowerCase().replace("_", " ")}`, { code: "ALREADY" });
       if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
       // Closing the visit locks the doctor's note. One that has been started must be signed first, or the prescription in it never reaches the patient.
@@ -346,6 +348,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (!card) throw httpError(404, "Card not found");
       if (card.members.length >= card.plan.maxMembers) throw httpError(409, `This card already has ${card.plan.maxMembers} member(s)`);
       if (await tx.healthCardMember.findUnique({ where: { tenantId_patientId: { tenantId, patientId } } })) throw httpError(409, "Patient already has a health card");
+      await tx.$queryRaw`SELECT id FROM hms.health_cards WHERE id = ${id}::uuid FOR NO KEY UPDATE`; // two people added at once are counted one after the other
       if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       await tx.healthCardMember.create({ data: { tenantId, cardId: id, patientId } });
       return cardView(tx, tenantId, id);

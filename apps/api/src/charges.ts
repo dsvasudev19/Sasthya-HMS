@@ -76,7 +76,7 @@ export async function addCharges(tx: TenantTx, req: FastifyRequest, source: Care
 }
 
 /** Holds the visit or operation, so that two people cannot add to it and bill it at the same time. */
-const hold = (tx: TenantTx, source: CareSource) => (source.kind === "ER" ? tx.$queryRaw`SELECT id FROM hms.er_visits WHERE id = ${source.id}::uuid FOR UPDATE` : tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${source.id}::uuid FOR UPDATE`);
+export const hold = (tx: TenantTx, source: CareSource) => (source.kind === "ER" ? tx.$queryRaw`SELECT id FROM hms.er_visits WHERE id = ${source.id}::uuid FOR UPDATE` : tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${source.id}::uuid FOR UPDATE`);
 type PendingCharge = CareCharge & { feeItem: FeeItem | null };
 async function lockPending(tx: TenantTx, source: CareSource): Promise<PendingCharge[]> {
   await hold(tx, source);

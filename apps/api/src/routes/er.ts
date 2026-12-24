@@ -4,7 +4,7 @@ import { noChargeField, optionalCharges } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import { hasPermission, inScope, need } from "../authz";
 import { onceFromPhone } from "../deviceEntries";
-import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, moveToAdmission, priceLines } from "../charges";
+import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, hold, moveToAdmission, priceLines } from "../charges";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard } from "../guards";
 import { inUse, noteView } from "../patients";
@@ -80,6 +80,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     if (i.triage !== undefined || i.vitals || i.notes !== undefined || i.doctorId) await need(req, "er:treat");
     if (i.doctorId && (await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
     return withTenant(db, tenantId, async (tx) => {
+      await hold(tx, { kind: "ER", id }); // two people deciding about one patient take turns
       const v = await tx.erVisit.findFirst({ where: { id, ...inScope(req) } });
       if (!v) throw httpError(404, "Visit not found");
       if (["ADMITTED", "DISCHARGED", "REFERRED", "LWBS", "DEATH"].includes(v.status)) throw httpError(409, "This visit is closed");
@@ -103,6 +104,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     await need(req, STEP[i.action]!);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
     return withTenant(db, tenantId, async (tx) => {
+      await hold(tx, { kind: "ER", id }); // two people deciding about one patient take turns
       const v = await tx.erVisit.findFirst({ where: { id, ...inScope(req) } });
       if (!v) throw httpError(404, "Visit not found");
       const live = ["WAITING", "IN_TREATMENT", "OBSERVATION"].includes(v.status);

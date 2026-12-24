@@ -56,7 +56,11 @@ export const canCover = (c: Coverage | null, channel: Channel) => !!c?.subscript
 
 /** Applies card coverage to a visit when the patient checks in. Returns true when the fee was waived. */
 export async function applyCoverage(tx: TenantTx, appt: { id: string; tenantId: string; patientId: string; channel: Channel }): Promise<boolean> {
-  const cov = await coverageFor(tx, appt.tenantId, appt.patientId);
+  let cov = await coverageFor(tx, appt.tenantId, appt.patientId);
+  if (!cov || !canCover(cov, appt.channel)) return false;
+  // Two visits checked in at the same moment take turns, so that both cannot use the last covered one.
+  await tx.$queryRaw`SELECT id FROM hms.card_subscriptions WHERE id = ${cov.subscriptionId}::uuid FOR NO KEY UPDATE`;
+  cov = await coverageFor(tx, appt.tenantId, appt.patientId);
   if (!cov || !canCover(cov, appt.channel)) return false;
   await tx.benefitUsage.create({
     data: { tenantId: appt.tenantId, subscriptionId: cov.subscriptionId!, patientId: appt.patientId, appointmentId: appt.id, channel: appt.channel },
