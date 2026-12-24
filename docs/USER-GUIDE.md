@@ -74,6 +74,14 @@ After that the note is locked. **Correct this note** makes a new version with a 
 
 **A released report was wrong.** **Correct the report**, with the reason. Both versions stay, and the doctor is told.
 
+**Controls, every day.** Laboratory, **Quality control**, **Enter controls**: type what was measured. Beside each box stands how many SD it lies from the mean. The rules look at the values before it: 1-2s warns; 1-3s, 2-2s, R-4s, 4-1s and 10x mean the control failed.
+
+**A control failed.** Find the cause, press **Write what was done**, and measure the control again. Only a passed one clears the test. After what was done is written down, the rules count from there. A value that was typed wrong is taken out by the pathologist, with a reason; it stays on the month's paper.
+
+**Before the first control** the pathologist adds each material (lot, level, expiry) and its mean and SD for each test, and under **Rules** decides for how long a passed control stands and whether a failed or missing one holds the report back. It starts as a warning only. Where it holds back, it does so in an emergency too, until a control passes or the rule is changed; correcting a report that is already out never waits.
+
+**The month.** **Quality control**, **Open the report**: figures, charts, failures with what was done, and the notes on the machines.
+
 ## Pharmacy
 
 **Start.** Counter, **Open shift**, count the money in the drawer.
@@ -223,6 +231,16 @@ These are only there if your hospital has them.
 **SOFA score.** For adults only. It takes the worst readings of 24 hours, says what is missing, and decides nothing.
 
 **Set-up** (administrator): which beds are intensive care, the limits, checklists and devices. An intensivist confirms them before the first patient.
+
+### Laboratory analysers
+
+**Results that come by themselves.** Open the order as always. A box that the machine filled says **From the machine, not yet accepted**, with what the machine sent. Compare it with the patient and the last value, then **Accept and save**. Nothing is a result, and no doctor is alerted, before that. The second person checks and releases as always.
+
+**You do not believe a value.** **Run it again**, say why, and run the sample again. The new value comes by itself.
+
+**Analysers, Values that belong nowhere yet.** What could not be placed, with the reason: no such label, sample not marked as taken, report already released, unknown code, another unit. Put the cause right and **Try again**, or put it aside with a reason. It is never given to a patient by guess.
+
+**Set-up** (pathologist or administrator): **Add an analyser**, copy its key into the gateway, run a sample, then **Explain codes**: which test each code is, and a factor where the machine measures in another unit. Run known samples and compare every value with the machine's own print before the first patient.
 
 ### Blood bank
 

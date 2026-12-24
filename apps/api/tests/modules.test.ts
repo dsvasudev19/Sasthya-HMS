@@ -43,6 +43,7 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   records: { page: "/records", starts: [["PATCH", "/records/settings", {}], ["POST", "/records/mlc", {}], ["POST", "/records/births", {}], ["POST", "/records/deaths", {}], ["POST", "/records/releases", {}]] },
   payroll: { page: "/payroll", starts: [["POST", "/payroll/rules", {}], ["PUT", `/payroll/people/${NONE}`, {}], ["POST", "/payroll/runs", {}]] },
   icu: { page: "/icu", starts: [["PUT", `/icu/beds/${NONE}`, {}], ["POST", "/icu/bundles", {}], ["PUT", "/icu/settings", {}], ["POST", "/icu/devices", {}], ["POST", `/icu/admissions/${NONE}/readings`, {}], ["POST", `/icu/admissions/${NONE}/lines`, {}]] },
+  lab_machines: { page: null, starts: [["POST", "/lab/machines", {}], ["PUT", `/lab/machines/${NONE}/codes`, {}], ["POST", `/lab/machine-results/${NONE}/retry`, {}]] },
   feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
 };
 const KEYS = FEATURE_CATALOG.map((f) => f.key);
@@ -94,7 +95,7 @@ describe("what a plan names", () => {
 });
 
 describe("the modules in no plan", () => {
-  const OWN: Partial<Record<Feature, string>> = { abdm: "/abdm/consents", blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people", equipment: "/equipment/assets", cssd: "/cssd/sets", waste: "/waste/bags", radiology: "/radiology/orders", records: "/records/files" };
+  const OWN: Partial<Record<Feature, string>> = { abdm: "/abdm/consents", blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people", equipment: "/equipment/assets", cssd: "/cssd/sets", waste: "/waste/bags", radiology: "/radiology/orders", records: "/records/files", lab_machines: "/lab/machines" };
   it("are marked so in the menu, which then never offers them, and nothing else is", () => {
     const marked = [...web("lib/nav.tsx").matchAll(/feature: '(\w+)', optional: true/g)].map((m) => m[1]!);
     for (const f of OPTIONAL_FEATURES) if (MODULES[f].page) assert.ok(marked.includes(f), f);

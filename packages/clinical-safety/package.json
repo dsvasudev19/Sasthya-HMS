@@ -13,7 +13,8 @@
     "./doses": "./src/doses.ts",
     "./surgery": "./src/surgery.ts",
     "./icu": "./src/icu.ts",
-    "./sofa": "./src/sofa.ts"
+    "./sofa": "./src/sofa.ts",
+    "./qc": "./src/qc.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

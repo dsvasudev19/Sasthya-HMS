@@ -1,0 +1,9 @@
+{
+  "server": "https://hospital.example/api",
+  "folder": "messages",
+  "keepRefusedDays": 14,
+  "machines": [
+    { "name": "Haematology 1", "protocol": "HL7", "listen": 4101, "key": "the key shown when the machine was added" },
+    { "name": "Chemistry 1", "protocol": "ASTM", "connect": "192.168.1.20:4001", "key": "the key shown when the machine was added" }
+  ]
+}

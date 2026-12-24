@@ -34,6 +34,7 @@
     "@hms/clinical-safety": "workspace:*",
     "@hms/contracts": "workspace:*",
     "@hms/db": "workspace:*",
+    "@hms/device-messages": "workspace:*",
     "@hms/notifications": "workspace:*",
     "@hms/ops": "workspace:*",
     "@prisma/adapter-pg": "^7.10.0",

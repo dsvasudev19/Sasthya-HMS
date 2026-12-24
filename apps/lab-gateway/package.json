@@ -1,0 +1,21 @@
+{
+  "name": "@hms/lab-gateway",
+  "version": "0.0.0",
+  "scripts": {
+    "start": "node dist/gateway.js",
+    "serve": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts",
+    "build": "node ../../scripts/build-server.mjs lab-gateway"
+  },
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@hms/device-messages": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

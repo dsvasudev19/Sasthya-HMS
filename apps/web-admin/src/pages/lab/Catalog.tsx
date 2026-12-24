@@ -38,14 +38,14 @@ const toBand = (r: LabRange): Band => ({ key: ++seq, sex: r.sex === 'MALE' || r.
 function EditTestModal({ test, onClose }: { test: LabTest; onClose: () => void }) {
   const qc = useQueryClient()
   const [price, setPrice] = useState(String(test.pricePaise / 100))
-  const [limits, setLimits] = useState(() => limitText(test))
+  const [limits, setLimits] = useState(() => limitText(test)), [delta, setDelta] = useState(test.deltaPercent?.toString() ?? '')
   const [bands, setBands] = useState(() => test.ranges.map(toBand))
   const [touched, setTouched] = useState(false)
   const setBand = (key: number, p: Partial<Band>) => { setTouched(true); setBands((bs) => bs.map((b) => (b.key === key ? { ...b, ...p } : b))) }
   const limitsChanged = LIMITS.some(([k]) => limits[k] !== (test[k] ?? ''))
   const save = useMutation({
     mutationFn: async () => {
-      await api(`/lab/tests/${test.id}`, { method: 'PATCH', body: JSON.stringify({ pricePaise: Math.round(Number(price) * 100), ...(limitsChanged ? limitBody(limits) : {}) }) })
+      await api(`/lab/tests/${test.id}`, { method: 'PATCH', body: JSON.stringify({ pricePaise: Math.round(Number(price) * 100), deltaPercent: delta === '' ? null : Number(delta), ...(limitsChanged ? limitBody(limits) : {}) }) })
       if (touched) await api(`/lab/tests/${test.id}/ranges`, { method: 'PUT', body: JSON.stringify({ ranges: bands.map((b) => ({ sex: b.sex === 'ANY' ? null : b.sex, ageUnit: b.ageUnit, ageFrom: b.ageFrom === '' ? null : Number(b.ageFrom), ageTo: b.ageTo === '' ? null : Number(b.ageTo), ...limitBody(b.limits) })) }) })
     },
     onSuccess: () => { toast(`${test.name} saved`); onClose() },
@@ -60,6 +60,7 @@ function EditTestModal({ test, onClose }: { test: LabTest; onClose: () => void }
           <LimitFields value={limits} onChange={setLimits} />
           <p className="text-xs text-muted">A result at or beyond a critical limit alerts the doctor and the laboratory. A change applies to new orders.</p>
         </section>
+        <div className="max-w-md"><Field label="Point out a change of more than (%)" hint="Compared with the patient's last result. Your laboratory decides; empty points out nothing."><input className={`${inputCls} !w-28`} inputMode="numeric" value={delta} onChange={(e) => setDelta(e.target.value.replace(/\D/g, '').slice(0, 4))} /></Field></div>
         <section className="space-y-3">
           <h3 className="text-sm font-semibold">Ranges by sex and age (optional)</h3>
           <p className="text-xs text-muted">Swasthya supplies none: enter only ranges your laboratory has approved. Ages are completed years, months or days, both ends included. A patient who fits no row, or whose sex or age is not recorded, is judged by the limits above.</p>
@@ -78,7 +79,7 @@ function EditTestModal({ test, onClose }: { test: LabTest; onClose: () => void }
           <Button variant="ghost" className="!py-2" onClick={() => { setTouched(true); setBands((bs) => [...bs, newBand()]) }}><Plus size={15} /> Add a range</Button>
         </section>
         <Problem error={save.error} />
-        <Button className="w-full" disabled={!(Number(price) >= 0) || price === '' || badNumber(limits) || bands.some((b) => badNumber(b.limits)) || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save test'}</Button>
+        <Button className="w-full" disabled={(delta !== '' && !(Number(delta) >= 1 && Number(delta) <= 1000)) || !(Number(price) >= 0) || price === '' || badNumber(limits) || bands.some((b) => badNumber(b.limits)) || save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save test'}</Button>
       </div>
     </Modal>
   )

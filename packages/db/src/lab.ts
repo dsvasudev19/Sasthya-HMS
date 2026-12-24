@@ -7,9 +7,15 @@ export interface LabSettings {
   allowSameVerifier: boolean;
   /** How long a critical result may wait for its doctor before every supervisor is told as well. */
   criticalEscalateMinutes: number;
+  /** A test whose control failed or is missing cannot be released. Off: the screen warns and the release goes on. */
+  qcBlocksRelease: boolean;
+  /** For how long a passed control stands. */
+  qcValidHours: number;
+  /** Controls measured within this many minutes of one another count as one run. */
+  qcRunMinutes: number;
 }
-// 30 minutes is a starting point for the hospital to change to its own policy. It is not taken from any standard.
-export const DEFAULT_LAB_SETTINGS: LabSettings = { allowSameVerifier: false, criticalEscalateMinutes: 30 };
+// 30 minutes, 24 hours and 60 minutes are starting points for the hospital to change to its own policy. They are not taken from any standard.
+export const DEFAULT_LAB_SETTINGS: LabSettings = { allowSameVerifier: false, criticalEscalateMinutes: 30, qcBlocksRelease: false, qcValidHours: 24, qcRunMinutes: 60 };
 
 export async function getLabSettings(tx: TenantTx, tenantId: string): Promise<LabSettings> {
   const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "lab" } } });

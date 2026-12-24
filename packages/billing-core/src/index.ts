@@ -1,7 +1,7 @@
 import { subscriptionLines, type AgreedPrice, type CalendarMonth } from "./offers";
 
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
-export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "abdm" | "blood_bank" | "diet" | "ambulance" | "payroll" | "equipment" | "cssd" | "waste" | "radiology" | "records" | "icu";
+export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "abdm" | "blood_bank" | "diet" | "ambulance" | "payroll" | "equipment" | "cssd" | "waste" | "radiology" | "records" | "icu" | "lab_machines";
 
 /** Every switchable feature, for the operator's console. `group` only organises the list. */
 export const FEATURE_CATALOG: { key: Feature; label: string; description: string; group: "Clinical" | "Operations" | "Growth" }[] = [
@@ -33,9 +33,10 @@ export const FEATURE_CATALOG: { key: Feature; label: string; description: string
   { key: "radiology", label: "Radiology", description: "Scan orders, slots, reports, images and the PC-PNDT Form F record", group: "Clinical" },
   { key: "records", label: "Medical records department", description: "Case file completion, coding, medico-legal, birth and death registers, copies given out and record statistics", group: "Clinical" },
   { key: "icu", label: "Intensive care", description: "Hourly chart, infusions, lines and ventilation, limits and alerts, SOFA score, and readings from bedside devices. Needs inpatient care", group: "Clinical" },
+  { key: "lab_machines", label: "Laboratory analysers", description: "Results sent by the analysers themselves through a gateway in the hospital, for a technician to accept. Needs the laboratory", group: "Clinical" },
 ];
 /** In no plan and not part of a trial. Swasthya switches each one on for the hospitals that want it, and nobody else sees it. */
-export const OPTIONAL_FEATURES: readonly Feature[] = ["abdm", "blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste", "radiology", "records", "icu"];
+export const OPTIONAL_FEATURES: readonly Feature[] = ["abdm", "blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste", "radiology", "records", "icu", "lab_machines"];
 const COMMON: Feature[] = ["documents", "tele", "tasks", "reports", "scan", "imports", "feedback"];
 
 export interface Plan {

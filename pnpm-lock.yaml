@@ -244,6 +244,9 @@ importers:
       '@hms/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@hms/device-messages':
+        specifier: workspace:*
+        version: link:../../packages/device-messages
       '@hms/notifications':
         specifier: workspace:*
         version: link:../../packages/notifications
@@ -296,6 +299,22 @@ importers:
       '@types/qrcode':
         specifier: ^1.5.6
         version: 1.5.6
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  apps/lab-gateway:
+    dependencies:
+      '@hms/device-messages':
+        specifier: workspace:*
+        version: link:../../packages/device-messages
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -738,6 +757,18 @@ importers:
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
+
+  packages/device-messages:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/eslint-config:
     devDependencies:

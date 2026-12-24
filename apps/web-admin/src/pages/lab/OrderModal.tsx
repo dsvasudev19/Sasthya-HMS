@@ -7,15 +7,15 @@ import { useAuth } from '../../auth'
 import { useAsk } from '../../components/Ask'
 import LabAlerts from '../../components/LabAlerts'
 import { MoneyNotice } from '../../components/Money'
-import { Load, Pill, Problem } from '../../components/States'
+import { Load, Notice, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, toast } from '../../components/ui'
 import { api, ApiError, openFile, printPdf } from '../../lib/api'
 import { ageText, rupees } from '../../lib/format'
-import { FLAG_CLS, FLAG_LABEL, flagOf, isCritical, refreshLab, resultOf, timing, VERIFICATION, when } from '../../lib/lab'
+import { FLAG_CLS, FLAG_LABEL, flagOf, isCritical, moved, refreshLab, resultOf, timing, VERIFICATION, when } from '../../lib/lab'
 import { dueOf, useMoney } from '../../lib/money'
 import { useScanner } from '../../lib/scan'
 import { sharePdf } from '../../lib/share'
-import type { LabFlag, LabItem, LabOrder, LabPrevious, LabSettings, LabVerification } from '../../lib/types'
+import type { LabBench, LabFlag, LabItem, LabOrder, LabPrevious, LabSettings, LabVerification } from '../../lib/types'
 import OutsideTests, { SendOut } from './Outside'
 import { ORDER_STATUS, STATUS_WORD } from './status'
 
@@ -47,12 +47,12 @@ function HistoryList({ h }: { h: OrderHistory }) {
 }
 
 /** One test: its name, the box tied to it, its unit, its normal range and what it was last time. */
-function ResultRow({ i, value, onChange, edit, previous, seesValues, status, onNext }: { i: LabItem; value: string; onChange: (v: string) => void; edit: boolean; previous?: LabPrevious; seesValues: boolean; status: LabOrder['status']; onNext: (e: KeyboardEvent<HTMLInputElement>) => void }) {
+function ResultRow({ i, value, onChange, edit, previous, seesValues, status, onNext, sent, delta, onRepeat }: { i: LabItem; sent: LabBench['fromMachine']; delta?: number; onRepeat: (s: LabBench['fromMachine'][number]) => void; value: string; onChange: (v: string) => void; edit: boolean; previous?: LabPrevious; seesValues: boolean; status: LabOrder['status']; onNext: (e: KeyboardEvent<HTMLInputElement>) => void }) {
   const v = value.trim(), saved = resultOf(i), dirty = v !== saved
   const numeric = isNumeric(i), isNumber = NUMBER.test(v)
   const flag: LabFlag | null = !v ? null : dirty ? (numeric && isNumber ? flagOf(Number(v), i) : null) : i.flag
   const unmarked = v !== '' && !flag
-  const id = `r-${i.id}`
+  const id = `r-${i.id}`, run = sent[0], shift = moved(v || saved, previous, i.unit)
   return (
     <div role="group" aria-label={i.testName} className={clsx('grid items-start gap-x-4 gap-y-1 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.8fr)_minmax(0,1.1fr)]', isCritical(flag) && 'bg-red-50/60')}>
       <div className="sm:pt-2"><label htmlFor={id} className="text-sm font-medium">{i.testName}</label>{i.method && <span className="block text-xs text-muted">{i.method}</span>}</div>
@@ -60,10 +60,19 @@ function ResultRow({ i, value, onChange, edit, previous, seesValues, status, onN
         {edit ? (
           <>
             <div className="flex items-center gap-2">
-              <input id={id} data-result className={clsx(inputCls, '!w-36 !py-2 tabular-nums', isCritical(flag) ? '!border-red-500' : flag && flag !== 'NORMAL' && '!border-amber-500')} inputMode={numeric ? 'decimal' : 'text'} aria-describedby={`${id}-d`} value={value} maxLength={200} autoComplete="off" onChange={(e) => onChange(e.target.value)} onKeyDown={onNext} placeholder={numeric ? 'Value' : 'Result'} />
+              <input id={id} data-result className={clsx(inputCls, '!w-36 !py-2 tabular-nums', isCritical(flag) ? '!border-red-500' : flag && flag !== 'NORMAL' && '!border-amber-500')} inputMode={numeric ? 'decimal' : 'text'} aria-describedby={`${id}-d`} value={value} maxLength={200} autoComplete="off" data-from-machine={run && v === run.value ? true : undefined} onChange={(e) => onChange(e.target.value)} onKeyDown={onNext} placeholder={numeric ? 'Value' : 'Result'} />
               <span className="text-sm text-muted">{i.unit}</span>
               {flag && <span className={clsx('whitespace-nowrap text-sm font-semibold', FLAG_CLS[flag])}>{FLAG_LABEL[flag]}</span>}
             </div>
+            {run && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <Pill className="bg-sky-50 text-sky-800 ring-1 ring-sky-200 dark:bg-sky-950 dark:text-sky-200">{v === run.value ? 'From the machine, not yet accepted' : `The machine sent ${run.value}`}</Pill>
+                <span className="text-muted">{run.machine}, {when(run.observedAt ?? run.receivedAt)}{run.rawUnit && run.rawUnit !== i.unit ? `, sent as ${run.rawValue} ${run.rawUnit}` : ''}{run.rawFlags ? `, its mark: ${run.rawFlags}` : ''}{run.note ? `. ${run.note}` : ''}</span>
+                {sent.length > 1 && <span className="text-muted">Earlier runs: {sent.slice(1).map((s) => s.value).join(', ')}.</span>}
+                {v !== run.value && <Button type="button" size="sm" variant="quiet" onClick={() => onChange(run.value)}>Use it</Button>}
+                <Button type="button" size="sm" variant="quiet" onClick={() => onRepeat(run)} aria-label={`Do not accept ${i.testName}: run it again`}>Run it again</Button>
+              </div>
+            )}
             <p id={`${id}-d`} className="mt-1 text-xs text-muted">
               {dirty && saved !== '' && <span className="mr-2 font-medium text-amber-800">{v ? `Was ${saved}.` : `Cannot be emptied. ${saved} is kept.`}</span>}
               {numeric && v !== '' && !isNumber ? 'Not a number, so it is not compared with the range.' : numeric && /\.\d{4,}$/.test(v) ? <span className="text-red-600">At most 3 digits after the point.</span> : unmarked && 'No range to compare with. A person has to judge it.'}
@@ -75,7 +84,8 @@ function ResultRow({ i, value, onChange, edit, previous, seesValues, status, onN
       </div>
       <div className="text-xs leading-5 text-muted sm:pt-2">
         <p>{i.refRange ? <>Normal <span className="whitespace-nowrap">{i.refRange}</span> <span className="whitespace-nowrap">{i.unit}</span></> : 'No normal range'}{i.rangeLabel && ` (${i.rangeLabel})`}</p>
-        {seesValues && previous && <p>Last time <span className={clsx('font-medium', previous.flag && previous.flag !== 'NORMAL' ? FLAG_CLS[previous.flag] : 'text-ink')}>{previous.value}{previous.unit && previous.unit !== i.unit ? ` ${previous.unit}` : ''}</span>, {shortDate(previous.at)}</p>}
+        {seesValues && previous && <p>Last time <span className={clsx('font-medium', previous.flag && previous.flag !== 'NORMAL' ? FLAG_CLS[previous.flag] : 'text-ink')}>{previous.value}{previous.unit && previous.unit !== i.unit ? ` ${previous.unit}` : ''}</span>, {shortDate(previous.at)}{shift !== null && `, ${shift > 0 ? '+' : ''}${shift}%`}</p>}
+        {seesValues && delta !== undefined && shift !== null && Math.abs(shift) > delta && <p className="font-medium text-amber-800">Changed by more than {delta}% since then. Check the name on the tube.</p>}
       </div>
     </div>
   )
@@ -105,6 +115,8 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
   const stamp = `${order.reportVersion}:${order.items.map((i) => i.revision).join('.')}`
   const history = useQuery({ queryKey: ['lab-history', order.id, stamp], queryFn: () => api<OrderHistory>(`/lab/orders/${order.id}/history`), enabled: seesValues && (showHistory || order.status === 'RELEASED') })
   const previous = useQuery({ queryKey: ['lab-previous', order.id], queryFn: () => api<LabPrevious[]>(`/lab/orders/${order.id}/previous`), enabled: seesValues && order.status !== 'CANCELLED' })
+  const bench = useQuery({ queryKey: ['lab-bench', order.id, stamp, order.status], queryFn: () => api<LabBench>(`/lab/orders/${order.id}/bench`), enabled: (mayWrite || mayVerify) && order.status !== 'CANCELLED', refetchInterval: ['COLLECTED', 'RESULTED'].includes(order.status) ? 15_000 : false })
+  const sentFor = (id: string) => bench.data?.fromMachine.filter((s) => s.itemId === id) ?? []
   const rules = useQuery({ queryKey: ['lab-settings'], queryFn: () => api<LabSettings>('/lab/settings') })
 
   const done = (o: LabOrder) => {
@@ -116,11 +128,13 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
 
   const editable = mayWrite && mode === null && (order.status === 'COLLECTED' || order.status === 'RESULTED')
   const amending = mode === 'amend'
-  const changed = order.items.filter((i) => (vals[i.id] ?? '').trim() !== '' && (vals[i.id] ?? '').trim() !== resultOf(i))
-  const replacing = changed.filter((i) => resultOf(i) !== '')
+  // A value of the machine that says the same as what is saved still has to be accepted.
+  const taken = (i: LabItem) => (editable ? sentFor(i.id)[0] : undefined)
+  const changed = order.items.filter((i) => { const v = (vals[i.id] ?? '').trim(); return v !== '' && (v !== resultOf(i) || v === taken(i)?.value) })
+  const replacing = changed.filter((i) => resultOf(i) !== '' && resultOf(i) !== (vals[i.id] ?? '').trim())
   const rows = () => changed.map((i) => {
     const v = (vals[i.id] ?? '').trim()
-    return { itemId: i.id, expectedRevision: i.revision, ...(isNumeric(i) && NUMBER.test(v) ? { resultValue: Number(v) } : { resultText: v }) }
+    return { itemId: i.id, expectedRevision: i.revision, ...(taken(i) ? { machineResultId: taken(i)!.id } : {}), ...(isNumeric(i) && NUMBER.test(v) ? { resultValue: Number(v) } : { resultText: v }) }
   })
 
   const collect = useMutation({ mutationFn: () => post('collect', { sampleBarcode: barcode.trim() || undefined }), onSuccess: (o) => { toast(`Sample of ${o.patient.fullName} taken`); done(o) } })
@@ -135,6 +149,25 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
     const report = `/lab/orders/${order.id}/report.pdf`
     return what === 'preview' ? openFile(report) : what === 'print' ? printPdf(report) : what === 'share' ? sharePdf(report, `${order.orderNo}.pdf`, `Lab report ${order.orderNo}`) : printPdf(`/lab/orders/${order.id}/labels.pdf?copies=${Math.min(4, Math.max(1, new Set(order.items.map((i) => i.test?.sampleType)).size))}`)
   } })
+
+  const repeat = async (s: LabBench['fromMachine'][number]) => {
+    const name = order.items.find((i) => i.id === s.itemId)?.testName
+    const why = await ask({ title: `Run ${name} again?`, body: `${s.value} is put aside and stays in the records of the machine. Run the sample again; the new value comes here by itself.`, yes: 'Put it aside', input: { label: 'Why is it not accepted?', placeholder: 'Clot, too little sample, not believable' }, run: (reason) => api(`/lab/machine-results/${s.id}/repeat`, { method: 'POST', body: JSON.stringify({ reason }) }) })
+    if (why === null) return
+    setVals((x) => ({ ...x, [s.itemId]: resultOf(order.items.find((i) => i.id === s.itemId)!) }))
+    void qc.invalidateQueries({ queryKey: ['lab-bench'] })
+  }
+
+  // What the machine sent is filled in where nothing was typed. A person still has to look at it and save.
+  const filled = useRef(new Set<string>())
+  useEffect(() => {
+    if (!editable) return
+    const fresh = order.items.flatMap((i) => { const s = bench.data?.fromMachine.find((x) => x.itemId === i.id); return s && !filled.current.has(s.id) ? [[i, s] as const] : [] })
+    if (!fresh.length) return
+    for (const [, s] of fresh) filled.current.add(s.id)
+    // An empty box takes it, and so does one that holds an earlier run of the machine. Anything a person typed, or that is saved, stays until they press "Use it".
+    setVals((x) => { const n = { ...x }; for (const [i, s] of fresh) if (!(n[i.id] ?? '').trim() || (resultOf(i) === '' && bench.data!.fromMachine.some((e) => e.itemId === i.id && e.id !== s.id && e.value === n[i.id]))) n[i.id] = s.value; return n })
+  }, [bench.data, editable, order.items])
 
   const busy = cancel.unsure || cancel.isPending || [collect, reject, save, amend, release, reload].some((m) => m.isPending)
   const err = collect.error ?? reject.error ?? cancel.error ?? save.error ?? amend.error ?? release.error ?? reload.error
@@ -213,8 +246,10 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
         {seesValues && order.status !== 'CANCELLED' && <OutsideTests order={order} edit={editable && changed.length === 0} onDone={(o) => { toast('Report received'); done(o) }} />}
 
         <div ref={boxes} className="divide-y divide-line rounded-xl ring-1 ring-line">
-          {order.items.map((i) => <ResultRow key={i.id} i={i} value={vals[i.id] ?? ''} onChange={(v) => setVals((x) => ({ ...x, [i.id]: v }))} edit={editable || amending} previous={previous.data?.find((x) => x.itemId === i.id)} seesValues={seesValues} status={order.status} onNext={next} />)}
+          {order.items.map((i) => <ResultRow key={i.id} i={i} value={vals[i.id] ?? ''} onChange={(v) => setVals((x) => ({ ...x, [i.id]: v }))} edit={editable || amending} sent={editable ? sentFor(i.id) : []} delta={bench.data?.deltas.find((d) => d.itemId === i.id)?.percent} onRepeat={(s) => void repeat(s)} previous={previous.data?.find((x) => x.itemId === i.id)} seesValues={seesValues} status={order.status} onNext={next} />)}
         </div>
+        {bench.error && <p className="text-xs text-muted">What the analysers sent and how the controls stand could not be loaded.</p>}
+        {!!bench.data?.qc.length && <Notice title={bench.data.qcBlocksRelease && bench.data.qc.some((x) => x.holds) ? 'Quality control holds this report back' : 'Look at quality control first'}><ul className="space-y-0.5">{bench.data.qc.map((x) => <li key={x.itemId}><b className="font-semibold">{x.testName}</b>: {x.words}.</li>)}</ul></Notice>}
         {previous.error && <p className="text-xs text-muted">The earlier values could not be loaded.</p>}
         <p className={clsx('text-sm', unpaid ? 'font-medium text-amber-800' : 'text-muted')}>{!order.invoice ? order.status !== 'CANCELLED' && "These tests are on the patient's inpatient bill." : `Bill ${order.invoice.invoiceNo}: ${order.invoice.status === 'PAID' ? 'paid' : order.invoice.status === 'VOID' ? 'void' : `${rupees(dueOf(order.invoice))} due`}`}</p>
 
@@ -242,7 +277,7 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
             <Button ref={takeBtn} type="submit" className="w-full" disabled={busy || !!wrongLabel}>{collect.isPending ? 'Saving…' : 'The name matches. Sample taken.'}</Button>
           </form>
         )}
-        {editable && (order.status === 'COLLECTED' || changed.length > 0) && <Button ref={saveBtn} className="w-full" disabled={!mayStore} onClick={() => void store(() => save.mutate())}>{save.isPending ? 'Saving…' : replacing.length ? 'Save the correction' : empty > changed.length && changed.length > 0 ? `Save ${changed.length} of ${empty}, the rest later` : 'Save the results'}</Button>}
+        {editable && (order.status === 'COLLECTED' || changed.length > 0) && <Button ref={saveBtn} className="w-full" disabled={!mayStore} onClick={() => void store(() => save.mutate())}>{save.isPending ? 'Saving…' : replacing.length ? 'Save the correction' : changed.some((i) => taken(i)) ? `Accept and save ${changed.length === 1 ? 'the result' : `${changed.length} results`}${empty > changed.length ? ', the rest later' : ''}` : empty > changed.length && changed.length > 0 ? `Save ${changed.length} of ${empty}, the rest later` : 'Save the results'}</Button>}
         {mode && (
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => turn(null)}>Back</Button>

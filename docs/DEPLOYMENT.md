@@ -63,6 +63,16 @@ node scripts/server-files.mjs worker /srv/hms-worker  # then: cd /srv/hms-worker
 
 Run both under systemd as a user of their own, with the settings from `apps/api/.env.example` and `apps/worker/.env.example`. Serve `apps/web-admin/dist` and `apps/web-platform/dist` with the headers in `infra/nginx/site.conf.template`, and send `/api/` to the API with that part of the path taken off.
 
+## The gateway for laboratory analysers
+
+Only with the optional module. A computer in the laboratory that is always on, with Node.js 22 or later, on the same network as the analysers.
+
+1. `pnpm --filter @hms/lab-gateway build`, and copy `apps/lab-gateway/dist` and `apps/lab-gateway/gateway.example.json` to that computer.
+2. In Swasthya: Laboratory, Analysers, **Add an analyser**. Put its key, the address of Swasthya with `/api`, and the port into the settings. `listen` waits for the machine to call; `connect` calls the machine. A machine with a serial cable needs a serial-to-network converter (an RS-232 device server in raw TCP mode); the gateway does not open a serial port itself.
+3. `node gateway.js gateway.json`, started with the computer by its service manager, under an account of its own.
+
+The settings hold keys and the folder `messages` holds patients' results until they are sent: let only that account read them, and encrypt the disk. Messages wait there while Swasthya cannot be reached, and are sent in order afterwards. Those the server could not read lie in `refused` for 14 days. The log says that a message came and went, never what was in it. Open the ports to the analysers only: neither MLLP nor ASTM knows a password.
+
 ## More than one server
 
 Everything the API remembers is in PostgreSQL, so any number of API servers and workers can run at the same time.

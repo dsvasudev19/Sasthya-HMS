@@ -13,6 +13,8 @@ import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrder, openLabOrders, orderInclude, saveResults, withdrawResults, type LockedOrder } from "../lab";
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
+import { dropWaiting, settleWaiting } from "../labMachines";
+import { qcOfOrder } from "../labQc";
 import { inUse, noteView } from "../patients";
 import { findByKey } from "../search";
 import { reportReady } from "../notify";
@@ -160,6 +162,23 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
+  // What stands beside the entry form: values an analyser sent for this tube that nobody has accepted yet, and what is wrong with the controls.
+  app.get("/lab/orders/:id/bench", { preHandler: [staffGuard("lab:read"), staffGuard("lab:write", "lab:verify")] }, async (req) => {
+    const { id } = idParam.parse(req.params), tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, include: { items: true } });
+      if (!o) throw httpError(404, "Order not found");
+      const working = ["COLLECTED", "RESULTED"].includes(o.status), s = await getLabSettings(tx, tenantId);
+      const rows = working ? await tx.labMachineResult.findMany({ where: { orderId: id, status: "WAITING" }, orderBy: [{ receivedAt: "desc" }, { observedAt: { sort: "desc", nulls: "last" } }], select: { id: true, itemId: true, resultValue: true, resultText: true, rawValue: true, rawUnit: true, rawFlags: true, note: true, observedAt: true, receivedAt: true, machine: { select: { name: true } } } }) : [];
+      const tests = await tx.labTest.findMany({ where: { id: { in: o.items.map((i) => i.testId) }, deltaPercent: { not: null } }, select: { id: true, deltaPercent: true } });
+      return {
+        fromMachine: rows.map(({ machine, resultValue, resultText, ...r }) => ({ ...r, machine: machine.name, value: resultValue === null ? resultText : String(Number(resultValue)) })),
+        deltas: o.items.flatMap((i) => { const t = tests.find((x) => x.id === i.testId); return t ? [{ itemId: i.id, percent: t.deltaPercent! }] : []; }),
+        qc: working ? await qcOfOrder(tx, o, s) : [], qcBlocksRelease: s.qcBlocksRelease,
+      };
+    });
+  });
+
   // Every value ever entered on an order, who entered it and why it changed, with each issue of the report.
   app.get("/lab/orders/:id/history", { preHandler: [staffGuard("lab:read"), staffGuard("clinical:read", "lab:write", "lab:verify")] }, async (req) => {
     const { id } = idParam.parse(req.params);
@@ -210,6 +229,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       await withdrawResults(tx, { tenantId, order: o, by: staff(req).sub, reason });
       // What another laboratory had was this sample. The new one has to be sent again.
       await tx.labOrderItem.updateMany({ where: { orderId: o.id, outsideLab: { not: null } }, data: { outsideLab: null, outsideSentAt: null, outsideSentBy: null, outsideReceivedAt: null, outsideReceivedBy: null, outsideDocumentId: null } });
+      await dropWaiting(tx, o.id, staff(req).sub, `Sample rejected: ${reason}`);
       await audit(tx, req, "lab.sample_reject", "lab_order", o.id, { reason, withdrawn, sampleBarcode: o.sampleBarcode });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "ORDERED", collectedAt: null, rejectionReason: reason }, include: orderInclude });
     });
@@ -221,6 +241,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return onOrder(req, async (tx, o, tenantId) => {
       if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "ORDERED" ? "Collect the sample first" : o.status === "CANCELLED" ? "This order was cancelled" : "Results are locked once released. A person who verifies reports can amend it.");
       await saveResults(tx, { tenantId, order: o, rows: results, by: staff(req).sub, reason });
+      await settleWaiting(tx, { order: o, rows: results, by: staff(req).sub });
       const items = await tx.labOrderItem.findMany({ where: { orderId: o.id } });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: items.every(hasResult) ? "RESULTED" : "COLLECTED" }, include: orderInclude });
     });
@@ -267,8 +288,13 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return onOrder(req, async (tx, o, tenantId) => {
       if (o.status !== "RESULTED" || !o.items.every(hasResult)) throw httpError(409, o.status === "RELEASED" ? "This report is already released" : "All results must be entered before release");
       if (seen?.some((s) => o.items.find((i) => i.id === s.itemId)?.revision !== s.revision)) throw httpError(409, "A result changed after you opened this order. Check it again before you release it.", { code: "RESULT_CHANGED" });
+      // A value of the machine that nobody has looked at may say something else than the one that was typed.
+      const waiting = await tx.labMachineResult.findFirst({ where: { orderId: o.id, status: "WAITING" }, select: { item: { select: { testName: true } } } });
+      if (waiting) throw httpError(409, `The analyser sent a value for ${waiting.item!.testName} that nobody has accepted or sent back. A technician has to look at it first.`, { code: "MACHINE_WAITING" });
+      const settings = await getLabSettings(tx, tenantId), qc = await qcOfOrder(tx, o, settings), held = settings.qcBlocksRelease ? qc.filter((q) => q.holds) : [];
+      if (held.length) throw httpError(409, `Quality control holds this report back. ${held.map((q) => `${q.testName}: ${q.words}`).join(". ")}. Measure the control again, then release.`, { code: "QC_HOLD" });
       const enteredByMe = o.items.some((i) => i.resultedBy === me);
-      if (enteredByMe && !(await getLabSettings(tx, tenantId)).allowSameVerifier) {
+      if (enteredByMe && !settings.allowSameVerifier) {
         const who = await others(o.branchId);
         throw httpError(409, `You entered a result on this order, so someone else has to verify it. ${who.length ? `Ask ${who.slice(0, 4).join(", ")}.` : "Nobody else here can: the owner can give someone the Pathologist role, or allow one person to do both in the laboratory settings."}`, { code: "SAME_PERSON" });
       }
@@ -281,7 +307,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       const verification = enteredByMe ? "SAME_PERSON" : "SECOND_PERSON";
       const now = new Date();
       await tx.labReportVersion.create({ data: { tenantId, orderId: o.id, version: 1, verification, issuedBy: me, issuedAt: now } });
-      await audit(tx, req, "lab.release", "lab_order", o.id, { verification });
+      await audit(tx, req, "lab.release", "lab_order", o.id, { verification, ...(qc.length ? { controls: qc.map((q) => `${q.testName}: ${q.state}`) } : {}) });
       const released = await tx.labOrder.update({ where: { id: o.id }, data: { status: "RELEASED", releasedAt: now, releasedBy: me, reportVersion: 1, verification }, include: orderInclude });
       // The patient reads "See the report of ..." for a test done elsewhere, so that report goes out with this one.
       const papers = o.items.flatMap((i) => i.outsideDocumentId ?? []);
@@ -334,6 +360,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       if (await tx.admissionCharge.count({ where: { ...onStay, status: "BILLED" } })) throw httpError(409, "These tests are already on the final inpatient bill; ask the owner to handle the refund");
       await tx.admissionCharge.updateMany({ where: { ...onStay, status: "PENDING" }, data: { status: "WAIVED", reason: "Lab order cancelled", decidedBy: staff(req).sub, decidedAt: new Date() } });
       await releaseUses(tx, { labOrderId: o.id }, staff(req).sub, "The test order was cancelled");
+      await dropWaiting(tx, o.id, staff(req).sub, "The order was cancelled");
       await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });
     });

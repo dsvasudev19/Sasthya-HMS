@@ -1,0 +1,21 @@
+{
+  "name": "@hms/device-messages",
+  "version": "0.0.0",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "type": "module",
+  "private": true,
+  "exports": {
+    "./hl7": "./src/hl7.ts",
+    "./astm": "./src/astm.ts",
+    "./lab": "./src/lab.ts",
+    "./link": "./src/link.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

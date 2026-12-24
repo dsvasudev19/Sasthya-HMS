@@ -78,6 +78,7 @@ function AccountState() {
 }
 
 const HOW: Record<string, string> = {
+  lab_machines: 'Values the analysers have already sent can still be accepted or put aside. New ones need the module; results can always be typed.',
   icu: 'The charts of patients who are in intensive care can still be written and finished. New beds, checklists and devices need the module.',
   ipd: 'Patients already admitted can be nursed, moved and discharged, and a patient in the emergency department can always be admitted. Planned admissions and new wards need the module.',
   emergency: 'Emergencies can still be registered, treated, admitted and discharged.',
