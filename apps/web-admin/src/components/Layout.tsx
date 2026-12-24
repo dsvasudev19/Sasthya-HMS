@@ -1,7 +1,7 @@
 import clsx from 'clsx'
 import {
   BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
-  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock,
+  MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Package,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -28,6 +28,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/checkin', label: 'Front desk', icon: <ScanLine size={18} />, perm: ['appointments:write'], feature: 'scan' },
       { to: '/appointments', label: 'Appointments', icon: <CalendarCheck size={18} />, perm: ['appointments:read'] },
       { to: '/billing', label: 'Billing', icon: <Receipt size={18} />, perm: ['billing:read'] },
+      { to: '/packages', label: 'Packages', icon: <Package size={18} />, perm: ['billing:read'] },
       { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, perm: ['insurance:read'], feature: 'insurance' },
       { to: '/executive', label: 'Executive', icon: <Gauge size={18} />, perm: ['executive:read'], feature: 'reports' },
       { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, perm: ['reports:read'], feature: 'reports' },
@@ -183,7 +184,7 @@ export default function Layout() {
           <AccountBanner />
           <Announcements />
           <Topbar onSearch={() => setPalette(true)} />
-          <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1 pt-6 outline-none">
+          <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pl-px pr-1 pt-6 outline-none">
             <ModuleNotice feature={featureOf(pathname)} />
             <Outlet />
           </div>

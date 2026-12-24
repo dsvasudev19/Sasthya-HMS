@@ -13,6 +13,8 @@ import NewAppointmentModal from '../components/NewAppointmentModal'
 import Select from '../components/Select'
 import NewInvoiceModal from '../components/NewInvoiceModal'
 import PatientRecord from '../components/PatientRecord'
+import PatientPackages from '../components/PatientPackages'
+import Policies from '../components/Policies'
 import { Avatar, Button } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageOf, fmtDate, fmtDob, rupees } from '../lib/format'
@@ -25,15 +27,16 @@ interface Detail extends PatientRow {
   appointments: AppointmentRow[]
   invoices: Omit<InvoiceRow, 'patient'>[]
   outstandingPaise: number
+  companyDuePaise: number
 }
 
 const BADGE = { PAID: 'bg-brand-100 text-brand-700', PARTIAL: 'bg-amber-100 text-amber-700', UNPAID: 'bg-red-100 text-red-600', REFUNDED: 'bg-stone-200 text-stone-600', VOID: 'bg-stone-200 text-stone-600' } as const
 
 export default function PatientDetail() {
   const { id } = useParams()
-  const { can } = useAuth()
+  const { can, hasFeature, isReadOnly } = useAuth()
   const clinical = can('clinical:read')
-  const [tab, setTab] = useState<'visits' | 'bills' | 'record'>('visits')
+  const [tab, setTab] = useState<'visits' | 'bills' | 'packages' | 'insurance' | 'record'>('visits')
   const [booking, setBooking] = useState(false)
   const [billing, setBilling] = useState(false)
   const [abhaOpen, setAbhaOpen] = useState(false)
@@ -58,6 +61,7 @@ export default function PatientDetail() {
           <h1 className="text-2xl font-semibold tracking-tight">{p.fullName}</h1>
           <p className="mt-1 text-sm text-muted">{p.patientNo}{p.phone ? ` · ${p.phone}` : ''}{age !== null ? ` · ${age} y` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''} · born {fmtDob(p.dateOfBirth)}</p>
           {p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-red-600">Outstanding {rupees(p.outstandingPaise)}</p>}
+          {p.companyDuePaise > 0 && <p className="mt-1 text-sm text-muted">{rupees(p.companyDuePaise)} more is for their company to pay</p>}
         </div>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => void printPdf(`/patients/${p.id}/card.pdf`)}><IdCard size={16} /> Print ID card</Button>
@@ -111,14 +115,14 @@ export default function PatientDetail() {
       )}
 
       <div>
-        <div className="mb-4 flex rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
-          {([['visits', `Visits (${p.appointments.length})`], ['bills', `Bills (${p.invoices.length})`], ...(clinical ? [['record', 'Medical record']] : [])] as [typeof tab, string][]).map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
+        <div className="mb-4 flex max-w-full overflow-x-auto rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
+          {([['visits', `Visits (${p.appointments.length})`], ['bills', `Bills (${p.invoices.length})`], ...(can('billing:read') ? [['packages', 'Packages']] : []), ...(can('insurance:read') && (hasFeature('insurance') || isReadOnly('insurance')) ? [['insurance', 'Insurance']] : []), ...(clinical ? [['record', 'Medical record']] : [])] as [typeof tab, string][]).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)} className={clsx('whitespace-nowrap rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
           ))}
         </div>
         {tab === 'record' ? (
           <PatientRecord patientId={p.id} />
-        ) : tab === 'visits' ? <AppointmentsTable rows={p.appointments} /> : (
+        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} /> : (
           <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>

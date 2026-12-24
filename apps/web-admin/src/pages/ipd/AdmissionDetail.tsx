@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import LabAlerts from '../../components/LabAlerts'
+import PatientPackages from '../../components/PatientPackages'
 import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
 import Select from '../../components/Select'
@@ -13,6 +14,8 @@ import { api, openFile } from '../../lib/api'
 import { DOCTOR_ROUND_TEMPLATES, INPATIENT_ORDER_PRESETS } from '../../lib/ipdTemplates'
 import { fmtDate, rupees } from '../../lib/format'
 import type { AllergyStatus } from '../../lib/safety'
+import type { PatientRow } from '../../lib/types'
+import NewClaim from '../insurance/NewClaim'
 
 interface Note { id: string; kind: 'NOTE' | 'VITALS' | 'ROUND' | 'ORDER'; text: string | null; vitals: Record<string, number> | null; createdAt: string; author: string | null }
 interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; fromAt: string; toAt: string | null; days: number; amountPaise: number }
@@ -69,7 +72,11 @@ function DischargeModal({ a, onClose }: { a: Adm; onClose: () => void }) {
   const [pay, setPay] = useState({ method: 'CASH', amount: '' })
   const [done, setDone] = useState<{ invoiceNo?: string; outstanding: number } | null>(null)
   const extraPaise = extras.reduce((s, e) => s + Math.round(Number(e.amount || 0) * 100), 0)
-  const total = a.bedChargesPaise + extraPaise - Math.round(Number(discount || 0) * 100)
+  // What packages change on this bill: room days they include, and their own price when it is billed here.
+  const pack = useQuery({ queryKey: ['stay-packages', a.id], queryFn: () => api<{ lines: { description: string; unitPaise: number }[]; days: Record<string, number> }>(`/ipd/admissions/${a.id}/packages`) })
+  const included = (s: Stay) => Math.min(s.days, pack.data?.days[s.id] ?? 0)
+  const packPaise = (pack.data?.lines ?? []).reduce((n, l) => n + l.unitPaise, 0) - a.stays.reduce((n, s) => n + included(s) * s.dailyRatePaise, 0)
+  const total = a.bedChargesPaise + packPaise + extraPaise - Math.round(Number(discount || 0) * 100)
   const go = useMutation({
     mutationFn: () => api<{ invoice: { invoiceNo: string } | null; outstandingPaise: number }>(`/ipd/admissions/${a.id}/discharge`, { method: 'POST', body: JSON.stringify({
       type, summary: Object.fromEntries(Object.entries(f).filter(([, v]) => v.trim())),
@@ -97,7 +104,8 @@ function DischargeModal({ a, onClose }: { a: Adm; onClose: () => void }) {
         {T('advice', 'Advice to the patient')}
         <section className="rounded-2xl p-4 ring-1 ring-line">
           <h3 className="mb-2 text-sm font-semibold">Bill</h3>
-          <ul className="space-y-1 text-sm">{a.stays.map((s) => <li key={s.id} className="flex justify-between"><span>{s.ward}, bed {s.bed}: {s.days} day{s.days > 1 ? 's' : ''} × {rupees(s.dailyRatePaise)}</span><span>{rupees(s.amountPaise)}</span></li>)}</ul>
+          <ul className="space-y-1 text-sm">{a.stays.map((s) => <li key={s.id} className="flex justify-between"><span>{s.ward}, bed {s.bed}: {s.days} day{s.days > 1 ? 's' : ''} × {rupees(s.dailyRatePaise)}{included(s) > 0 && <span className="block text-xs text-muted">{included(s)} in the package</span>}</span><span>{rupees(s.amountPaise - included(s) * s.dailyRatePaise)}</span></li>)}{pack.data?.lines.map((l) => <li key={l.description} className="flex justify-between"><span>{l.description}</span><span>{rupees(l.unitPaise)}</span></li>)}</ul>
+          {pack.isLoading && <p className="mt-1 text-xs text-muted">Checking for packages…</p>}{pack.error && <p role="alert" className="mt-1 text-sm text-red-600">Packages could not be checked, so this total may be wrong. <button className="font-semibold underline" onClick={() => void pack.refetch()}>Try again</button></p>}
           {extras.map((e, i) => <div key={i} className="mt-2 flex gap-2"><input className={`${inputCls} flex-1`} placeholder="Procedure, nursing, consumables" value={e.description} onChange={(x) => setExtras(extras.map((y, j) => (j === i ? { ...y, description: x.target.value } : y)))} /><input className={`${inputCls} !w-28`} inputMode="decimal" placeholder="₹" value={e.amount} onChange={(x) => setExtras(extras.map((y, j) => (j === i ? { ...y, amount: x.target.value.replace(/[^\d.]/g, '') } : y)))} /><button aria-label="Remove" onClick={() => setExtras(extras.filter((_, j) => j !== i))}><X size={16} /></button></div>)}
           <button className="mt-2 flex items-center gap-1 text-xs font-semibold text-brand-700" onClick={() => setExtras([...extras, { description: '', amount: '' }])}><Plus size={13} /> Add a charge</button>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
@@ -108,7 +116,7 @@ function DischargeModal({ a, onClose }: { a: Adm; onClose: () => void }) {
           <p className="mt-3 flex justify-between border-t border-line pt-2 text-sm font-bold"><span>Total (₹ incl. GST where applicable)</span><span>{rupees(Math.max(0, total))}</span></p>
         </section>
         {go.error && <p className="text-sm text-red-600">{(go.error as Error).message}</p>}
-        <Button className="w-full" disabled={f.diagnosis.trim().length < 3 || total < 0 || go.isPending} onClick={() => confirm(`Discharge ${a.patient.fullName}? The bed will be released and the bill raised.`) && go.mutate()}>Discharge and bill</Button>
+        <Button className="w-full" disabled={f.diagnosis.trim().length < 3 || total < 0 || !pack.data || go.isPending} onClick={() => confirm(`Discharge ${a.patient.fullName}? The bed will be released and the bill raised.`) && go.mutate()}>Discharge and bill</Button>
       </div>
     </Modal>
   )
@@ -116,9 +124,9 @@ function DischargeModal({ a, onClose }: { a: Adm; onClose: () => void }) {
 
 export default function AdmissionDetail() {
   const { id = '' } = useParams()
-  const { can } = useAuth()
+  const { can, canStart } = useAuth()
   const qc = useQueryClient()
-  const [mode, setMode] = useState<null | 'transfer' | 'discharge'>(null)
+  const [mode, setMode] = useState<null | 'transfer' | 'discharge' | 'claim'>(null)
   const [tab, setTab] = useState<'care' | 'record'>('care')
   const [note, setNote] = useState('')
   const [kind, setKind] = useState<'NOTE' | 'ROUND' | 'ORDER'>('NOTE')
@@ -252,10 +260,13 @@ export default function AdmissionDetail() {
               <ul className="space-y-2">{a.stays.map((s) => <li key={s.id}><p className="flex justify-between"><span className="font-medium">{s.ward} · {s.bed}</span><span>{rupees(s.amountPaise)}</span></p><p className="text-xs text-muted">{when(s.fromAt)} to {s.toAt ? when(s.toAt) : 'now'} · {s.days} day{s.days > 1 ? 's' : ''} × {rupees(s.dailyRatePaise)}</p></li>)}</ul>
               <p className="mt-3 flex justify-between border-t border-line pt-2 font-bold"><span>Bed charges</span><span>{rupees(a.bedChargesPaise)}</span></p>
             </section>
+            {can('billing:read') && <section className="rounded-2xl p-4 ring-1 ring-line"><PatientPackages patientId={a.patient.id} admissionId={a.id} /></section>}
+            {can('insurance:write') && canStart('insurance') && <Button variant="ghost" className="w-full" onClick={() => setMode('claim')}>Start an insurance claim</Button>}
             {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.createdAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
           </aside>
         </div>
       )}
+      {mode === 'claim' && <NewClaim initialPatient={a.patient as PatientRow} admissionId={a.id} onClose={() => setMode(null)} />}
       {mode === 'transfer' && <TransferModal a={a} onClose={() => setMode(null)} />}
       {mode === 'discharge' && <DischargeModal a={a} onClose={() => setMode(null)} />}
     </div>
