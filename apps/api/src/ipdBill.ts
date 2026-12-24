@@ -90,9 +90,9 @@ export async function stayForCompany(tx: TenantTx, accountId: string, acc: StayA
 /** Raises the one final bill of a stay. The admission must be locked by the caller, so two people cannot raise it twice. */
 export async function raiseFinalBill(tx: TenantTx, req: FastifyRequest, a: Stay & { admissionNo: string; branch: BranchRef }, input: FinalBillInput, tenantPrefix: string) {
   const { tid: tenantId, sub: by } = staff(req);
-  await lockPatientMoney(tx, tenantId, a.patientId);
   // What the emergency department and the theatre noted for this stay goes on it now, so that it cannot be billed a second time from there.
   for (const s of new Map((await waitingCare(tx, a.id)).map((c) => (c.erVisitId ? [c.erVisitId, "ER" as const] : [c.surgeryId!, "OT" as const])))) await moveToAdmission(tx, req, { kind: s[1], id: s[0] }, a.id);
+  await lockPatientMoney(tx, tenantId, a.patientId);
   const acc = await stayAccount(tx, a, true);
   if (acc.theatreUnpriced.length && !input.theatreUnbilledOk)
     throw httpError(409, `No charge is noted for ${acc.theatreUnpriced.map((t) => t.procedure).join(", ")}. Add the theatre charge, or confirm that it is not billed.`, { code: "THEATRE_NOT_PRICED", theatre: acc.theatreUnpriced });

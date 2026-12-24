@@ -74,6 +74,25 @@ jobs:
       - run: pnpm test
         env: { SHARD: "${{ matrix.shard }}" }
 
+  journeys:
+    # Ten journeys through the screens in a real browser: sign-up to bill, consultation, pharmacy, laboratory, ward, insurance, day close, staff, operator.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: { PRISMA_SCHEMA_ENGINE_BINARY: /bin/true }
+    services: *postgres
+    steps:
+      - *checkout
+      - *pnpm
+      - *node
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:bootstrap && pnpm db:generate
+      - run: pnpm --filter @hms/e2e exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
+      - name: Pictures and traces of what failed, and the accessibility findings
+        if: "!cancelled()"
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: journeys, path: tests/e2e/report, retention-days: 14, if-no-files-found: ignore }
+
   security:
     runs-on: ubuntu-24.04
     permissions: { contents: read, pull-requests: read }

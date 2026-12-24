@@ -17,6 +17,7 @@
     "mobile:staff": "pnpm --filter @hms/mobile-staff start",
     "mobile:patient": "pnpm --filter @hms/mobile-patient start",
     "test": "node scripts/test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
     "db:seed": "pnpm --filter @hms/db seed",
     "verify": "node scripts/verify.mjs",
     "start:api": "pnpm --filter @hms/api start",

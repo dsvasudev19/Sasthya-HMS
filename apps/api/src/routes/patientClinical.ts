@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { holdVisit } from "../locks";
 import { patient, patientGuard } from "../guards";
 import { featuresOf, tenantInfo } from "../gates";
 import { labReport } from "../labReport";
@@ -114,7 +115,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     const { tenantId, id } = both.parse(req.params);
     const me = patient(req).sub, self = await mySelf(db, me, tenantId);
     return withTenant(db, tenantId, async (tx) => {
-      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${id}::uuid FOR UPDATE`; // the desk may be cancelling it
+      await holdVisit(tx, id);
       const a = await tx.appointment.findFirst({ where: { id }, include: { doctor: { select: { fullName: true } }, patient: { select: { fullName: true } } } });
       if (!a || !(await mayOpen(tx, me, self.patientId, a.patientId))) throw httpError(404, "Appointment not found");
       if (a.channel !== "TELE") throw httpError(409, "This is not a video appointment");

@@ -1,4 +1,4 @@
-import type { TenantTx } from "@hms/db";
+import { Prisma, type TenantTx } from "@hms/db";
 import { todayIst } from "./guards";
 import { httpError } from "./util";
 
@@ -16,6 +16,13 @@ export async function stockTotals(tx: TenantTx, branchIds: string[], medicineIds
   });
   return new Map(rows.map((r) => [r.medicineId, { onHand: r._sum.qtyOnHand ?? 0, nextExpiry: r._min.expiryDate }]));
 }
+
+const lowStockSql = (branchIds: string[]) => Prisma.sql`hms.medicines m
+    LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${branchIds}::uuid[]) AND expiry_date > ${startOfToday()}::date GROUP BY 1) b ON b.medicine_id = m.id
+    WHERE COALESCE(b.qty, 0) <= m.reorder_level`;
+/** How many medicines on sale are at or below their reorder level, counted by the database: a pharmacy has thousands, and every home screen asks. */
+export const lowStockCount = async (tx: TenantTx, branchIds: string[]): Promise<number> => (await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM ${lowStockSql(branchIds)} AND m.active`)[0]?.n ?? 0;
+export const lowStockIds = async (tx: TenantTx, branchIds: string[]): Promise<string[]> => (await tx.$queryRaw<{ id: string }[]>`SELECT m.id FROM ${lowStockSql(branchIds)} ORDER BY m.name LIMIT 5000`).map((r) => r.id);
 
 export interface Pick { medicineId: string; batchId: string; qty: number; unitPaise: number; costPaise: number | null }
 

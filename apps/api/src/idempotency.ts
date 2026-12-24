@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { staff } from "./guards";
+import { collided } from "./locks";
 import { httpError } from "./util";
 
 /** How long an answer is kept for a request sent again. Long enough for a counter that was offline over a weekend. */
@@ -12,9 +13,6 @@ const canonical = (v: unknown): string =>
   Array.isArray(v) ? `[${v.map(canonical).join(",")}]`
     : v && typeof v === "object" ? `{${Object.entries(v).filter(([, x]) => x !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(",")}}`
       : JSON.stringify(v ?? null);
-
-/** Two transactions waiting on each other: PostgreSQL ends one of them, and nothing of it remains. */
-const collided = (e: unknown) => (e as { code?: string }).code === "P2034" || /40P01|deadlock detected/.test(String((e as Error).message ?? e));
 
 /**
  * Runs a change to money or stock in one transaction and answers with its result.

@@ -6,6 +6,7 @@ import { enqueuePush } from "@hms/db/push";
 import { createInvoice, type BranchRef } from "./billing";
 import { activeAdmission } from "./charges";
 import { istYear } from "./guards";
+import { lockPatientMoney } from "./money";
 import { cover, recordUse, type Covered } from "./packages";
 import { httpError } from "./util";
 
@@ -112,6 +113,7 @@ export async function createLabOrder(
   if (tests.length !== ids.length) throw httpError(404, "One or more tests were not found");
   const patient = await tx.patient.findUniqueOrThrow({ where: { id: o.patientId }, select: { gender: true, dateOfBirth: true } });
 
+  await lockPatientMoney(tx, o.tenantId, o.patientId); // before the packages are looked at
   // Tests the patient's package includes cost nothing here; the package's own bill carries them. Any other test is billed as usual.
   const included = new Map<string, Covered>();
   for (const id of [...ids].sort()) { const [c] = await cover(tx, { patientId: o.patientId, branchId: o.branch.id, kind: "LAB_TEST", ref: id, quantity: 1 }); if (c) included.set(id, c); }
@@ -287,6 +289,11 @@ export async function withdrawResults(tx: TenantTx, o: { tenantId: string; order
 
 /** Orders that still need something done, newest first. The statuses are written into the query itself, because the small index on open orders is used only then. */
 export async function openLabOrders(tx: TenantTx, branchIds: string[], statuses: ("ORDERED" | "COLLECTED" | "RESULTED")[], o: { limit: number; before?: Before; oldestFirst?: boolean }): Promise<{ id: string }[]> {
-  return tx.$queryRaw`SELECT id FROM hms.lab_orders WHERE status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND status::text = ANY (${statuses}::text[]) AND branch_id = ANY (${branchIds}::uuid[]) AND ${olderSql(o.before, Prisma.sql`lab_orders`)}
-    ORDER BY ${o.oldestFirst ? Prisma.sql`created_at` : Prisma.sql`created_at DESC, id DESC`} LIMIT ${o.limit}`;
+  // Branch by branch, so that the index gives them already in order and the reading stops at the limit. Asked for in one go, the database cannot tell how few
+  // are open (it may not look at the statuses of a table with row-level security) and reads every order there ever was.
+  const order = (t: Prisma.Sql) => (o.oldestFirst ? Prisma.sql`${t}.created_at` : Prisma.sql`${t}.created_at DESC, ${t}.id DESC`);
+  return tx.$queryRaw`SELECT f.id FROM unnest(${branchIds}::uuid[]) AS b(id) CROSS JOIN LATERAL (
+      SELECT l.id, l.created_at FROM hms.lab_orders l WHERE l.status IN ('ORDERED', 'COLLECTED', 'RESULTED') AND l.status::text = ANY (${statuses}::text[]) AND l.branch_id = b.id AND ${olderSql(o.before, Prisma.sql`l`)}
+      ORDER BY ${order(Prisma.sql`l`)} LIMIT ${o.limit}) f
+    ORDER BY ${order(Prisma.sql`f`)} LIMIT ${o.limit}`;
 }

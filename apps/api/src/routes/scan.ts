@@ -10,6 +10,7 @@ import { listDoctors } from "../doctorList";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { collectSample, lockOrder } from "../lab";
 import { inUse, patientBrief as patientFields, patientSearch } from "../patients";
+import { holdVisit } from "../locks";
 import { findByKey } from "../search";
 import { readableDocuments } from "./documents";
 import { httpError } from "../util";
@@ -114,7 +115,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     const branch = req.access!.allowed.find((b) => b.id === (target?.branchId ?? req.access!.branchId))!;
     if (target) {
       // Held and read again: the desk may be cancelling this visit at the same moment.
-      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${target.id}::uuid FOR UPDATE`;
+      await holdVisit(tx, target.id);
       const now = await tx.appointment.findUniqueOrThrow({ where: { id: target.id }, select: { status: true } });
       if (!["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"].includes(now.status)) throw httpError(409, "This visit was just closed at another desk. Scan again.");
       target = { ...target, status: now.status };

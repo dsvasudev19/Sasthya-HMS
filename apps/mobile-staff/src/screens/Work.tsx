@@ -57,8 +57,8 @@ const hm = (t: string) => clock(`2026-01-01T${t}:00+05:30`)
 export function Shifts() {
   const duty = useData<{ checkedIn: boolean; checkInAt: string | null; checkOutAt: string | null }>(core, '/attendance/me'), roster = useData<{ shifts: Shift[] }>(core, '/roster/me'), leave = useData<Leave[]>(core, '/leave?mine=true')
   const act = useAction(), [out, setOut] = useState(false), [form, setForm] = useState(false), [drop, setDrop] = useState<Leave | null>(null)
-  // One button both starts and ends the day at the server. After a lost answer the page asks how things stand before it offers the button again.
-  const punch = () => act.run(async () => { try { await post('/attendance/punch') } finally { setOut(false); await duty.reload() } }, 'punch')
+  // The press says which of the two it meant, so one sent twice changes nothing. After a lost answer the page asks how things stand before it offers the button again.
+  const punch = (action: 'IN' | 'OUT') => act.run(async () => { try { await post('/attendance/punch', { action }) } finally { setOut(false); await duty.reload() } }, 'punch')
   const cancel = () => act.run(async () => { await post(`/leave/${drop!.id}/cancel`); setDrop(null); await leave.reload() }, 'cancel')
   const today = istToday(core.client.now())
   return (
@@ -66,7 +66,7 @@ export function Shifts() {
       <Show d={duty}>{(a) => (
         <Card tone="brand">
           <T size="sub" bold>{a.checkedIn && a.checkInAt ? `On duty since ${clock(a.checkInAt)}` : a.checkOutAt ? `You signed out at ${clock(a.checkOutAt)}` : 'You are not signed in for duty'}</T>
-          {duty.stale ? <Muted>Signing in and out for duty needs a connection, because the server's clock counts.</Muted> : !a.checkInAt ? <Button title="I am starting duty" icon="log-in" loading={act.busy === 'punch'} onPress={() => void punch()} /> : a.checkedIn ? <Button title="I am going off duty" kind="ghost" icon="log-out" onPress={() => { act.clear(); setOut(true) }} /> : null}
+          {duty.stale ? <Muted>Signing in and out for duty needs a connection, because the server's clock counts.</Muted> : !a.checkInAt ? <Button title="I am starting duty" icon="log-in" loading={act.busy === 'punch'} onPress={() => void punch('IN')} /> : a.checkedIn ? <Button title="I am going off duty" kind="ghost" icon="log-out" onPress={() => { act.clear(); setOut(true) }} /> : null}
         </Card>
       )}</Show>
       {act.error && !drop && !out ? <Note tone="bad">{act.error.message}</Note> : null}
@@ -74,7 +74,7 @@ export function Shifts() {
       <Show d={roster} isEmpty={(r) => !r.shifts.length} empty={{ icon: 'calendar-outline', title: 'No shifts planned for you yet' }}>{(r) => <>{r.shifts.map((s) => <Card key={s.id} tone={s.date === today ? 'info' : undefined}><Row between><T bold>{s.date === today ? 'Today' : day(`${s.date}T12:00:00+05:30`)}</T><Tag label={SHIFT[s.kind] ?? s.kind} /></Row><Muted>{[`${hm(s.startTime)} to ${hm(s.endTime)}`, s.branch].filter(Boolean).join(' · ')}</Muted></Card>)}</>}</Show>
       <Row between><Heading>My leave</Heading><Button small kind="ghost" title="Ask for leave" onPress={() => setForm(true)} /></Row>
       <Show d={leave} isEmpty={(l) => !l.length} empty={{ icon: 'airplane-outline', title: 'No leave asked for' }}>{(l) => <>{l.slice(0, 15).map((x) => <Card key={x.id}><Row between><T bold>{x.fromDate === x.toDate ? longDate(x.fromDate) : `${longDate(x.fromDate)} to ${longDate(x.toDate)}`}</T><Tag tone={STATE[x.status].tone} label={STATE[x.status].label} /></Row><Muted>{[LEAVE[x.kind as keyof typeof LEAVE] ?? x.kind, x.reason].filter(Boolean).join(' · ')}</Muted>{(x.status === 'PENDING' || x.status === 'APPROVED') && x.toDate.slice(0, 10) >= today ? <Button small kind="quiet" title="Cancel this leave" onPress={() => { act.clear(); setDrop(x) }} /> : null}</Card>)}</>}</Show>
-      {out ? <Confirm title="Going off duty?" yes="Sign out for today" no="Stay on duty" busy={act.busy === 'punch'} onYes={() => void punch()} onNo={() => setOut(false)}>This closes your attendance for today. It cannot be opened again from the phone.</Confirm> : null}
+      {out ? <Confirm title="Going off duty?" yes="Sign out" no="Stay on duty" busy={act.busy === 'punch'} onYes={() => void punch('OUT')} onNo={() => setOut(false)}>This closes your attendance for this duty. It cannot be opened again from the phone.</Confirm> : null}
       {drop ? <Confirm title="Cancel this leave?" yes="Cancel the leave" no="Keep it" danger busy={act.busy === 'cancel'} error={act.error?.message} onYes={() => void cancel()} onNo={() => setDrop(null)}>{`${longDate(drop.fromDate)} to ${longDate(drop.toDate)}`}</Confirm> : null}
       {form ? <AskLeave today={today} onClose={() => setForm(false)} onDone={() => { setForm(false); void leave.reload() }} /> : null}
     </Screen>

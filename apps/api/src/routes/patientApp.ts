@@ -9,6 +9,7 @@ import { dueOn, voidIfUnpaid } from "../billing";
 import { coverageFor, releaseCoverage } from "../cards";
 import { bookTele } from "../charges";
 import { onceFromPhone } from "../deviceEntries";
+import { holdVisit } from "../locks";
 import { payLink } from "../payLinks";
 import { featuresOf, tenantInfo } from "../gates";
 import { whoPays } from "../credits";
@@ -209,7 +210,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
 
   /** The visit, held still, if it belongs to someone this person may act for. */
   const myVisit = async (tx: Parameters<typeof mayOpen>[0], me: string, selfId: string, id: string) => {
-    await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${id}::uuid FOR UPDATE`;
+    await holdVisit(tx, id);
     const a = await tx.appointment.findFirst({ where: { id }, include: { branch: true } });
     if (!a || !(await mayOpen(tx, me, selfId, a.patientId))) throw httpError(404, "Appointment not found");
     return a;

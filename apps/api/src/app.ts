@@ -12,6 +12,7 @@ import { readOnlyGate } from "./gates";
 import type { StaffGuard } from "./guards";
 import { announced, createLogger, Metrics, type Logger } from "@hms/ops";
 import { randomUUID } from "node:crypto";
+import { collided } from "./locks";
 import { isBusy, readiness, registerObservability, registerProbes } from "./observe";
 import { RATE_MAX, rateKey, SharedRateStore } from "./rateStore";
 import type { Redis } from "ioredis";
@@ -129,6 +130,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
     if (err.code === "P2002") return reply.code(409).send({ error: "Already exists" });
     if (/patient_was_merged/.test(err.message)) return reply.code(409).send({ error: "This patient record was joined with another one. Search for the patient again and use the record that opens.", code: "PATIENT_MERGED" });
     if (err.code === "P2003") return reply.code(409).send({ error: "Invalid reference" });
+    if (!err.statusCode && collided(err)) { _req.log.warn({ err }, "two requests waited for each other"); noteError(_req, err); return reply.code(409).send({ error: "Someone else was changing this at the same moment, so nothing was saved. Try again.", code: "COLLIDED" }); }
     if (!err.statusCode && isBusy(err)) {
       _req.log.error({ err }, "database busy"); noteError(_req, err);
       const reading = _req.method === "GET" || _req.method === "HEAD";

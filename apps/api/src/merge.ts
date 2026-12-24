@@ -2,6 +2,8 @@ import type { FastifyRequest } from "fastify";
 import type { Patient, TenantTx } from "@hms/db";
 import { OPEN_ER } from "./care";
 import { staff } from "./guards";
+import { holdForMerge } from "./locks";
+import { lockPatientMoney } from "./money";
 import { patientBrief } from "./patients";
 import { httpError } from "./util";
 
@@ -60,6 +62,8 @@ export async function mergePreview(tx: TenantTx, keptId: string, retiredId: stri
 export async function mergePatients(tx: TenantTx, req: FastifyRequest, o: { keptId: string; retiredId: string; reason: string }) {
   const { tid: tenantId, sub } = staff(req);
   // Locked before the checks, in a fixed order: an admission being made at this moment is seen, or waits.
+  await holdForMerge(tx, [o.keptId, o.retiredId]);
+  for (const id of [o.keptId, o.retiredId].sort()) await lockPatientMoney(tx, tenantId, id);
   await tx.$queryRaw`SELECT id FROM hms.patients WHERE id IN (${o.keptId}::uuid, ${o.retiredId}::uuid) ORDER BY id FOR UPDATE`;
   const { kept, retired } = await pair(tx, o.keptId, o.retiredId);
   const stop = await blockers(tx, kept, retired);

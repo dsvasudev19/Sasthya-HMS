@@ -9,7 +9,7 @@ import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
-import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
+import { addDays, allocateFefo, lowStockIds, receiveBatch, startOfToday, stockTotals } from "../stock";
 import { allergyView, checkSale, prescriberReasons } from "../safety";
 import { checkRate, gstRules, inpatientExempt, issuerOf, medicineLine } from "../tax";
 import { prescribedBy } from "../rule65";
@@ -30,21 +30,23 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
 
   // ── catalogue (shared by every branch; stock is per branch) ──
   app.get("/medicines", { preHandler: staffGuard("pharmacy:read") }, async (req) => {
-    const { q, all, barcode, low } = z.object({ q: z.string().trim().max(60).optional(), all: z.enum(["1"]).optional(), barcode: z.string().trim().max(40).optional(), low: z.enum(["1"]).optional() }).parse(req.query);
+    const { q, all, barcode, low, ids } = z.object({ ids: z.string().max(4_000).transform((s) => s.split(",")).pipe(z.array(z.string().uuid()).max(100)).optional(), q: z.string().trim().max(60).optional(), all: z.enum(["1"]).optional(), barcode: z.string().trim().max(40).optional(), low: z.enum(["1"]).optional() }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
+      // At most 200 by name, so a screen that needs certain medicines (those of a prescription) names them.
+      const few = low ? await lowStockIds(tx, req.access!.branchIds) : undefined;
       const meds = await tx.medicine.findMany({
         where: {
+          ...(ids || few ? { id: { in: ids && few ? ids.filter((i) => few.includes(i)) : (ids ?? few) } } : {}),
           ...(all ? {} : { active: true }),
           ...(barcode ? { barcode } : {}),
           ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { genericName: { contains: q, mode: "insensitive" } }, { barcode: q }] } : {}),
         },
         orderBy: { name: "asc" },
-        ...(low ? {} : { take: 200 }), // what is running low is found among all medicines, not among the first 200 names
+        take: low ? 500 : 200, // what is running low was found among all medicines, not among the first 200 names
       });
       const totals = await stockTotals(tx, req.access!.branchIds, meds.map((m) => m.id));
       const rules = await gstRules(tx), now = new Date();
-      const rows = meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
-      return low ? rows.filter((m) => m.onHand <= m.reorderLevel).slice(0, 500) : rows;
+      return meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
     });
   });
 

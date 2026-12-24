@@ -36,7 +36,7 @@ export async function template() {
   const name = `hms_test_${where}_${sign}`;
   const old = (await sql("postgres", `SELECT datname FROM pg_database WHERE datname LIKE 'hms\\_test\\_${where}\\_%'`)).rows.map((r) => r.datname);
   if (old.includes(name)) return name;
-  for (const o of old) await drop(o);
+  for (const o of old) await drop(o).catch(() => undefined); // one that is still in use goes the next time
   await create(`${name}_new`);
   await sql(`${name}_new`, "DROP SCHEMA IF EXISTS public CASCADE");
   for (const m of all) try { await sql(`${name}_new`, m.sql); } catch (e) { throw new Error(`migration ${m.name}: ${e.message}`); }

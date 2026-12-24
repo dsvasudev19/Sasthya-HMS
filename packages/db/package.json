@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "seed": "tsx scripts/seed.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
-    "seed:volume": "tsx scripts/seed-volume.ts"
+    "seed:volume": "tsx scripts/seed-volume.ts",
+    "seed:day": "tsx scripts/seed-day.ts"
   },
   "type": "module",
   "private": true,

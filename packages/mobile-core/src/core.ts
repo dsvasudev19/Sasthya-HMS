@@ -17,7 +17,8 @@ export interface CoreConfig {
   /** How old saved lists may be and still be shown without a connection. */
   cacheHours: number
   projectId?: string
-  channel: { id: string; name: string; urgent: boolean }
+  /** What the two kinds of notification are called in the phone's settings. */
+  channels: { urgent: string; other: string }
 }
 
 /** Everything one app keeps and does outside its screens: the sign-in, saved answers, work waiting to be sent, and whether the server can be reached. */
@@ -50,7 +51,7 @@ export function createCore(cfg: CoreConfig) {
     },
   })
   const deviceId = async () => { const have = await secrets.get(`${k}.device`); if (have) return have; const id = uuid(); await secrets.set(`${k}.device`, id); return id }
-  const push = createPush({ client, app: cfg.app, deviceId, projectId: cfg.projectId, channel: cfg.channel })
+  const push = createPush({ client, app: cfg.app, deviceId, projectId: cfg.projectId, channels: cfg.channels })
 
   const flush = async () => { if (owner && online) await outbox.flush(owner) }
   // While nobody answers, knock every quarter of a minute; when someone does, send what is waiting.

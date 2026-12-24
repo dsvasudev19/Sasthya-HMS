@@ -13,7 +13,6 @@ import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { interimBillPdf } from "../interimBillPdf";
 import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays, stayForCompany } from "../ipdBill";
-import { lockPatientMoney } from "../money";
 import { inUse, noteView } from "../patients";
 import { dischargeSummaryPdf } from "../pdf";
 import { httpError, prefixOf } from "../util";
@@ -112,8 +111,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return withTenant(db, staff(req).tid, async (tx) => {
       const b = await tx.bed.findFirst({ where: { id, ward: { ...inScope(req) } } });
       if (!b) throw httpError(404, "Bed not found");
-      if (b.status === "OCCUPIED") throw httpError(409, "A patient is in this bed");
-      // Asked again in the change itself: a patient may have been given this bed since it was read.
+      // Asked again while writing: somebody may be admitted to this bed at this very moment.
       if ((await tx.bed.updateMany({ where: { id, status: { not: "OCCUPIED" } }, data: input })).count === 0) throw httpError(409, "A patient is in this bed");
       return tx.bed.findUniqueOrThrow({ where: { id } });
     });
@@ -206,7 +204,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const input = z.object({ bedId: z.string().uuid(), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const a = await lockAdmission(tx, id, req.access!.branchIds); // a discharge at the same moment goes first or waits
+      const a = await lockAdmission(tx, id, req.access!.branchIds);
       if (a.status !== "ADMITTED") throw httpError(409, "This admission is closed");
       if (a.bedId === input.bedId) throw httpError(400, "The patient is already in that bed");
       const bed = await tx.bed.findFirst({ where: { id: input.bedId, active: true, ward: { ...inScope(req), active: true } }, include: { ward: true } });
@@ -295,7 +293,6 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       const a = await lockAdmission(tx, id, req.access!.branchIds);
       if (a.status !== "DISCHARGED") throw httpError(409, "The final bill is raised after the doctor discharges the patient. Print an interim bill, or take a deposit, until then.");
       if (a.billStatus !== "PENDING") throw httpError(409, "The final bill for this stay has already been raised");
-      await lockPatientMoney(tx, staff(req).tid, a.patientId);
       const out = await raiseFinalBill(tx, req, a, input, prefix);
       return { ...out, outstandingPaise: await owed(tx, a.patientId) };
     });

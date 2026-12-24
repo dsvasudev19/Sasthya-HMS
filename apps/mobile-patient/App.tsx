@@ -35,7 +35,7 @@ function Body({ page, tab, lock }: { page: Page | null; tab: Tab; lock: ReturnTy
   }
 }
 /** Where a notification may lead. Anything else opens the first screen. */
-const PLACES: Partial<Record<string, Tab>> = { visits: 'visits', records: 'records', bills: 'bills' }
+const PLACES: Partial<Record<string, Tab>> = { appointments: 'visits', visits: 'visits', records: 'records', bills: 'bills' }
 
 function Inside({ lock }: { lock: ReturnType<typeof useAppLock> }) {
   const { t } = useMe(), nav = useNav<Tab, Page>('home'), online = useOnline(core), { go } = nav
