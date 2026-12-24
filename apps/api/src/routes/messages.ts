@@ -5,6 +5,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { enqueueManual, getSettings, saveSettings } from "@hms/notifications";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { inUse } from "../patients";
 import { httpError } from "../util";
 
 export default async function messagesRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
@@ -35,7 +36,13 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
   app.post("/messages", { config: { care: "normal" }, preHandler: staffGuard("messages:write") }, async (req, reply) => {
     const { patientId, text } = manualMessageInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const ok = await withTenant(db, tenantId, (tx) => enqueueManual(tx, { tenantId, patientId, text }));
+    const ok = await withTenant(db, tenantId, async (tx) => {
+      if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse }, select: { id: true } }))) throw httpError(404, "Patient not found");
+      // Free text leaves the hospital under its name, so who wrote it is kept with it. The words themselves stay on the message.
+      const sent = await enqueueManual(tx, { tenantId, patientId, text });
+      if (sent) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "message.send", entity: "patient", entityId: patientId, meta: { characters: text.length } } });
+      return sent;
+    });
     if (!ok) throw httpError(400, "This patient has no mobile number");
     return reply.code(202).send({ queued: true });
   });

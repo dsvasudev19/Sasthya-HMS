@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { Download, Pencil, Plus, Search, Upload } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { useAsk } from '../../components/Ask'
 import { useAuth } from '../../auth'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
@@ -63,6 +64,7 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
 }
 
 function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { can } = useAuth()
   const { data } = useQuery({ queryKey: ['batches', med.id], queryFn: () => api<{ batches: (Batch & { branch: { code: string } })[]; movements: { id: string; type: string; qty: number; createdAt: string; note: string | null; batch: { batchNo: string } | null }[] }>(`/medicines/${med.id}/batches`) })
@@ -84,7 +86,7 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
                 const expired = b.expiryDate.slice(0, 10) <= today
                 return (
                   <tr key={b.id}><td className="px-3 py-2 font-medium">{b.batchNo}</td><td className="px-3 py-2 text-muted">{b.branch.code}</td><td className={clsx('px-3 py-2', expired ? 'font-semibold text-red-600' : 'text-muted')}>{fmtDate(b.expiryDate)}{expired && ' (expired)'}</td><td className="px-3 py-2 text-muted">{b.costPaise === null ? '-' : rupees(b.costPaise)}</td><td className="px-3 py-2">{b.qtyOnHand}/{b.qtyReceived}</td>
-                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => { if (confirm(`Write off ${b.qtyOnHand} from batch ${b.batchNo}?`)) adjust.mutate({ batchId: b.id, qtyDelta: -b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }) }}>Write off</button>}</td></tr>
+                    <td className="px-3 py-2 text-right">{can('pharmacy:write') && b.qtyOnHand > 0 && <button className="text-xs font-semibold text-red-600" onClick={() => void ask({ title: `Write off ${b.qtyOnHand} from batch ${b.batchNo}?`, body: `They leave the stock as ${expired ? 'expired' : 'damaged'}. The movement stays in the history.`, yes: 'Write off', danger: true }).then((v) => v !== null && adjust.mutate({ batchId: b.id, qtyDelta: -b.qtyOnHand, reason: expired ? 'EXPIRED' : 'DAMAGE' }))}>Write off</button>}</td></tr>
                 )
               })}
               {data && data.batches.length === 0 && <tr><td colSpan={6} className="px-3 py-4 text-center text-muted">No stock received yet.</td></tr>}
@@ -156,7 +158,7 @@ export default function Inventory() {
           <Table head={['Medicine', 'Price', 'GST', 'Rack', 'Next expiry', 'In stock', '']} empty={data.length ? undefined : 'No medicines found.'}>
             {data.map((m) => (
               <tr key={m.id} className={clsx('hover:bg-surface/60', !m.active && 'opacity-50')}>
-                <td className="px-4 py-3"><button className="text-left" onClick={() => setStock(m)}><span className="font-semibold">{medName(m)}</span>{m.scheduleDrug && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-600">Sch. H</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer, m.barcode].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></button></td>
+                <td className="px-4 py-3"><button className="text-left" onClick={() => setStock(m)}><span className="font-semibold">{medName(m)}</span>{m.scheduleDrug && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-600">Sch. H</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer, m.barcode].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></button></td>
                 <td className="px-4 py-3">{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} / {m.packLabel}</span>}</td><td className="px-4 py-3 text-muted">{m.gstPercent}%</td><td className="px-4 py-3 text-muted">{m.rack ?? '-'}</td><td className="px-4 py-3 text-muted">{m.nextExpiry ? fmtDate(m.nextExpiry) : '-'}</td>
                 <td className="px-4 py-3"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${stockBadge(m)}`}>{stockText(m)}</span></td>
                 <td className="px-3 py-3 text-right"><span className="inline-flex gap-1"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setStock(m)}>Batches</Button>{can('pharmacy:write') && <button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Edit medicine" onClick={() => setEditing(m)}><Pencil size={15} /></button>}</span></td>

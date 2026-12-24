@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
+import { addDaysTo, BOOKING_LATE_MINUTES, BOOKING_MAX_DAYS, istDate } from '@hms/contracts'
 import { CalendarX2 } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../auth'
@@ -31,6 +32,7 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
   const [outside, setOutside] = useState(false)
   const [channel, setChannel] = useState<'IN_PERSON' | 'TELE'>(initialChannel)
   const [reason, setReason] = useState('')
+  const [late, setLate] = useState('')
 
   const doctors = useQuery({ queryKey: ['doctors', branchId], queryFn: () => api<DoctorOpt[]>('/doctors') })
   const doc = doctors.data?.find((d) => d.id === doctorId)
@@ -39,11 +41,15 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
   useEffect(() => { if (slot && slots.data && !slots.data.some((s) => s.time === slot && s.available)) setSlot(null) }, [slots.data, slot])
 
   const when = scheduled ? slot : free ? new Date(free).toISOString() : null
+  const lastDay = addDaysTo(istDate(), BOOKING_MAX_DAYS)
+  const past = !scheduled && !!when && new Date(when).getTime() < Date.now() - BOOKING_LATE_MINUTES * 60_000
+  const mayBackdate = can('appointments:backdate')
+  const blocked = past && (!mayBackdate || late.trim().length < 3)
   const create = useMutation({
-    mutationFn: () => api('/appointments', { method: 'POST', body: JSON.stringify({ patientId: patient!.id, doctorId: doctorId || undefined, scheduledAt: when, channel, reason: reason || undefined }) }),
+    mutationFn: () => api('/appointments', { method: 'POST', body: JSON.stringify({ patientId: patient!.id, doctorId: doctorId || undefined, scheduledAt: when, channel, reason: reason || undefined, ...(past ? { backdateReason: late.trim() } : {}) }) }),
     onSuccess: () => { for (const k of ['appointments', 'today', 'patient', 'tele-schedule', 'overview', 'slots']) qc.invalidateQueries({ queryKey: [k] }); onClose() },
   })
-  const submit = (e: FormEvent) => { e.preventDefault(); if (patient && when) create.mutate() }
+  const submit = (e: FormEvent) => { e.preventDefault(); if (patient && when && !blocked) create.mutate() }
   const groups = (list: Slot[]) => ([['Morning', (h: number) => h < 12], ['Afternoon', (h: number) => h >= 12 && h < 17], ['Evening', (h: number) => h >= 17]] as const).map(([label, f]) => ({ label, items: list.filter((s) => f(new Date(s.time).getHours())) })).filter((g) => g.items.length)
 
   return (
@@ -59,7 +65,7 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
 
         {scheduled ? (
           <div className="space-y-3">
-            <Field label="Day"><input type="date" className={inputCls} value={date} min={dateOf(new Date())} onChange={(e) => { setDate(e.target.value); setSlot(null) }} /></Field>
+            <Field label="Day"><input type="date" className={inputCls} value={date} min={dateOf(new Date())} max={lastDay} onChange={(e) => { setDate(e.target.value); setSlot(null) }} /></Field>
             <div>
               <p className="mb-2 text-sm font-medium">Free times {slots.data && <span className="font-normal text-muted">· {slots.data.filter((s) => s.available).length} left</span>}</p>
               {slots.isLoading && <p className="text-sm text-muted">Looking…</p>}
@@ -74,12 +80,15 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
             </div>
           </div>
         ) : (
-          <Field label="Date and time"><input type="datetime-local" required className={inputCls} value={free} onChange={(e) => setFree(e.target.value)} /></Field>
+          <Field label="Date and time"><input type="datetime-local" required className={inputCls} value={free} min={mayBackdate ? undefined : localNow().slice(0, 11) + '00:00'} max={`${lastDay}T23:59`} onChange={(e) => setFree(e.target.value)} /></Field>
         )}
+        {past && (mayBackdate
+          ? <Field label="That time has passed. Why is this visit entered late?"><input className={inputCls} value={late} onChange={(e) => setLate(e.target.value)} maxLength={200} placeholder="Power cut, patient was seen from the paper register" /></Field>
+          : <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">That time has already passed. Choose a time from now on.</p>)}
         {doc?.hasProfile && can('appointments:override_slot') && <label className="flex items-center gap-2 text-sm text-muted"><input type="checkbox" checked={outside} onChange={(e) => setOutside(e.target.checked)} /> Book outside this doctor's schedule</label>}
         <Field label="Reason for visit"><input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} /></Field>
         {create.error && <p className="text-sm text-red-600">{(create.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!patient || !when || create.isPending}>{create.isPending ? 'Saving…' : slot && scheduled ? `Book ${hm(slot)}` : 'Add appointment'}</Button>
+        <Button type="submit" className="w-full" disabled={!patient || !when || blocked || create.isPending}>{create.isPending ? 'Saving…' : slot && scheduled ? `Book ${hm(slot)}` : 'Add appointment'}</Button>
       </form>
     </Modal>
   )

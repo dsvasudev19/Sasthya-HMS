@@ -9,7 +9,7 @@ import { api, ApiError, openFile, printPdf } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { FLAG_CLS, FLAG_LABEL, isCritical, refreshLab, resultOf, VERIFICATION, when } from '../../lib/lab'
 import type { LabItem, LabOrder, LabSettings, LabVerification } from '../../lib/types'
-import { ORDER_STATUS } from './status'
+import { ORDER_STATUS, STATUS_WORD } from './status'
 
 interface Revision { id: string; itemId: string; testName: string; revision: number; kind: 'ENTRY' | 'CORRECTION' | 'AMENDMENT' | 'WITHDRAWN' | 'CARRIED_OVER'; resultValue: string | null; resultText: string | null; flag: LabItem['flag']; unit: string | null; notes: string | null; reason: string | null; reportVersion: number | null; enteredByName: string | null; enteredAt: string }
 interface OrderHistory { revisions: Revision[]; versions: { version: number; reason: string | null; verification: LabVerification; issuedAt: string; issuedByName: string | null }[] }
@@ -56,8 +56,10 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
 
   const mayWrite = can('lab:write')
   const mayVerify = can('lab:verify')
+  /** The front desk sees where the order is and prints the finished report; the values are for the laboratory and those who treat. */
+  const seesValues = can('lab:write', 'lab:verify', 'clinical:read')
   const stamp = `${order.reportVersion}:${order.items.map((i) => i.revision).join('.')}`
-  const history = useQuery({ queryKey: ['lab-history', order.id, stamp], queryFn: () => api<OrderHistory>(`/lab/orders/${order.id}/history`), enabled: showHistory || order.status === 'RELEASED' })
+  const history = useQuery({ queryKey: ['lab-history', order.id, stamp], queryFn: () => api<OrderHistory>(`/lab/orders/${order.id}/history`), enabled: seesValues && (showHistory || order.status === 'RELEASED') })
   const rules = useQuery({ queryKey: ['lab-settings'], queryFn: () => api<LabSettings>('/lab/settings') })
 
   const done = (o: LabOrder) => {
@@ -100,14 +102,14 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
   const issued = history.data?.versions[history.data.versions.length - 1]
   const reasonOk = reason.trim().length >= 3
   const openPdf = (path: string, print = false) => { setFileError(''); (print ? printPdf(path) : openFile(path)).catch((e: Error) => setFileError(e.message)) }
-  const mayPreview = can('lab:write', 'lab:verify', 'clinical:read')
+  const mayPreview = seesValues
 
   return (
     <Modal title={`${order.orderNo} · ${order.patient.fullName}`} onClose={onClose} size="lg">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <span className="text-xs text-muted">UHID: {order.patient.patientNo} · {fmtDate(order.createdAt)}</span>
         <div className="flex flex-wrap gap-2">
-          <Button variant="ghost" className="!px-3 !py-1.5 !text-xs" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={14} /> History</Button>
+          {seesValues && <Button variant="ghost" className="!px-3 !py-1.5 !text-xs" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><History size={14} /> History</Button>}
           {hasAny && (order.status === 'RELEASED' || (mayPreview && order.status !== 'CANCELLED')) && (
             <Button variant="ghost" className="!px-3 !py-1.5 !text-xs" onClick={() => openPdf(`/lab/orders/${order.id}/report.pdf`)}><FileDown size={14} /> {order.status === 'RELEASED' ? 'PDF report' : 'Provisional PDF'}</Button>
           )}
@@ -121,7 +123,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
       <div id="receipt" className="space-y-4 text-sm">
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs font-medium text-muted">{order.sampleBarcode ? `Sample barcode: ${order.sampleBarcode}` : 'No barcode assigned'}</span>
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS[order.status]}`}>{order.status}</span>
+          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS[order.status]}`}>{STATUS_WORD[order.status]}</span>
         </div>
 
         {order.rejectionReason && order.status === 'ORDERED' && (
@@ -149,7 +151,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
                 const words = v !== '' && !(isNumeric(i) && NUMBER.test(v))
                 return (
                   <tr key={i.id} className={clsx(isCritical(i.flag) && 'bg-red-50/60')}>
-                    <td className="px-3 py-2 font-medium">{i.testName}{i.method && <span className="block text-[11px] font-normal text-muted">{i.method}</span>}</td>
+                    <td className="px-3 py-2 font-medium">{i.testName}{i.method && <span className="block text-xs font-normal text-muted">{i.method}</span>}</td>
                     <td className="px-3 py-2">
                       {editable || amending ? (
                         <div className="flex flex-wrap items-center gap-2">
@@ -161,7 +163,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
                         </div>
                       ) : (
                         <span className={clsx(i.flag && FLAG_CLS[i.flag])}>
-                          {resultOf(i) || '-'} {i.unit}{i.flag && i.flag !== 'NORMAL' ? ` (${FLAG_LABEL[i.flag]})` : ''}
+                          {seesValues ? resultOf(i) || '-' : order.status === 'RELEASED' ? 'On the report' : order.status === 'RESULTED' ? 'Being verified' : 'Waiting'} {seesValues && i.unit}{i.flag && i.flag !== 'NORMAL' ? ` (${FLAG_LABEL[i.flag]})` : ''}
                           {resultOf(i) !== '' && !i.flag && <span className="ml-1.5 text-xs text-muted">not auto-flagged</span>}
                         </span>
                       )}
@@ -174,6 +176,7 @@ export default function OrderModal({ initial, onClose }: { initial: LabOrder; on
           </table>
         </div>
 
+        {!order.invoice && order.status !== 'CANCELLED' && <p className="text-xs text-muted">No separate bill: these tests are on the patient's inpatient charges.</p>}
         {order.invoice && <p className={clsx('text-xs', unpaid ? 'font-semibold text-red-600' : 'text-muted')}>Bill {order.invoice.invoiceNo}: {order.invoice.status === 'PAID' ? 'paid' : order.invoice.status === 'VOID' ? 'void' : `${rupees(order.invoice.totalPaise - order.invoice.paidPaise)} due`}</p>}
       </div>
 

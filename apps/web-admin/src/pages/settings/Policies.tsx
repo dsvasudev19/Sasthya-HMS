@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FlaskConical, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { useAsk } from '../../components/Ask'
 import Select from '../../components/Select'
 import { Button, Field, inputCls } from '../../components/ui'
 import { api } from '../../lib/api'
@@ -119,6 +120,7 @@ function Simulator({ cat }: { cat: Catalog }) {
 }
 
 export default function Policies() {
+  const ask = useAsk()
   const qc = useQueryClient()
   const { data: list } = useQuery({ queryKey: ['policies'], queryFn: () => api<PolicyRow[]>('/policies') })
   const { data: cat } = useQuery({ queryKey: ['permissions'], queryFn: () => api<Catalog>('/permissions') })
@@ -139,7 +141,7 @@ export default function Policies() {
             <div className="min-w-0 flex-1"><p className="font-semibold">{p.name}</p><p className="mt-1 text-sm text-muted">{describe(p, cat)}</p><p className="mt-1 text-xs italic text-muted">"{p.message}"</p></div>
             <button onClick={() => toggle.mutate(p)} className={`rounded-full px-3 py-1.5 text-xs font-semibold ${p.enabled ? 'bg-brand-100 text-brand-700' : 'bg-stone-200 text-stone-600'}`}>{p.enabled ? 'On' : 'Off'}</button>
             <button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Edit policy" onClick={() => setEditing(p)}><Pencil size={16} /></button>
-            <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Delete policy" onClick={() => { if (confirm(`Delete "${p.name}"?`)) remove.mutate(p.id) }}><Trash2 size={16} /></button>
+            <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Delete policy" onClick={() => void ask({ title: `Delete “${p.name}”?`, body: 'What it held back is allowed again from now on.', yes: 'Delete the policy', danger: true }).then((v) => v !== null && remove.mutate(p.id))}><Trash2 size={16} /></button>
           </div>
         ))}
         {list?.length === 0 && <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted">No policies yet. Everything your roles allow is allowed.</p>}

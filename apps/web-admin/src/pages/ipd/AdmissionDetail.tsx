@@ -9,6 +9,8 @@ import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { RunningCharges } from '../../components/Charges'
+import { LoadError, Loading, Problem } from '../../components/States'
 import { api, openFile } from '../../lib/api'
 import { DOCTOR_ROUND_TEMPLATES, INPATIENT_ORDER_PRESETS } from '../../lib/ipdTemplates'
 import { fmtDate, rupees } from '../../lib/format'
@@ -19,6 +21,8 @@ interface Stay { id: string; ward: string; bed: string; dailyRatePaise: number; 
 interface Adm {
   id: string; admissionNo: string; status: 'ADMITTED' | 'DISCHARGED' | 'CANCELLED'; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; provisionalDiagnosis: string | null; expectedDischargeOn: string | null
   summary: { diagnosis: string } | null; invoiceId: string | null; doctorName: string | null; bed: { id: string; code: string; ward: string } | null; stays: Stay[]; bedChargesPaise: number; notes: Note[]
+  /** What this person may do on this page, from the server. */
+  may: { readNotes: boolean; nursingNotes: boolean; doctorNotes: boolean; summaryPdf: boolean }
   patient: { id: string; fullName: string; patientNo: string; gender: string | null; dateOfBirth: string | null; phone: string | null; allergies: string[]; allergyStatus: AllergyStatus }
 }
 interface Ward { id: string; name: string; dailyRatePaise: number; active: boolean; beds: { id: string; code: string; status: string; active: boolean }[] }
@@ -34,7 +38,7 @@ function VitalsForm({ id, onDone }: { id: string; onDone: () => void }) {
   })
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">{VITALS.map(([k, l, ph]) => <label key={k} className="text-[11px] font-semibold text-muted">{l}<input className={`${inputCls} mt-1 !px-2 !py-2 text-center`} inputMode="decimal" placeholder={ph} value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, '') })} /></label>)}</div>
+      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">{VITALS.map(([k, l, ph]) => <label key={k} className="text-xs font-semibold text-muted">{l}<input className={`${inputCls} mt-1 !px-2 !py-2 text-center`} inputMode="decimal" placeholder={ph} value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, '') })} /></label>)}</div>
       {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
       <Button disabled={Object.values(v).every((x) => !x) || save.isPending} onClick={() => save.mutate()}>Record vitals</Button>
     </div>
@@ -121,11 +125,12 @@ export default function AdmissionDetail() {
   const [mode, setMode] = useState<null | 'transfer' | 'discharge'>(null)
   const [tab, setTab] = useState<'care' | 'record'>('care')
   const [note, setNote] = useState('')
-  const [kind, setKind] = useState<'NOTE' | 'ROUND' | 'ORDER'>('NOTE')
+  const [chosen, setKind] = useState<'NOTE' | 'ROUND' | 'ORDER'>('NOTE')
   const [showVitals, setShowVitals] = useState(false)
-  const { data: a } = useQuery({ queryKey: ['ipd', 'admission', id], queryFn: () => api<Adm>(`/ipd/admissions/${id}`) })
+  const { data: a, error, refetch } = useQuery({ queryKey: ['ipd', 'admission', id], queryFn: () => api<Adm>(`/ipd/admissions/${id}`) })
   const refresh = () => { qc.invalidateQueries({ queryKey: ['ipd'] }); setShowVitals(false) }
-  const add = useMutation({ mutationFn: () => api(`/ipd/admissions/${id}/notes`, { method: 'POST', body: JSON.stringify({ kind, text: note }) }), onSuccess: () => { setNote(''); refresh() } })
+  const add = useMutation({ mutationFn: (kind: string) => api(`/ipd/admissions/${id}/notes`, { method: 'POST', body: JSON.stringify({ kind, text: note }) }), onSuccess: () => { setNote(''); refresh() } })
+  const pdf = useMutation({ mutationFn: () => openFile(`/ipd/admissions/${id}/summary.pdf`) })
   const markAdministered = useMutation({
     mutationFn: (orderText: string) =>
       api(`/ipd/admissions/${id}/notes`, {
@@ -137,7 +142,9 @@ export default function AdmissionDetail() {
       }),
     onSuccess: refresh,
   })
-  if (!a) return <p className="py-16 text-center text-sm text-muted">Loading…</p>
+  if (!a) return error ? <LoadError error={error} retry={() => void refetch()} what="This stay" /> : <Loading />
+  const kinds = [...(a.may.nursingNotes || a.may.doctorNotes ? [{ value: 'NOTE' as const, label: a.may.nursingNotes ? 'Nursing note' : 'Note' }] : []), ...(a.may.doctorNotes ? [{ value: 'ROUND' as const, label: "Doctor's round" }, { value: 'ORDER' as const, label: 'Order / Rx' }] : [])]
+  const kind = kinds.some((k) => k.value === chosen) ? chosen : 'NOTE'
   const open = a.status === 'ADMITTED'
   const day = Math.max(1, Math.ceil(((a.dischargedAt ? new Date(a.dischargedAt) : new Date()).getTime() - new Date(a.admittedAt).getTime()) / 86_400_000))
   const vitals = a.notes.filter((n) => n.kind === 'VITALS').slice(0, 6)
@@ -147,28 +154,29 @@ export default function AdmissionDetail() {
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
           <h1 className="text-2xl font-bold tracking-tight">{a.patient.fullName} <span className={clsx('ml-2 rounded-full px-3 py-1 align-middle text-xs font-semibold', open ? 'bg-sky-100 text-sky-700' : 'bg-stone-200 text-stone-600')}>{open ? `Day ${day}` : 'Discharged'}</span></h1>
-          <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName ?? '-'} · admitted {when(a.admittedAt)}</p>
+          <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName?.replace(/^Dr\.?\s+/i, '') ?? '-'} · admitted {when(a.admittedAt)}</p>
           <AllergyLine className="mt-1 text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
         </div>
         {open && can('ipd:write') && <><Button variant="ghost" onClick={() => setMode('transfer')}><Repeat2 size={15} /> Move bed</Button><Button onClick={() => setMode('discharge')}><LogOut size={15} /> Discharge</Button></>}
-        {!open && <><Button variant="ghost" onClick={() => openFile(`/ipd/admissions/${a.id}/summary.pdf`)}><FileText size={15} /> Discharge summary</Button>{a.invoiceId && <Link to="/billing" className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
+        {!open && <>{a.may.summaryPdf && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> Discharge summary</Button>}{a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
       </div>
+      <Problem error={pdf.error ?? markAdministered.error} />
       {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
-      <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>
+      {can('clinical:read') && <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>}
       {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (
         <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
           <div className="space-y-5">
-            {open && can('ipd:write') && (
+            {open && kinds.length > 0 && (
               <section className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-36"><Select value={kind} onChange={setKind} options={[{ value: 'NOTE', label: 'Nursing note' }, { value: 'ROUND', label: "Doctor's round" }, { value: 'ORDER', label: 'Order / Rx' }]} /></div>
-                  <Button variant="ghost" className="ml-auto" onClick={() => setShowVitals(!showVitals)}><HeartPulse size={15} /> Vitals</Button>
+                  <div className="w-36"><Select value={kind} onChange={setKind} options={kinds} ariaLabel="Kind of note" /></div>
+                  {a.may.nursingNotes && <Button variant="ghost" className="ml-auto" aria-pressed={showVitals} onClick={() => setShowVitals(!showVitals)}><HeartPulse size={15} /> {showVitals ? 'Write a note' : 'Vitals'}</Button>}
                 </div>
 
                 {!showVitals && kind === 'ROUND' && (
                   <div className="space-y-1 rounded-xl bg-surface p-2.5 border border-line">
-                    <p className="flex items-center gap-1 text-[11px] font-semibold text-brand-800 uppercase tracking-wide">
-                      <Sparkles size={12} className="text-brand-600" /> Daily Round Presets:
+                    <p className="flex items-center gap-1 text-xs font-semibold text-brand-800 uppercase tracking-wide">
+                      <Sparkles size={12} className="text-brand-600" /> Ready-made round notes
                     </p>
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {DOCTOR_ROUND_TEMPLATES.map((tmpl) => (
@@ -188,8 +196,8 @@ export default function AdmissionDetail() {
                 {!showVitals && kind === 'ORDER' && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-amber-200">Orders here are free text. They are not checked against allergies or other medicines: compare them by hand.</p>}
                 {!showVitals && kind === 'ORDER' && (
                   <div className="space-y-1 rounded-xl bg-surface p-2.5 border border-line">
-                    <p className="flex items-center gap-1 text-[11px] font-semibold text-brand-800 uppercase tracking-wide">
-                      <Sparkles size={12} className="text-brand-600" /> Common Inpatient Medication / Care Orders:
+                    <p className="flex items-center gap-1 text-xs font-semibold text-brand-800 uppercase tracking-wide">
+                      <Sparkles size={12} className="text-brand-600" /> Common orders
                     </p>
                     <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pt-0.5">
                       {INPATIENT_ORDER_PRESETS.map((orderPreset) => (
@@ -207,25 +215,25 @@ export default function AdmissionDetail() {
                 )}
 
                 {showVitals ? <VitalsForm id={id} onDone={refresh} /> : (
-                  <div className="flex gap-2"><textarea className={`${inputCls} flex-1`} rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'ORDER' ? 'Enter inpatient medication, IV fluids, or nursing orders...' : kind === 'ROUND' ? "Doctor's examination, progress findings, plan..." : 'Nursing notes, care provided...'} /><Button className="self-end font-bold" disabled={!note.trim() || add.isPending} onClick={() => add.mutate()}>Save</Button></div>
+                  <div className="flex gap-2"><textarea className={`${inputCls} flex-1`} rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={kind === 'ORDER' ? 'Enter inpatient medication, IV fluids, or nursing orders...' : kind === 'ROUND' ? "Doctor's examination, progress findings, plan..." : 'Nursing notes, care provided...'} /><Button className="self-end font-bold" disabled={!note.trim() || add.isPending} onClick={() => add.mutate(kind)}>Save</Button></div>
                 )}
                 {add.error && <p className="text-sm text-red-600">{(add.error as Error).message}</p>}
               </section>
             )}
             <section>
-              <h2 className="mb-2 text-sm font-semibold">Inpatient Care Chart</h2>
-              {a.notes.length === 0 ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">Nothing recorded yet.</p> : (
+              <h2 className="mb-2 text-sm font-semibold">Care chart</h2>
+              {!a.may.readNotes ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">What doctors and nurses write is part of the medical record, which your role does not include.</p> : a.notes.length === 0 ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">Nothing recorded yet.</p> : (
                 <ol className="space-y-2">{a.notes.map((n) => (
                   <li key={n.id} className={clsx('rounded-xl p-3.5 text-sm ring-1 transition', n.kind === 'ORDER' ? 'ring-brand-300 bg-brand-50/20' : 'ring-line bg-white')}>
                     <p className="flex justify-between text-xs text-muted">
-                      <span className={clsx('font-bold uppercase tracking-wider text-[11px]', n.kind === 'ORDER' ? 'text-brand-700' : n.kind === 'ROUND' ? 'text-sky-700' : 'text-slate-600')}>
-                        {n.kind === 'ROUND' ? "Doctor's round" : n.kind === 'ORDER' ? 'Doctor Order / Medication' : n.kind === 'VITALS' ? 'Vitals' : 'Nursing Note'}
+                      <span className={clsx('font-bold uppercase tracking-wider text-xs', n.kind === 'ORDER' ? 'text-brand-700' : n.kind === 'ROUND' ? 'text-sky-700' : 'text-slate-600')}>
+                        {n.kind === 'ROUND' ? "Doctor's round" : n.kind === 'ORDER' ? 'Order' : n.kind === 'VITALS' ? 'Vitals' : 'Note'}
                       </span>
                       <span>{n.author} · {when(n.createdAt)}</span>
                     </p>
                     {n.text && <p className="mt-1.5 whitespace-pre-wrap text-slate-800">{n.text}</p>}
                     {n.vitals && <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 font-medium">{VITALS.filter(([k]) => n.vitals![k] !== undefined).map(([k, l]) => <span key={k}><span className="text-xs font-normal text-muted">{l} </span>{n.vitals![k]}</span>)}</p>}
-                    {n.kind === 'ORDER' && open && can('ipd:write') && (
+                    {n.kind === 'ORDER' && open && a.may.nursingNotes && (
                       <div className="pt-2 border-t border-slate-100 mt-2">
                         <button
                           type="button"
@@ -233,7 +241,7 @@ export default function AdmissionDetail() {
                           onClick={() => markAdministered.mutate(n.text || 'Medication/Order')}
                           className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-300 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition"
                         >
-                          <CheckCheck size={13} className="text-emerald-700" /> Mark Administered (eMAR)
+                          <CheckCheck size={13} className="text-emerald-700" /> Mark as given
                         </button>
                       </div>
                     )}
@@ -247,11 +255,7 @@ export default function AdmissionDetail() {
               {a.expectedDischargeOn && <p className="mt-1 text-muted">Expected discharge {fmtDate(a.expectedDischargeOn)}</p>}
               {a.summary && <p className="mt-2 font-semibold">Final diagnosis: {a.summary.diagnosis}</p>}
             </section>
-            <section className="rounded-2xl p-4 ring-1 ring-line text-sm">
-              <h2 className="mb-2 font-semibold">Bed and charges {open ? 'so far' : ''}</h2>
-              <ul className="space-y-2">{a.stays.map((s) => <li key={s.id}><p className="flex justify-between"><span className="font-medium">{s.ward} · {s.bed}</span><span>{rupees(s.amountPaise)}</span></p><p className="text-xs text-muted">{when(s.fromAt)} to {s.toAt ? when(s.toAt) : 'now'} · {s.days} day{s.days > 1 ? 's' : ''} × {rupees(s.dailyRatePaise)}</p></li>)}</ul>
-              <p className="mt-3 flex justify-between border-t border-line pt-2 font-bold"><span>Bed charges</span><span>{rupees(a.bedChargesPaise)}</span></p>
-            </section>
+            <RunningCharges admissionId={a.id} open={open} />
             {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.createdAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
           </aside>
         </div>

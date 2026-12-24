@@ -2,11 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
-import { hasPermission, inScope } from "../authz";
+import { hasPermission, inScope, may } from "../authz";
 import { featureGate } from "../gates";
 import { nextToken } from "../booking";
+import { listDoctors } from "../doctorList";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { collectSample, lockOrder } from "../lab";
+import { inUse, patientBrief as patientFields, patientSearch } from "../patients";
+import { readableDocuments } from "./documents";
 import { httpError } from "../util";
 
 type Kind = "APPOINTMENT" | "PATIENT" | "HEALTH_CARD" | "LAB_ORDER" | "INVOICE" | "PRESCRIPTION" | "MEDICINE" | "UNKNOWN";
@@ -63,8 +66,9 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     if (card) return { kind: "HEALTH_CARD" as const, id: card.id };
     const inv = await tx.invoice.findFirst({ where: { invoiceNo: { equals: c, mode: "insensitive" } }, select: { id: true } });
     if (inv) return { kind: "INVOICE" as const, id: inv.id };
-    const pat = await tx.patient.findFirst({ where: { patientNo: { equals: c, mode: "insensitive" } }, select: { id: true } });
-    if (pat) return { kind: "PATIENT" as const, id: pat.id };
+    // A printed card with the number of a record that was joined with another opens the one in use.
+    const pat = await tx.patient.findFirst({ where: { patientNo: { equals: c, mode: "insensitive" } }, select: { id: true, mergedIntoId: true } });
+    if (pat) return { kind: "PATIENT" as const, id: pat.mergedIntoId ?? pat.id };
     const med = await tx.medicine.findFirst({ where: { barcode: c }, select: { id: true } });
     if (med) return { kind: "MEDICINE" as const, id: med.id };
     const abha = c.replace(/[\s-]/g, "");
@@ -73,7 +77,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
       if (byAbha) return { kind: "PATIENT" as const, id: byAbha.id };
     }
     if (/^[6-9]\d{9}$/.test(c)) {
-      const byPhone = await tx.patient.findMany({ where: { phone: c }, select: { id: true }, take: 2 });
+      const byPhone = await tx.patient.findMany({ where: { phone: c, ...inUse }, select: { id: true }, take: 2 });
       if (byPhone.length === 1) return { kind: "PATIENT" as const, id: byPhone[0]!.id };
     }
     return null;
@@ -84,9 +88,11 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
   /** The reception move: a patient arrives, someone scans, and they are checked in. */
   async function arrive(req: Parameters<typeof staff>[0], tx: TenantTx, patientId: string, o: { appointmentId?: string; walkIn?: boolean; doctorId?: string }): Promise<ScanResult> {
     const tenantId = staff(req).tid;
-    const patient = await tx.patient.findUniqueOrThrow({ where: { id: patientId } });
+    const patient = await tx.patient.findFirst({ where: { id: patientId, ...inUse }, select: patientFields });
+    if (!patient) throw httpError(404, "Patient not found");
     const who = patientBrief(patient);
-    if (!hasPermission(req, "appointments:write")) return { kind: "PATIENT", outcome: "DENIED", tone: "error", title: patient.fullName, message: "You do not have permission to check patients in.", patient: who };
+    // The same permission and the same hospital policies as the check-in button.
+    if (!may(req, "appointments:write")) return { kind: "PATIENT", outcome: "DENIED", tone: "error", title: patient.fullName, message: "You do not have permission to check patients in.", patient: who };
     const { from, to } = dayRange(todayIst());
     const today = await tx.appointment.findMany({ where: { patientId, ...inScope(req), scheduledAt: { gte: from, lt: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } }, include: { doctor: { select: { fullName: true } } }, orderBy: { scheduledAt: "asc" } });
     const branch = req.access!.allowed.find((b) => b.id === req.access!.branchId)!;
@@ -116,6 +122,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     }
     if (!o.walkIn) return { kind: "PATIENT", outcome: "NEEDS_BOOKING", tone: "warning", title: patient.fullName, message: "No appointment today. Check in as a walk-in?", patient: who };
 
+    if (o.doctorId && !(await listDoctors(db, tenantId)).some((d) => d.id === o.doctorId && d.active)) throw httpError(404, "Doctor not found");
     // A walk-in: book it for now and check them in, in one go.
     const now = new Date();
     const appt = await tx.appointment.create({ data: { tenantId, branchId: branch.id, patientId, doctorId: o.doctorId ?? null, scheduledAt: now, tokenNo: await nextToken(tx, tenantId, branch.code, now), channel: "IN_PERSON", reason: "Walk-in" } });
@@ -135,6 +142,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         return arrive(req, tx, pid, { appointmentId: input.appointmentId, walkIn: input.action === "walkin", doctorId: input.doctorId });
       }
       const hit = await identify(tx, input.code);
+      const denied = (kind: Kind, title: string, message: string): ScanResult => ({ kind, outcome: "DENIED", tone: "error", title, message });
       if (!hit) return { kind: "UNKNOWN", outcome: "NOT_FOUND", tone: "error", title: "Not recognised", message: `Nothing matches “${normaliseCode(input.code).slice(0, 40)}”. Check the code or search by name.` };
 
       switch (hit.kind) {
@@ -148,17 +156,19 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         }
         case "PATIENT": return arrive(req, tx, hit.id, {});
         case "HEALTH_CARD": {
-          const card = await tx.healthCard.findUniqueOrThrow({ where: { id: hit.id }, include: { members: { include: { patient: true } }, plan: true } });
+          if (!hasPermission(req, "cards:read")) return denied("HEALTH_CARD", "Health card", "Your role cannot open health cards.");
+          const card = await tx.healthCard.findUniqueOrThrow({ where: { id: hit.id }, include: { members: { include: { patient: { select: { fullName: true, patientNo: true } } } }, plan: true } });
           if (card.members.length === 1) return arrive(req, tx, card.members[0]!.patientId, {});
           return { kind: "HEALTH_CARD", outcome: "CHOOSE", tone: "info", title: `Card ${card.cardNo}`, message: `${card.plan.name}. Who is here?`, choices: card.members.map((m) => ({ id: m.patientId, label: m.patient.fullName, sub: m.patient.patientNo })) };
         }
         case "LAB_ORDER": {
+          if (!hasPermission(req, "lab:read")) return denied("LAB_ORDER", "Laboratory sample", "Your role cannot open laboratory orders.");
           const o = await tx.labOrder.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, items: { select: { testName: true } } } });
           if (!req.access!.branchIds.includes(o.branchId)) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: "Another branch", message: "That sample belongs to a different branch. Switch branch to use it." };
           const who = patientBrief(o.patient);
           const facts = [{ label: "Tests", value: o.items.map((i) => i.testName).join(", ") }, { label: "Status", value: o.status.toLowerCase() }];
           if (o.status === "ORDERED") {
-            if (!hasPermission(req, "lab:write")) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: o.orderNo, message: "You do not have permission to collect samples.", patient: who };
+            if (!may(req, "lab:write")) return { kind: "LAB_ORDER", outcome: "DENIED", tone: "error", title: o.orderNo, message: "You do not have permission to collect samples.", patient: who };
             await collectSample(tx, { tenantId, order: await lockOrder(tx, o.id, req.access!.branchIds), by: staff(req).sub, via: "scan" });
             return { kind: "LAB_ORDER", outcome: "DONE", tone: "success", title: `${o.orderNo} · ${o.patient.fullName}`, message: "Sample marked as collected. Results can be entered now.", patient: who, facts, open: undefined };
           }
@@ -166,16 +176,19 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
           return { kind: "LAB_ORDER", outcome: "INFO", tone: "info", title: `${o.orderNo} · ${o.patient.fullName}`, message: o.status === "COLLECTED" ? "Already collected. Opening it to enter results." : o.status === "RESULTED" ? "Results are in. Opening it to release." : "Released. Opening the report.", patient: who, facts, open: `/lab?order=${o.id}` };
         }
         case "INVOICE": {
+          if (!hasPermission(req, "billing:read")) return denied("INVOICE", "Bill", "Your role cannot open bills.");
           const i = await tx.invoice.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } } } });
+          if (!req.access!.branchIds.includes(i.branchId)) return denied("INVOICE", "Another branch", "That bill belongs to a different branch. Switch branch to use it.");
           const due = i.totalPaise - i.paidPaise;
-          return { kind: "INVOICE", outcome: "INFO", tone: due > 0 && i.status !== "VOID" ? "warning" : "info", title: `${i.invoiceNo}${i.patient ? ` · ${i.patient.fullName}` : ""}`, message: i.status === "VOID" ? "This bill was voided." : due > 0 ? `${rupees(due)} due. Opening it to take payment.` : "Paid in full.", patient: i.patient ? patientBrief(i.patient) : undefined, facts: [{ label: "Total", value: rupees(i.totalPaise) }, { label: "Status", value: i.status.toLowerCase() }], open: hasPermission(req, "billing:read") ? `/billing?invoice=${i.id}` : undefined };
+          return { kind: "INVOICE", outcome: "INFO", tone: due > 0 && i.status !== "VOID" ? "warning" : "info", title: `${i.invoiceNo}${i.patient ? ` · ${i.patient.fullName}` : ""}`, message: i.status === "VOID" ? "This bill was voided." : due > 0 ? `${rupees(due)} due. Opening it to take payment.` : "Paid in full.", patient: i.patient ? patientBrief(i.patient) : undefined, facts: [{ label: "Total", value: rupees(i.totalPaise) }, { label: "Status", value: i.status.toLowerCase() }], open: `/billing?invoice=${i.id}` };
         }
         case "PRESCRIPTION": {
+          const readsRx = hasPermission(req, "clinical:read") || hasPermission(req, "pharmacy:pos");
           const c = await tx.consultation.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, items: true, dispenses: { select: { id: true } } } });
           const who = patientBrief(c.patient);
           if (!c.completedAt) return { kind: "PRESCRIPTION", outcome: "INFO", tone: "warning", title: c.rxNo ?? "Prescription", message: "This prescription is not signed yet.", patient: who };
           const dispensed = c.dispenses.length > 0;
-          return { kind: "PRESCRIPTION", outcome: "INFO", tone: dispensed ? "warning" : "success", title: `${c.rxNo} · ${c.patient.fullName}`, message: dispensed ? "Already dispensed once." : hasPermission(req, "pharmacy:pos") ? "Loading it into the counter." : "Opening the patient record.", patient: who, facts: [{ label: "Medicines", value: c.items.map((i) => i.name).join(", ") || "none" }], open: hasPermission(req, "pharmacy:pos") && !dispensed ? `/pharmacy/pos?rx=${c.id}` : `/patients/${c.patientId}` };
+          return { kind: "PRESCRIPTION", outcome: "INFO", tone: dispensed ? "warning" : "success", title: `${c.rxNo} · ${c.patient.fullName}`, message: dispensed ? "Already dispensed once." : hasPermission(req, "pharmacy:pos") ? "Loading it into the counter." : "Opening the patient record.", patient: who, facts: readsRx ? [{ label: "Medicines", value: c.items.map((i) => i.name).join(", ") || "none" }] : undefined, open: hasPermission(req, "pharmacy:pos") && !dispensed ? `/pharmacy/pos?rx=${c.id}` : `/patients/${c.patientId}` };
         }
         case "MEDICINE": {
           const m = await tx.medicine.findFirstOrThrow({ where: { id: hit.id } });
@@ -189,12 +202,11 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
   // ── what the unified search bar and the Ctrl+K palette ask ──
   app.get("/search", { preHandler: staffGuard("patients:read") }, async (req) => {
     const { q } = z.object({ q: z.string().trim().min(1).max(60) }).parse(req.query);
-    const digits = q.replace(/\D/g, "");
     return withTenant(db, staff(req).tid, async (tx) => {
       const out: Record<string, unknown[]> = { patients: [], invoices: [], lab: [], medicines: [], documents: [], appointments: [] };
       out["patients"] = await tx.patient.findMany({
-        where: { OR: [{ fullName: { contains: q, mode: "insensitive" } }, { patientNo: { contains: q, mode: "insensitive" } }, ...(digits.length >= 3 ? [{ phone: { contains: digits } }] : [])] },
-        select: { id: true, fullName: true, patientNo: true, phone: true, gender: true, dateOfBirth: true }, orderBy: { createdAt: "desc" }, take: 6,
+        where: patientSearch(q),
+        select: { id: true, fullName: true, patientNo: true, phone: true, gender: true, dateOfBirth: true, dobEstimated: true }, orderBy: { createdAt: "desc" }, take: 6,
       });
       if (hasPermission(req, "appointments:read")) {
         const { from, to } = dayRange(todayIst());
@@ -203,7 +215,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
       if (hasPermission(req, "billing:read")) out["invoices"] = await tx.invoice.findMany({ where: { ...inScope(req), invoiceNo: { contains: q, mode: "insensitive" } }, select: { id: true, invoiceNo: true, totalPaise: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
       if (hasPermission(req, "lab:read")) out["lab"] = await tx.labOrder.findMany({ where: { ...inScope(req), orderNo: { contains: q, mode: "insensitive" } }, select: { id: true, orderNo: true, status: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
       if (hasPermission(req, "pharmacy:read")) out["medicines"] = await tx.medicine.findMany({ where: { active: true, OR: [{ name: { contains: q, mode: "insensitive" } }, { genericName: { contains: q, mode: "insensitive" } }, { barcode: q }] }, select: { id: true, name: true, strength: true, pricePaise: true }, take: 5 });
-      if (hasPermission(req, "documents:read")) out["documents"] = await tx.patientDocument.findMany({ where: { removedAt: null, OR: [{ title: { contains: q, mode: "insensitive" } }, { fileName: { contains: q, mode: "insensitive" } }] }, select: { id: true, title: true, kind: true, patient: { select: { id: true, fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
+      if (hasPermission(req, "documents:read")) out["documents"] = await tx.patientDocument.findMany({ where: { removedAt: null, AND: [readableDocuments(req)], OR: [{ title: { contains: q, mode: "insensitive" } }, { fileName: { contains: q, mode: "insensitive" } }] }, select: { id: true, title: true, kind: true, patient: { select: { id: true, fullName: true } } }, orderBy: { createdAt: "desc" }, take: 4 });
       return out;
     });
   });

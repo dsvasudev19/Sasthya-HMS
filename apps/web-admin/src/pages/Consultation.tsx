@@ -15,7 +15,7 @@ import Select from '../components/Select'
 import { api, downloadFile, openFile } from '../lib/api'
 import { Avatar, Button, Field, inputCls, Modal, StatusBadge } from '../components/ui'
 import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
-import { ageOf, fmtDate, rupees } from '../lib/format'
+import { ageText, fmtDate, rupees } from '../lib/format'
 import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyResult } from '../lib/safety'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
 
@@ -120,7 +120,7 @@ export default function Consultation() {
   if (isLoading || !data) return <p className="py-10 text-sm text-muted">Loading…</p>
   const { appointment: a, consultation: c } = data
   const p = a.patient
-  const age = ageOf(p.dateOfBirth)
+  const age = ageText(p)
   const err = (save.error || (refused ? null : complete.error) || saveVitals.error || order.error || printRx.error || exportFhir.error) as Error | null
   const setItem = (i: number, patch: Partial<RxItem>) => setItems((xs) => xs.map((x, j) => {
     if (j !== i) return x
@@ -138,7 +138,7 @@ export default function Consultation() {
         <Avatar name={p.fullName} className="size-14 text-lg" />
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight"><Link to={`/patients/${p.id}`} className="hover:underline">{p.fullName}</Link></h1>
-          <p className="text-sm text-muted">{p.patientNo}{age !== null ? ` · ${age} y` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''} · Token #{a.tokenNo} · {a.channel === 'TELE' ? 'Tele-consultation' : 'In person'}</p>
+          <p className="text-sm text-muted">{p.patientNo}{age ? ` · ${age}` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''} · Token #{a.tokenNo} · {a.channel === 'TELE' ? 'Tele-consultation' : 'In person'}</p>
         </div>
         {can('documents:write') && <Button variant="ghost" className="print:hidden" onClick={() => setScanning(true)}><Camera size={16} /> Scan prescription</Button>}
         <StatusBadge status={a.status} />
@@ -219,7 +219,7 @@ export default function Consultation() {
                             const snippet = `${c.code} - ${c.description}`
                             setDiagnosis((d) => (d.trim() ? `${d.trim()}; ${snippet}` : snippet))
                           }}
-                          className="rounded-lg border border-line bg-white px-2 py-1 text-[11px] text-ink hover:border-brand-500 hover:bg-brand-50 transition text-left"
+                          className="rounded-lg border border-line bg-white px-2 py-1 text-xs text-ink hover:border-brand-500 hover:bg-brand-50 transition text-left"
                           title={`Add ${c.code} (${c.category})`}
                         >
                           <span className="font-mono font-bold text-brand-700">{c.code}</span> {c.description}
@@ -275,26 +275,26 @@ export default function Consultation() {
                   {!locked && (
                     <div className="mt-2 space-y-1.5 pt-1 border-t border-slate-100 print:hidden">
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[10px] text-muted font-medium">Quick Dose:</span>
+                        <span className="text-xs text-muted font-medium">Quick Dose:</span>
                         {QUICK_DOSES.map((qd) => (
                           <button
                             key={qd}
                             type="button"
                             onClick={() => setItem(i, { dose: qd })}
-                            className={clsx('rounded px-1.5 py-0.5 text-[10px] transition', it.dose === qd ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
+                            className={clsx('rounded px-1.5 py-0.5 text-xs transition', it.dose === qd ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
                           >
                             {qd}
                           </button>
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[10px] text-muted font-medium">Instructions:</span>
+                        <span className="text-xs text-muted font-medium">Instructions:</span>
                         {QUICK_INSTRUCTIONS.map((qi) => (
                           <button
                             key={qi}
                             type="button"
                             onClick={() => setItem(i, { instructions: qi })}
-                            className={clsx('rounded px-1.5 py-0.5 text-[10px] transition', it.instructions === qi ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
+                            className={clsx('rounded px-1.5 py-0.5 text-xs transition', it.instructions === qi ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
                           >
                             {qi}
                           </button>

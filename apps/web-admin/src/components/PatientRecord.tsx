@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Stethoscope, Trash2, Video } from 'lucide-react'
 import { useState } from 'react'
+import { useAsk } from './Ask'
 import { useAuth } from '../auth'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
@@ -10,6 +11,7 @@ import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from './DocumentViewer'
 import ScanModal from './ScanModal'
+import { LoadError, Loading, Problem } from './States'
 import { Button, Field, inputCls, Modal } from './ui'
 
 interface Item { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity?: number; qty?: number }
@@ -47,7 +49,7 @@ function Spark({ label, unit, points, color = '#17915c', second }: { label: stri
         {second && <path d={path(second)} fill="none" stroke="#9ca3af" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />}
         {points.map((p, i) => <circle key={i} cx={x(i, points.length)} cy={y(p.v)} r="3" fill={color}><title>{`${fmtDate(p.at)}: ${p.v}`}</title></circle>)}
       </svg>
-      <p className="text-[10px] text-muted">{fmtDate(points[0]!.at)} to {fmtDate(last.at)}</p>
+      <p className="text-xs text-muted">{fmtDate(points[0]!.at)} to {fmtDate(last.at)}</p>
     </div>
   )
 }
@@ -87,16 +89,18 @@ function Medicines({ items }: { items: Item[] }) {
  * paper in order, with vitals charted across visits. Shown beside every consultation so the doctor never starts from nothing.
  */
 export default function PatientRecord({ patientId, excludeAppointmentId, className }: { patientId: string; excludeAppointmentId?: string; className?: string }) {
+  const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
   const [tab, setTab] = useState<'timeline' | 'vitals' | 'files'>('timeline')
   const [viewing, setViewing] = useState<DocRow | null>(null)
   const [scanning, setScanning] = useState(false)
   const [editing, setEditing] = useState(false)
-  const { data: h, isLoading, error } = useQuery({ queryKey: ['patient-history', patientId, excludeAppointmentId], queryFn: () => api<History>(`/patients/${patientId}/history${excludeAppointmentId ? `?exclude=${excludeAppointmentId}` : ''}`) })
+  const { data: h, isLoading, error, refetch } = useQuery({ queryKey: ['patient-history', patientId, excludeAppointmentId], queryFn: () => api<History>(`/patients/${patientId}/history${excludeAppointmentId ? `?exclude=${excludeAppointmentId}` : ''}`) })
   const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['patient-history'] }) })
-  if (isLoading) return <p className="py-6 text-sm text-muted">Loading the record…</p>
-  if (error || !h) return <p className="py-6 text-sm text-red-600">{(error as Error)?.message ?? 'The record could not be loaded.'}</p>
+  const rx = useMutation({ mutationFn: (visit: string) => openFile(`/consultations/${visit}/prescription.pdf`) })
+  if (isLoading) return <Loading>Loading the record…</Loading>
+  if (error || !h) return <LoadError error={error} retry={() => void refetch()} what="The record" />
   const docs = h.events.filter((e): e is Extract<Ev, { type: 'DOCUMENT' }> => e.type === 'DOCUMENT')
   const p = h.patient
   const series = (k: string) => h.vitals.filter((v) => typeof v[k] === 'number').map((v) => ({ at: v.at as string, v: v[k] as number }))
@@ -129,10 +133,10 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             if (e.type === 'VISIT') return (
               <li key={`v${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
                 <div className="flex flex-wrap items-center gap-2 text-sm"><Stethoscope size={15} className="text-brand-700" /><b>{fmtDate(e.at)}</b>
-                  {e.channel === 'TELE' && <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700"><Video size={10} />Video</span>}
-                  {!e.completed && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Not signed</span>}
+                  {e.channel === 'TELE' && <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-700"><Video size={10} />Video</span>}
+                  {!e.completed && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">Not signed</span>}
                   <span className="text-xs text-muted">{e.doctor ? `Dr ${e.doctor.replace(/^Dr\.?\s+/i, '')}` : ''} · {e.branch}</span>
-                  <button onClick={() => void openFile(`/consultations/${e.id}/prescription.pdf`)} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" title="Print or save the prescription"><Printer size={13} />Rx {e.rxNo ?? 'draft'}</button></div>
+                  <button onClick={() => rx.mutate(e.id)} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" title="Print or save the prescription"><Printer size={13} />Rx {e.rxNo ?? 'draft'}</button></div>
                 {e.complaints && <p className="mt-2 text-xs text-muted">Complaints: {e.complaints}</p>}
                 {e.diagnosis && <p className="mt-1 text-sm font-semibold">{e.diagnosis}</p>}
                 <Medicines items={e.items} />
@@ -142,7 +146,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             )
             if (e.type === 'LAB') return (
               <li key={`l${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
-                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'provisional, not verified' : e.version > 1 ? `amended, version ${e.version}` : e.status.toLowerCase()}</span></div>
+                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'provisional, not verified' : e.version > 1 ? `amended, version ${e.version}` : e.status.toLowerCase()}</span></div>
                 <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'pending'} {i.unit ?? ''}{i.result !== null && !i.flag && <span className="ml-1 text-muted">(not auto-flagged)</span>}</span></li>)}</ul>
                 {e.amendments.map((a) => <p key={a.version} className="mt-2 text-xs text-red-700">Version {a.version}, {fmtDate(a.at)}: {a.changes.map((c) => `${c.testName} was ${c.from}, corrected to ${c.to}`).join('; ')}. Reason: {a.reason}</p>)}
               </li>
@@ -175,13 +179,13 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
           {docs.map((d) => (
             <li key={d.id} className="flex items-center gap-3 rounded-2xl p-3 ring-1 ring-line">
               <button onClick={() => setViewing(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><DocThumb id={d.id} mimeType={d.mimeType} className="size-14" /><span className="min-w-0"><b className="block truncate text-sm">{d.title}</b><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.at)}</span></span></button>
-              {canDocs && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Remove document" onClick={() => { const r = prompt(`Hide "${d.title}" from the record? Say why:`); if (r && r.trim().length >= 3) remove.mutate({ id: d.id, reason: r.trim() }) }}><Trash2 size={15} /></button>}
+              {canDocs && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Remove document" onClick={() => void ask({ title: `Hide “${d.title}” from the record?`, body: 'The file is kept, and an administrator can still find it.', yes: 'Hide it', danger: true, input: { label: 'Why?', placeholder: 'Belongs to another patient' } }).then((reason) => reason && remove.mutate({ id: d.id, reason }))}><Trash2 size={15} /></button>}
             </li>
           ))}
           {docs.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted sm:col-span-2">No files yet. Scan the paper prescription a patient brings, or upload outside reports.</li>}
         </ul>
       )}
-      {remove.error && <p className="text-sm text-red-600">{(remove.error as Error).message}</p>}
+      <Problem error={remove.error ?? rx.error} />
 
       {viewing && <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />}
       {scanning && <ScanModal patientId={patientId} appointmentId={excludeAppointmentId} onClose={() => setScanning(false)} />}

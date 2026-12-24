@@ -6,6 +6,10 @@ export interface PatientRow {
   fullName: string
   gender: 'FEMALE' | 'MALE' | 'OTHER' | null
   dateOfBirth: string | null
+  /** The date was worked out from an age or a year of birth. */
+  dobEstimated?: boolean
+  /** Numbers of duplicate records that were joined into this one. */
+  formerNos?: string[]
   phone: string | null
   abhaNumber?: string | null
   abhaAddress?: string | null
@@ -140,6 +144,7 @@ export interface FeeItem {
   code: string
   name: string
   kind: string
+  category?: string
   pricePaise: number
   active: boolean
 }

@@ -7,11 +7,12 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { getLabSettings, saveLabSettings } from "@hms/db/lab";
 import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
-import { authorize, hasPermission, inScope, staffWith } from "../authz";
+import { inScope, may, need, seesResults, staffWith } from "../authz";
 import { staff, staffGuard } from "../guards";
 import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrder, orderInclude, saveResults, withdrawResults, type LockedOrder } from "../lab";
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
+import { inUse, noteView } from "../patients";
 import { reportReady } from "../notify";
 import { httpError, prefixOf } from "../util";
 
@@ -31,7 +32,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   app.get("/lab/tests", { preHandler: staffGuard("lab:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.labTest.findMany({ where: { active: true }, include: withRanges, orderBy: { name: "asc" } })),
   );
-  app.post("/lab/tests", { config: { care: "normal" }, preHandler: staffGuard("lab:write") }, async (req, reply) => {
+  app.post("/lab/tests", { config: { care: "normal" }, preHandler: staffGuard("lab:catalogue") }, async (req, reply) => {
     const input = labTestInput.parse(req.body);
     checkLimits(input);
     const created = await withTenant(db, staff(req).tid, async (tx) => {
@@ -42,7 +43,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return reply.code(201).send(created);
   });
   // Orders already placed keep the limits they were placed with; a change here applies to new orders.
-  app.patch("/lab/tests/:id", { config: { care: "normal" }, preHandler: staffGuard("lab:write") }, async (req) => {
+  app.patch("/lab/tests/:id", { config: { care: "normal" }, preHandler: staffGuard("lab:catalogue") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = labTestPatch.parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -60,7 +61,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
   // Replaces the whole set. Old rows are retired, not removed; results already flagged keep the limits they were judged by.
-  app.put("/lab/tests/:id/ranges", { config: { care: "normal" }, preHandler: staffGuard("lab:write") }, async (req) => {
+  app.put("/lab/tests/:id/ranges", { config: { care: "normal" }, preHandler: staffGuard("lab:catalogue") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { ranges } = labTestRangesInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -97,8 +98,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     const input = labSettingsPatch.parse(req.body);
     const tenantId = staff(req).tid;
     if (input.allowSameVerifier !== undefined) {
-      if (!hasPermission(req, "lab:policy")) throw httpError(403, "Only the owner can decide whether one person may enter and verify results");
-      authorize(req, "lab:policy");
+      await need(req, "lab:policy");
     }
     await withTenant(db, tenantId, async (tx) => {
       const before = await getLabSettings(tx, tenantId);
@@ -110,20 +110,28 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // ── orders ──
+  /** The front desk follows an order and hands over the finished report. The values themselves are for the laboratory and whoever treats the patient. */
+  const visible = <T extends { clinicalNotes: string | null; items: { resultValue: unknown; resultText: string | null; flag: string | null; notes: string | null }[] }>(req: FastifyRequest, o: T): T =>
+    seesResults(req) ? o : { ...o, clinicalNotes: null, items: o.items.map((i) => ({ ...i, resultValue: null, resultText: null, flag: null, notes: null })) };
   app.get("/lab/orders", { preHandler: staffGuard("lab:read") }, async (req) => {
     const { status, patientId } = z.object({ status: z.enum(["ORDERED", "COLLECTED", "RESULTED", "RELEASED", "CANCELLED"]).optional(), patientId: z.string().uuid().optional() }).parse(req.query);
-    return withTenant(db, staff(req).tid, (tx) =>
+    const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.labOrder.findMany({ where: { ...inScope(req), ...(status ? { status } : {}), ...(patientId ? { patientId } : {}) }, include: orderInclude, orderBy: { createdAt: "desc" }, take: 100 }),
     );
+    return rows.map((o) => visible(req, o));
   });
 
   app.get("/lab/orders/:id", { preHandler: staffGuard("lab:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    return withTenant(db, staff(req).tid, (tx) => tx.labOrder.findFirstOrThrow({ where: { id, ...inScope(req) }, include: orderInclude }));
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const o = await tx.labOrder.findFirstOrThrow({ where: { id, ...inScope(req) }, include: orderInclude });
+      if (seesResults(req)) await noteView(tx, req, "lab.view", "lab_order", id, { patientId: o.patientId });
+      return visible(req, o);
+    });
   });
 
   // Every value ever entered on an order, who entered it and why it changed, with each issue of the report.
-  app.get("/lab/orders/:id/history", { preHandler: staffGuard("lab:read") }, async (req) => {
+  app.get("/lab/orders/:id/history", { preHandler: [staffGuard("lab:read"), staffGuard("clinical:read", "lab:write", "lab:verify")] }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { revisions, versions } = await withTenant(db, staff(req).tid, async (tx) => {
       const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, select: { id: true } });
@@ -147,7 +155,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
     const order = await withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: input.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       return createLabOrder(tx, { tenantId, prefix, branch: { id: req.access!.branchId, code: req.access!.branchCode }, patientId: input.patientId, testIds: input.testIds, orderedBy: staff(req).sub, payment: input.payment, sampleBarcode: input.sampleBarcode, clinicalNotes: input.clinicalNotes });
     });
     return reply.code(201).send(order);
@@ -202,9 +210,8 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         throw httpError(409, `You entered a result on this order, so someone else has to verify it. ${who.length ? `Ask ${who.slice(0, 4).join(", ")}.` : "Nobody else here can: the owner can give someone the Pathologist role, or allow one person to do both in the laboratory settings."}`, { code: "SAME_PERSON" });
       }
       if (o.invoice && o.invoice.status !== "PAID") {
-        const canOverride = hasPermission(req, "lab:release_override");
-        if (!(force && canOverride)) throw httpError(409, "The bill is not paid yet. Collect payment before releasing the report.");
-        authorize(req, "lab:release_override");
+        if (force) await need(req, "lab:release_override");
+        if (!(force && may(req, "lab:release_override"))) throw httpError(409, "The bill is not paid yet. Collect payment before releasing the report.");
         await audit(tx, req, "lab.release_unpaid", "lab_order", o.id);
       }
       const verification = enteredByMe ? "SAME_PERSON" : "SECOND_PERSON";
@@ -252,6 +259,10 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date() } });
         if (voided.count === 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
       }
+      // For an inpatient the tests are on the running charges instead of a bill of their own.
+      const onStay = { sourceType: "LAB", sourceId: { in: o.items.map((i) => i.id) } };
+      if (await tx.admissionCharge.count({ where: { ...onStay, status: "BILLED" } })) throw httpError(409, "These tests are already on the final inpatient bill; ask the owner to handle the refund");
+      await tx.admissionCharge.updateMany({ where: { ...onStay, status: "PENDING" }, data: { status: "WAIVED", reason: "Lab order cancelled", decidedBy: staff(req).sub, decidedAt: new Date() } });
       await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });
     });
@@ -273,8 +284,8 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
   app.get("/lab/orders/:id/report.pdf", { preHandler: staffGuard("lab:read") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     // An unreleased report is for the people working on it, not for the counter to hand out.
-    const mayPreview = ["lab:write", "lab:verify", "clinical:read"].some((p) => hasPermission(req, p));
-    const { pdf, orderNo } = await labReport(db, staff(req).tid, { id, ...inScope(req) }, mayPreview);
+    const { pdf, orderNo } = await labReport(db, staff(req).tid, { id, ...inScope(req) }, seesResults(req));
+    await withTenant(db, staff(req).tid, (tx) => noteView(tx, req, "lab.report_view", "lab_order", id));
     return reply
       .header("content-type", "application/pdf")
       .header("content-disposition", `inline; filename="lab-report-${orderNo}.pdf"`)

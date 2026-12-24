@@ -103,6 +103,10 @@ export async function cleanupTenant(f: Fixture) {
     await tx.claim.deleteMany();
     await tx.patientPolicy.deleteMany();
     await tx.payer.deleteMany();
+    await tx.chargeDecision.deleteMany();
+    await tx.careCharge.deleteMany();
+    await tx.admissionCharge.deleteMany();
+    await tx.patientMerge.deleteMany();
     await tx.surgery.deleteMany();
     await tx.theatre.deleteMany();
     await tx.erVisit.deleteMany();
@@ -165,6 +169,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.healthCard.deleteMany();
     await tx.healthCardPlan.deleteMany();
     await tx.appointment.deleteMany();
+    await tx.patient.updateMany({ where: { mergedIntoId: { not: null } }, data: { mergedIntoId: null, mergedAt: null } });
     await tx.patient.deleteMany();
     await tx.auditLog.deleteMany();
     await tx.doctorLeave.deleteMany();

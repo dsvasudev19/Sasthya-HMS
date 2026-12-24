@@ -5,6 +5,8 @@ import { enqueueManual } from "@hms/notifications";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { listDoctors } from "../doctorList";
+import { inUse } from "../patients";
 import { httpError } from "../util";
 
 const publicUrl = () => (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173").replace(/\/$/, "");
@@ -14,12 +16,13 @@ const nps = (scores: number[]) => (scores.length ? Math.round(((scores.filter((s
 export default async function feedbackRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const gate = featureGate(db, "feedback");
 
-  app.post("/feedback/requests", { config: { care: "normal" }, preHandler: [gate, staffGuard("patients:read")] }, async (req, reply) => {
+  app.post("/feedback/requests", { config: { care: "normal" }, preHandler: [gate, staffGuard("messages:write")] }, async (req, reply) => {
     const i = z.object({ patientId: z.string().uuid(), context: z.enum(["VISIT", "ADMISSION", "OTHER"]).default("VISIT"), doctorId: z.string().uuid().optional(), send: z.boolean().default(true) }).parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
+    if (i.doctorId && !(await listDoctors(db, tenantId)).some((d) => d.id === i.doctorId)) throw httpError(404, "Doctor not found");
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id: i.patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       const token = randomBytes(12).toString("base64url");
       const f = await tx.feedback.create({ data: { tenantId, branchId: req.access!.branchId, patientId: i.patientId, token, context: i.context, doctorId: i.doctorId } });
       const url = `${publicUrl()}/f/${tenantId}/${token}`;

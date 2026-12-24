@@ -2,14 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Search, UserPlus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useAuth } from '../auth'
 import { api } from '../lib/api'
-import { ageOf } from '../lib/format'
+import { ageText } from '../lib/format'
 import type { PatientRow } from '../lib/types'
 import Floating from './Floating'
 import NewPatientModal from './NewPatientModal'
 import { Avatar } from './ui'
 
-const meta = (p: PatientRow) => [p.patientNo, p.phone, ageOf(p.dateOfBirth) !== null ? `${ageOf(p.dateOfBirth)} y` : null, p.gender ? p.gender[0] + p.gender.slice(1).toLowerCase() : null].filter(Boolean).join(' · ')
+const meta = (p: PatientRow) => [p.patientNo, p.phone, ageText(p), p.gender ? p.gender[0] + p.gender.slice(1).toLowerCase() : null].filter(Boolean).join(' · ')
 
 function Row({ p, active, onPick, onHover }: { p: PatientRow; active: boolean; onPick: () => void; onHover: () => void }) {
   return (
@@ -29,7 +30,7 @@ function Row({ p, active, onPick, onHover }: { p: PatientRow; active: boolean; o
  * `value` shows the chosen patient as a card (clear to change). `allowCreate` adds "Register new patient" inline.
  * Pass `onChange` for a single choice, or leave `value` null and use `onChange` to collect several (see `exclude`).
  */
-export default function PatientSearch({ value, onChange, exclude = [], placeholder = 'Search by name, phone or patient number', allowCreate = true, autoFocus, variant = 'field' }: {
+export default function PatientSearch({ value, onChange, exclude = [], placeholder = 'Search by name, phone or patient number', allowCreate: wantsCreate = true, autoFocus, variant = 'field' }: {
   value: PatientRow | null
   onChange: (p: PatientRow | null) => void
   exclude?: string[]
@@ -38,6 +39,8 @@ export default function PatientSearch({ value, onChange, exclude = [], placehold
   autoFocus?: boolean
   variant?: 'field' | 'pill'
 }) {
+  const { can } = useAuth()
+  const allowCreate = wantsCreate && can('patients:write')
   const [q, setQ] = useState('')
   const [debounced, setDebounced] = useState('')
   const [open, setOpen] = useState(false)
@@ -82,7 +85,7 @@ export default function PatientSearch({ value, onChange, exclude = [], placehold
         {isFetching && open && <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-brand-200 border-t-brand-700" />}
       </div>
       <Floating anchor={box} open={open} onClose={close} minWidth={variant === 'pill' ? 380 : undefined}>
-        {!debounced && results.length > 0 && <p className="px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted">Recent patients</p>}
+        {!debounced && results.length > 0 && <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted">Recent patients</p>}
         <ul role="listbox">
           {results.map((p, i) => <Row key={p.id} p={p} active={i === active} onPick={() => pick(p)} onHover={() => setActive(i)} />)}
         </ul>

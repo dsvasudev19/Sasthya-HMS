@@ -92,14 +92,16 @@ export interface PermissionDef { key: string; group: string; label: string }
 export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "patients:read", group: "Patients", label: "View patients" },
   { key: "patients:write", group: "Patients", label: "Register and edit patients" },
+  { key: "patients:merge", group: "Patients", label: "Join two records of the same patient" },
   { key: "appointments:read", group: "Appointments", label: "View appointments" },
   { key: "appointments:write", group: "Appointments", label: "Book and update appointments" },
   { key: "appointments:override_slot", group: "Appointments", label: "Book outside a doctor's schedule" },
+  { key: "appointments:backdate", group: "Appointments", label: "Enter a visit that has already happened" },
   { key: "clinical:read", group: "Clinical", label: "Read consultations and notes" },
-  { key: "clinical:write", group: "Clinical", label: "Write consultations and prescriptions" },
-  { key: "vitals:write", group: "Clinical", label: "Record vitals and allergies" },
+  { key: "clinical:write", group: "Clinical", label: "Write consultations, prescriptions, ward rounds and doctor's orders" },
+  { key: "vitals:write", group: "Clinical", label: "Record vitals, allergies and nursing notes" },
   { key: "clinical:safety", group: "Clinical", label: "Enter and review medicine interaction rules" },
-  { key: "documents:read", group: "Documents", label: "View patient documents and the full history" },
+  { key: "documents:read", group: "Documents", label: "View patient documents (clinical papers also need clinical, laboratory or insurance access)" },
   { key: "documents:write", group: "Documents", label: "Upload, scan and hide documents" },
   { key: "tele:conduct", group: "Clinical", label: "Run video consultations" },
   { key: "doctors:manage", group: "Clinical", label: "Manage doctor profiles and schedules" },
@@ -108,7 +110,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "billing:read", group: "Billing", label: "View bills and collections" },
   { key: "billing:write", group: "Billing", label: "Create bills and take payments" },
   { key: "billing:refund", group: "Billing", label: "Refund money" },
-  { key: "billing:close", group: "Billing", label: "Void bills, close the day, change prices" },
+  { key: "billing:close", group: "Billing", label: "Void bills, waive charges, close the day, change prices" },
   { key: "pharmacy:read", group: "Pharmacy", label: "View medicines and stock" },
   { key: "pharmacy:write", group: "Pharmacy", label: "Manage medicines and adjust stock" },
   { key: "pharmacy:pos", group: "Pharmacy", label: "Sell at the counter (POS)" },
@@ -118,8 +120,9 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "pharmacy:reports", group: "Pharmacy", label: "Pharmacy reports and stock value" },
   { key: "lab:read", group: "Laboratory", label: "View lab orders and results" },
   { key: "lab:order", group: "Laboratory", label: "Order tests" },
-  { key: "lab:write", group: "Laboratory", label: "Collect samples and enter results" },
+  { key: "lab:write", group: "Laboratory", label: "Order at the desk, collect samples and enter results" },
   { key: "lab:verify", group: "Laboratory", label: "Verify, release and amend lab reports; receives overdue critical results" },
+  { key: "lab:catalogue", group: "Laboratory", label: "Set up tests, their prices and their normal and critical limits" },
   { key: "lab:policy", group: "Laboratory", label: "Decide whether one person may both enter and verify lab results" },
   { key: "lab:release_override", group: "Laboratory", label: "Release a report before the bill is paid" },
   { key: "messages:read", group: "Messages", label: "View messages" },
@@ -131,7 +134,7 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "branches:manage", group: "Administration", label: "Create and edit branches" },
   { key: "branches:all", group: "Administration", label: "Work in every branch" },
   { key: "ipd:read", group: "Inpatient", label: "View wards, beds and admitted patients" },
-  { key: "ipd:write", group: "Inpatient", label: "Admit, transfer, record notes and discharge" },
+  { key: "ipd:write", group: "Inpatient", label: "Admit, move and free beds" },
   { key: "ipd:manage", group: "Inpatient", label: "Set up wards and beds" },
   { key: "insurance:read", group: "Insurance", label: "View claims and payers" },
   { key: "insurance:write", group: "Insurance", label: "Raise claims, pre-authorisations and record settlements" },
@@ -140,7 +143,8 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "ot:write", group: "Operation theatre", label: "Book and record surgeries" },
   { key: "ot:manage", group: "Operation theatre", label: "Set up theatres" },
   { key: "er:read", group: "Emergency", label: "View the emergency board" },
-  { key: "er:write", group: "Emergency", label: "Register, triage and treat emergency patients" },
+  { key: "er:write", group: "Emergency", label: "Register emergency arrivals" },
+  { key: "er:treat", group: "Emergency", label: "Triage, treat and observe emergency patients (discharge also needs doctor access)" },
   { key: "roster:read", group: "Staff", label: "View rosters, attendance and leave" },
   { key: "roster:manage", group: "Staff", label: "Plan rosters and decide leave" },
   { key: "payouts:read", group: "Staff", label: "View doctor revenue-share statements" },
@@ -168,14 +172,18 @@ export interface RoleDef { key: string; name: string; description: string; permi
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
   { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "ot:read", "ot:write", "ipd:read", "ipd:write", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
-  { key: "NURSE", name: "Nurse", description: "Vitals and the clinical record", permissions: ["er:read", "er:write", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
+  { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
   { key: "CASHIER", name: "Pharmacy cashier", description: "Sells at the counter and takes returns, nothing else", permissions: ["patients:read", "pharmacy:read", "pharmacy:pos", "pharmacy:returns"] },
-  { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "documents:read"] },
+  { key: "PATHOLOGIST", name: "Pathologist", description: "Verifies and releases results", permissions: ["patients:read", "lab:read", "lab:verify", "lab:catalogue", "documents:read"] },
   { key: "LAB_TECH", name: "Lab technician", description: "Collects samples and enters results", permissions: ["patients:read", "lab:read", "lab:write", "documents:read", "documents:write"] },
 ];
+
+const LABELS = new Map(PERMISSION_CATALOG.map((p) => [p.key, p.label]));
+/** What a permission lets someone do, in the words of the roles screen. */
+export const permissionLabel = (key: string): string => LABELS.get(key) ?? key;
 
 const matches = (granted: string, wanted: string) => granted === "*" || granted === wanted || (granted.endsWith(":*") && wanted.startsWith(granted.slice(0, -1)));
 

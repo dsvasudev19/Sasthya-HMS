@@ -34,9 +34,9 @@ export default function Branches() {
           <div key={b.id} className="rounded-2xl p-5 ring-1 ring-line">
             <div className="flex items-start gap-3">
               <span className="grid size-10 place-items-center rounded-xl bg-brand-100 text-brand-800"><Building2 size={20} /></span>
-              <div className="min-w-0 flex-1"><p className="truncate font-semibold">{b.name}</p><p className="font-mono text-[11px] text-muted">{b.code}</p></div>
-              {b.isMain && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700">Main</span>}
-              {!b.active && <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">Closed</span>}
+              <div className="min-w-0 flex-1"><p className="truncate font-semibold">{b.name}</p><p className="font-mono text-xs text-muted">{b.code}</p></div>
+              {b.isMain && <span className="rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">Main</span>}
+              {!b.active && <span className="rounded-full bg-stone-200 px-2 py-0.5 text-xs font-semibold text-stone-600">Closed</span>}
             </div>
             <p className="mt-3 text-sm text-muted">{b.address || 'No address'}{b.phone ? ` · ${b.phone}` : ''}</p>
             <div className="mt-3 flex gap-2">

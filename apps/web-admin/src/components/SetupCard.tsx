@@ -24,7 +24,7 @@ export default function SetupCard() {
             {data.steps.map((s) => (
               <li key={s.key}><Link to={s.href} className="flex items-start gap-3 rounded-xl px-3 py-2.5 hover:bg-white">
                 <span className={`mt-0.5 grid size-5 shrink-0 place-items-center rounded-full text-white ${s.done ? 'bg-brand-600' : 'border-2 border-slate-300 bg-white'}`}>{s.done && <Check size={12} />}</span>
-                <span className="min-w-0 flex-1"><span className={`block text-sm font-semibold ${s.done ? 'text-muted line-through' : ''}`}>{s.title}{s.optional && <span className="ml-2 text-[10px] font-medium text-muted no-underline">optional</span>}</span>{!s.done && <span className="block text-xs text-muted">{s.detail}</span>}</span>
+                <span className="min-w-0 flex-1"><span className={`block text-sm font-semibold ${s.done ? 'text-muted line-through' : ''}`}>{s.title}{s.optional && <span className="ml-2 text-xs font-medium text-muted no-underline">optional</span>}</span>{!s.done && <span className="block text-xs text-muted">{s.detail}</span>}</span>
                 {!s.done && <ChevronRight size={15} className="mt-0.5 text-muted" />}
               </Link></li>
             ))}

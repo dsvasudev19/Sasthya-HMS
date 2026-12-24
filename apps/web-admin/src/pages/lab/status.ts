@@ -5,3 +5,5 @@ export const ORDER_STATUS = {
   RELEASED: 'bg-brand-800 text-white',
   CANCELLED: 'bg-stone-200 text-stone-600',
 } as const
+
+export const STATUS_WORD = { ORDERED: 'To collect', COLLECTED: 'Collected', RESULTED: 'To verify', RELEASED: 'Released', CANCELLED: 'Cancelled' } as const

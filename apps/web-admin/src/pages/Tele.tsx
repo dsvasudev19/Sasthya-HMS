@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import NewAppointmentModal from '../components/NewAppointmentModal'
+import { LoadError, Loading } from '../components/States'
 import { Avatar, Button } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
@@ -27,7 +28,7 @@ export default function Tele() {
   const nav = useNavigate()
   const { can } = useAuth()
   const [booking, setBooking] = useState(false)
-  const { data = [] } = useQuery({ queryKey: ['tele-schedule'], queryFn: () => api<Row[]>('/tele/schedule'), refetchInterval: 8000 })
+  const { data = [], error, isLoading, refetch } = useQuery({ queryKey: ['tele-schedule'], queryFn: () => api<Row[]>('/tele/schedule'), refetchInterval: 8000 })
   const groups = [...new Set(data.map((r) => dayLabel(r.scheduledAt)))].map((label) => ({ label, rows: data.filter((r) => dayLabel(r.scheduledAt) === label) }))
   const waiting = data.filter((r) => r.tele?.patientJoinedAt && r.tele.status === 'WAITING').length
   return (
@@ -52,14 +53,15 @@ export default function Tele() {
                     <p className="truncate text-xs text-muted">{fmtTime(r.scheduledAt)}{r.doctor?.fullName ? ` · Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')}` : ''}{r.reason ? ` · ${r.reason}` : ''}</p>
                     <p className="mt-1 text-xs font-semibold">{live ? <span className="text-sky-700">● Live</span> : isWaiting ? <span className="text-amber-800">Patient is waiting</span> : r.canJoin ? <span className="text-brand-700">Room open</span> : <span className="text-muted">Opens 15 minutes before</span>}</p>
                   </div>
-                  <Button className="!py-2.5" variant={isWaiting || live ? 'primary' : 'ghost'} onClick={() => nav(`/consult/${r.id}`)}><Video size={16} /> {live ? 'Back to call' : 'Open'}</Button>
+                  {can('clinical:read', 'vitals:write') && <Button className="!py-2.5" variant={isWaiting || live ? 'primary' : 'ghost'} onClick={() => nav(`/consult/${r.id}`)}><Video size={16} /> {live ? 'Back to call' : 'Open'}</Button>}
                 </div>
               )
             })}
           </div>
         </section>
       ))}
-      {data.length === 0 && <div className="rounded-2xl bg-surface py-16 text-center text-sm text-muted"><Video className="mx-auto mb-3" size={26} />No video visits booked. Choose "Tele-consultation" when you add an appointment.</div>}
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The video visits" /> : isLoading && <Loading />}
+      {!error && !isLoading && data.length === 0 && <div className="rounded-2xl bg-surface py-16 text-center text-sm text-muted"><Video className="mx-auto mb-3" size={26} />No video visits booked. Choose "Tele-consultation" when you add an appointment.</div>}
       {booking && <NewAppointmentModal initialChannel="TELE" onClose={() => setBooking(false)} />}
     </div>
   )

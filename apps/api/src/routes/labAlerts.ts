@@ -15,7 +15,7 @@ const DAY = 86_400_000;
  * alert already raised can still be seen and closed if the laboratory module is later switched off.
  */
 export default async function labAlertRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/lab/alerts", { preHandler: staffGuard("lab:read") }, async (req) => {
+  app.get("/lab/alerts", { preHandler: staffGuard("clinical:read", "lab:write", "lab:verify") }, async (req) => {
     const q = z.object({ view: z.enum(["open", "recent"]).default("open"), mine: z.enum(["true", "false"]).optional(), patientId: z.string().uuid().optional() }).parse(req.query);
     const me = staff(req).sub;
     // "recent" keeps closed alerts in sight for a week, so a doctor also sees one that was corrected before they opened it.
@@ -50,7 +50,7 @@ export default async function labAlertRoutes(app: FastifyInstance, { db }: { db:
     return a;
   };
 
-  app.post("/lab/alerts/:id/acknowledge", { config: { care: "always" }, preHandler: staffGuard("lab:read") }, async (req) => {
+  app.post("/lab/alerts/:id/acknowledge", { config: { care: "always" }, preHandler: staffGuard("clinical:read", "lab:write", "lab:verify") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const a = await load(tx, req, id);
@@ -61,7 +61,7 @@ export default async function labAlertRoutes(app: FastifyInstance, { db }: { db:
   });
 
   // The laboratory rang someone, who read the value back. The name is whoever was told: a ward sister or the doctor on call may have no account here.
-  app.post("/lab/alerts/:id/phone", { config: { care: "always" }, preHandler: staffGuard("lab:read") }, async (req) => {
+  app.post("/lab/alerts/:id/phone", { config: { care: "always" }, preHandler: staffGuard("clinical:read", "lab:write", "lab:verify") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const a = await load(tx, req, id);

@@ -7,6 +7,17 @@ export function ageOf(dob: string | null | undefined): number | null {
   return age
 }
 
+/** "42 y", "7 mo", "12 d", or "~42 y" when the date of birth was worked out from an age. Null when nothing is known. */
+export function ageText(p: { dateOfBirth: string | null; dobEstimated?: boolean } | null | undefined): string | null {
+  const years = ageOf(p?.dateOfBirth)
+  if (years === null) return null
+  const about = p!.dobEstimated ? '~' : ''
+  if (years >= 2) return `${about}${years} y`
+  const born = new Date(p!.dateOfBirth!), now = new Date()
+  const months = (now.getFullYear() - born.getFullYear()) * 12 + now.getMonth() - born.getMonth() - (now.getDate() < born.getDate() ? 1 : 0)
+  return months >= 1 ? `${about}${months} mo` : `${about}${Math.max(0, Math.floor((now.getTime() - born.getTime()) / 86_400_000))} d`
+}
+
 export const fmtDob = (dob: string | null | undefined) =>
   dob ? new Date(dob).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'DOB not set'
 

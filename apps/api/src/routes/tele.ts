@@ -3,6 +3,7 @@ import { z } from "zod";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { enqueue } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { checkIn } from "../appointments";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { joinWindow, newRoom, teleJoinUrl } from "../tele";
@@ -42,7 +43,8 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
       if (now < w.from) throw httpError(409, "Too early. The room opens 15 minutes before the appointment.");
       let s = await ensureTeleSession(tx, tenantId, id);
       s = await tx.teleSession.update({ where: { id: s.id }, data: { doctorJoinedAt: s.doctorJoinedAt ?? now, startedAt: s.startedAt ?? now, status: "LIVE", endedAt: null } });
-      if (a.status === "SCHEDULED") await tx.appointment.update({ where: { id }, data: { status: "CHECKED_IN" } });
+      // Starting the call is the check-in of a video visit: the health card is used or the bill is raised, unless that happened at booking.
+      if (a.status === "SCHEDULED") await checkIn(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: req.access!.allowed.find((b) => b.id === a.branchId)!, createdBy: staff(req).sub });
       if (hasFeature(effectivePlan(tenant), "messaging")) {
         await enqueue(tx, { tenantId, patientId: a.patientId, template: "TELE_READY", dedupeKey: `tele-ready:${s.id}`, vars: () => ({ hospital: tenant.name, doctor: (a.doctor?.fullName ?? me.fullName ?? "the doctor").replace(/^Dr\.?\s+/i, "") }) });
       }
@@ -68,6 +70,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
       if (!a) throw httpError(404, "Appointment not found");
       const s = await tx.teleSession.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
       if (!s || s.status !== "LIVE") throw httpError(409, "The call is not live");
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "tele.end", entity: "appointment", entityId: id } });
       const u = await tx.teleSession.update({ where: { id: s.id }, data: { status: "ENDED", endedAt: new Date() } });
       return { status: u.status, endedAt: u.endedAt, minutes: Math.max(1, Math.round((u.endedAt!.getTime() - (u.startedAt ?? u.endedAt!).getTime()) / 60_000)) };
     });

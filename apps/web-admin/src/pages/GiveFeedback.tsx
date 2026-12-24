@@ -23,7 +23,7 @@ export default function GiveFeedback() {
             <div><h1 className="text-xl font-semibold">How was your {data.context === 'ADMISSION' ? 'stay' : 'visit'} at {data.hospital}?</h1>{data.doctor && <p className="mt-1 text-sm text-muted">With Dr {data.doctor}</p>}</div>
             <div><p className="mb-2 text-sm font-medium">How likely are you to recommend us to a friend or family member?</p>
               <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-11">{Array.from({ length: 11 }, (_, i) => <button key={i} type="button" onClick={() => setScore(i)} aria-pressed={score === i} className={clsx('rounded-lg py-2.5 text-sm font-bold ring-1 transition', score === i ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white ring-line hover:bg-surface')}>{i}</button>)}</div>
-              <p className="mt-1 flex justify-between text-[11px] text-muted"><span>Not at all likely</span><span>Extremely likely</span></p></div>
+              <p className="mt-1 flex justify-between text-xs text-muted"><span>Not at all likely</span><span>Extremely likely</span></p></div>
             <label className="block text-sm font-medium">Anything you would like to tell us? <span className="font-normal text-muted">(optional)</span><textarea className="mt-1.5 w-full rounded-xl border border-line p-3 text-sm outline-none focus:border-brand-500" rows={3} maxLength={1000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
             {send.error && <p className="text-sm text-red-600">{(send.error as Error).message}</p>}
             <button type="button" disabled={score === null || send.isPending} onClick={() => send.mutate()} className="w-full rounded-xl bg-brand-700 py-3 font-semibold text-white disabled:opacity-50">Send</button>

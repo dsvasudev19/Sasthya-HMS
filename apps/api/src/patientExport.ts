@@ -7,6 +7,7 @@ export const PATIENT_TABLES = {
   patients: "Patients", appointments: "Appointments", consultations: "Consultations", prescription_items: "Prescribed medicines", tele_sessions: "Video visits",
   patient_allergies: "Allergies and how they changed", safety_overrides: "Medicine safety alerts answered",
   lab_orders: "Lab orders", lab_order_items: "Lab results", lab_result_revisions: "Lab results, every entry", lab_report_versions: "Lab reports issued", lab_result_alerts: "Critical result alerts", admissions: "Admissions", admission_notes: "Inpatient notes, vitals and orders", bed_stays: "Beds used", er_visits: "Emergency visits", surgeries: "Surgeries",
+  care_charges: "Emergency and theatre charges", admission_charges: "Inpatient charges", charge_decisions: "Care given without charge", patient_merges: "Patient records joined",
   documents: "Documents (list)", dispenses: "Medicines dispensed", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
   invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", patient_advances: "Deposits", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",

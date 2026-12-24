@@ -1,10 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
+import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
-import { staff, staffGuard, startOfDay } from "../guards";
+import { staff, staffGuard, startOfDay, todayIst } from "../guards";
+import { inUse, noteView } from "../patients";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -40,12 +43,12 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
   const checkClash = async (tx: TenantTx, tenantId: string, s: { theatreId: string; surgeonId: string; anaesthetistId?: string | null; start: Date; end: Date; except?: string }) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`ot:${tenantId}`}))`;
     const clash = await tx.surgery.findFirst({
-      where: { id: s.except ? { not: s.except } : undefined, status: { in: ["SCHEDULED", "IN_PROGRESS"] }, scheduledStart: { lt: s.end }, scheduledEnd: { gt: s.start }, OR: [{ theatreId: s.theatreId }, { surgeonId: s.surgeonId }, ...(s.anaesthetistId ? [{ anaesthetistId: s.anaesthetistId }, { surgeonId: s.anaesthetistId }] : [])] },
+      where: { id: s.except ? { not: s.except } : undefined, status: { in: ["SCHEDULED", "IN_PROGRESS"] }, scheduledStart: { lt: s.end }, scheduledEnd: { gt: s.start }, OR: [{ theatreId: s.theatreId }, { surgeonId: s.surgeonId }, { anaesthetistId: s.surgeonId }, ...(s.anaesthetistId ? [{ anaesthetistId: s.anaesthetistId }, { surgeonId: s.anaesthetistId }] : [])] },
       include: { theatre: { select: { name: true } } },
     });
     if (!clash) return;
     const t = (d: Date) => d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-    const why = clash.theatreId === s.theatreId ? `${clash.theatre.name} is already booked` : clash.surgeonId === s.surgeonId ? "The surgeon is already operating" : "The anaesthetist is already booked";
+    const why = clash.theatreId === s.theatreId ? `${clash.theatre.name} is already booked` : [clash.surgeonId, clash.anaesthetistId].includes(s.surgeonId) ? "The surgeon is already operating" : "The anaesthetist is already booked";
     throw httpError(409, `${why} from ${t(clash.scheduledStart)} to ${t(clash.scheduledEnd)}`);
   };
 
@@ -53,9 +56,15 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     theatreId: z.string().uuid(), patientId: z.string().uuid(), admissionId: z.string().uuid().optional(), procedure: z.string().trim().min(3).max(200), surgeonId: z.string().uuid(), anaesthetistId: z.string().uuid().optional(),
     start: when, end: when, notes: z.string().trim().max(1000).optional(),
   });
-  const check = async (tenantId: string, i: z.infer<typeof input>) => {
+  const checkTimes = (i: { start: Date; end: Date }) => {
     if (i.end <= i.start) throw httpError(400, "The end must be after the start");
     if (i.end.getTime() - i.start.getTime() > 16 * HOUR) throw httpError(400, "A single booking can be at most 16 hours");
+    // An emergency is often written up after the patient is already on the table, so the last twelve hours are accepted.
+    if (i.start.getTime() < Date.now() - 12 * HOUR) throw httpError(400, "That start time has already passed");
+    if (i.start > startOfDay(addDaysTo(todayIst(), 366))) throw httpError(400, "A theatre can be booked up to a year ahead");
+  };
+  const checkDoctors = async (tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
+    if (i.anaesthetistId === i.surgeonId) throw httpError(400, "The surgeon and the anaesthetist must be two people");
     const doctors = [i.surgeonId, ...(i.anaesthetistId ? [i.anaesthetistId] : [])];
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: { in: doctors }, role: "DOCTOR" } })) < new Set(doctors).size) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
   };
@@ -75,11 +84,12 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
   app.post("/ot/surgeries", { ...write, config: { care: inHouseCare } }, async (req, reply) => {
     const i = input.parse(req.body);
     const tenantId = staff(req).tid;
-    await check(tenantId, i);
+    checkTimes(i);
+    await checkDoctors(tenantId, i);
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       const theatre = await tx.theatre.findFirst({ where: { id: i.theatreId, active: true, ...inScope(req) } });
       if (!theatre) throw httpError(404, "Theatre not found");
-      if (!(await tx.patient.findUnique({ where: { id: i.patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       if (i.admissionId && !(await tx.admission.findFirst({ where: { id: i.admissionId, patientId: i.patientId, status: "ADMITTED" } }))) throw httpError(409, "That patient is not currently admitted under that admission");
       await checkClash(tx, tenantId, { theatreId: i.theatreId, surgeonId: i.surgeonId, anaesthetistId: i.anaesthetistId, start: i.start, end: i.end });
       const s = await tx.surgery.create({ data: { tenantId, branchId: theatre.branchId, theatreId: i.theatreId, patientId: i.patientId, admissionId: i.admissionId, procedure: i.procedure, surgeonId: i.surgeonId, anaesthetistId: i.anaesthetistId, scheduledStart: i.start, scheduledEnd: i.end, notes: i.notes, createdBy: staff(req).sub } });
@@ -97,18 +107,22 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       if (!s) throw httpError(404, "Surgery not found");
       if (!["SCHEDULED", "POSTPONED"].includes(s.status)) throw httpError(409, "Only a surgery that has not started can be changed");
       const merged = { theatreId: i.theatreId ?? s.theatreId, surgeonId: i.surgeonId ?? s.surgeonId, anaesthetistId: i.anaesthetistId ?? s.anaesthetistId, start: i.start ?? s.scheduledStart, end: i.end ?? s.scheduledEnd };
-      if (merged.end <= merged.start) throw httpError(400, "The end must be after the start");
+      if (i.start || i.end) checkTimes(merged);
+      if (merged.surgeonId !== s.surgeonId || merged.anaesthetistId !== s.anaesthetistId) await checkDoctors(tenantId, merged);
+      if (merged.theatreId !== s.theatreId && !(await tx.theatre.findFirst({ where: { id: merged.theatreId, active: true, branchId: s.branchId } }))) throw httpError(404, "Theatre not found");
       await checkClash(tx, tenantId, { ...merged, except: id });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.change", entity: "surgery", entityId: id, meta: { fields: Object.keys(i) } } });
       return tx.surgery.update({ where: { id }, data: { theatreId: merged.theatreId, surgeonId: merged.surgeonId, anaesthetistId: merged.anaesthetistId, scheduledStart: merged.start, scheduledEnd: merged.end, status: "SCHEDULED", ...(i.procedure ? { procedure: i.procedure } : {}), ...(i.notes !== undefined ? { notes: i.notes } : {}) } });
     });
   });
 
   app.post("/ot/surgeries/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional() }).parse(req.body);
+    const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
     const tenantId = staff(req).tid;
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
     return withTenant(db, tenantId, async (tx) => {
-      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) } });
+      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } } } });
       if (!s) throw httpError(404, "Surgery not found");
       const now = new Date();
       const to = (status: string, extra: object = {}) => tx.surgery.update({ where: { id }, data: { status, ...extra } });
@@ -119,7 +133,17 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
         case "complete":
           must(s.status === "IN_PROGRESS", "Start the surgery before completing it");
           if (!i.outcome) throw httpError(400, "Record the outcome");
-          out = await to("COMPLETED", { endedAt: now, outcome: i.outcome, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
+          out = await to("COMPLETED", { endedAt: now, outcome: i.outcome, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) });
+          // Charges listed now go to the inpatient's running charges, or on a day-care bill. None listed: the operation waits on the billing desk's list of care not billed.
+          if (i.noChargeReason) await decideNoCharge(tx, req, "OT", id, i.noChargeReason);
+          else if (i.charges.length) {
+            const source = { kind: "OT" as const, id };
+            await addCharges(tx, req, source, s.branchId, await priceLines(tx, req, i.charges));
+            const admission = await activeAdmission(tx, s.patientId);
+            if (admission) await moveToAdmission(tx, req, source, admission.id);
+            else await billPending(tx, req, source, { patientId: s.patientId, label: s.patient.fullName, branch: req.access!.allowed.find((b) => b.id === s.branchId)!, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), note: `Day-care surgery: ${s.procedure}` });
+          }
+          break;
         case "cancel": case "postpone":
           must(["SCHEDULED", "POSTPONED"].includes(s.status), "Only a surgery that has not started can be cancelled or postponed");
           if (!i.notes) throw httpError(400, "Give a reason");
@@ -128,6 +152,18 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: `ot.${i.action}`, entity: "surgery", entityId: id } });
       return out;
     });
+  });
+
+  app.get("/ot/surgeries/:id", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const s = await withTenant(db, staff(req).tid, async (tx) => {
+      const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, theatre: { select: { name: true } } } });
+      if (!s) throw httpError(404, "Surgery not found");
+      await noteView(tx, req, "ot.view", "surgery", id);
+      return s;
+    });
+    const who = await names([s.surgeonId, s.anaesthetistId]);
+    return { ...s, surgeon: who.get(s.surgeonId) ?? null, anaesthetist: s.anaesthetistId ? who.get(s.anaesthetistId) ?? null : null };
   });
 
   // How well the theatres are used: for the chairman and the OT manager.

@@ -203,7 +203,7 @@ describe("laboratory", () => {
 
     assert.equal((await call(lab, "POST", `/lab/orders/${id}/release`, {})).status, 403, "a technician enters results; someone else releases them");
     assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, {})).status, 409, "unpaid bill blocks release");
-    assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, { force: true })).status, 409, "a pathologist cannot override the bill");
+    assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, { force: true })).status, 403, "a pathologist cannot override the bill");
 
     const ptok = await patientToken(app, patientPhone);
     await app.inject({ method: "POST", url: `/patient/hospitals/${T.tenantId}/join`, headers: auth(ptok), payload: {} });

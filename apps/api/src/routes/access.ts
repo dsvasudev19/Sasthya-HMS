@@ -217,7 +217,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // ── branches ──
-  app.get("/branches", { preHandler: staffGuard("patients:read") }, async (req) => ({ branches: req.access!.allowed, active: req.access!.branchId, viewingAll: req.access!.viewingAll }));
+  app.get("/branches", { preHandler: staffGuard() }, async (req) => ({ branches: req.access!.allowed, active: req.access!.branchId, viewingAll: req.access!.viewingAll }));
 
   app.get("/branches/manage", { preHandler: staffGuard("branches:manage") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.branch.findMany({ orderBy: [{ isMain: "desc" }, { name: "asc" }] })),

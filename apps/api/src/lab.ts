@@ -1,6 +1,8 @@
 import type { LabLimits, LabResultRow, PaymentMethod } from "@hms/contracts";
 import { nextSeq, type TenantTx } from "@hms/db";
 import { createInvoice, type BranchRef } from "./billing";
+import { activeAdmission } from "./charges";
+import { istYear } from "./guards";
 import { httpError } from "./util";
 
 type Num = { toNumber(): number } | number | null | undefined;
@@ -77,12 +79,15 @@ export function limitsFor(test: Limits & { ranges?: Band[] }, patient: { gender:
 
 export const orderInclude = {
   items: { orderBy: { testName: "asc" as const } },
-  patient: { select: { id: true, fullName: true, patientNo: true, phone: true, dateOfBirth: true, gender: true } },
+  patient: { select: { id: true, fullName: true, patientNo: true, phone: true, dateOfBirth: true, dobEstimated: true, gender: true } },
   invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } },
   versions: { orderBy: { version: "asc" as const }, select: { version: true, reason: true, verification: true, issuedAt: true, issuedBy: true } },
 } as const;
 
-/** Creates a lab order with its bill. The price and the limits of each test are copied onto the order. */
+/**
+ * Creates a lab order with its bill. The price and the limits of each test are copied onto the order. For someone in a bed the tests go on the
+ * running inpatient charges instead, to be settled with the rest of the stay, so a result never waits for a separate payment.
+ */
 export async function createLabOrder(
   tx: TenantTx,
   o: { tenantId: string; prefix: string; branch: BranchRef; patientId: string; consultationId?: string; testIds: string[]; orderedBy?: string; payment?: { method: PaymentMethod }; sampleBarcode?: string; clinicalNotes?: string },
@@ -92,14 +97,15 @@ export async function createLabOrder(
   if (tests.length !== ids.length) throw httpError(404, "One or more tests were not found");
   const patient = await tx.patient.findUniqueOrThrow({ where: { id: o.patientId }, select: { gender: true, dateOfBirth: true } });
 
-  const year = new Date().getFullYear();
+  const year = istYear();
   const seq = await nextSeq(tx, o.tenantId, `lab:${year}`);
-  const invoice = await createInvoice(tx, {
+  const admission = o.payment ? null : await activeAdmission(tx, o.patientId);
+  const invoice = admission ? null : await createInvoice(tx, {
     tenantId: o.tenantId, tenantPrefix: o.prefix, branch: o.branch, patientId: o.patientId, source: "LAB", createdBy: o.orderedBy, payment: o.payment,
     lines: tests.map((t) => ({ kind: "LAB" as const, description: t.name, quantity: 1, unitPaise: t.pricePaise })),
   });
   const order = await tx.labOrder.create({
-    data: { tenantId: o.tenantId, branchId: o.branch.id, orderNo: `LAB-${year}-${String(seq).padStart(5, "0")}`, patientId: o.patientId, consultationId: o.consultationId, invoiceId: invoice.id, orderedBy: o.orderedBy, sampleBarcode: o.sampleBarcode, clinicalNotes: o.clinicalNotes },
+    data: { tenantId: o.tenantId, branchId: o.branch.id, orderNo: `LAB-${year}-${String(seq).padStart(5, "0")}`, patientId: o.patientId, consultationId: o.consultationId, invoiceId: invoice?.id, orderedBy: o.orderedBy, sampleBarcode: o.sampleBarcode, clinicalNotes: o.clinicalNotes },
   });
   await tx.labOrderItem.createMany({
     data: tests.map((t) => {
@@ -107,6 +113,11 @@ export async function createLabOrder(
       return { tenantId: o.tenantId, orderId: order.id, testId: t.id, testName: t.name, method: t.method, unit: t.unit, refRange: rangeText(limits), ...limits, pricePaise: t.pricePaise };
     }),
   });
+  if (admission) {
+    const items = await tx.labOrderItem.findMany({ where: { orderId: order.id }, select: { id: true, testName: true, pricePaise: true } });
+    const by = o.orderedBy ?? (await tx.admission.findUniqueOrThrow({ where: { id: admission.id }, select: { createdBy: true } })).createdBy;
+    await tx.admissionCharge.createMany({ data: items.map((i) => ({ tenantId: o.tenantId, admissionId: admission.id, sourceType: "LAB", sourceId: i.id, description: `Lab: ${i.testName} (${order.orderNo})`, unitPaise: i.pricePaise, createdBy: by })) });
+  }
   return tx.labOrder.findUniqueOrThrow({ where: { id: order.id }, include: orderInclude });
 }
 

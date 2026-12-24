@@ -86,11 +86,17 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
   return body as T
 }
 
+/** Why a file was not sent, in the server's own words when it gave any (a missing permission names who can help). */
+async function refused(res: Response, fallback: string): Promise<ApiError> {
+  const body = await res.json().catch(() => undefined) as Record<string, unknown> | undefined
+  return new ApiError(res.status, res.status < 500 && res.status !== 404 && typeof body?.error === 'string' ? body.error : fallback, body)
+}
+
 /** Downloads a protected file (a spreadsheet) with the session token. */
 export async function downloadFile(path: string, name: string, retry = true): Promise<void> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
   if (res.status === 401 && retry && (await renew())) return downloadFile(path, name, false)
-  if (!res.ok) throw new ApiError(res.status, 'Could not download the file')
+  if (!res.ok) throw await refused(res, 'Could not download the file')
   const url = URL.createObjectURL(await res.blob())
   const a = document.createElement('a')
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
@@ -104,7 +110,7 @@ export async function openFile(path: string, retry = true): Promise<void> {
     headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) },
   })
   if (res.status === 401 && retry && (await renew())) return openFile(path, false)
-  if (!res.ok) throw new ApiError(res.status, 'Could not open the file')
+  if (!res.ok) throw await refused(res, 'Could not open the file')
   const url = URL.createObjectURL(await res.blob())
   window.open(url, '_blank', 'noopener')
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
@@ -129,7 +135,7 @@ export async function uploadFile<T>(path: string, form: FormData, retry = true):
 export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: string; type: string }> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })
   if (res.status === 401 && retry && (await renew())) return fetchBlobUrl(path, false)
-  if (!res.ok) throw new ApiError(res.status, res.status === 404 ? 'This file is no longer available' : 'Could not open the file')
+  if (!res.ok) throw await refused(res, res.status === 404 ? 'This file is no longer available' : 'Could not open the file')
   const blob = await res.blob()
   return { url: URL.createObjectURL(blob), type: blob.type }
 }

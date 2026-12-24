@@ -21,7 +21,8 @@ export type CareRule = Care | ((req: FastifyRequest, db: PrismaClient, tenantId:
 
 declare module "fastify" {
   interface FastifyContextConfig { care?: CareRule }
-  interface FastifyInstance { routeCare: { method: string; url: string; care: CareRule | undefined }[] }
+  /** Every route with what its guards ask for: one list per guard, any entry of a list being enough. No list at all means no staff guard. */
+  interface FastifyInstance { routeCare: { method: string; url: string; care: CareRule | undefined; needs: string[][] }[] }
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

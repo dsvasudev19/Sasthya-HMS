@@ -3,11 +3,13 @@ import { z } from "zod";
 import { enqueueManual } from "@hms/notifications";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { inScope } from "../authz";
+import { ymdSchema } from "@hms/contracts";
+import { hasPermission, inScope, may, need } from "../authz";
 import { createInvoice } from "../billing";
 import { admissionCare } from "../care";
 import { featureGate } from "../gates";
-import { staff, staffGuard } from "../guards";
+import { istYear, staff, staffGuard, todayIst } from "../guards";
+import { inUse, noteView } from "../patients";
 import { dischargeSummaryPdf } from "../pdf";
 import { httpError } from "../util";
 
@@ -105,7 +107,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   app.patch("/ipd/beds/:id", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ status: z.enum(["AVAILABLE", "CLEANING", "MAINTENANCE"]).optional(), active: z.boolean().optional() }).parse(req.body);
-    if (input.active !== undefined && !(await import("../authz")).hasPermission(req, "ipd:manage")) throw httpError(403, "Only someone who sets up wards can retire a bed");
+    if (input.active !== undefined) await need(req, "ipd:manage");
     return withTenant(db, staff(req).tid, async (tx) => {
       const b = await tx.bed.findFirst({ where: { id, ward: { ...inScope(req) } } });
       if (!b) throw httpError(404, "Bed not found");
@@ -119,7 +121,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const q = z.object({ status: z.enum(["ADMITTED", "DISCHARGED", "CANCELLED"]).default("ADMITTED"), q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80), patientId: z.string().uuid().optional() }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.admission.findMany({
       where: { ...inScope(req), status: q.status, ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.q ? { OR: [{ admissionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
-      include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true } }, bed: { include: { ward: { select: { name: true } } } } },
+      include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, dobEstimated: true } }, bed: { include: { ward: { select: { name: true } } } } },
       orderBy: q.status === "ADMITTED" ? { admittedAt: "asc" } : { dischargedAt: "desc" }, take: q.limit,
     }));
     const who = await names(rows.map((r) => r.doctorId));
@@ -127,17 +129,17 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {
-    const input = z.object({ patientId: z.string().uuid(), bedId: z.string().uuid(), doctorId: z.string().uuid(), reason: z.string().trim().min(3).max(300), provisionalDiagnosis: z.string().trim().max(300).optional(), expectedDischargeOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.body);
+    const input = z.object({ patientId: z.string().uuid(), bedId: z.string().uuid(), doctorId: z.string().uuid(), reason: z.string().trim().min(3).max(300), provisionalDiagnosis: z.string().trim().max(300).optional(), expectedDischargeOn: ymdSchema.refine((d) => d >= todayIst(), "The expected discharge date has already passed").optional() }).parse(req.body);
     const tenantId = staff(req).tid;
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: input.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
     const a = await withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: input.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       const bed = await tx.bed.findFirst({ where: { id: input.bedId, active: true, ward: { ...inScope(req), active: true } }, include: { ward: true } });
       if (!bed) throw httpError(404, "Bed not found");
       if (bed.status !== "AVAILABLE") throw httpError(409, `Bed ${bed.code} is ${bed.status.toLowerCase()}`);
       const claimed = await tx.bed.updateMany({ where: { id: bed.id, status: "AVAILABLE" }, data: { status: "OCCUPIED" } });
       if (claimed.count !== 1) throw httpError(409, "Someone else has just taken that bed");
-      const year = new Date().getFullYear();
+      const year = istYear();
       const seq = await nextSeq(tx, tenantId, `admission:${year}`);
       const adm = await tx.admission.create({ data: { tenantId, branchId: bed.ward.branchId, patientId: input.patientId, bedId: bed.id, doctorId: input.doctorId, admissionNo: `ADM-${year}-${String(seq).padStart(5, "0")}`, reason: input.reason, provisionalDiagnosis: input.provisionalDiagnosis, expectedDischargeOn: input.expectedDischargeOn ? new Date(input.expectedDischargeOn) : undefined, createdBy: staff(req).sub } })
         .catch((e) => conflict(e, "This patient is already admitted"));
@@ -154,25 +156,35 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     return a;
   };
 
+  // The printed summary goes to the patient at the desk and with the insurance claim, so the people who do those need it too.
+  const summaryReaders = ["clinical:read", "insurance:write", "ipd:discharge"];
+
   app.get("/ipd/admissions/:id", read, async (req) => {
     const { id } = idParam.parse(req.params);
-    const a = await withTenant(db, staff(req).tid, (tx) => load(tx, id, req));
+    const a = await withTenant(db, staff(req).tid, async (tx) => { const a = await load(tx, id, req); await noteView(tx, req, "ipd.view", "admission", id); return a; });
+    // The desk that admits, moves and bills the patient works with the front of this page. What doctors and nurses write is for people with access to the clinical record.
+    const clinical = hasPermission(req, "clinical:read");
     const who = await names([a.doctorId, a.dischargedBy, ...a.notes.map((n) => n.authorId)]);
     const end = a.dischargedAt ?? new Date();
     const stays = a.stays.map((s) => { const days = stayDays(s.fromAt, s.toAt ?? end); return { id: s.id, ward: s.wardName, bed: s.bedCode, dailyRatePaise: s.dailyRatePaise, fromAt: s.fromAt, toAt: s.toAt, days, amountPaise: days * s.dailyRatePaise }; });
     return {
-      id: a.id, admissionNo: a.admissionNo, status: a.status, admittedAt: a.admittedAt, dischargedAt: a.dischargedAt, dischargeType: a.dischargeType, reason: a.reason, provisionalDiagnosis: a.provisionalDiagnosis, expectedDischargeOn: a.expectedDischargeOn,
-      summary: a.summary, invoiceId: a.invoiceId, doctorId: a.doctorId, doctorName: who.get(a.doctorId) ?? null,
-      patient: { id: a.patient.id, fullName: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dateOfBirth: a.patient.dateOfBirth, phone: a.patient.phone, allergies: a.patient.allergies, allergyStatus: a.patient.allergyStatus },
+      id: a.id, admissionNo: a.admissionNo, status: a.status, admittedAt: a.admittedAt, dischargedAt: a.dischargedAt, dischargeType: a.dischargeType, reason: a.reason, provisionalDiagnosis: clinical ? a.provisionalDiagnosis : null, expectedDischargeOn: a.expectedDischargeOn,
+      summary: clinical ? a.summary : null, invoiceId: a.invoiceId, doctorId: a.doctorId, doctorName: who.get(a.doctorId) ?? null,
+      patient: { id: a.patient.id, fullName: a.patient.fullName, patientNo: a.patient.patientNo, gender: a.patient.gender, dateOfBirth: a.patient.dateOfBirth, dobEstimated: a.patient.dobEstimated, phone: a.patient.phone, allergies: a.patient.allergies, allergyStatus: a.patient.allergyStatus },
       bed: a.bed ? { id: a.bed.id, code: a.bed.code, ward: a.bed.ward.name } : null, stays, bedChargesPaise: stays.reduce((x, s) => x + s.amountPaise, 0),
-      notes: a.notes.map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
+      // What this person may do here, so that the page offers nothing the server would refuse.
+      may: { readNotes: clinical, nursingNotes: may(req, "vitals:write"), doctorNotes: may(req, "clinical:write"), summaryPdf: summaryReaders.some((p) => hasPermission(req, p)) },
+      notes: (clinical ? a.notes : []).map((n) => ({ id: n.id, kind: n.kind, text: n.text, vitals: n.vitals, createdAt: n.createdAt, author: who.get(n.authorId) ?? null })),
     };
   });
 
-  app.post("/ipd/admissions/:id/notes", { ...write, config: { care: "always" } }, async (req, reply) => {
+  // Who may write what: nurses their notes and readings, doctors their rounds and orders. Being able to admit a patient is not enough for either.
+  const NOTE_NEEDS = { NOTE: "vitals:write", VITALS: "vitals:write", ROUND: "clinical:write", ORDER: "clinical:write" } as const;
+  app.post("/ipd/admissions/:id/notes", { preHandler: [gate, staffGuard("vitals:write", "clinical:write")], config: { care: "always" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ kind: z.enum(["NOTE", "VITALS", "ROUND", "ORDER"]), text: z.string().trim().min(1).max(2000).optional(), vitals: vitals.optional() }).parse(req.body);
     if (input.kind === "VITALS" ? !input.vitals : !input.text) throw httpError(400, input.kind === "VITALS" ? "Enter at least one reading" : "Write the note");
+    if (!(input.kind === "NOTE" && may(req, "clinical:write"))) await need(req, NOTE_NEEDS[input.kind]);
     const tenantId = staff(req).tid;
     const note = await withTenant(db, tenantId, async (tx) => {
       const a = await tx.admission.findFirst({ where: { id, ...inScope(req) } });
@@ -240,10 +252,10 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     });
   });
 
-  app.get("/ipd/admissions/:id/summary.pdf", read, async (req, reply: FastifyReply) => {
+  app.get("/ipd/admissions/:id/summary.pdf", { preHandler: [gate, staffGuard("ipd:read"), staffGuard(...summaryReaders)] }, async (req, reply: FastifyReply) => {
     const { id } = idParam.parse(req.params);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid }, select: { name: true } });
-    const a = await withTenant(db, staff(req).tid, (tx) => load(tx, id, req));
+    const a = await withTenant(db, staff(req).tid, async (tx) => { const a = await load(tx, id, req); await noteView(tx, req, "ipd.summary_view", "admission", id); return a; });
     if (a.status !== "DISCHARGED" || !a.summary) throw httpError(409, "The discharge summary is ready once the patient is discharged");
     const who = await names([a.doctorId, a.dischargedBy]);
     const s = a.summary as z.infer<typeof summary>;

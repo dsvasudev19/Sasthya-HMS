@@ -10,7 +10,7 @@ interface Org {
   access: { roles: { key: string; name: string; system: boolean; permissions: number | 'all'; people: number }[]; customRoles: number; policies: number; policiesOn: number }
   security: { eventsLast7d: number }
   recentAccessChanges: { id: string; action: string; by: string | null; at: string }[]
-  branches: { code: string; name: string; visits30d: number; billed30dPaise: number }[]
+  branches: { code: string; name: string; visits30d: number; billed30dPaise: number | null }[]
   modules: string[]
 }
 const ACTION: Record<string, string> = { 'access.role.create': 'Created a role', 'access.role.update': 'Changed a role', 'access.role.delete': 'Deleted a role', 'access.policy.create': 'Added a policy', 'access.policy.update': 'Changed a policy', 'access.policy.delete': 'Removed a policy', 'access.override.create': 'Gave or took away a permission', 'access.override.remove': 'Cleared a personal permission', 'access.team.roles': "Changed someone's roles", 'access.team.branches': "Changed someone's branches" }
@@ -31,10 +31,12 @@ export default function Organization() {
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title="Roles" action={<span className="text-xs text-muted">{o.access.customRoles} custom · {o.access.policiesOn} of {o.access.policies} policies on</span>}>
-          <ul className="divide-y divide-line text-sm">{o.access.roles.map((r) => <li key={r.key} className="flex items-center justify-between py-2.5"><span><span className="font-semibold">{r.name}</span>{!r.system && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700">CUSTOM</span>}<span className="block text-xs text-muted">{r.permissions === 'all' ? 'Every permission' : `${r.permissions} permissions`}</span></span><span className="text-muted">{r.people} {r.people === 1 ? 'person' : 'people'}</span></li>)}</ul>
+          <ul className="divide-y divide-line text-sm">{o.access.roles.map((r) => <li key={r.key} className="flex items-center justify-between py-2.5"><span><span className="font-semibold">{r.name}</span>{!r.system && <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-bold text-sky-700">CUSTOM</span>}<span className="block text-xs text-muted">{r.permissions === 'all' ? 'Every permission' : `${r.permissions} permissions`}</span></span><span className="text-muted">{r.people} {r.people === 1 ? 'person' : 'people'}</span></li>)}</ul>
         </Panel>
         <Panel title="Branches, last 30 days">
-          <RankBars items={o.branches.map((b) => ({ label: b.name, value: b.billed30dPaise, sub: `${b.visits30d} visits` }))} format={rupees} />
+          {o.branches.every((b) => b.billed30dPaise !== null)
+            ? <RankBars items={o.branches.map((b) => ({ label: b.name, value: b.billed30dPaise ?? 0, sub: `${b.visits30d} visits` }))} format={rupees} />
+            : <RankBars items={o.branches.map((b) => ({ label: b.name, value: b.visits30d }))} format={(n) => `${n} visits`} />}
           {o.branches.length > 1 && <div className="mt-4"><Bars items={o.branches.map((b) => ({ label: b.code, value: b.visits30d }))} height={90} /></div>}
         </Panel>
         <Panel title="Needs attention">

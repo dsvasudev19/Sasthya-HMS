@@ -79,7 +79,8 @@ describe("operation theatres", () => {
     assert.equal((await call(nurse, "POST", "/ot/theatres", { name: "OT 1" })).status, 403);
     const t1 = (await call(adm, "POST", "/ot/theatres", { name: "OT 1" })).body, t2 = (await call(adm, "POST", "/ot/theatres", { name: "OT 2" })).body;
     const pid = await newP(rec, "Surgery Patient"), p2 = await newP(rec, "Second Surgery");
-    const at = (h: number, m = 0) => new Date(Date.UTC(2030, 0, 15, h, m)).toISOString();
+    const theDay = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    const at = (h: number, m = 0) => `${theDay}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
     const book = (o: object) => call(doc, "POST", "/ot/surgeries", { patientId: pid, procedure: "Appendicectomy", ...o });
     const first = await book({ theatreId: t1.id, surgeonId: T.doctor.id, start: at(4), end: at(6) });
     assert.equal(first.status, 201);
@@ -98,7 +99,7 @@ describe("operation theatres", () => {
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete" })).status, 400, "outcome required");
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete", outcome: "Uneventful, appendix removed" })).body.status, "COMPLETED");
     assert.equal((await call(doc, "PATCH", `/ot/surgeries/${id}`, { start: at(1) })).status, 409, "finished surgeries do not move");
-    const day = (await call(nurse, "GET", "/ot/schedule?date=2030-01-15&days=1")).body;
+    const day = (await call(nurse, "GET", `/ot/schedule?date=${theDay}&days=1`)).body;
     assert.equal(day.theatres.length, 2);
     assert.ok(day.surgeries.length >= 3);
     assert.ok((await call(adm, "GET", "/ot/utilisation")).body.byTheatre.length === 2);
@@ -115,13 +116,15 @@ describe("emergency", () => {
     assert.equal(board.visits[0].id, crit.id, "triage 1 first");
     assert.equal(board.visits[0].breached, false);
     await admin.$executeRaw`SELECT 1`;
-    assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "discharge" })).status, 409, "not seen yet");
+    assert.equal((await call(doc, "POST", `/er/visits/${minor.id}/act`, { action: "discharge" })).status, 409, "not seen yet");
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "see" })).body.status, "IN_TREATMENT");
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "see" })).status, 409);
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "admit" })).status, 400, "admit to a bed first");
     assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "lwbs" })).body.status, "LWBS");
     assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "see" })).status, 409, "closed");
-    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge" })).body.status, "DISCHARGED");
+    assert.equal((await call(nurse, "POST", `/er/visits/${crit.id}/act`, { action: "discharge", noChargeReason: "Free emergency care" })).status, 403, "sending a patient home is the doctor's decision");
+    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge" })).body.code, "CHARGE_DECISION", "a visit does not close without a word about its bill");
+    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge", noChargeReason: "Free emergency care" })).body.status, "DISCHARGED");
     const m = (await call(adm, "GET", "/er/metrics")).body;
     assert.equal(m.visits, 2);
     assert.equal(m.lwbsPct, 50);
@@ -129,6 +132,7 @@ describe("emergency", () => {
   });
 });
 
+const inDays = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
 describe("staff, leave and doctor payouts", () => {
   it("rosters, takes attendance, handles leave and refuses what makes no sense", async () => {
     assert.equal((await call(nurse, "POST", "/roster/shifts", { identityId: nurseId, date: today(), startTime: "00:01", endTime: "23:59" })).status, 403);
@@ -143,13 +147,13 @@ describe("staff, leave and doctor payouts", () => {
     assert.equal((await call(nurse, "POST", "/attendance/punch")).body.checkedIn, false);
     assert.equal((await call(nurse, "POST", "/attendance/punch")).status, 409, "already signed out");
 
-    const leave = await call(nurse, "POST", "/leave", { fromDate: "2030-02-01", toDate: "2030-02-03", kind: "CASUAL", reason: "Family function" });
+    const leave = await call(nurse, "POST", "/leave", { fromDate: inDays(60), toDate: inDays(62), kind: "CASUAL", reason: "Family function" });
     assert.equal(leave.status, 201);
-    assert.equal((await call(nurse, "POST", "/leave", { fromDate: "2030-02-02", toDate: "2030-02-04", kind: "SICK" })).status, 409, "overlapping leave");
+    assert.equal((await call(nurse, "POST", "/leave", { fromDate: inDays(61), toDate: inDays(63), kind: "SICK" })).status, 409, "overlapping leave");
     assert.equal((await call(nurse, "POST", `/leave/${leave.body.id}/decide`, { approve: true })).status, 403, "staff cannot approve");
     assert.equal((await call(adm, "POST", `/leave/${leave.body.id}/decide`, { approve: true })).body.status, "APPROVED");
     assert.equal((await call(adm, "POST", `/leave/${leave.body.id}/decide`, { approve: false })).status, 409, "already decided");
-    assert.equal((await call(adm, "POST", "/roster/shifts", { identityId: nurseId, date: "2030-02-02", startTime: "09:00", endTime: "17:00" })).status, 409, "on leave");
+    assert.equal((await call(adm, "POST", "/roster/shifts", { identityId: nurseId, date: inDays(61), startTime: "09:00", endTime: "17:00" })).status, 409, "on leave");
   });
 
   it("works out a doctor's share of money actually received, at the rate in force, and only approves finished months", async () => {

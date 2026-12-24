@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
 import { ScanProvider } from './lib/scan'
+import { AskProvider } from './components/Ask'
 import Layout from './components/Layout'
 import Appointments from './pages/Appointments'
 import Billing from './pages/Billing'
@@ -48,7 +49,7 @@ function Protected() {
   const { me, loading } = useAuth()
   if (loading) return <div className="grid min-h-screen place-items-center text-sm text-muted">Loading…</div>
   if (!me) return <Navigate to="/login" replace />
-  return me.mustChangePassword ? <ChangePassword /> : <ScanProvider><Outlet /></ScanProvider>
+  return me.mustChangePassword ? <ChangePassword /> : <AskProvider><ScanProvider><Outlet /></ScanProvider></AskProvider>
 }
 
 export default function App() {

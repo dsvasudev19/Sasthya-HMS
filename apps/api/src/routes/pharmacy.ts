@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { adjustmentInput, dispenseInput, medicineInput, medicinePatch, receiptInput, transferInput } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { authorize, inScope } from "../authz";
+import { authorize, hasPermission, inScope } from "../authz";
 import { createInvoice } from "../billing";
 import { dispensingCare } from "../care";
 import { featureGate } from "../gates";
@@ -50,8 +50,10 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
 
   app.get("/medicines/:id/batches", { preHandler: staffGuard("pharmacy:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
+    // What the pharmacy paid is for the people who buy and account for stock, not for everyone who can see what is on the shelf.
+    const cost = ["pharmacy:write", "pharmacy:purchase", "pharmacy:reports"].some((p) => hasPermission(req, p));
     return withTenant(db, staff(req).tid, async (tx) => ({
-      batches: await tx.stockBatch.findMany({ where: { medicineId: id, ...inScope(req) }, orderBy: { expiryDate: "asc" }, include: { branch: { select: { code: true } } } }),
+      batches: (await tx.stockBatch.findMany({ where: { medicineId: id, ...inScope(req) }, orderBy: { expiryDate: "asc" }, include: { branch: { select: { code: true } } } })).map((b) => (cost ? b : { ...b, costPaise: null })),
       movements: await tx.stockMovement.findMany({ where: { medicineId: id, ...inScope(req) }, orderBy: { createdAt: "desc" }, take: 30, include: { batch: { select: { batchNo: true } } } }),
     }));
   });
@@ -61,7 +63,6 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const input = receiptInput.parse(req.body);
     const tenantId = staff(req).tid;
     const expiry = day(input.expiryDate);
-    if (expiry <= startOfToday()) throw httpError(400, "This batch is already expired");
     const batch = await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.medicine.findUnique({ where: { id: input.medicineId } }))) throw httpError(404, "Medicine not found");
       return receiveBatch(tx, { tenantId, branchId: req.access!.branchId, medicineId: input.medicineId, batchNo: input.batchNo, expiryDate: expiry, qty: input.qty, costPaise: input.costPaise, by: staff(req).sub });
@@ -124,7 +125,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const prefix = await prefixOf(db, tenantId);
     const { branchId, branchCode } = req.access!;
     const out = await withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: input.patientId, mergedIntoId: null } }))) throw httpError(404, "Patient not found");
       if (input.consultationId) {
         const c = await tx.consultation.findFirst({ where: { id: input.consultationId, patientId: input.patientId } });
         if (!c) throw httpError(404, "Prescription not found for this patient");
@@ -157,6 +158,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const input = transferInput.parse(req.body);
     const tenantId = staff(req).tid;
     const from = req.access!.branchId;
+    authorize(req, "pharmacy:transfer", { quantity: input.items.reduce((a, i) => a + i.qty, 0) });
     if (input.toBranchId === from) throw httpError(400, "Choose a different branch to send stock to");
     const out = await withTenant(db, tenantId, async (tx) => {
       const dest = await tx.branch.findFirst({ where: { id: input.toBranchId, active: true } });

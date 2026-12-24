@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ChevronLeft, ChevronRight, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, IndianRupee, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
+import { CareChargesModal, ChargeDecision, decisionBody, undecided, type CareCharges, type Decision } from '../components/Charges'
+import { LoadError, Loading } from '../components/States'
 import { api } from '../lib/api'
 import type { PatientRow } from '../lib/types'
 
@@ -52,10 +54,14 @@ function SurgeryModal({ s, onClose }: { s: Surgery; onClose: () => void }) {
   const { can } = useAuth()
   const [text, setText] = useState('')
   const [anaesthesia, setAnaesthesia] = useState(s.anaesthesia ?? '')
-  const act = useMutation({ mutationFn: (action: string) => api(`/ot/surgeries/${s.id}/act`, { method: 'POST', body: JSON.stringify({ action, anaesthesia: anaesthesia || undefined, ...(action === 'complete' ? { outcome: text } : { notes: text || undefined }) }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['ot'] }); onClose() } })
+  const [decision, setDecision] = useState<Decision>(undecided)
+  const [charging, setCharging] = useState(false)
+  const base = `/ot/surgeries/${s.id}`, running = s.status === 'IN_PROGRESS'
+  const already = useQuery({ queryKey: ['care-charges', base], queryFn: () => api<CareCharges>(`${base}/charges`), enabled: running && can('ot:write') })
+  const act = useMutation({ mutationFn: (action: string) => api(`/ot/surgeries/${s.id}/act`, { method: 'POST', body: JSON.stringify({ action, anaesthesia: anaesthesia || undefined, ...(action === 'complete' ? { outcome: text, ...decisionBody(decision) } : { notes: text || undefined }) }) }), onSuccess: () => { for (const k of ['ot', 'ipd', 'invoices', 'unbilled', 'care-charges']) qc.invalidateQueries({ queryKey: [k] }); onClose() } })
   const open = ['SCHEDULED', 'POSTPONED'].includes(s.status)
   return (
-    <Modal title={s.procedure} onClose={onClose}>
+    <Modal title={s.procedure} onClose={onClose} size={running && can('ot:write') ? 'lg' : 'md'}>
       <div className="space-y-4 text-sm">
         <p><span className="font-semibold">{s.patient.fullName}</span> · {s.patient.patientNo}<br /><span className="text-muted">{hm(s.scheduledStart)} to {hm(s.scheduledEnd)} · Surgeon {s.surgeon}{s.anaesthetist ? ` · Anaesthetist ${s.anaesthetist}` : ''}</span></p>
         {s.outcome && <p className="rounded-xl bg-surface p-3">{s.outcome}</p>}
@@ -64,13 +70,16 @@ function SurgeryModal({ s, onClose }: { s: Surgery; onClose: () => void }) {
           <div className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
             <Field label="Anaesthesia"><input className={inputCls} value={anaesthesia} onChange={(e) => setAnaesthesia(e.target.value)} placeholder="General, spinal, local" /></Field>
             <Field label={s.status === 'IN_PROGRESS' ? 'Outcome (needed to complete)' : 'Reason (needed to cancel or postpone)'}><textarea className={inputCls} rows={2} value={text} onChange={(e) => setText(e.target.value)} /></Field>
+            {running && !already.isLoading && <ChargeDecision value={decision} onChange={setDecision} already={already.data} first={['THEATRE', 'CONSUMABLE']} optional="If you leave this empty, the billing desk is reminded that the operation has no charges." />}
             {act.error && <p className="text-red-600">{(act.error as Error).message}</p>}
             <div className="flex flex-wrap gap-2">
               {s.status === 'SCHEDULED' && <Button onClick={() => act.mutate('start')}>Start surgery</Button>}
-              {s.status === 'IN_PROGRESS' && <Button disabled={!text.trim()} onClick={() => act.mutate('complete')}>Complete</Button>}
+              {s.status === 'IN_PROGRESS' && <Button disabled={!text.trim() || act.isPending || (decision.none && decision.reason.trim().length < 3)} onClick={() => act.mutate('complete')}>Complete</Button>}
               {open && <><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate('postpone')}>Postpone</Button><Button variant="ghost" disabled={!text.trim()} onClick={() => act.mutate('cancel')}>Cancel</Button></>}
             </div>
           </div>)}
+        {(running || s.status === 'COMPLETED') && can('ot:write', 'billing:write') && <Button variant="ghost" onClick={() => setCharging(true)}><IndianRupee size={14} /> {s.status === 'COMPLETED' ? 'Charges' : 'Note charges now'}</Button>}
+        {charging && <CareChargesModal base={base} title={s.procedure} first={['THEATRE', 'CONSUMABLE']} onClose={() => setCharging(false)} />}
       </div>
     </Modal>
   )
@@ -83,10 +92,10 @@ export default function Theatre() {
   const [booking, setBooking] = useState(false)
   const [open, setOpen] = useState<Surgery | null>(null)
   const [name, setName] = useState('')
-  const { data: d } = useQuery({ queryKey: ['ot', 'day', date], queryFn: () => api<Day>(`/ot/schedule?date=${date}`), refetchInterval: 30_000 })
+  const { data: d, error, refetch } = useQuery({ queryKey: ['ot', 'day', date], queryFn: () => api<Day>(`/ot/schedule?date=${date}`), refetchInterval: 30_000 })
   const { data: u } = useQuery({ queryKey: ['ot', 'util'], queryFn: () => api<Util>('/ot/utilisation') })
   const add = useMutation({ mutationFn: () => api('/ot/theatres', { method: 'POST', body: JSON.stringify({ name }) }), onSuccess: () => { setName(''); qc.invalidateQueries({ queryKey: ['ot'] }) } })
-  if (!d) return <p className="py-16 text-center text-sm text-muted">Loading…</p>
+  if (!d) return error ? <LoadError error={error} retry={() => void refetch()} what="The theatre list" /> : <Loading />
   return (
     <div className="space-y-5 pb-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -103,7 +112,7 @@ export default function Theatre() {
             <section key={t.id} className="rounded-2xl p-4 ring-1 ring-line">
               <h2 className="mb-3 font-semibold">{t.name}</h2>
               <ul className="space-y-2">{d.surgeries.filter((s) => s.theatreId === t.id).map((s) => (
-                <li key={s.id}><button onClick={() => setOpen(s)} className={clsx('w-full rounded-xl border p-3 text-left text-sm', TONE[s.status])}><span className="flex justify-between font-semibold"><span>{hm(s.scheduledStart)}-{hm(s.scheduledEnd)}</span><span className="text-[10px] uppercase">{s.status.replace('_', ' ').toLowerCase()}</span></span><span className="block truncate">{s.procedure}</span><span className="block text-xs text-muted">{s.patient.fullName} · {s.surgeon}</span></button></li>))}
+                <li key={s.id}><button onClick={() => setOpen(s)} className={clsx('w-full rounded-xl border p-3 text-left text-sm', TONE[s.status])}><span className="flex justify-between font-semibold"><span>{hm(s.scheduledStart)}-{hm(s.scheduledEnd)}</span><span className="text-xs">{s.status.replace('_', ' ').toLowerCase()}</span></span><span className="block truncate">{s.procedure}</span><span className="block text-xs text-muted">{s.patient.fullName} · {s.surgeon}</span></button></li>))}
                 {d.surgeries.filter((s) => s.theatreId === t.id).length === 0 && <li className="py-4 text-center text-sm text-muted">Free all day</li>}</ul>
             </section>))}
           {can('ot:manage') && canStart('ot') && <section className="flex items-center gap-2 rounded-2xl p-4 ring-1 ring-dashed ring-line"><input className={inputCls} placeholder="Add a theatre" value={name} onChange={(e) => setName(e.target.value)} /><Button variant="ghost" disabled={name.trim().length < 2} onClick={() => add.mutate()}>Add</Button></section>}

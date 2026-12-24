@@ -123,7 +123,7 @@ const range = (t: LabTest) => (t.refLow === null && t.refHigh === null ? 'In wor
 
 export default function Catalog() {
   const { can } = useAuth()
-  const mayEdit = can('lab:write')
+  const mayEdit = can('lab:catalogue')
   const [edit, setEdit] = useState<LabTest | null>(null)
   const [adding, setAdding] = useState(false)
   const { data, isLoading, error } = useQuery({ queryKey: ['lab-tests'], queryFn: () => api<LabTest[]>('/lab/tests') })

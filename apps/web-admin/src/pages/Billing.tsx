@@ -11,12 +11,14 @@ import Select from '../components/Select'
 import { Button, Field, inputCls } from '../components/ui'
 import { api, openFile } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import Unbilled from './billing/Unbilled'
 import type { Closing, Collections, InvoiceRow, PatientAdvance } from '../lib/types'
 
 const BADGE = { PAID: 'bg-brand-100 text-brand-700', PARTIAL: 'bg-amber-100 text-amber-700', UNPAID: 'bg-red-100 text-red-600', REFUNDED: 'bg-stone-200 text-stone-600', VOID: 'bg-stone-200 text-stone-600' } as const
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
 
 function Invoices() {
+  const { can } = useAuth()
   const [params, setParams] = useSearchParams()
   const [status, setStatus] = useState('')
   const [q, setQ] = useState('')
@@ -33,7 +35,7 @@ function Invoices() {
           <Search size={16} className="text-muted" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Invoice number or patient" className="w-full bg-transparent text-sm outline-none" />
         </div>
-        <Button onClick={() => setAdding(true)}><Plus size={18} /> New bill</Button>
+        {can('billing:write') && <Button onClick={() => setAdding(true)}><Plus size={18} /> New bill</Button>}
       </div>
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
         <table className="w-full min-w-[720px] text-left text-sm">
@@ -121,6 +123,7 @@ function CollectionsTab() {
 }
 
 function AdvancesTab() {
+  const { can } = useAuth()
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState(false)
   const { data = [], isLoading } = useQuery({
@@ -150,9 +153,9 @@ function AdvancesTab() {
             className="w-full bg-transparent text-sm outline-none"
           />
         </div>
-        <Button onClick={() => setAdding(true)}>
+        {can('billing:write') && <Button onClick={() => setAdding(true)}>
           <Plus size={18} /> Record advance deposit
-        </Button>
+        </Button>}
       </div>
 
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
@@ -215,18 +218,19 @@ function AdvancesTab() {
 }
 
 export default function Billing() {
-  const [tab, setTab] = useState<'invoices' | 'advances' | 'collections'>('invoices')
+  const [tab, setTab] = useState<'invoices' | 'unbilled' | 'advances' | 'collections'>('invoices')
+  const waiting = useQuery({ queryKey: ['unbilled', '30'], queryFn: () => api<{ count: number }>('/billing/unbilled?days=30') })
   return (
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h1 className="text-3xl font-semibold tracking-tight">Billing</h1>
         <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {([['invoices', 'Bills'], ['advances', 'Patient Advances'], ['collections', 'Collections']] as const).map(([k, label]) => (
+          {([['invoices', 'Bills'], ['unbilled', `Care given, not billed${waiting.data?.count ? ` (${waiting.data.count})` : ''}`], ['advances', 'Advances'], ['collections', 'Collections']] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
           ))}
         </div>
       </div>
-      {tab === 'invoices' ? <Invoices /> : tab === 'advances' ? <AdvancesTab /> : <CollectionsTab />}
+      {tab === 'invoices' ? <Invoices /> : tab === 'unbilled' ? <Unbilled /> : tab === 'advances' ? <AdvancesTab /> : <CollectionsTab />}
     </div>
   )
 }

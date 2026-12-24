@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
 import NewAppointmentModal from '../components/NewAppointmentModal'
+import { LoadError, Loading } from '../components/States'
 import { Button, inputCls } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
@@ -50,7 +51,7 @@ function DayCalendar({ date, rows, onBook }: { date: string; rows: AppointmentRo
         <div className="grid min-w-fit" style={{ gridTemplateColumns: `56px repeat(${Math.max(cols.length, 1)}, minmax(190px, 1fr))` }}>
           <div className="sticky top-0 z-20 border-b border-line bg-white" />
           {cols.map((c) => <div key={c.id || 'none'} className="sticky top-0 z-20 border-b border-l border-line bg-white px-3 py-2.5"><p className="truncate text-sm font-semibold">{c.name.startsWith('Dr') || !c.id ? c.name : `Dr ${c.name}`}</p><p className="truncate text-xs text-muted">{c.sub ?? ''}</p></div>)}
-          <div className="relative" style={{ height: (END - START) * HOUR_PX }}>{hours.map((h) => <div key={h} className="absolute right-2 -translate-y-2 text-[11px] text-muted" style={{ top: (h - START) * HOUR_PX }}>{h > 12 ? h - 12 : h} {h >= 12 ? 'pm' : 'am'}</div>)}</div>
+          <div className="relative" style={{ height: (END - START) * HOUR_PX }}>{hours.map((h) => <div key={h} className="absolute right-2 -translate-y-2 text-xs text-muted" style={{ top: (h - START) * HOUR_PX }}>{h > 12 ? h - 12 : h} {h >= 12 ? 'pm' : 'am'}</div>)}</div>
           {cols.map((c) => {
             const mine = rows.filter((r) => (r.doctor?.id ?? '') === c.id)
             const free = (slots.data?.[c.id] ?? []).filter((s) => s.available)
@@ -58,7 +59,7 @@ function DayCalendar({ date, rows, onBook }: { date: string; rows: AppointmentRo
               <div key={c.id || 'none'} className="relative border-l border-line" style={{ height: (END - START) * HOUR_PX }}>
                 {hours.map((h) => <div key={h} className="absolute inset-x-0 border-t border-slate-100" style={{ top: (h - START) * HOUR_PX }} />)}
                 {can('appointments:write') && free.map((s) => (
-                  <button key={s.time} onClick={() => onBook(c.id, new Date(s.time))} title={`Book ${fmtTime(s.time)}`} className="group absolute inset-x-1 rounded-md border border-dashed border-brand-200 bg-brand-50/50 text-[10px] font-semibold text-brand-700 opacity-60 transition hover:opacity-100" style={{ top: topOf(s.time) + 1, height: 18 }}>
+                  <button key={s.time} onClick={() => onBook(c.id, new Date(s.time))} title={`Book ${fmtTime(s.time)}`} className="group absolute inset-x-1 rounded-md border border-dashed border-brand-200 bg-brand-50/50 text-xs font-semibold text-brand-700 opacity-60 transition hover:opacity-100" style={{ top: topOf(s.time) + 1, height: 18 }}>
                     <span className="hidden group-hover:inline">+ {fmtTime(s.time)}</span>
                   </button>
                 ))}
@@ -66,7 +67,7 @@ function DayCalendar({ date, rows, onBook }: { date: string; rows: AppointmentRo
                   <button key={a.id} onClick={() => nav(['CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'].includes(a.status) && can('clinical:read') ? `/consult/${a.id}` : `/patients/${a.patient.id}`)}
                     className={clsx('absolute inset-x-1 overflow-hidden rounded-lg border-l-4 px-2 py-1 text-left shadow-sm transition hover:shadow-md', TONE[a.status])} style={{ top: topOf(a.scheduledAt), height: Math.max(34, HOUR_PX / 4 - 2) }}>
                     <p className="flex items-center gap-1 truncate text-xs font-semibold">{a.channel === 'TELE' && <Video size={11} />}{a.patient.fullName}</p>
-                    <p className="truncate text-[11px] opacity-80">{fmtTime(a.scheduledAt)} · #{a.tokenNo}{a.reason ? ` · ${a.reason}` : ''}</p>
+                    <p className="truncate text-xs opacity-80">{fmtTime(a.scheduledAt)} · #{a.tokenNo}{a.reason ? ` · ${a.reason}` : ''}</p>
                   </button>
                 ))}
                 {isToday && now.getHours() >= START && now.getHours() < END && <div className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-red-400" style={{ top: ((now.getHours() + now.getMinutes() / 60) - START) * HOUR_PX }}><span className="absolute -top-1.5 -left-1 size-2.5 rounded-full bg-red-400" /></div>}
@@ -83,8 +84,8 @@ export default function Appointments() {
   const [date, setDate] = useState(dateOf(new Date()))
   const [view, setView] = useState<'calendar' | 'list'>(() => { try { return localStorage.getItem('hms.appt.view') === 'list' ? 'list' : 'calendar' } catch { return 'calendar' } })
   const [adding, setAdding] = useState<null | { doctorId?: string; at?: Date }>(null)
-  const { branchId } = useAuth()
-  const { data = [] } = useQuery({ queryKey: ['appointments', date, branchId], queryFn: () => api<AppointmentRow[]>(`/appointments?date=${date}`) })
+  const { branchId, can } = useAuth()
+  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: ['appointments', date, branchId], queryFn: () => api<AppointmentRow[]>(`/appointments?date=${date}`) })
   const live = data.filter((a) => !['CANCELLED', 'NO_SHOW'].includes(a.status))
   const setV = (v: 'calendar' | 'list') => { setView(v); try { localStorage.setItem('hms.appt.view', v) } catch { /* private mode */ } }
   return (
@@ -104,9 +105,9 @@ export default function Appointments() {
         <Link to="/queue-display" target="_blank" className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-surface">
           <Tv size={14} className="text-brand-700" /> TV Board
         </Link>
-        <Button onClick={() => setAdding({})}><Plus size={16} /> Add appointment</Button>
+        {can('appointments:write') && <Button onClick={() => setAdding({})}><Plus size={16} /> Add appointment</Button>}
       </div>
-      {view === 'calendar' ? <DayCalendar date={date} rows={data} onBook={(doctorId, at) => setAdding({ doctorId, at })} /> : <AppointmentsTable rows={data} />}
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The day's appointments" /> : isLoading ? <Loading /> : view === 'calendar' ? <DayCalendar date={date} rows={data} onBook={(doctorId, at) => setAdding({ doctorId, at })} /> : <AppointmentsTable rows={data} />}
       {adding && <NewAppointmentModal initialDoctorId={adding.doctorId} initialWhen={adding.at} onClose={() => setAdding(null)} />}
     </div>
   )

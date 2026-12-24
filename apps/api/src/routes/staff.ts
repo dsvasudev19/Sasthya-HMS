@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  addMemberInput, createAppointmentInput, createPatientInput, issueCardInput, renewCardInput, updateAppointmentStatusInput,
+  addMemberInput, bookingTimeProblem, createAppointmentInput, createPatientInput, issueCardInput, mergeInput, readBirth, renewCardInput, updateAppointmentStatusInput,
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
@@ -9,10 +9,14 @@ import { idleMinutes, securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
 import { assertBookable, nextToken } from "../booking";
-import { branchesFor, hasPermission, inScope, permissionsFor } from "../authz";
+import { branchesFor, hasPermission, inAnyBranch, inScope, may, need, permissionsFor } from "../authz";
 import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
+import { bookTele } from "../charges";
+import { listDoctors } from "../doctorList";
+import { mergePatients, mergePreview } from "../merge";
+import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDuplicates } from "../patients";
 import { confirmAppointment } from "../notify";
 import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
@@ -20,7 +24,7 @@ import { patientPatchInput } from "@hms/contracts";
 
 const appointmentInclude = {
   branch: { select: { id: true, code: true, name: true } },
-  patient: true,
+  patient: { select: patientBrief },
   doctor: { select: { id: true, fullName: true } },
   invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } },
 } as const;
@@ -35,7 +39,7 @@ const TRANSITIONS: Record<string, string[]> = {
 async function cardView(tx: TenantTx, tenantId: string, cardId: string) {
   const card = await tx.healthCard.findUniqueOrThrow({
     where: { id: cardId },
-    include: { plan: true, owner: true, members: { include: { patient: true } }, subscriptions: { orderBy: { endsAt: "desc" } } },
+    include: { plan: true, owner: { select: patientBrief }, members: { include: { patient: { select: patientBrief } } }, subscriptions: { orderBy: { endsAt: "desc" } } },
   });
   const members = await Promise.all(
     card.members.map(async (m) => ({ patient: m.patient, coverage: await coverageFor(tx, tenantId, m.patientId) })),
@@ -48,7 +52,7 @@ async function cardView(tx: TenantTx, tenantId: string, cardId: string) {
 export default async function staffRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const tenantPrefix = async (tenantId: string) => (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase();
 
-  app.get("/me", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/me", { preHandler: staffGuard() }, async (req) => {
     const identity = await db.identity.findUniqueOrThrow({ where: { id: staff(req).sub }, include: { memberships: { where: { tenantId: staff(req).tid, displayName: { not: null } }, select: { displayName: true }, take: 1 } } });
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return {
@@ -63,60 +67,96 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   // ── patients ──
-  // The front desk and the pharmacy see who the patient is and what they are allergic to; conditions and notes need the clinical record.
-  const visibleTo = <T extends { chronicConditions: string[]; clinicalNotes: string | null }>(req: Parameters<typeof hasPermission>[0], p: T) => (hasPermission(req, "clinical:read") ? p : (({ chronicConditions: _c, clinicalNotes: _n, ...rest }) => rest)(p));
+  const idParam = z.object({ id: z.string().uuid() });
   app.get("/patients", { preHandler: staffGuard("patients:read") }, async (req) => {
     const { q } = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) =>
-      tx.patient.findMany({
-        where: q ? { OR: [{ fullName: { contains: q, mode: "insensitive" } }, { phone: { contains: q } }, { patientNo: { contains: q, mode: "insensitive" } }] } : {},
-        orderBy: { createdAt: "desc" },
-        take: 50,
-      }),
+      tx.patient.findMany({ where: q ? patientSearch(q) : inUse, include: { formerRecords: { select: { patientNo: true } } }, orderBy: { createdAt: "desc" }, take: 50 }),
     );
-    return rows.map((p) => visibleTo(req, p));
+    return rows.map((p) => ({ ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo) }));
   });
 
-  // Everything the front desk and doctor need about one patient.
+  // Everything the front desk and doctor need about one patient. The record belongs to the whole hospital; visits and bills belong to their branch,
+  // and each part is there only for people whose work it is.
   app.get("/patients/:id", { preHandler: staffGuard("patients:read") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
+    const seesVisits = hasPermission(req, "appointments:read"), seesBills = hasPermission(req, "billing:read");
     return withTenant(db, tenantId, async (tx) => {
-      const p = await tx.patient.findUnique({ where: { id } });
+      const p = await tx.patient.findUnique({ where: { id }, include: { mergedInto: { select: { id: true, patientNo: true, fullName: true } }, formerRecords: { select: { patientNo: true, mergedAt: true } } } });
       if (!p) throw httpError(404, "Patient not found");
+      // An old link or a printed card with the number of a joined record: say where the patient is now.
+      if (p.mergedInto) return { id: p.id, patientNo: p.patientNo, fullName: p.fullName, mergedInto: p.mergedInto };
       const [coverage, appointments, invoices] = await Promise.all([
-        coverageFor(tx, tenantId, id),
-        tx.appointment.findMany({ where: { patientId: id }, include: appointmentInclude, orderBy: { scheduledAt: "desc" }, take: 30 }),
-        tx.invoice.findMany({ where: { patientId: id }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true } }),
+        hasPermission(req, "cards:read") ? coverageFor(tx, tenantId, id) : null,
+        seesVisits ? tx.appointment.findMany({ where: { patientId: id, ...inAnyBranch(req) }, include: appointmentInclude, orderBy: { scheduledAt: "desc" }, take: 30 }) : [],
+        seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true } }) : [],
       ]);
       const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + i.totalPaise - i.paidPaise, 0);
-      return { ...visibleTo(req, p), coverage, appointments, invoices, outstandingPaise: owed };
+      await noteView(tx, req, "patient.view", "patient", id);
+      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? owed : null, sees: { visits: seesVisits, bills: seesBills } };
     });
   });
 
   app.patch("/patients/:id", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const input = patientPatchInput.parse(req.body);
-    return visibleTo(req, await withTenant(db, staff(req).tid, (tx) => tx.patient.update({ where: { id }, data: input })));
+    const { id } = idParam.parse(req.params);
+    const { ageYears, ageMonths, birthYear, dateOfBirth, ...fields } = patientPatchInput.parse(req.body);
+    const tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      const before = await tx.patient.findFirst({ where: { id, ...inUse } });
+      if (!before) throw httpError(404, "Patient not found");
+      const data = { ...fields, ...readBirth({ ageYears, ageMonths, birthYear, dateOfBirth }) };
+      const after = await tx.patient.update({ where: { id }, data });
+      const changed = Object.keys(data).filter((k) => String(before[k as keyof typeof before] ?? "") !== String(after[k as keyof typeof after] ?? ""));
+      if (changed.length) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patient.update", entity: "patient", entityId: id, meta: { changed } } });
+      return patientFor(req, after);
+    });
   });
 
   app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {
-    const { erVisitId, ...input } = createPatientInput.parse(req.body);
+    const { erVisitId, notDuplicate, ageYears, ageMonths, birthYear, dateOfBirth, ...input } = createPatientInput.parse(req.body);
+    const birth = readBirth({ ageYears, ageMonths, birthYear, dateOfBirth });
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const prefix = tenant.slug.slice(0, 3).toUpperCase();
+    // Someone who arrived unidentified in the emergency department: linking the visit needs what registering an arrival needs.
+    if (erVisitId) await need(req, "er:write");
     const patient = await withTenant(db, tenantId, async (tx) => {
+      // Two desks registering the same person at once: one waits, and then sees the other's record.
+      if (input.phone) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`patient:${tenantId}:${input.phone}`}, 0))`;
+      const similar = notDuplicate ? [] : await possibleDuplicates(tx, { ...input, ...birth });
+      if (similar.length) throw httpError(409, `${similar.length === 1 ? "A patient with a similar name is" : "Patients with a similar name are"} already registered. Check before you make another record.`, { code: "POSSIBLE_DUPLICATE", patients: similar });
       const n = await nextSeq(tx, tenantId, "patient");
-      const p = await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input } });
+      const p = await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input, ...birth } });
       if (erVisitId) {
-        // Someone who arrived unidentified: the visit gets its patient in the same step, and only once.
-        if (!hasPermission(req, "er:write")) throw httpError(403, "Forbidden");
         const linked = await tx.erVisit.updateMany({ where: { id: erVisitId, patientId: null, status: { in: OPEN_ER }, ...inScope(req) }, data: { patientId: p.id, patientLabel: p.fullName } });
         if (linked.count !== 1) throw httpError(409, "That emergency visit is closed or already has a patient record");
       }
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patient.create", entity: "patient", entityId: p.id, meta: notDuplicate ? { saidNotDuplicate: true } : {} } });
       return p;
     });
-    return reply.code(201).send(patient);
+    return reply.code(201).send(patientFor(req, patient));
+  });
+
+  // Records that may be the same person as this one, for the banner on the patient page.
+  app.get("/patients/:id/duplicates", { preHandler: staffGuard("patients:read") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const p = await tx.patient.findFirst({ where: { id, ...inUse } });
+      if (!p) throw httpError(404, "Patient not found");
+      return possibleDuplicates(tx, p, id);
+    });
+  });
+
+  // ── two records of one person ──
+  app.get("/patients/:id/merge/:retiredId", { preHandler: staffGuard("patients:merge") }, async (req) => {
+    const { id, retiredId } = z.object({ id: z.string().uuid(), retiredId: z.string().uuid() }).parse(req.params);
+    return withTenant(db, staff(req).tid, (tx) => mergePreview(tx, id, retiredId));
+  });
+  app.post("/patients/:id/merge", { config: { care: "normal" }, preHandler: staffGuard("patients:merge") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { retiredId, reason } = mergeInput.parse(req.body);
+    return withTenant(db, staff(req).tid, (tx) => mergePatients(tx, req, { keptId: id, retiredId, reason }));
   });
 
   // ── appointments ──
@@ -129,15 +169,23 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   app.post("/appointments", { config: { care: "normal" }, preHandler: staffGuard("appointments:write") }, async (req, reply) => {
-    const input = createAppointmentInput.parse(req.body);
+    const { backdateReason, ...input } = createAppointmentInput.parse(req.body);
     const tenantId = staff(req).tid;
+    const when = bookingTimeProblem(input.scheduledAt);
+    const backdated = when?.code === "PAST" && backdateReason !== undefined;
+    if (backdated) await need(req, "appointments:backdate");
+    else if (when) throw httpError(400, when.code === "PAST" && may(req, "appointments:backdate") ? `${when.message} To enter a visit that has already happened, say why.` : when.message, { code: when.code === "PAST" ? "TIME_PASSED" : "TOO_FAR_AHEAD" });
+    if (input.doctorId && !(await listDoctors(db, tenantId)).some((d) => d.id === input.doctorId && d.active)) throw httpError(404, "Doctor not found");
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const created = await withTenant(db, tenantId, async (tx) => {
       const { branchId, branchCode } = req.access!;
-      await assertBookable(tx, { tenantId, doctorId: input.doctorId, branchId, scheduledAt: input.scheduledAt, canOverride: hasPermission(req, "appointments:override_slot") });
-      const a = await tx.appointment.create({ data: { tenantId, branchId, tokenNo: await nextToken(tx, tenantId, branchCode, input.scheduledAt), ...input }, include: appointmentInclude });
-      await confirmAppointment(tx, tenant, a);
-      return a;
+      if (!(await tx.patient.findFirst({ where: { id: input.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
+      await assertBookable(tx, { tenantId, doctorId: input.doctorId, branchId, scheduledAt: input.scheduledAt, canOverride: backdated || may(req, "appointments:override_slot"), backdated });
+      const a = await tx.appointment.create({ data: { tenantId, branchId, tokenNo: await nextToken(tx, tenantId, branchCode, input.scheduledAt), ...input, ...(backdated ? { backdateReason } : {}) } });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: backdated ? "appointment.backdate" : "appointment.book", entity: "appointment", entityId: a.id, meta: backdated ? { scheduledAt: input.scheduledAt.toISOString(), reason: backdateReason } : {} } });
+      await bookTele(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: { id: branchId, code: branchCode }, createdBy: staff(req).sub });
+      if (!backdated) await confirmAppointment(tx, tenant, a);
+      return tx.appointment.findUniqueOrThrow({ where: { id: a.id }, include: appointmentInclude });
     });
     return reply.code(201).send(created);
   });
@@ -182,7 +230,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return withTenant(db, tenantId, async (tx) => {
       const cards = await tx.healthCard.findMany({
         where: q ? { OR: [{ cardNo: { contains: q, mode: "insensitive" } }, { owner: { fullName: { contains: q, mode: "insensitive" } } }, { owner: { phone: { contains: q } } }] } : {},
-        include: { plan: true, owner: true, members: true, subscriptions: { orderBy: { endsAt: "desc" }, take: 1 } },
+        include: { plan: true, owner: { select: patientBrief }, members: true, subscriptions: { orderBy: { endsAt: "desc" }, take: 1 } },
         orderBy: { issuedAt: "desc" },
         take: 50,
       });
@@ -222,7 +270,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       const plan = await tx.healthCardPlan.findFirst({ where: { id: input.planId, active: true } });
       if (!plan) throw httpError(404, "Plan not found");
       if (memberIds.length > plan.maxMembers) throw httpError(400, `This plan covers at most ${plan.maxMembers} member(s)`);
-      const patients = await tx.patient.findMany({ where: { id: { in: memberIds } } });
+      const patients = await tx.patient.findMany({ where: { id: { in: memberIds }, ...inUse } });
       if (patients.length !== memberIds.length) throw httpError(404, "Patient not found");
       const already = await tx.healthCardMember.findFirst({ where: { patientId: { in: memberIds } }, include: { patient: true } });
       if (already) throw httpError(409, `${already.patient.fullName} already has a health card`);
@@ -284,7 +332,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (!card) throw httpError(404, "Card not found");
       if (card.members.length >= card.plan.maxMembers) throw httpError(409, `This card already has ${card.plan.maxMembers} member(s)`);
       if (await tx.healthCardMember.findUnique({ where: { tenantId_patientId: { tenantId, patientId } } })) throw httpError(409, "Patient already has a health card");
-      if (!(await tx.patient.findUnique({ where: { id: patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       await tx.healthCardMember.create({ data: { tenantId, cardId: id, patientId } });
       return cardView(tx, tenantId, id);
     });

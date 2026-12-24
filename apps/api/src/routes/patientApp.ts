@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { joinHospitalInput, patientBookingInput } from "@hms/contracts";
+import { bookingTimeProblem, joinHospitalInput, patientBookingInput, readBirth } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import type { PaymentGateway } from "@hms/billing-core";
 import { assertBookable, doctorSlots, nextToken } from "../booking";
 import { listDoctors } from "../doctorList";
-import { coverageFor } from "../cards";
+import { voidIfUnpaid } from "../billing";
+import { coverageFor, releaseCoverage } from "../cards";
+import { bookTele } from "../charges";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
 import { amendmentsOf } from "../labReport";
 import { confirmAppointment } from "../notify";
@@ -75,12 +77,12 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     const prefix = tenant.slug.slice(0, 3).toUpperCase();
 
     const rec = await withTenant(db, tenantId, async (tx) => {
-      let p = await tx.patient.findFirst({ where: { OR: [{ identityId: identity.id }, { phone: identity.phone }] }, orderBy: { createdAt: "asc" } });
+      let p = await tx.patient.findFirst({ where: { mergedIntoId: null, OR: [{ identityId: identity.id }, ...(identity.phone ? [{ phone: identity.phone }] : [])] }, orderBy: { createdAt: "asc" } });
       if (!p) {
         if (!input.fullName) throw httpError(400, "fullName is required to register");
         const n = await nextSeq(tx, tenantId, "patient");
         p = await tx.patient.create({
-          data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, identityId: identity.id, phone: identity.phone, fullName: input.fullName, gender: input.gender, dateOfBirth: input.dateOfBirth },
+          data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, identityId: identity.id, phone: identity.phone, fullName: input.fullName, gender: input.gender, ...readBirth(input) },
         });
       } else if (!p.identityId) {
         p = await tx.patient.update({ where: { id: p.id }, data: { identityId: identity.id } });
@@ -118,7 +120,8 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
 
   app.post("/patient/appointments", { config: { care: "open" }, preHandler: patientGuard }, async (req, reply) => {
     const input = patientBookingInput.parse(req.body);
-    if (input.scheduledAt.getTime() < Date.now() - 5 * 60_000) throw httpError(400, "Choose a time in the future");
+    const when = bookingTimeProblem(input.scheduledAt);
+    if (when) throw httpError(400, when.message);
     const link = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId: input.tenantId } } });
     if (!link) throw httpError(403, "Register with this hospital first");
     if (input.doctorId && !(await listDoctors(db, input.tenantId)).some((d) => d.id === input.doctorId && d.active)) throw httpError(404, "Doctor not found");
@@ -133,6 +136,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       const a = await tx.appointment.create({
         data: { tenantId: input.tenantId, branchId: branch.id, patientId: link.patientId, doctorId: input.doctorId, scheduledAt: input.scheduledAt, channel: input.channel, reason: input.reason, tokenNo },
       });
+      await bookTele(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch, createdBy: patient(req).sub });
       await confirmAppointment(tx, tenant, a);
       return a;
     });
@@ -147,7 +151,10 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       const a = await tx.appointment.findFirst({ where: { id, patientId: link.patientId } });
       if (!a) throw httpError(404, "Appointment not found");
       if (a.status !== "SCHEDULED") throw httpError(409, "Only scheduled appointments can be cancelled");
-      return tx.appointment.update({ where: { id }, data: { status: "CANCELLED" } });
+      // A video visit may have been billed, or a card visit used, when it was booked.
+      await releaseCoverage(tx, id);
+      await voidIfUnpaid(tx, { appointmentId: id });
+      return tx.appointment.update({ where: { id }, data: { status: "CANCELLED", feeWaived: false } });
     });
   });
 

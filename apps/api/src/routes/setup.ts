@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { birthDateProblem, OLDEST_AGE, readBirth, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { hasFeature, effectivePlan } from "@hms/billing-core";
 import { hasPermission } from "../authz";
@@ -11,7 +12,7 @@ interface Step { key: string; title: string; detail: string; done: boolean; href
 
 /** Day-one readiness: what a new hospital still has to set up, worked out from its own data so it can never go stale. */
 export default async function setupRoutes(app: FastifyInstance, { db, messagingLive, paymentsLive }: { db: PrismaClient; messagingLive: boolean; paymentsLive: boolean }) {
-  app.get("/setup/status", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/setup/status", { preHandler: staffGuard() }, async (req) => {
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const pharmacy = tenant.kind === "PHARMACY" || hasFeature(effectivePlan(tenant), "pharmacy");
@@ -49,7 +50,9 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
     fullName: z.string().trim().min(2).max(100),
     phone: z.string().regex(/^[6-9]\d{9}$/).optional(),
     gender: z.enum(["MALE", "FEMALE", "OTHER"]).optional(),
-    dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateOfBirth: ymdSchema.superRefine((d, ctx) => { const problem = birthDateProblem(d); if (problem) ctx.addIssue({ code: "custom", message: problem }); }).optional(),
+    // An old register often has an age instead of a birthday.
+    ageYears: z.coerce.number().int().min(0).max(OLDEST_AGE).optional(),
     language: z.enum(["en", "hi"]).optional(),
   });
   app.post("/patients/import", { config: { care: "normal" }, preHandler: [featureGate(db, "imports"), staffGuard("patients:write")] }, async (req) => {
@@ -66,10 +69,10 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
         const r = parsed.data;
         // The same person twice (same phone and name, in the file or already registered) is not added again.
         const key = `${r.fullName.toLowerCase()}|${r.phone ?? ""}`;
-        const dup = seen.has(key) || (r.phone ? !!(await tx.patient.findFirst({ where: { phone: r.phone, fullName: { equals: r.fullName, mode: "insensitive" } } })) : false);
+        const dup = seen.has(key) || (r.phone ? !!(await tx.patient.findFirst({ where: { mergedIntoId: null, phone: r.phone, fullName: { equals: r.fullName, mode: "insensitive" } } })) : false);
         if (dup) { out.duplicates++; continue; }
         seen.add(key);
-        if (!dryRun) { const n = await nextSeq(tx, tenantId, "patient"); await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, fullName: r.fullName, phone: r.phone, gender: r.gender, dateOfBirth: r.dateOfBirth ? new Date(`${r.dateOfBirth}T00:00:00Z`) : undefined, language: r.language } }); }
+        if (!dryRun) { const n = await nextSeq(tx, tenantId, "patient"); await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, fullName: r.fullName, phone: r.phone, gender: r.gender, ...readBirth(r.dateOfBirth ? { dateOfBirth: new Date(`${r.dateOfBirth}T00:00:00Z`) } : { ageYears: r.ageYears }), language: r.language } }); }
         out.created++;
       }
       if (!dryRun) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patients.import", entity: "patient", meta: { rows: rows.length, created: out.created, duplicates: out.duplicates, errors: out.errors.length } } });

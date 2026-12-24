@@ -122,7 +122,7 @@ export default function ScanModal({ patientId, appointmentId, defaultKind = 'PRE
               {pages.map((p, i) => (
                 <li key={p.id} className="group relative">
                   {p.preview ? <img src={p.preview} alt={`Page ${i + 1}`} className="h-24 w-20 rounded-xl object-cover ring-1 ring-line" /> : <span className="grid h-24 w-20 place-items-center rounded-xl bg-surface text-xs font-semibold ring-1 ring-line">PDF</span>}
-                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-bold text-white">{i + 1}</span>
+                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-xs font-bold text-white">{i + 1}</span>
                   <button className="absolute -right-2 -top-2 grid size-6 place-items-center rounded-full bg-white text-muted shadow ring-1 ring-line hover:text-red-600" aria-label={`Remove page ${i + 1}`} onClick={() => { URL.revokeObjectURL(p.preview); setPages(pages.filter((x) => x !== p)) }}><X size={13} /></button>
                 </li>
               ))}

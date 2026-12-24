@@ -52,7 +52,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     return withTenant(db, tenantId, async (tx) => {
       const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: id } } });
       if (!profile) throw httpError(404, "Create the doctor's profile first");
-      if (!(await tx.branch.findUnique({ where: { tenantId_id: { tenantId, id: branchId } } }))) throw httpError(404, "Branch not found");
+      if (!req.access!.allowed.some((b) => b.id === branchId)) throw httpError(404, "Branch not found");
       // Overlapping shifts on the same weekday would double the slots.
       for (const a of slots) for (const b of slots) if (a !== b && a.weekday === b.weekday && a.startMinute < b.endMinute && b.startMinute < a.endMinute) throw httpError(400, "Shifts on the same day overlap");
       await tx.doctorSchedule.deleteMany({ where: { doctorId: profile.id, branchId } });

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { LogIn, LogOut } from 'lucide-react'
 import { useState } from 'react'
+import { useAsk } from '../components/Ask'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
 import Select from '../components/Select'
@@ -163,7 +164,7 @@ function Today() {
                 </td>
                 <td className="px-4 py-3">{t(r.checkOutAt)}</td>
                 <td className="px-4 py-3">
-                  <span className={clsx('rounded-full px-2.5 py-1 text-[11px] font-bold', ST[r.state])}>
+                  <span className={clsx('rounded-full px-2.5 py-1 text-xs font-bold', ST[r.state])}>
                     {r.state.toLowerCase()}
                   </span>
                 </td>
@@ -229,14 +230,14 @@ function RosterTab() {
               <tr key={p.id}>
                 <td className="px-3 py-2.5 text-sm font-semibold">
                   {p.name}
-                  <div className="text-[10px] font-normal capitalize text-muted">{p.roles.join(', ').toLowerCase()}</div>
+                  <div className="text-xs font-normal capitalize text-muted">{p.roles.join(', ').toLowerCase()}</div>
                 </td>
                 {days.map((d) => {
                   const sh = data.shifts.filter((s) => s.identityId === p.id && s.date === d)
                   const lv = data.leave.some((l) => l.identityId === p.id && l.from <= d && l.to >= d)
                   return (
                     <td key={d} className={clsx('px-2 py-2 align-top', lv && 'bg-sky-50')}>
-                      {lv && <span className="text-[10px] font-semibold text-sky-700">LEAVE</span>}
+                      {lv && <span className="text-xs font-semibold text-sky-700">LEAVE</span>}
                       {sh.map((s) => (
                         <div key={s.id} className="mb-1 flex items-center justify-between gap-1 rounded-lg bg-brand-50 px-2 py-1 text-brand-800">
                           <span>{s.startTime}-{s.endTime}</span>
@@ -253,7 +254,7 @@ function RosterTab() {
                       ))}
                       {can('roster:manage') && !lv && (
                         <button
-                          className="w-full rounded-lg py-1 text-[11px] text-muted hover:bg-surface"
+                          className="w-full rounded-lg py-1 text-xs text-muted hover:bg-surface"
                           onClick={() => setAdding({ identityId: p.id, date: d })}
                         >
                           +
@@ -301,12 +302,13 @@ function RosterTab() {
 }
 
 function LeaveTab() {
+  const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
   const { data = [] } = useQuery({ queryKey: ['leave'], queryFn: () => api<Leave[]>('/leave') })
   const [f, setF] = useState({ fromDate: iso(new Date()), toDate: iso(new Date()), kind: 'CASUAL', reason: '' })
 
-  const ask = useMutation({
+  const request = useMutation({
     mutationFn: () => api('/leave', { method: 'POST', body: JSON.stringify(f) }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['leave'] })
@@ -321,7 +323,7 @@ function LeaveTab() {
       qc.invalidateQueries({ queryKey: ['leave'] })
       qc.invalidateQueries({ queryKey: ['team-stats'] })
     },
-    onError: (e) => alert((e as Error).message),
+    onError: (e) => void ask({ title: 'That did not work', body: (e as Error).message, yes: 'All right' }),
   })
 
   return (
@@ -351,8 +353,8 @@ function LeaveTab() {
         <Field label="Reason">
           <input className={inputCls} value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
         </Field>
-        {ask.error && <p className="text-sm text-red-600">{(ask.error as Error).message}</p>}
-        <Button className="w-full" onClick={() => ask.mutate()} disabled={ask.isPending}>
+        {request.error && <p className="text-sm text-red-600">{(request.error as Error).message}</p>}
+        <Button className="w-full" onClick={() => request.mutate()} disabled={request.isPending}>
           Send Request
         </Button>
       </div>
@@ -375,7 +377,7 @@ function LeaveTab() {
             ) : (
               <span
                 className={clsx(
-                  'rounded-full px-2.5 py-1 text-[11px] font-bold uppercase',
+                  'rounded-full px-2.5 py-1 text-xs font-bold uppercase',
                   l.status === 'APPROVED'
                     ? 'bg-brand-100 text-brand-700'
                     : l.status === 'PENDING'
@@ -395,6 +397,7 @@ function LeaveTab() {
 }
 
 function Payouts() {
+  const ask = useAsk()
   const { can } = useAuth()
   const qc = useQueryClient()
   const [period, setPeriod] = useState(iso(new Date()).slice(0, 7))
@@ -419,15 +422,12 @@ function Payouts() {
   const approve = useMutation({
     mutationFn: (doctorId: string) => api('/payouts/approve', { method: 'POST', body: JSON.stringify({ period, doctorId }) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['payouts'] }),
-    onError: (e) => alert((e as Error).message),
+    onError: (e) => void ask({ title: 'That did not work', body: (e as Error).message, yes: 'All right' }),
   })
 
   const pay = useMutation({
-    mutationFn: (id: string) => {
-      const reference = prompt('Payment reference (UTR, cheque number)')
-      if (!reference) throw new Error('cancelled')
-      return api(`/payouts/${id}/pay`, { method: 'POST', body: JSON.stringify({ reference }) })
-    },
+    mutationFn: (v: { id: string; reference: string }) => api(`/payouts/${v.id}/pay`, { method: 'POST', body: JSON.stringify({ reference: v.reference }) }),
+    onError: (e) => void ask({ title: 'That did not work', body: (e as Error).message, yes: 'All right' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['payouts'] }),
   })
 
@@ -469,14 +469,13 @@ function Payouts() {
                       <Button
                         variant="ghost"
                         onClick={() =>
-                          confirm(`Approve ${rupees(d.sharePaise)} for ${d.doctor}? This is final for the month.`) &&
-                          approve.mutate(d.doctorId)
+                          void ask({ title: `Approve ${rupees(d.sharePaise)} for ${d.doctor}?`, body: 'This is final for the month.', yes: 'Approve' }).then((v) => v !== null && approve.mutate(d.doctorId))
                         }
                       >
                         Approve
                       </Button>
                     ) : d.payout.status === 'APPROVED' ? (
-                      <Button variant="ghost" onClick={() => pay.mutate(d.payout!.id)}>
+                      <Button variant="ghost" onClick={() => void ask({ title: `Mark ${d.doctor}'s share as paid?`, body: `${rupees(d.sharePaise)} for this month.`, yes: 'Mark paid', input: { label: 'Payment reference', placeholder: 'UTR or cheque number', min: 2 } }).then((reference) => reference && pay.mutate({ id: d.payout!.id, reference }))}>
                         Mark paid
                       </Button>
                     ) : null)}

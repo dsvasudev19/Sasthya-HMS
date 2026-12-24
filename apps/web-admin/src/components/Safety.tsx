@@ -57,7 +57,7 @@ export function AlertAnswers({ alerts, answers, onAnswer, prescriber = [], check
           <li key={a.key} className={clsx('space-y-2 rounded-xl p-3 text-sm ring-1', L.box)}>
             <p className={clsx('flex items-start gap-2 font-semibold', L.text)}><L.icon size={16} className="mt-0.5 shrink-0" /> {a.title}</p>
             <p className="text-xs">{a.detail}</p>
-            {a.source && <p className="text-[11px] text-muted">Source: {a.source}</p>}
+            {a.source && <p className="text-xs text-muted">Source: {a.source}</p>}
             {before && <p className="rounded-lg bg-white px-2.5 py-2 text-xs ring-1 ring-line"><b>{before.by ? `${before.by} went ahead` : 'The doctor went ahead'}</b>{before.reason ? `: “${before.reason}”` : ' after checking this.'}</p>}
             {a.level === 'STOP' && (
               <label className="block text-xs font-medium">Reason for going ahead
@@ -75,5 +75,5 @@ export function AlertAnswers({ alerts, answers, onAnswer, prescriber = [], check
 
 /** What the check does and does not cover, next to every place it is used. */
 export function SafetyScope({ rules, className }: { rules: number; className?: string }) {
-  return <p className={clsx('text-[11px] text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
+  return <p className={clsx('text-xs text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
 }

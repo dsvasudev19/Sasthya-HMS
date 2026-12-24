@@ -8,6 +8,7 @@ import DocThumb from '../components/DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from '../components/DocumentViewer'
 import PatientSearch from '../components/PatientSearch'
 import ScanModal from '../components/ScanModal'
+import { LoadError, Loading } from '../components/States'
 import { Button, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/format'
@@ -22,7 +23,7 @@ export default function Documents() {
   const [viewing, setViewing] = useState<Row | null>(null)
   const [choosing, setChoosing] = useState(false)
   const [patient, setPatient] = useState<PatientRow | null>(null)
-  const { data = [], isLoading } = useQuery({ queryKey: ['documents', q, kind], queryFn: () => api<Row[]>(`/documents?${new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) })}`) })
+  const { data = [], isLoading, error, refetch } = useQuery({ queryKey: ['documents', q, kind], queryFn: () => api<Row[]>(`/documents?${new URLSearchParams({ ...(q ? { q } : {}), ...(kind ? { kind } : {}) })}`) })
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center gap-3">
@@ -42,7 +43,9 @@ export default function Documents() {
             <span className="min-w-0 flex-1"><b className="block truncate text-sm">{d.title}</b><span className="block truncate text-xs text-muted">{d.patient.fullName} · {d.patient.patientNo}</span><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.createdAt)}{d.uploadedByName ? ` · ${d.uploadedByName}` : ''}</span></span>
           </button>
         ))}
-        {!isLoading && data.length === 0 && <p className="rounded-2xl bg-surface py-14 text-center text-sm text-muted md:col-span-2 xl:col-span-3">{q || kind ? 'No documents match.' : 'No documents yet. Scan a prescription or upload a report to start the record.'}</p>}
+        {isLoading && <Loading />}
+        {error && <div className="md:col-span-2 xl:col-span-3"><LoadError error={error} retry={() => void refetch()} what="The documents" /></div>}
+        {!isLoading && !error && data.length === 0 && <p className="rounded-2xl bg-surface py-14 text-center text-sm text-muted md:col-span-2 xl:col-span-3">{q || kind ? 'No documents match.' : 'No documents yet. Scan a prescription or upload a report to start the record.'}</p>}
       </div>
       {choosing && !patient && (
         <Modal title="Whose record is it for?" onClose={() => setChoosing(false)}>

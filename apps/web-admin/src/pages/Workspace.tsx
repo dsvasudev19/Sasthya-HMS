@@ -11,9 +11,9 @@ import NewPatientModal from '../components/NewPatientModal'
 import SetupCard from '../components/SetupCard'
 import { Avatar, Button } from '../components/ui'
 import { api } from '../lib/api'
-import { ageOf, fmtTime, rupees } from '../lib/format'
+import { ageText, fmtTime, rupees } from '../lib/format'
 
-interface Q { id: string; scheduledAt: string; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: 'IN_PERSON' | 'TELE'; tokenNo: number | null; reason: string | null; patient: { id: string; fullName: string; patientNo: string; dateOfBirth: string | null }; doctor: { fullName: string | null } | null; tele: { status: string; patientJoinedAt: string | null } | null }
+interface Q { id: string; scheduledAt: string; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: 'IN_PERSON' | 'TELE'; tokenNo: number | null; reason: string | null; patient: { id: string; fullName: string; patientNo: string; dateOfBirth: string | null; dobEstimated?: boolean }; doctor: { fullName: string | null } | null; tele: { status: string; patientJoinedAt: string | null } | null }
 interface Overview {
   date: string
   visits?: { total: number; cancelled: number; completed: number; waiting: number; inConsultation: number; scheduled: number; tele: number; yesterday: number; teleWaiting: number }
@@ -34,7 +34,7 @@ const SEV = { critical: 'border-red-200 bg-red-50 text-red-700', warning: 'borde
 
 function QueueCard({ a, onCheckIn, canCheckIn, clinical }: { a: Q; onCheckIn: (id: string) => void; canCheckIn: boolean; clinical: boolean }) {
   const nav = useNavigate()
-  const age = ageOf(a.patient.dateOfBirth)
+  const age = ageText(a.patient)
   const teleWaiting = a.channel === 'TELE' && a.tele?.patientJoinedAt && a.tele.status === 'WAITING'
   return (
     <div className={clsx('rounded-xl border bg-white p-3 shadow-sm', teleWaiting ? 'border-amber-300 ring-2 ring-amber-100' : 'border-line')}>
@@ -42,19 +42,19 @@ function QueueCard({ a, onCheckIn, canCheckIn, clinical }: { a: Q; onCheckIn: (i
         <Avatar name={a.patient.fullName} className="size-9 text-xs" />
         <div className="min-w-0 flex-1">
           <Link to={`/patients/${a.patient.id}`} className="block truncate text-sm font-semibold hover:underline">{a.patient.fullName}</Link>
-          <p className="truncate text-xs text-muted">{a.patient.patientNo}{age !== null ? ` · ${age} y` : ''} · {fmtTime(a.scheduledAt)}</p>
+          <p className="truncate text-xs text-muted">{a.patient.patientNo}{age ? ` · ${age}` : ''} · {fmtTime(a.scheduledAt)}</p>
         </div>
-        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-bold text-slate-600">#{a.tokenNo}</span>
+        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-xs font-bold text-slate-600">#{a.tokenNo}</span>
       </div>
       {a.reason && <p className="mt-2 truncate text-xs text-muted">{a.reason}</p>}
-      <div className="mt-2 flex items-center gap-2 text-[11px] text-muted">
+      <div className="mt-2 flex items-center gap-2 text-xs text-muted">
         {a.channel === 'TELE' && <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-1.5 py-0.5 font-semibold text-sky-700"><Video size={10} />Video</span>}
         {teleWaiting && <span className="font-semibold text-amber-700">Waiting in room</span>}
         {a.doctor?.fullName && <span className="truncate">Dr {a.doctor.fullName.replace(/^Dr\.?\s+/i, '')}</span>}
         <span className="ml-auto flex gap-1.5">
-          {a.status === 'SCHEDULED' && canCheckIn && a.channel === 'IN_PERSON' && <button onClick={() => onCheckIn(a.id)} className="rounded-md bg-brand-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-800">Check in</button>}
-          {clinical && a.status !== 'SCHEDULED' && <button onClick={() => nav(`/consult/${a.id}`)} className="rounded-md bg-brand-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-brand-800">{a.status === 'IN_PROGRESS' ? 'Continue' : 'Open'}</button>}
-          {clinical && a.status === 'SCHEDULED' && a.channel === 'TELE' && <button onClick={() => nav(`/consult/${a.id}`)} className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700">Open</button>}
+          {a.status === 'SCHEDULED' && canCheckIn && a.channel === 'IN_PERSON' && <button onClick={() => onCheckIn(a.id)} className="rounded-md bg-brand-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-800">Check in</button>}
+          {clinical && a.status !== 'SCHEDULED' && <button onClick={() => nav(`/consult/${a.id}`)} className="rounded-md bg-brand-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-800">{a.status === 'IN_PROGRESS' ? 'Continue' : 'Open'}</button>}
+          {clinical && a.status === 'SCHEDULED' && a.channel === 'TELE' && <button onClick={() => nav(`/consult/${a.id}`)} className="rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700">Open</button>}
         </span>
       </div>
     </div>
@@ -129,7 +129,7 @@ export default function Workspace() {
               <div className="grid gap-4 md:grid-cols-3">
                 {([['SCHEDULED', 'Scheduled', 'bg-slate-400'], ['CHECKED_IN', 'Waiting', 'bg-amber-400'], ['IN_PROGRESS', 'With the doctor', 'bg-brand-500']] as const).map(([s, label, dot]) => (
                   <div key={s} className="rounded-xl bg-surface p-3">
-                    <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-muted"><span className={clsx('size-2 rounded-full', dot)} />{label}<span className="ml-auto rounded-md bg-white px-1.5 py-0.5 text-[11px] text-ink ring-1 ring-line">{col(s).length}</span></p>
+                    <p className="mb-3 flex items-center gap-2 text-xs font-semibold text-muted"><span className={clsx('size-2 rounded-full', dot)} />{label}<span className="ml-auto rounded-md bg-white px-1.5 py-0.5 text-xs text-ink ring-1 ring-line">{col(s).length}</span></p>
                     <div className="max-h-[22rem] space-y-2 overflow-y-auto pr-0.5">
                       {col(s).map((a) => <QueueCard key={a.id} a={a} canCheckIn={can('appointments:write')} clinical={clinical} onCheckIn={(id) => checkIn.mutate(id)} />)}
                       {col(s).length === 0 && <p className="py-6 text-center text-xs text-muted">{isLoading ? 'Loading…' : 'Nobody here'}</p>}
@@ -161,7 +161,7 @@ export default function Workspace() {
                 <li key={t.id} className="flex items-start gap-2.5 rounded-lg px-1 py-1.5 hover:bg-surface">
                   <button onClick={() => finish.mutate(t.id)} className="mt-0.5 size-4 shrink-0 rounded border border-slate-300 hover:border-brand-600 hover:bg-brand-50" aria-label={`Mark "${t.title}" done`} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-sm">{t.title}</span><span className={clsx('text-xs', t.overdue ? 'font-semibold text-red-600' : 'text-muted')}>{t.patient?.fullName ? `${t.patient.fullName} · ` : ''}{t.dueAt ? (t.overdue ? 'Overdue' : `Due ${new Date(t.dueAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`) : 'No due date'}</span></span>
-                  {(t.priority === 'URGENT' || t.priority === 'HIGH') && <span className="rounded-md bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-600">{t.priority}</span>}
+                  {(t.priority === 'URGENT' || t.priority === 'HIGH') && <span className="rounded-md bg-red-50 px-1.5 py-0.5 text-xs font-bold text-red-600">{t.priority}</span>}
                 </li>
               ))}
               {tasks.data?.length === 0 && <li className="py-4 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-1" size={18} />No open tasks.</li>}

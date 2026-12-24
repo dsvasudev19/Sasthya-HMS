@@ -238,7 +238,7 @@ describe("care-context discovery", () => {
   });
 
   it("refuses to choose between two people who both fit", async () => {
-    const twin = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone })).body;
+    const twin = (await call(desk, "POST", "/patients", { fullName: "Rohan Sharma", gender: "MALE", dateOfBirth: "1992-06-15", phone, notDuplicate: true })).body;
     const n = sent.length;
     await ask();
     assert.equal(sent[n]!.result.patient, undefined); assert.match(sent[n]!.result.error!.message, /More than one/);

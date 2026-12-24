@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, before, describe, it } from "node:test";
+import { DEFAULT_ROLES, PERMISSION_CATALOG } from "@hms/auth";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
+
+/**
+ * Who may call what. Every staff route is listed under what it needs ("a|b": either is enough, "a & b": both), and every permission says which of
+ * the built-in roles have it. The test then calls every route as every role. A new route, or a role that gains or loses something, fails here until
+ * the table says so.
+ *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician
+ */
+const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH" };
+const EVERYONE = "OADNRPCHL";
+const HAS: Record<string, string> = {
+  "patients:read": EVERYONE, "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
+  "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
+  "clinical:read": "OADN", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
+  "documents:read": "OADNRHL", "documents:write": "OADNRL",
+  "cards:read": "OADNR", "cards:write": "OAR", "billing:read": "OAR", "billing:write": "OAR", "billing:refund": "OA", "billing:close": "OA",
+  "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
+  "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
+  "messages:read": "OAR", "messages:write": "OAR",
+  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
+  "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
+  "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
+};
+
+const ROUTES: Record<string, string> = {
+  // What everyone on the staff does for themselves, whatever their role.
+  "signed-in": "GET /me, GET /branches, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status",
+  "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf",
+  "patients:write": "PATCH /patients/:id, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
+  "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
+  "patients:export": "GET /exports/patient-data, GET /exports/patient-data/:set",
+  "appointments:read": "GET /appointments, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule",
+  "appointments:write": "POST /appointments, PATCH /appointments/:id",
+  "tele:conduct": "POST /appointments/:id/tele/start, POST /appointments/:id/tele/end",
+  "clinical:read": "GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf",
+  "clinical:read & abdm:write": "GET /consultations/:id/fhir",
+  "clinical:write": "PUT /appointments/:id/consultation, POST /appointments/:id/consultation/complete, PUT /patients/:id/clinical-profile, POST /appointments/:id/safety-check",
+  "clinical:safety": "POST /safety/rules, PATCH /safety/rules/:id, POST /safety/rules/:id/review",
+  "vitals:write": "PUT /appointments/:id/vitals, PUT /patients/:id/allergies",
+  "doctors:manage": "GET /doctor-profiles, PUT /doctor-profiles/:id, PUT /doctor-profiles/:id/schedule, POST /doctor-profiles/:id/leaves, DELETE /doctor-leaves/:id",
+  "documents:read": "GET /patients/:id/documents, GET /documents, GET /documents/:id/file",
+  "documents:write": "POST /patients/:id/documents, PATCH /documents/:id, DELETE /documents/:id",
+  "cards:read": "GET /card-plans, GET /cards, GET /cards/lookup, GET /cards/:id",
+  "cards:write": "POST /cards, POST /cards/:id/renew, POST /cards/:id/members",
+  "billing:read": "GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled",
+  "billing:write": "POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge",
+  "billing:refund": "POST /invoices/:id/refunds",
+  "billing:close": "PATCH /fee-items/:id, POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive",
+  "billing:read|er:treat|ot:write|ipd:write": "GET /charge-items",
+  "er:read": "GET /er/board, GET /er/visits, GET /er/visits/:id, GET /er/metrics",
+  "er:write": "POST /er/visits",
+  "er:write|er:treat": "PATCH /er/visits/:id, POST /er/visits/:id/act",
+  "er:treat|billing:read": "GET /er/visits/:id/charges",
+  "er:treat|billing:write": "POST /er/visits/:id/charges, PATCH /er/visits/:id/charges/:chargeId",
+  "ot:read": "GET /ot/theatres, GET /ot/schedule, GET /ot/surgeries/:id, GET /ot/utilisation",
+  "ot:write": "POST /ot/surgeries, PATCH /ot/surgeries/:id, POST /ot/surgeries/:id/act",
+  "ot:manage": "POST /ot/theatres, PATCH /ot/theatres/:id",
+  "ot:write|billing:read": "GET /ot/surgeries/:id/charges",
+  "ot:write|billing:write": "POST /ot/surgeries/:id/charges, PATCH /ot/surgeries/:id/charges/:chargeId",
+  "ipd:read": "GET /ipd/overview, GET /ipd/admissions, GET /ipd/admissions/:id, GET /ipd/admissions/:id/charges",
+  "ipd:read & clinical:read|insurance:write|ipd:discharge": "GET /ipd/admissions/:id/summary.pdf",
+  "ipd:write": "PATCH /ipd/beds/:id, POST /ipd/admissions, POST /ipd/admissions/:id/transfer, POST /ipd/admissions/:id/discharge",
+  "ipd:write|billing:write": "POST /ipd/admissions/:id/charges",
+  "ipd:manage": "POST /ipd/wards, PATCH /ipd/wards/:id, POST /ipd/wards/:id/beds",
+  "vitals:write|clinical:write": "POST /ipd/admissions/:id/notes",
+  "lab:read": "GET /lab/tests, GET /lab/settings, GET /lab/orders, GET /lab/orders/:id, GET /lab/stats, GET /lab/orders/:id/report.pdf, GET /lab/orders/:id/labels.pdf",
+  "lab:read & clinical:read|lab:write|lab:verify": "GET /lab/orders/:id/history",
+  "clinical:read|lab:write|lab:verify": "GET /lab/alerts, POST /lab/alerts/:id/acknowledge, POST /lab/alerts/:id/phone",
+  "lab:order": "POST /appointments/:id/lab-orders",
+  "lab:write": "POST /lab/orders, POST /lab/orders/:id/collect, POST /lab/orders/:id/sample-reject, PUT /lab/orders/:id/results, POST /lab/orders/:id/cancel",
+  "lab:verify": "POST /lab/orders/:id/release, POST /lab/orders/:id/amend",
+  "lab:catalogue": "POST /lab/tests, PATCH /lab/tests/:id, PUT /lab/tests/:id/ranges",
+  "pharmacy:read": "GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard",
+  "pharmacy:write": "POST /medicines, PATCH /medicines/:id, POST /pharmacy/receipts, POST /pharmacy/adjustments, POST /medicines/import",
+  "pharmacy:pos": "POST /pharmacy/dispense, GET /pos/shift, POST /pos/shifts/open, POST /pos/shifts/:id/close, POST /pos/sales, GET /pos/sales, GET /pos/sales/:id/receipt.pdf, GET /pos/sales/:id, GET /pharmacy/receivables, GET /pharmacy/receivables/:patientId, POST /pharmacy/receivables/:patientId/collect, POST /pos/safety-check",
+  "pharmacy:returns": "POST /pos/returns, GET /pos/returns",
+  "pharmacy:transfer": "POST /pharmacy/transfers",
+  "pharmacy:reports": "GET /pos/shifts, GET /pharmacy/reports/sales, GET /pharmacy/reports/stock-value, GET /pharmacy/reports/expiry",
+  "pharmacy:purchase": "GET /suppliers, POST /suppliers, PATCH /suppliers/:id, GET /suppliers/:id/ledger, POST /suppliers/:id/payments, GET /purchase-orders, GET /purchase-orders/:id, POST /purchase-orders, POST /purchase-orders/:id/order, POST /purchase-orders/:id/cancel, POST /purchase-orders/:id/close, GET /pharmacy/reorder-suggestions, GET /goods-receipts, POST /goods-receipts",
+  "insurance:read": "GET /insurance/payers, GET /patients/:id/policies, GET /insurance/claims, GET /insurance/summary, GET /insurance/claims/:id",
+  "insurance:write": "POST /patients/:id/policies, POST /insurance/claims, POST /insurance/claims/:id/act",
+  "insurance:manage": "POST /insurance/payers, PATCH /insurance/payers/:id",
+  "messages:read": "GET /messages, GET /messages/usage, GET /settings/messaging",
+  "messages:write": "POST /feedback/requests, POST /messages, POST /messages/:id/retry",
+  "roster:read": "GET /roster, GET /attendance",
+  "roster:manage": "POST /roster/shifts, DELETE /roster/shifts/:id, POST /leave/:id/decide",
+  "payouts:read": "GET /payouts/shares, GET /payouts/statement",
+  "payouts:manage": "PUT /payouts/shares, POST /payouts/approve, POST /payouts/:id/pay",
+  "settings:write": "PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config",
+  "abdm:read": "GET /abdm/facility-config",
+  "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
+  "roles:manage": "POST /roles, PATCH /roles/:id, DELETE /roles/:id, POST /team/:id/overrides, DELETE /team/:id/overrides/:oid",
+  "policies:manage": "GET /policies, POST /policies, PUT /policies/:id, DELETE /policies/:id, POST /policies/simulate",
+  "security:manage": "GET /security/policy, PUT /security/policy, POST /security/mfa/:identityId/reset",
+  "subscription:manage": "POST /subscription/plan, POST /subscription/invoices/:id/pay-link",
+  "branches:manage": "GET /branches/manage, POST /branches, PATCH /branches/:id",
+  "tasks:manage": "GET /tasks/suggestions",
+  "audit:read": "GET /audit",
+  "reports:read": "GET /analytics/report",
+  "executive:read": "GET /analytics/executive",
+  "feedback:read": "GET /feedback",
+  "exports:read": "GET /exports/reports, GET /exports/:report",
+  "exports:read & branches:all": "GET /exports/schedules/list, POST /exports/schedules, DELETE /exports/schedules/:id, POST /exports/schedules/:id/run, GET /exports/runs, GET /exports/runs/:id/download",
+};
+/** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
+const NOT_STAFF = /^(GET \/health|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
+
+const table = Object.entries(ROUTES).flatMap(([needs, list]) => list.split(", ").map((route) => ({ route, needs })));
+/** The roles that meet "a|b & c". */
+const allowed = (needs: string) => (needs === "signed-in" ? EVERYONE : [...EVERYONE].filter((r) => needs.split(" & ").every((any) => any.split("|").some((p) => (HAS[p] ?? "").includes(r)))).join(""));
+
+type App = Awaited<ReturnType<typeof makeApp>>;
+let app: App, T: Fixture;
+const tokens: Record<string, string> = {};
+const phone = newPhone();
+before(async () => {
+  app = await makeApp();
+  T = await makeTenant("matrix");
+  await admin.tenant.update({ where: { id: T.tenantId }, data: { planCode: "UNLIMITED" } });
+  for (const [letter, role] of Object.entries(ROLE)) tokens[letter] = await staffToken(app, (await addStaff(T, role, `Test ${role}`)).phone);
+});
+after(async () => { await cleanupTenant(T); await cleanupIdentities([phone]); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
+
+const url = (path: string) => path.replace(":type", "ER").replace(":set", "patients").replace(":report", "COLLECTIONS").replace(/:\w+/g, () => randomUUID());
+/** A request that cannot succeed: an empty form about records that do not exist. Only the door is being tested. */
+const knock = async (route: string, token?: string) => {
+  const [method, path] = route.split(" ") as ["GET" | "POST", string];
+  const res = await app.inject({ method, url: url(path), headers: token ? auth(token) : {}, ...(method === "GET" ? {} : { payload: {} }) });
+  return { status: res.statusCode, body: String(res.headers["content-type"]).includes("json") ? res.json() : {} };
+};
+
+describe("who may call what", () => {
+  it("lists every staff route, and each guard asks for what the table says", () => {
+    const real = app.routeCare.filter((r) => !NOT_STAFF.test(`${r.method} ${r.url}`));
+    const said = new Map(table.map((t) => [t.route, t.needs]));
+    assert.equal(said.size, table.length, "no route is listed twice");
+    assert.deepEqual(real.map((r) => `${r.method} ${r.url}`).filter((r) => !said.has(r)), [], "add these routes to the table, under the permission they need");
+    assert.deepEqual([...said.keys()].filter((r) => !real.some((x) => `${x.method} ${x.url}` === r)), [], "these routes no longer exist");
+    for (const r of real) assert.equal(r.needs.length ? r.needs.map((n) => n.join("|") || "signed-in").join(" & ") : "no guard", said.get(`${r.method} ${r.url}`), `${r.method} ${r.url}`);
+  });
+
+  it("the built-in roles hold exactly what the table says", () => {
+    assert.deepEqual(Object.keys(HAS).sort(), PERMISSION_CATALOG.map((p) => p.key).sort());
+    const real = (p: string) => Object.entries(ROLE).filter(([, key]) => { const g = DEFAULT_ROLES.find((r) => r.key === key)!.permissions; return g.includes("*") || g.includes(p); }).map(([l]) => l).join("");
+    assert.deepEqual(Object.fromEntries(Object.keys(HAS).map((p) => [p, real(p)])), HAS);
+  });
+
+  it("opens every route for the roles that need it, and for nobody else", async () => {
+    const wrong: string[] = [];
+    for (const { route, needs } of table) {
+      const may = allowed(needs);
+      for (const letter of EVERYONE) {
+        const r = await knock(route, tokens[letter]);
+        if (may.includes(letter) ? [401, 402, 403].includes(r.status) || (r.status >= 500 && r.status !== 503) /* 503: no payment gateway in this test */ : r.status !== 403 || r.body.code !== "PERMISSION") wrong.push(`${ROLE[letter]} on ${route}: ${r.status} ${JSON.stringify(r.body).slice(0, 120)}`);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  it("turns away strangers and patients from every one of them", async () => {
+    const patient = await patientToken(app, phone);
+    const wrong: string[] = [];
+    for (const { route } of table) {
+      if ((await knock(route)).status !== 401) wrong.push(`no sign-in: ${route}`);
+      if ((await knock(route, patient)).status !== 403) wrong.push(`a patient: ${route}`);
+    }
+    for (const r of app.routeCare.filter((x) => /^\/(platform|patient)\//.test(x.url) && !/otp/.test(x.url))) {
+      const got = await knock(`${r.method} ${r.url}`, tokens["O"]);
+      if (got.status !== 403) wrong.push(`hospital staff: ${r.method} ${r.url} ${got.status}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  it("says what was missing and who can help", async () => {
+    const r = await knock("POST /invoices/:id/refunds", tokens["R"]);
+    assert.equal(r.status, 403);
+    assert.match(r.body.error, /Your role does not include this: Refund money\. Test ADMIN and Test OWNER can do this/);
+    assert.equal(r.body.permission, "billing:refund");
+  });
+});

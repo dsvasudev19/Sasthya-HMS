@@ -132,7 +132,7 @@ export default function Doctors() {
             <div className="flex items-start gap-3">
               <span className="grid size-11 place-items-center rounded-full bg-brand-100 text-brand-800"><Stethoscope size={20} /></span>
               <div className="min-w-0 flex-1"><p className="font-semibold">{d.name}</p><p className="text-sm text-muted">{[d.specialty, d.qualification].filter(Boolean).join(' · ') || (d.hasProfile ? 'No specialty set' : 'No profile yet')}</p></div>
-              {!d.active && <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-semibold text-stone-600">Not booking</span>}
+              {!d.active && <span className="rounded-full bg-stone-200 px-2 py-0.5 text-xs font-semibold text-stone-600">Not booking</span>}
             </div>
             {d.hasProfile && <p className="mt-3 text-xs text-muted">Fee {d.feeInPersonPaise === null ? 'hospital default' : rupees(d.feeInPersonPaise)} · {d.slotMinutes}-minute slots · {d.schedules.length} weekly shifts{d.leaves.length ? ` · ${d.leaves.length} leave` : ''}</p>}
             <div className="mt-4 flex flex-wrap gap-2">

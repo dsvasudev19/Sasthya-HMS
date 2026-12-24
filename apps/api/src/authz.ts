@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import { can, deniedBy, effectivePermissions, type AccessOverride, type Condition, type Policy, type StaffClaims } from "@hms/auth";
+import { can, deniedBy, effectivePermissions, permissionLabel, type AccessOverride, type Condition, type Policy, type StaffClaims } from "@hms/auth";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { httpError } from "./util";
 
@@ -139,7 +139,30 @@ export function authorize(req: FastifyRequest, permission: string, attrs: Record
   if (denied) throw httpError(403, denied.message, { code: "POLICY", policy: denied.name });
 }
 
+/** The answer to someone who may not do something: what it takes, and who here can do it, so nobody is left at a closed door. */
+export async function refusal(req: FastifyRequest, permissions: string[]) {
+  const me = req.user as StaffClaims, mine = new Set(req.access?.allowed.map((b) => b.id));
+  const people = (await staffWith(me.tid, permissions[0]!)).filter((p) => p.id !== me.sub && p.name && p.branchIds.some((b) => mine.has(b))).map((p) => p.name!);
+  const who = people.length === 0 ? "Ask your administrator for access." : `${people.length > 2 ? `${people.slice(0, 2).join(", ")} and ${people.length - 2} more` : people.join(" and ")} can do this, or ask your administrator for access.`;
+  return { error: `Your role does not include this: ${permissionLabel(permissions[0]!)}. ${who}`, code: "PERMISSION", permission: permissions[0]! };
+}
+
+/** For a step inside a route that needs more than the route itself: the permission, then the hospital's policies, exactly as if it had its own address. */
+export async function need(req: FastifyRequest, permission: string, attrs: Record<string, unknown> = {}): Promise<void> {
+  if (!hasPermission(req, permission)) { const { error, ...extra } = await refusal(req, [permission]); throw httpError(403, error, extra); }
+  authorize(req, permission, attrs);
+}
+
+/** The same question without the refusal, for a step that is simply left out when the answer is no. */
+export const may = (req: FastifyRequest, permission: string, attrs: Record<string, unknown> = {}): boolean =>
+  hasPermission(req, permission) && !deniedBy(req.access!.policies, { permission, roles: req.access!.roles, attrs: { ...istParts(), branchCode: req.access!.branchCode, userId: (req.user as { sub?: string }).sub, ...attrs } });
+
 export const hasPermission = (req: FastifyRequest, permission: string) => !!req.access && can(req.access.permissions, permission);
+
+/** People who work on results and see them before they are released: the laboratory and whoever treats the patient. */
+export const seesResults = (req: FastifyRequest) => ["clinical:read", "lab:write", "lab:verify"].some((p) => hasPermission(req, p));
 
 /** Query filter for branch-scoped tables. */
 export const inScope = (req: FastifyRequest) => ({ branchId: { in: req.access!.branchIds } });
+/** Every branch the caller works in, whichever one is on screen: for what belongs to one patient rather than to today's desk. */
+export const inAnyBranch = (req: FastifyRequest) => ({ branchId: { in: req.access!.allowed.map((b) => b.id) } });

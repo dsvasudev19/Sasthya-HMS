@@ -3,6 +3,7 @@ import clsx from 'clsx'
 import { AlertTriangle, CheckCircle2, Phone, RefreshCw } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { drName, FLAG_LABEL, isCritical, refreshLab, when } from '../lib/lab'
 import type { LabAlert, LabFlag } from '../lib/types'
@@ -92,11 +93,19 @@ function AlertCard({ a, showPatient, onOpenOrder }: { a: LabAlert; showPatient: 
   )
 }
 
+interface Props { patientId?: string; orderId?: string; mine?: boolean; view?: 'open' | 'recent'; full?: boolean; onOpenOrder?: (orderId: string) => void }
+
 /**
  * Critical and corrected results that someone has to answer for. Inside a chart it shows one patient's and takes no room when
  * there is nothing; on the laboratory page it is the full list. If it cannot load it always says so: silence would read as "none".
  */
-export default function LabAlerts({ patientId, orderId, mine, view = 'open', full, onOpenOrder }: { patientId?: string; orderId?: string; mine?: boolean; view?: 'open' | 'recent'; full?: boolean; onOpenOrder?: (orderId: string) => void }) {
+export default function LabAlerts(props: Props) {
+  const { can } = useAuth()
+  // Results belong to the laboratory and to those who treat the patient. For anyone else there is nothing to show and nothing to ask the server.
+  return can('clinical:read', 'lab:write', 'lab:verify') ? <Alerts {...props} /> : null
+}
+
+function Alerts({ patientId, orderId, mine, view = 'open', full, onOpenOrder }: Props) {
   const query = new URLSearchParams({ view, ...(patientId ? { patientId } : {}), ...(mine ? { mine: 'true' } : {}) }).toString()
   const { data, isLoading, error, refetch } = useQuery({ queryKey: ['lab-alerts', query], queryFn: () => api<LabAlert[]>(`/lab/alerts?${query}`), refetchInterval: 30_000 })
   if (error) return (
