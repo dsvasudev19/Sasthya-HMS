@@ -4,7 +4,7 @@ import { AlertTriangle, CheckCircle2, Phone, RefreshCw } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { api } from '../lib/api'
+import { api, ApiError } from '../lib/api'
 import { drName, FLAG_LABEL, isCritical, refreshLab, when } from '../lib/lab'
 import type { LabAlert, LabFlag } from '../lib/types'
 import { Empty, Loading } from './States'
@@ -108,10 +108,10 @@ export default function LabAlerts(props: Props) {
 
 function Alerts({ patientId, orderId, mine, view = 'open', full, onOpenOrder }: Props) {
   const query = new URLSearchParams({ view, ...(patientId ? { patientId } : {}), ...(mine ? { mine: 'true' } : {}) }).toString()
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['lab-alerts', query], queryFn: () => api<LabAlert[]>(`/lab/alerts?${query}`), refetchInterval: 30_000 })
+  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['lab-alerts', query], queryFn: () => api<LabAlert[]>(`/lab/alerts?${query}`), refetchInterval: 30_000, networkMode: 'always' })
   if (error) return (
     <div role="alert" className="flex flex-wrap items-center gap-3 rounded-2xl bg-red-50 p-4 text-sm text-red-800 ring-1 ring-red-200">
-      <AlertTriangle size={16} /><span className="flex-1">Critical lab results could not be loaded. Ask the laboratory directly until this works. ({error.message})</span>
+      <AlertTriangle size={16} /><span className="flex-1">Critical lab results could not be loaded. Ask the laboratory directly until this works.{error instanceof ApiError && ` (${error.message})`}</span>
       <Button variant="ghost" size="sm" onClick={() => void refetch()}><RefreshCw size={14} /> Try again</Button>
     </div>
   )
