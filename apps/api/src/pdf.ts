@@ -1,4 +1,4 @@
-import PDFDocument from "pdfkit";
+import PDFDocument from "./pdfDoc";
 
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
@@ -86,7 +86,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     if (d.signed && d.qrPng) { pdf.image(d.qrPng, 44, foot - 6, { width: 64 }); pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(`Scan to verify\n${d.verifyCode ?? ""}`, 112, foot + 10); }
     pdf.moveTo(380, foot + 30).lineTo(551, foot + 30).lineWidth(0.6).strokeColor("#9ca3af").stroke();
     pdf.fillColor("#111").font("Helvetica-Bold").fontSize(9).text(d.doctor?.name ?? "", 380, foot + 34, { width: 171, align: "center" });
-    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.signed ? "Digitally signed on Swasthya HMS. Scan the code to confirm this prescription is genuine." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
+    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.signed ? "Completed by the doctor under their own sign-in. Scan the code to check that it came from this hospital. Not an electronic signature." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
     pdf.end();
   });
 }

@@ -153,6 +153,11 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
           m.template = ANY (${OPT_OUT_APPLIES}::text[]) AND coalesce((SELECT p.reminder_opt_out FROM hms.patients p WHERE p.tenant_id = m.tenant_id AND p.id = m.patient_id), false) AS opted_out`;
     });
     if (claimed.length === batch) out.more = true;
+    // A demonstration hospital (apps/api/src/demo.ts): its people are made up, so nothing leaves, whatever service is connected.
+    if (claimed.length && (await withTenant(db, t.id, (tx) => tx.tenantSetting.count({ where: { key: "demo" } })))) {
+      await withTenant(db, t.id, (tx) => tx.message.updateMany({ where: { id: { in: claimed.map((m) => m.id) }, status: "QUEUED" }, data: { status: "SKIPPED", sendingAt: null, error: "Not sent: this is a demonstration hospital" } }));
+      out.skipped += claimed.length; continue;
+    }
     const set = (id: string, data: Parameters<TenantTx["message"]["update"]>[0]["data"]) => withTenant(db, t.id, (tx) => tx.message.updateMany({ where: { id, status: "QUEUED" }, data }));
 
     let inARow = 0, stop: ProviderError | null = null;

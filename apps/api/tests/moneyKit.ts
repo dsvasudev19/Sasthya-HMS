@@ -34,12 +34,23 @@ export async function hospital(name: string) {
   const shift = (cash = 0, token = pharm) => ok(call(token, "POST", "/pos/shifts/open", { openingCashPaise: cash }));
   const today = async () => (await ok(call(owner, "GET", "/billing/collections"), 200));
   /** The stock ledger adds up to what is on the shelf, batch by batch. */
-  const ledgerHolds = async () => {
-    const off = await raw((tx) => tx.$queryRaw<{ batch_no: string; on_hand: number; moved: bigint }[]>`
-      SELECT b.batch_no, b.qty_on_hand AS on_hand, COALESCE(sum(m.qty), 0) AS moved FROM hms.stock_batches b LEFT JOIN hms.stock_movements m ON m.batch_id = b.id WHERE b.tenant_id = ${T.tenantId}::uuid GROUP BY b.id HAVING b.qty_on_hand <> COALESCE(sum(m.qty), 0)`);
-    assert.deepEqual(off, [], "every batch equals the sum of its movements");
-  };
+  const ledgerHolds = async () => assert.deepEqual((await raw((tx) => offBooks(tx, T.tenantId))).stock, [], "every batch equals the sum of its movements");
   const done = async () => { await cleanupTenant(T); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); };
   return { app, T, call, ok, raw, rec, doc, adm, owner, pharm, users: { adm: adminUser.id, owner: ownerUser.id, pharm: pharmUser.id }, patient, bill, deposit, medicine, shift, today, ledgerHolds, done, key: () => randomUUID() };
 }
 export type Hospital = Awaited<ReturnType<typeof hospital>>;
+
+/** Everything that has to be true of a hospital's money and stock at any moment: the rows for which it is not. */
+export const offBooks = async (tx: TenantTx, tenantId: string) => ({
+  bills: await tx.$queryRaw`SELECT i.invoice_no, i.total_paise, i.paid_paise, i.credited_paise, i.refunded_paise, i.status::text FROM hms.invoices i WHERE i.tenant_id = ${tenantId}::uuid AND NOT (
+      i.paid_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments p WHERE p.invoice_id = i.id) AND i.refunded_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.refunds r WHERE r.invoice_id = i.id)
+      AND i.paid_paise + i.credited_paise <= i.total_paise AND i.refunded_paise <= i.paid_paise AND i.paid_paise >= 0
+      AND (i.status <> 'VOID' OR i.paid_paise = 0) AND (i.status NOT IN ('UNPAID', 'PARTIAL') OR i.paid_paise + i.credited_paise < i.total_paise) AND (i.status <> 'PAID' OR i.paid_paise + i.credited_paise = i.total_paise))`,
+  deposits: await tx.$queryRaw`SELECT a.receipt_no FROM hms.patient_advances a WHERE a.tenant_id = ${tenantId}::uuid AND NOT (a.balance_paise = a.amount_paise - a.applied_paise - a.refunded_paise AND a.balance_paise >= 0
+      AND a.applied_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_allocations l WHERE l.advance_id = a.id) AND a.refunded_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_refunds x WHERE x.advance_id = a.id))`,
+  // What a bill took from deposits: payments of that kind less refunds that went back.
+  links: await tx.$queryRaw`SELECT i.invoice_no FROM hms.invoices i WHERE i.tenant_id = ${tenantId}::uuid AND (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_allocations l WHERE l.invoice_id = i.id)
+      <> (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments p WHERE p.invoice_id = i.id AND p.kind = 'ADVANCE') - (SELECT COALESCE(sum(amount_paise), 0) FROM hms.refunds r WHERE r.invoice_id = i.id AND r.kind = 'TO_ADVANCE')`,
+  stock: await tx.$queryRaw`SELECT b.batch_no, b.qty_on_hand, COALESCE(sum(m.qty), 0)::int AS moved FROM hms.stock_batches b LEFT JOIN hms.stock_movements m ON m.batch_id = b.id WHERE b.tenant_id = ${tenantId}::uuid GROUP BY b.id HAVING b.qty_on_hand <> COALESCE(sum(m.qty), 0)`,
+});
+export const IN_ORDER = { bills: [], deposits: [], links: [], stock: [] };

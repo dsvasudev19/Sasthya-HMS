@@ -1,20 +1,21 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { PLANS, effectivePlan, readOnlyReason, resolveFeatures, type Feature } from "@hms/billing-core";
 import type { Care } from "./care";
+import { isDemo, markDemoPaper } from "./demo";
 import { platformFlags } from "./flags";
 import { everUsed } from "./moduleUse";
 import { authenticate } from "./session";
 import type { PrismaClient } from "@hms/db";
 import { SharedCache } from "@hms/ops";
 
-export interface Info { overrides: Record<string, boolean>; maxSeats: number | null; maxBranches: number | null; kind: "HOSPITAL" | "CLINIC" | "PHARMACY"; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }
+export interface Info { overrides: Record<string, boolean>; maxSeats: number | null; maxBranches: number | null; kind: "HOSPITAL" | "CLINIC" | "PHARMACY"; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; /** Made-up data for showing the product (demo.ts). */ demo: boolean }
 /** The worker drops this too, when it suspends an account or lets it back in. */
 const cache = new SharedCache<Info>("tenant", 5_000);
 
 export const tenantInfo = (db: PrismaClient, tenantId: string): Promise<Info> => cache.get(tenantId, async () => {
   const t = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { kind: true, planCode: true, status: true, trialEndsAt: true, suspendedReason: true } });
-  const [ov, lim] = await Promise.all([db.tenantFeatureOverride.findMany({ where: { tenantId }, select: { feature: true, enabled: true } }), db.tenantLimits.findUnique({ where: { tenantId } })]);
-  return { ...t, overrides: Object.fromEntries(ov.map((o) => [o.feature, o.enabled])), maxSeats: lim?.maxSeats ?? null, maxBranches: lim?.maxBranches ?? null };
+  const [ov, lim, demo] = await Promise.all([db.tenantFeatureOverride.findMany({ where: { tenantId }, select: { feature: true, enabled: true } }), db.tenantLimits.findUnique({ where: { tenantId } }), isDemo(db, tenantId)]);
+  return { ...t, demo, overrides: Object.fromEntries(ov.map((o) => [o.feature, o.enabled])), maxSeats: lim?.maxSeats ?? null, maxBranches: lim?.maxBranches ?? null };
 });
 /** Everything this hospital can use right now: its plan, the trial, its kind, and the operator's switches. */
 export const featuresOf = (t: Info): Feature[] => resolveFeatures(effectivePlan(t), t.overrides, t.kind === "PHARMACY" ? ["pharmacy"] : []);
@@ -29,6 +30,13 @@ async function staffTenant(req: FastifyRequest): Promise<string | null> {
   const user = await authenticate(req);
   return user?.kind === "staff" ? user.tid : null;
 }
+
+/** Pages printed for a demonstration hospital say so (demo.ts). */
+export const demoPaper = (db: PrismaClient) => async (req: FastifyRequest) => {
+  if (req.method !== "GET") return;
+  const tid = await staffTenant(req);
+  if (tid && (await tenantInfo(db, tid)).demo) markDemoPaper();
+};
 
 const isRead = (req: FastifyRequest) => req.method === "GET" || req.method === "HEAD";
 const decided = new WeakMap<FastifyRequest, Promise<Care>>();

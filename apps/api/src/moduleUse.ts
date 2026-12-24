@@ -41,10 +41,10 @@ export async function everUsed(db: PrismaClient, tenantId: string, feature: Feat
 }
 
 /** What this hospital can use now, and what it can no longer add to but must still be able to open. */
-export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[] }> {
-  const features = featuresOf(await tenantInfo(db, tenantId));
+export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[]; demo: boolean }> {
+  const t = await tenantInfo(db, tenantId), features = featuresOf(t);
   const use = RECORD_MODULES.every((f) => features.includes(f)) ? [] : await moduleUse(db, tenantId);
-  return { features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
+  return { demo: t.demo, features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
 }
 
 /** Modules in use that a plan would lock, with the patients in the middle of something there: what an owner must know before a trial ends or a plan changes. */

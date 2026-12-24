@@ -27,6 +27,11 @@ const STILL_WORKS = 'Every record stays open. You can still take emergencies, tr
 
 /** The state of the hospital's Swasthya account. Everyone sees what they can and cannot do; the people who run the hospital are also told in good time what is coming. */
 export function AccountBanner() {
+  const { me } = useAuth()
+  return <>{me?.tenant.demo && <Notice tone="amber" icon={<AlertTriangle size={17} />}><b>Demonstration hospital.</b> Every person, number, result and bill here is made up. Do not enter anything about a real patient.</Notice>}<AccountState /></>
+}
+
+function AccountState() {
   const { me, can } = useAuth()
   const t = me?.tenant
   const runs = can('team:manage')

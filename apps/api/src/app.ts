@@ -8,7 +8,8 @@ import { configureSessions } from "./session";
 import { configureThrottle } from "./throttle";
 import type { AuthDeps } from "./authCodes";
 import jwt from "@fastify/jwt";
-import { readOnlyGate } from "./gates";
+import { demoPaper, readOnlyGate } from "./gates";
+import { startUnmarked } from "./demo";
 import type { StaffGuard } from "./guards";
 import { announced, createLogger, Metrics, type Logger } from "@hms/ops";
 import { randomUUID } from "node:crypto";
@@ -123,7 +124,9 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   // Every route that changes something says what it means for patients (care.ts). Kept as a list so a test can find one that does not.
   app.decorate("routeCare", []);
   app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD" && m !== "OPTIONS") app.routeCare.push({ method: m, url: r.url, care: r.config?.care, needs: [r.preHandler ?? []].flat().flatMap((g) => ("needs" in g ? [(g as StaffGuard).needs] : [])) }); });
+  app.addHook("onRequest", (_req, _reply, done) => startUnmarked(done));
   app.addHook("preHandler", readOnlyGate(db));
+  app.addHook("preHandler", demoPaper(db));
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, _req, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: "ValidationError", issues: err.issues });

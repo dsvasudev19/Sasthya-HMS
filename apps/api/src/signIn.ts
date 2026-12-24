@@ -16,7 +16,7 @@ declare module "fastify" {
 
 export const clientOf = (b: unknown): Client => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");
 
-export const tenantView = (m: { features: string[]; readOnlyFeatures: string[] }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
+export const tenantView = (m: { features: string[]; readOnlyFeatures: string[]; demo: boolean }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
   id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, handoverUntil: t.handoverUntil, ...m,
 });
 

@@ -7,6 +7,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --env-file=.env --env-file=../../packages/db/.env --test --test-concurrency=1 tests/*.test.ts",
     "documents": "tsx --env-file=.env src/documentsCli.ts",
+    "demo": "tsx --env-file-if-exists=.env --env-file-if-exists=../../packages/db/.env scripts/demo.ts",
     "build": "node ../../scripts/build-server.mjs api",
     "serve": "tsx --env-file=.env src/server.ts"
   },

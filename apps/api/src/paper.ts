@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import PDFDocument from "pdfkit";
+import PDFDocument from "./pdfDoc";
 
 /**
  * Text for printed bills in Noto Sans, so names in Hindi or Marathi and the rupee sign print as they should (PDF's built-in fonts have neither).

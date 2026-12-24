@@ -3,6 +3,7 @@ import multipart from "@fastify/multipart";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { patient, patientGuard } from "../guards";
+import { markDemoPaper } from "../demo";
 import { featuresOf, tenantInfo } from "../gates";
 import { labReport } from "../labReport";
 import { eachHospital, mayOpen, mySelf, patientWrites } from "../patientAccess";
@@ -39,6 +40,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   };
   const send = async (reply: FastifyReply, me: string, tenantId: string, what: What, id: string) => {
     const self = await mySelf(db, me, tenantId);
+    if ((await tenantInfo(db, tenantId)).demo) markDemoPaper();
     const of = await withTenant(db, tenantId, (tx) => check(tx, me, self.patientId, what, id));
     if (what === "lab") { const r = await labReport(db, tenantId, { id, patientId: of, status: "RELEASED" }, false); return inline(reply, "application/pdf", `lab-report-${r.orderNo}.pdf`, r.pdf); }
     if (what === "bill") { const b = await patientBillPdf(db, tenantId, id); return inline(reply, "application/pdf", `${b.name}.pdf`, b.pdf); }

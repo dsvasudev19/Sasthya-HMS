@@ -16,6 +16,8 @@ export interface Tenant {
   features: string[]
   /** Modules that are off but hold records: they can be opened, and care under way in them finished. */
   readOnlyFeatures: string[]
+  /** Made-up data for showing the product: every screen says so. */
+  demo?: boolean
 }
 export interface Branch { id: string; code: string; name: string }
 export interface Me {
