@@ -29,3 +29,6 @@ export { initials } from '@hms/ui-web'
 export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
 export const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '-'
+
+/** Where a bill came from, in words. */
+export const BILL_SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', ER: 'Emergency', OT: 'Day-care surgery', PHARMACY: 'Pharmacy', LAB: 'Laboratory', PACKAGE: 'Packages', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }

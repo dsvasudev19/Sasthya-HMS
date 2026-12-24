@@ -38,6 +38,7 @@
     "./access": "./src/access.ts",
     "./lab": "./src/lab.ts",
     "./push": "./src/push.ts",
-    "./money": "./src/money.ts"
+    "./money": "./src/money.ts",
+    "./migrate": "./scripts/migrate.ts"
   }
 }

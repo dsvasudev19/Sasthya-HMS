@@ -7,7 +7,7 @@ const date = (d: Date | string | null | undefined, tz = "Asia/Kolkata") => (d ? 
 const day = (d: Date | string | null | undefined) => date(d, "UTC");
 /** The built-in PDF font has no arrow or rupee sign. */
 const plain = (s: string) => s.replace(/→/g, "to").replace(/₹/g, "Rs ");
-const GREEN = "#14532d", MUTE = "#6b7280", L = 44, W = 507;
+const GREEN = "#0f5a5b", MUTE = "#6b7280", L = 44, W = 507;
 
 export interface Letterhead { name: string; address?: string | null; phone?: string | null; gstin?: string | null }
 type Pdf = InstanceType<typeof PDFDocument>;
@@ -47,7 +47,7 @@ function facts(pdf: Pdf, at: { y: number }, rows: [string, string | null | undef
   at.y += 6;
 }
 function table(pdf: Pdf, at: { y: number }, cols: { label: string; w: number; right?: boolean }[], rows: string[][]) {
-  const head = () => { pdf.rect(L, at.y, W, 18).fill("#ecfccb"); pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(8.5); let x = L + 4; for (const c of cols) { pdf.text(c.label, x, at.y + 5, { width: c.w - 6, align: c.right ? "right" : "left" }); x += c.w; } at.y += 22; pdf.font("Helvetica").fontSize(8.5).fillColor("#111"); };
+  const head = () => { pdf.rect(L, at.y, W, 18).fill("#e6f4f3"); pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(8.5); let x = L + 4; for (const c of cols) { pdf.text(c.label, x, at.y + 5, { width: c.w - 6, align: c.right ? "right" : "left" }); x += c.w; } at.y += 22; pdf.font("Helvetica").fontSize(8.5).fillColor("#111"); };
   room(pdf, at, 50); head();
   for (const r of rows) {
     const h = Math.max(...r.map((v, i) => pdf.heightOfString(plain(v), { width: cols[i]!.w - 6 })));

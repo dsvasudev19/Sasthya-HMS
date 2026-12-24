@@ -3,7 +3,7 @@ import clsx from 'clsx'
 import { AlertTriangle, CheckCircle2, Eye } from 'lucide-react'
 import { Donut, Kpi, LineChart, Panel, RankBars } from '../components/charts'
 import { api } from '../lib/api'
-import { fmtDate, rupees } from '../lib/format'
+import { BILL_SOURCE, fmtDate, rupees } from '../lib/format'
 
 interface Ex {
   asOf: string; daysIn: number
@@ -19,7 +19,6 @@ interface Ex {
   workforce: { rosteredToday: number; absentToday: number }
   insights: { level: 'good' | 'watch' | 'act'; title: string; detail: string }[]
 }
-const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', PHARMACY: 'Pharmacy', LAB: 'Laboratory', HEALTH_CARD: 'Health cards', IPD: 'Inpatient stays', MANUAL: 'Other bills' }
 const OUTCOME: Record<string, string> = { RECOVERED: 'Recovered', REFERRED: 'Referred', LAMA: 'Against advice', ABSCONDED: 'Absconded', DEATH: 'Death' }
 const delta = (v: number | null) => (v === null ? undefined : { value: v })
 const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
@@ -53,7 +52,7 @@ export default function Executive() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Panel title="Billing, last 30 days" className="lg:col-span-2"><LineChart labels={e.trend.map((t) => day(t.day))} series={[{ name: 'Billed', values: e.trend.map((t) => t.paise / 100) }]} format={(n) => rupees(n * 100)} height={200} /></Panel>
-        <Panel title="Where the money comes from"><Donut items={e.revenueBySource.map((s) => ({ label: SOURCE[s.source] ?? s.source, value: s.paise / 100 }))} format={(n) => rupees(n * 100)} centre="This month" /></Panel>
+        <Panel title="Where the money comes from"><Donut items={e.revenueBySource.map((s) => ({ label: BILL_SOURCE[s.source] ?? s.source, value: s.paise / 100 }))} format={(n) => rupees(n * 100)} centre="This month" /></Panel>
       </div>
 
       {ip.beds > 0 && (
