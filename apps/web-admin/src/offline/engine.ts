@@ -67,14 +67,14 @@ let lastContact = 0
 async function contact(force = false) {
   if (!computer || (!force && Date.now() - lastContact < 60_000)) return
   let r: { on: boolean; ended: boolean; keep: string[] }
-  try { r = await door('/offline/contact', { waiting: (await store.outbox()).length }) } catch (e) {
+  try { r = await door('/public/offline/contact', { waiting: (await store.outbox()).length }) } catch (e) {
     if (e instanceof ApiError && e.status === 401) { for (const p of await store.people()) await wipe(p.id, true); show({ problem: 'The hospital does not know this computer any more. Its stored lists were removed. Records that still wait here have to be entered by hand: tell your administrator.' }) }
     return
   }
   lastContact = Date.now()
   await store.patchMeta({ contactAt: Date.now(), clock: Date.now() })
   void navigator.serviceWorker.getRegistration().then((w) => w?.update()).catch(() => undefined)
-  for (const p of await store.people()) if (!r.keep.includes(p.id)) await wipe(p.id, true)
+  for (const p of await store.people()) if (!r.on || !r.keep.includes(p.id)) await wipe(p.id, true)
   // Records of people who cannot send them themselves go to the hospital's list, sealed as they are.
   const rows = await store.outbox(), stuck = rows.filter((x) => r.ended || !r.keep.includes(x.personId) || (me && x.personId !== me.id))
   await handIn(stuck)
@@ -83,7 +83,7 @@ async function contact(force = false) {
 }
 async function handIn(rows: store.OutRow[]) {
   for (let i = 0; i < rows.length; i += 20) {
-    const part = rows.slice(i, i + 20), r = await door<{ taken: string[]; refused: string[] }>('/offline/deposits', { entries: part.map((x) => ({ clientId: x.clientId, personId: x.personId, iv: toBase64(x.sealed.iv), data: toBase64(x.sealed.data) })) }).catch(() => null)
+    const part = rows.slice(i, i + 20), r = await door<{ taken: string[]; refused: string[] }>('/public/offline/deposits', { entries: part.map((x) => ({ clientId: x.clientId, personId: x.personId, iv: toBase64(x.sealed.iv), data: toBase64(x.sealed.data) })) }).catch(() => null)
     if (!r) return
     await store.tx('readwrite', (s) => { r.taken.forEach((c) => s.outbox.delete(c)) })
     if (r.refused.length) show({ problem: 'Some records on this computer could not be read by the server. Do not clear this browser. Tell your administrator.' })
@@ -143,6 +143,13 @@ export async function unlock(personId: string, pin: string): Promise<void> {
   await store.patchPerson(personId, { tries: 0 })
   opened = { key, pack: await openJson<Pack>(key, p.pack, `pack:${personId}`), person: { id: personId } }
   show({})
+}
+
+/** Another window of this computer has written something: this one shows it too. */
+async function reread() {
+  const o = opened, row = o && (await store.person(o.person.id)); if (!o) return
+  if (!row?.pack) return lock()
+  const pack = await openJson<Pack>(o.key, row.pack, `pack:${row.id}`); if (opened === o) { opened = { ...o, pack }; show({}) }
 }
 
 /** Writes one entry with the next number of this computer. On the disk, together with the changed lists, before anything is printed. */
@@ -210,7 +217,7 @@ let running = false
 export async function run() {
   if (running || !supported()) { if (!supported()) show({ ready: false }); return }
   running = true
-  other.onmessage = () => { void look() }
+  other.onmessage = () => { void look().then(reread) }
   window.addEventListener('offline', () => { if (view.ready) void check() })
   window.addEventListener('online', () => { if (view.ready) void check().then(refresh) })
   if (store.prepared()) { await look().catch(() => show({ ready: false })); if (view.ready) { void start(); await check() } }

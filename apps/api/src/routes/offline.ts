@@ -129,17 +129,18 @@ export default async function offlineRoutes(app: FastifyInstance, { db, secret }
   app.post("/offline/entries/:id/settle", { config: { care: "always" }, preHandler: staffGuard("offline:use", "offline:settle") }, async (req) => settleEntry(db, req, idParam.parse(req.params).id, settle.parse(req.body)));
 
   // ── the computer by itself, with nobody signed in ──
-  app.post("/offline/contact", { config: { care: "open" } }, async (req) => {
+  app.post("/public/offline/contact", { config: { care: "open" } }, async (req) => {
     const c = await computerAtDoor(db, req), { waiting } = z.object({ waiting: z.number().int().min(0).max(100_000) }).parse(req.body);
     const { s, people } = await withTenant(db, c.tenantId, async (tx) => {
       await tx.offlineComputer.update({ where: { id: c.id }, data: { waiting, lastContactAt: new Date() } });
       return { s: await offlineSettings(tx, c.tenantId), people: await tx.offlinePerson.findMany({ where: { computerId: c.id }, select: { identityId: true, sessionId: true } }) };
     });
+    // Who may still have something here. With the hospital's switch off nobody keeps lists, but these people can still send what they entered.
     const keep: string[] = [];
-    if (s.on && !c.endedAt) for (const p of people) if (await mayKeep(db, c.tenantId, p)) keep.push(p.identityId);
+    if (!c.endedAt) for (const p of people) if (await mayKeep(db, c.tenantId, p)) keep.push(p.identityId);
     return { now: new Date(), on: s.on && !c.endedAt, ended: !!c.endedAt, keep };
   });
-  app.post("/offline/deposits", { config: { care: "open" }, bodyLimit: 4 * 1024 * 1024 }, async (req) => {
+  app.post("/public/offline/deposits", { config: { care: "open" }, bodyLimit: 4 * 1024 * 1024 }, async (req) => {
     const c = await computerAtDoor(db, req);
     return deposit(db, secret, c, z.object({ entries: z.array(z.object({ clientId: z.string().uuid(), personId: z.string().uuid(), iv: z.string().max(40), data: z.string().max(200_000) })).min(1).max(50) }).parse(req.body).entries);
   });

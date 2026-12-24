@@ -26,6 +26,7 @@ export const PATIENT_TABLES = {
   diet_orders: "Diet orders", diet_servings: "Meals given and refused", diet_notes: "Diet notes", ambulance_trips: "Ambulance calls",
   audit_logs: "Audit trail",
   // The hospital's own books: its prices, stock, purchases and closed days, so that nothing has to stay behind.
+  offline_entries: "Records entered in internet cuts",
   lab_machines: "Laboratory analysers", lab_machine_codes: "Codes of laboratory analysers", lab_controls: "Control materials", lab_control_targets: "Targets of control materials", lab_control_results: "Values of control materials", lab_qc_notes: "Laboratory maintenance notes", icu_bundles: "Intensive care checklists", icu_devices: "Bedside devices", icu_device_beds: "Beds of bedside devices", fee_items: "Price list", wards: "Wards", beds: "Beds", suppliers: "Suppliers", purchase_orders: "Purchase orders", purchase_order_lines: "Purchase orders, by item", goods_receipts: "Medicines received", goods_receipt_lines: "Medicines received, by item", supplier_payments: "Payments to suppliers",
   stock_batches: "Stock, by batch", stock_movements: "Stock, every movement", pos_shifts: "Pharmacy shifts", daily_closings: "Days closed", doctor_payouts: "Doctors' payouts", accounting_exports: "Files for the accountant", payer_share_moves: "Parts of bills taken on by payers",
   // What the ids in the sheets above stand for.

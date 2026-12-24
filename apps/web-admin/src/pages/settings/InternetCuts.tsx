@@ -49,7 +49,7 @@ export default function InternetCuts() {
           </Table>)}
       </section>
       {ending && <ConfirmModal title={`Take ${ending.label} off the list?`} action="Take off the list" danger onClose={() => setEnding(null)} onConfirm={async () => { await api(`/offline/computers/${ending.id}`, { method: 'DELETE' }); await qc.invalidateQueries({ queryKey: ['offline-computers'] }); await check(); await look() }}><p>It gets nothing more, and removes what it holds the next time it has a connection. A computer that was stolen removes the lists by itself after {s.hours} hours, and they open only with a PIN.</p><p>Records that were entered there and not sent yet still arrive, for somebody to decide.</p></ConfirmModal>}
-      {off && <ConfirmModal title="Switch it off for the whole hospital?" action="Switch off" danger onClose={() => setOff(false)} onConfirm={async () => { await save.mutateAsync({ ...s, on: false }) }}><p>Every computer removes its stored lists at its next contact. Records that still wait there are sent first.</p></ConfirmModal>}
+      {off && <ConfirmModal title="Switch it off for the whole hospital?" action="Switch off" danger onClose={() => setOff(false)} onConfirm={async () => { await save.mutateAsync({ ...s, on: false }) }}><p>Every computer removes its stored lists at its next contact. Records that still wait there are sent when the person who entered them is signed in.</p></ConfirmModal>}
     </div>
   )
 }

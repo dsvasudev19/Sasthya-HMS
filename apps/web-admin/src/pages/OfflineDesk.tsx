@@ -152,7 +152,7 @@ function Arrive({ pack, person, visit, onBack, onDone }: { pack: Pack; person: P
   // Somebody registered in this cut is known here only by the entry that did it; a second visit for them would have nothing to hold on to.
   if (person?.after) return <Notice title={`${person.fullName} was registered in this cut and already has a visit.`}><Button size="sm" variant="ghost" onClick={onBack}>Back to the list</Button></Notice>
   return (
-    <form onSubmit={save} className="max-w-3xl space-y-5">
+    <form onSubmit={save} onInput={() => s.setError(null)} className="max-w-3xl space-y-5">
       <h2 className="text-base font-semibold">{person ? `Check in ${person.fullName}` : 'New patient'}</h2>
       {person ? <AllergyLine status={person.allergy.status} allergies={person.allergy.allergies.map((a) => a.text)} /> : (
         <div className="grid gap-4 sm:grid-cols-2">
@@ -194,7 +194,7 @@ function VitalsDesk({ pack }: { pack: Pack }) {
     <>
       {last && <div role="status" className="mb-4 rounded-2xl bg-brand-50 p-4 text-sm ring-1 ring-brand-200">Vitals of <b>{last.name}</b> are saved as <b>{last.e.localNo}</b>, with the time they were taken.</div>}
       {here.length === 0 ? <Empty>Nobody was checked in when the lists were stored. Patients checked in at another computer during the cut are not here: write their vitals on paper.</Empty> : (
-        <form onSubmit={save} className="max-w-3xl space-y-5">
+        <form onSubmit={save} onInput={() => s.setError(null)} className="max-w-3xl space-y-5">
           <Field label="Patient" required group><Select ariaLabel="Patient" value={id} onChange={setId} placeholder="Choose who is in front of you" options={here.map((x) => ({ value: x.id, label: name(x), hint: x.tokenNo ? `Token ${x.tokenNo}` : x.provisionalNo ?? undefined }))} /></Field>
           {who && <AllergyLine status={who.allergy.status} allergies={who.allergy.allergies.map((a) => a.text)} />}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">{READINGS.map(([k, label]) => <Field key={k} label={label}><input className={inputCls} inputMode="decimal" value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value.replace(/[^\d.]/g, '') })} /></Field>)}</div>
@@ -227,7 +227,7 @@ function Counter({ pack }: { pack: Pack }) {
   return (
     <>
       {last && <Done entry={last} what="Sold" onPrint={() => printHtml(salePaper(pack, last))} />}
-      <form onSubmit={save} className="grid gap-6 lg:grid-cols-[1fr_20rem]">
+      <form onSubmit={save} onInput={() => s.setError(null)} className="grid gap-6 lg:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <div><SearchBox value={q} onChange={setQ} label="Find a medicine" placeholder="Medicine name or barcode" />
             {t.length > 1 && <ul className="mt-2 divide-y divide-line rounded-2xl ring-1 ring-line">{found.length === 0 ? <li className="p-3 text-sm text-muted">Nothing in the stored stock matches.</li> : found.map((m) => <li key={m.id}><button type="button" onClick={() => put(m.id)} className="flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm outline-none hover:bg-surface focus-visible:bg-surface"><span className="min-w-0 flex-1"><b>{medName(m)}</b>{m.genericName && <span className="block text-xs text-muted">{m.genericName}</span>}</span><span className="text-xs text-muted">{inStock(m, day)} left{m.rack ? ` · ${m.rack}` : ''}</span><span className="tabular-nums">{rupees(m.pricePaise)}</span></button></li>)}</ul>}</div>

@@ -216,9 +216,9 @@ describe("a computer or a person that is gone", () => {
     return { clientId: e.clientId, personId, iv: Buffer.from(iv).toString("base64"), data: Buffer.from(await webcrypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: Buffer.from(e.clientId) }, k, Buffer.from(JSON.stringify(e)))).toString("base64") };
   };
   it("the computer's key opens nothing but its own door", async () => {
-    const r = await door("/offline/contact", { waiting: 2 });
+    const r = await door("/public/offline/contact", { waiting: 2 });
     assert.equal(r.statusCode, 200); assert.equal(r.json().on, true); assert.ok(r.json().keep.includes(H.T.receptionist.id));
-    assert.equal((await door("/offline/contact", { waiting: 0 }, "x".repeat(43))).statusCode, 401);
+    assert.equal((await door("/public/offline/contact", { waiting: 0 }, "x".repeat(43))).statusCode, 401);
     assert.equal((await H.app.inject({ method: "GET", url: "/patients", headers: { authorization: `Device ${H.T.tenantId}.${computer.key}` } })).statusCode, 401);
     assert.equal((await H.call(H.adm, "GET", "/offline/computers")).body[0].waiting, 2);
   });
@@ -226,11 +226,11 @@ describe("a computer or a person that is gone", () => {
     const gone = await addStaff(H.T, "RECEPTIONIST", "Gopal Gone"), t = await staffToken(H.app, gone.phone), key = (await pack(t)).body.key;
     const e = entry("ARRIVAL", { patient: { fullName: "Left Behind", phone: "9812300077", gender: "MALE", ageYears: 30 }, doctorId: null });
     await H.ok(H.call(H.owner, "DELETE" as "POST", `/team/${gone.id}`), 200).catch(() => admin.tenantMembership.deleteMany({ where: { identityId: gone.id } }));
-    assert.ok(!(await door("/offline/contact", { waiting: 1 })).json().keep.includes(gone.id));
+    assert.ok(!(await door("/public/offline/contact", { waiting: 1 })).json().keep.includes(gone.id));
     const s = await sealed(key, gone.id, e), other = { ...s, clientId: randomUUID() };
-    const r = await door("/offline/deposits", { entries: [s, other] });
+    const r = await door("/public/offline/deposits", { entries: [s, other] });
     assert.deepEqual(r.json(), { taken: [s.clientId], refused: [other.clientId] });
-    await door("/offline/deposits", { entries: [s] });
+    await door("/public/offline/deposits", { entries: [s] });
     const mine = (await H.call(H.adm, "GET", "/offline/entries")).body.entries.filter((x: { clientId: string }) => x.clientId === e.clientId);
     assert.equal(mine.length, 1); assert.equal(mine[0].reason, "PERSON_GONE"); assert.equal(mine[0].by, "Gopal Gone");
     const done = await apply(H.adm, mine[0].id, {});
@@ -240,7 +240,7 @@ describe("a computer or a person that is gone", () => {
     const c = await H.ok(H.call(H.adm, "POST", "/offline/computers", { label: "Old laptop" }));
     assert.equal((await H.app.inject({ method: "DELETE", url: `/offline/computers/${c.id}`, headers: { authorization: `Bearer ${H.adm}` } })).statusCode, 200);
     assert.equal((await pack(H.rec, c.key)).status, 410);
-    assert.deepEqual((({ on, ended, keep }) => ({ on, ended, keep }))((await door("/offline/contact", { waiting: 1 }, c.key)).json()), { on: false, ended: true, keep: [] });
+    assert.deepEqual((({ on, ended, keep }) => ({ on, ended, keep }))((await door("/public/offline/contact", { waiting: 1 }, c.key)).json()), { on: false, ended: true, keep: [] });
     const r = await send(H.rec, entry("ARRIVAL", { patient: { fullName: "Late Laila", phone: "9812300088", ageYears: 20 }, doctorId: null }, 30, c.code), c.key);
     assert.equal(r.reason, "COMPUTER_ENDED"); assert.equal((await apply(H.adm, r.id, {})).status, "DONE");
   });
