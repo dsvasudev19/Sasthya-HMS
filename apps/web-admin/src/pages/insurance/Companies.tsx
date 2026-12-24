@@ -1,3 +1,4 @@
+import { Table, numCls, rowCls } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -66,18 +67,13 @@ export default function Companies() {
         <>
           <div className="flex justify-end gap-2"><Button variant="ghost" disabled={csv.isPending} onClick={() => csv.mutate()}><Download size={15} /> Ageing (CSV)</Button>{add}</div>
           <Problem error={csv.error} />
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[740px] text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Company', 'Not on a statement', 'Not due yet', '1-30 days late', '31-60 days late', 'Over 60 days late', 'Owes you', 'Credit limit'].map((h, i) => <th key={h} className={i ? 'px-3 py-3 text-right' : 'px-3 py-3 text-left'}>{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line text-right">{rows.map((c) => (
-                <tr key={c.id} className="cursor-pointer hover:bg-surface" onClick={() => go(`/insurance/companies/${c.id}`)}>
-                  <td className="px-3 py-3 text-left"><button className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{c.name}</button><p className="mt-1 text-xs text-muted"><Pill className={CONTRACT[c.state].cls}>{CONTRACT[c.state].label}</Pill>{c.contractTo ? ` until ${fmtDay(c.contractTo)}` : ''}</p></td>
-                  <td className="px-3">{nil(c.ageing.unbilledPaise)}</td><td className="px-3">{nil(c.ageing.notDuePaise)}</td><td className="px-3">{nil(c.ageing.d30)}</td><td className="px-3">{nil(c.ageing.d60)}</td><td className={c.ageing.older ? 'px-3 font-semibold text-red-600' : 'px-3'}>{nil(c.ageing.older)}</td><td className="px-3 font-bold">{nil(c.ageing.totalPaise)}</td>
-                  <td className="px-3">{c.creditLimitPaise === null ? 'None' : rupees(c.creditLimitPaise)}{c.creditLimitPaise !== null && c.owedPaise > c.creditLimitPaise * 0.8 && <span className="block text-xs font-semibold text-amber-800">{c.owedPaise > c.creditLimitPaise ? 'over the limit' : 'nearly used'}</span>}</td>
+          <Table label="Companies" minWidth={740} head={['Company', { label: 'Not on a statement', right: true }, { label: 'Not due yet', right: true }, { label: '1 to 30 days late', right: true }, { label: '31 to 60 days late', right: true }, { label: 'Over 60 days late', right: true }, { label: 'Owes you', right: true }, { label: 'Credit limit', right: true }]}>{rows.map((c) => (
+                <tr key={c.id} className={rowCls} onClick={() => go(`/insurance/companies/${c.id}`)}>
+                  <td><button className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{c.name}</button><p className="mt-1 text-xs text-muted"><Pill className={CONTRACT[c.state].cls}>{CONTRACT[c.state].label}</Pill>{c.contractTo ? ` until ${fmtDay(c.contractTo)}` : ''}</p></td>
+                  <td className={numCls}>{nil(c.ageing.unbilledPaise)}</td><td className={numCls}>{nil(c.ageing.notDuePaise)}</td><td className={numCls}>{nil(c.ageing.d30)}</td><td className={numCls}>{nil(c.ageing.d60)}</td><td className={`${numCls} ${c.ageing.older ? 'font-semibold text-red-700' : ''}`}>{nil(c.ageing.older)}</td><td className={`${numCls} font-bold`}>{nil(c.ageing.totalPaise)}</td>
+                  <td className={numCls}>{c.creditLimitPaise === null ? 'None' : rupees(c.creditLimitPaise)}{c.creditLimitPaise !== null && c.owedPaise > c.creditLimitPaise * 0.8 && <span className="block text-xs font-semibold text-amber-800">{c.owedPaise > c.creditLimitPaise ? 'over the limit' : 'nearly used'}</span>}</td>
                 </tr>
-              ))}</tbody>
-            </table>
-          </div>
+              ))}</Table>
         </>
       )}
       {adding && <CompanyModal onClose={() => setAdding(false)} onSaved={(id) => go(`/insurance/companies/${id}`)} />}

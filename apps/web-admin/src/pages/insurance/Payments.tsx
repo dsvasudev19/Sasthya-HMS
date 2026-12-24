@@ -1,3 +1,4 @@
+import { Table, numCls } from '@hms/ui-web'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -107,8 +108,7 @@ export default function Payments() {
     <div className="space-y-3">
       {q.isLoading ? <Loading /> : q.error ? <LoadError what="Payments" error={q.error} retry={() => void q.refetch()} /> : !q.data?.length ? <Empty action={add}>When an insurer pays many claims in one transfer, record it here and match it claim by claim.</Empty> : (
         <><div className="flex justify-end">{add}</div>
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{['Date', 'From', 'Reference', 'Received', 'Tax deducted', 'Not matched', ''].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line">{q.data.map((r) => <tr key={r.id}><td className="px-4 py-3 text-muted">{fmtDay(r.receivedOn)}</td><td className="px-4 py-3 font-semibold">{r.payer.name}</td><td className="px-4 py-3">{r.reference}</td><td className="px-4 py-3">{rupees(r.amountPaise)}</td><td className="px-4 py-3">{r.tdsPaise ? rupees(r.tdsPaise) : '-'}</td><td className="px-4 py-3">{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? <Pill className="bg-amber-100 text-amber-800">{rupees(r.unmatchedPaise + r.unmatchedTdsPaise)}</Pill> : <span className="text-muted">All matched</span>}</td><td className="px-4 py-3 text-right"><Button variant="ghost" onClick={() => setOpen(r.id)}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? 'Match' : 'Open'}</Button></td></tr>)}</tbody></table></div></>
+          <Table label="Payments from insurers" minWidth={720} head={['Date', 'From', 'Reference', { label: 'Received', right: true }, { label: 'Tax deducted', right: true }, { label: 'Not matched', right: true }, { label: '', sr: 'Actions' }]}>{q.data.map((r) => <tr key={r.id}><td className="text-muted">{fmtDay(r.receivedOn)}</td><td className="font-semibold">{r.payer.name}</td><td>{r.reference}</td><td className={numCls}>{rupees(r.amountPaise)}</td><td className={numCls}>{r.tdsPaise ? rupees(r.tdsPaise) : '-'}</td><td className={numCls}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? <Pill className="bg-amber-100 text-amber-800">{rupees(r.unmatchedPaise + r.unmatchedTdsPaise)}</Pill> : <span className="text-muted">All matched</span>}</td><td className="text-right"><Button size="sm" variant="ghost" onClick={() => setOpen(r.id)}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? 'Match' : 'Open'}</Button></td></tr>)}</Table></>
       )}
       {adding && <NewPayment onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); setOpen(id) }} />}
       {open && <MatchModal id={open} onClose={() => setOpen(null)} />}

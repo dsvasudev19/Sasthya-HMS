@@ -130,6 +130,9 @@ describe("organization overview for the admin", () => {
     assert.ok(o.people.total >= 3 && o.seats.used >= 3 && o.seats.limit >= o.seats.used);
     assert.ok(o.access.roles.some((r: { key: string }) => r.key === "OWNER"));
     assert.ok(Array.isArray(o.branches) && o.branches.length >= 1 && Array.isArray(o.modules));
+    const b = o.branches[0], rep = (await call(adminTok, "GET", `/analytics/report?from=${o.from}&to=${o.to}`)).body;
+    assert.deepEqual([b.billedPaise, b.collectedPaise], [rep.money.billedPaise, rep.money.collectedPaise], "a branch's figures are the ones its report shows");
+    assert.equal((await call(adminTok, "GET", "/analytics/organization?from=2026-02-10&to=2026-02-01")).status, 400);
     assert.ok(!JSON.stringify(o).includes(T.receptionist.phone), "full phone numbers are not exposed");
     assert.equal((await call(nurse, "GET", "/analytics/organization")).status, 403);
     assert.equal((await call(other, "GET", "/analytics/organization")).status, 403, "and it is only ever this organization's own");

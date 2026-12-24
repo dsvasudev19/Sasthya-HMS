@@ -1,3 +1,4 @@
+import { PageHeader } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { ArrowLeft, Check, Circle, FileDown, FileUp, Paperclip, X } from 'lucide-react'
@@ -205,16 +206,12 @@ export default function ClaimPage() {
   const paper = (d: Detail['documents'][number]) => <span key={d.id} className="inline-flex items-center gap-1"><button className="inline-flex items-center gap-1 rounded text-sm font-medium text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-300 disabled:text-muted disabled:no-underline" disabled={!can('documents:read')} onClick={() => setDoc(d.document)}><Paperclip size={13} />{d.document.title}</button>{write && c.status !== 'CLOSED' && <button aria-label={`Take ${d.document.title} off the claim`} className="rounded p-1 text-muted hover:text-red-600 focus-visible:ring-2 focus-visible:ring-brand-300" onClick={() => setDrop(d.id)}><X size={13} /></button>}</span>
   return (
     <div className="space-y-5 pb-6">
-      {back}
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="mr-auto min-w-0">
-          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight">{c.claimNo} <Pill className={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Pill>{c.overLimit && <Pill className="bg-amber-100 text-amber-800">Over the sum insured</Pill>}</h1>
-          <p className="text-sm text-muted"><Link className="font-medium text-brand-700 hover:underline" to={`/patients/${c.patient.id}`}>{c.patient.fullName}</Link> · {c.patient.patientNo} · {c.payer.name} · {c.kind === 'CASHLESS' ? 'cashless' : 'reimbursement'}{c.payTo === 'PATIENT' ? ', paid to the patient' : ''}</p>
-        </div>
+      <PageHeader back={<Link to="/insurance" className="hover:text-ink hover:underline">Claims</Link>} title={<>{c.claimNo} <Pill className={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Pill>{c.overLimit && <Pill className="bg-amber-100 text-amber-800">Over the sum insured</Pill>}</>}
+        sub={<><Link className="font-medium text-brand-700 hover:underline" to={`/patients/${c.patient.id}`}>{c.patient.fullName}</Link> · {c.patient.patientNo} · {c.payer.name} · {c.kind === 'CASHLESS' ? 'cashless' : 'reimbursement'}{c.payTo === 'PATIENT' ? ', paid to the patient' : ''}</>}>
         <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate('summary')}><FileDown size={15} /> Claim letter</Button>
         {c.kind === 'CASHLESS' && <Button variant="ghost" disabled={print.isPending} onClick={() => print.mutate('preauth')}><FileDown size={15} /> Pre-auth form</Button>}
         {write && c.status !== 'CLOSED' && <Button variant="ghost" onClick={() => setModal('edit')}>Edit details</Button>}
-      </div>
+      </PageHeader>
       <Problem error={print.error} />
 
       {write && c.next.length > 0 && <section aria-label="Next step" className="flex flex-wrap items-center gap-2 rounded-2xl bg-surface p-3 ring-1 ring-line">{main.map((n) => <Button key={n} onClick={() => setStep(n)}>{STEPS[n]?.label ?? n}</Button>)}{rest.map((n) => <Button key={n} variant="ghost" onClick={() => setStep(n)}>{STEPS[n]?.label ?? n}</Button>)}</section>}

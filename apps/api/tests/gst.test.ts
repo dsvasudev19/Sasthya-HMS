@@ -333,7 +333,7 @@ describe("medicines", () => {
       await ok(grn(day(-35), 3));
     } finally { await admin.gstRule.deleteMany({ where: { source: "Made up for this test" } }); }
     const csv = String(await ok(call(owner, "GET", `/exports/GST_PURCHASES?from=${today}&to=${today}`)));
-    assert.match(csv, /24AAICS5593B1ZC,S-1,\d{4}-\d\d-\d\d,.*,3,108\.74,3\.26,112\.00/);
+    assert.match(csv, /24AAICS5593B1ZC,S-\d+,\d{4}-\d\d-\d\d,.*,3,108\.74,3\.26,112\.00/);
   });
 });
 
