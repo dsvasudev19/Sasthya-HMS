@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
 import type { TenantTx } from "@hms/db";
-import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, switchOn, type Fixture } from "./helpers";
 
 /**
  * Every route that names a record by its id is called with a record of another branch, and with one of another hospital. Records that belong to a
@@ -14,7 +14,7 @@ let app: App, T: Fixture, O: Fixture;
 /** boss: everything, in branch B where the records are. here: everything except other branches, in branch A. away: the owner of another hospital. */
 let boss = "", here = "", away = "", doctor = "";
 const id: Record<string, string> = {}, foreign: Record<string, string> = {};
-let branchB = "", mainBranch = "";
+let branchB = "", mainBranch = "", setOnShelf = "";
 const DAY = 86_400_000;
 const day = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 + n * DAY).toISOString().slice(0, 10);
 const inTenant = <R>(f: Fixture, fn: (tx: TenantTx) => Promise<R>) => admin.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`; return fn(tx); });
@@ -28,6 +28,7 @@ before(async () => {
   app = await makeApp();
   T = await makeTenant("sweep"); O = await makeTenant("sweep2");
   await admin.tenant.updateMany({ where: { id: { in: [T.tenantId, O.tenantId] } }, data: { planCode: "UNLIMITED" } });
+  await switchOn(T, "equipment", "cssd", "waste"); await switchOn(O, "equipment", "cssd", "waste");
   boss = await staffToken(app, (await addStaff(T, "OWNER", "Boss")).phone);
   away = await staffToken(app, (await addStaff(O, "OWNER", "Away")).phone);
   await admin.tenantRole.create({ data: { tenantId: T.tenantId, key: "ONE_BRANCH", name: "One branch", permissions: ALL_PERMISSIONS.filter((p) => p !== "branches:all") } });
@@ -84,6 +85,33 @@ before(async () => {
   id.surgery = (await make("/ot/surgeries", { theatreId: id.theatre, patientId: id.patient3, procedure: "Suturing", surgeonId: T.doctor.id, start: new Date(Date.now() + 1000).toISOString(), end: new Date(Date.now() + 3_600_000).toISOString() })).id;
   await make(`/ot/surgeries/${id.surgery}/act`, { action: "start" });
   id.surgeryCharge = (await make(`/ot/surgeries/${id.surgery}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
+  // Equipment: a machine with a plan, a job and a part, a second one whose condemning somebody else asked for, and an incident.
+  const other = await staffToken(app, (await addStaff(T, "ADMIN", "Other Admin")).phone);
+  id.asset = (await make("/equipment/assets", { name: "Boyle's machine", serialNo: "SW-1" })).id;
+  id.schedule2 = (await make(`/equipment/assets/${id.asset}/schedules`, { kind: "MAINTENANCE", title: "Service", every: 6, unit: "MONTH", nextDue: day(1) })).id;
+  id.schedule3 = (await make(`/equipment/assets/${id.asset}/schedules`, { kind: "CALIBRATION", title: "Calibrate", every: 1, unit: "MONTH", nextDue: day(1) })).id;
+  id.job = (await make(`/equipment/schedules/${id.schedule3}/work`, {})).id;
+  id.part = (await make(`/equipment/work/${id.job}/parts`, { name: "Valve", unitPaise: 100 })).parts[0].id;
+  id.asset2 = (await make("/equipment/assets", { name: "Old warmer" })).id;
+  id.condemnation = (await make(`/equipment/assets/${id.asset2}/condemn`, { reason: "Beyond repair", disposal: "SCRAP" }, other)).id;
+  id.incident = (await make("/equipment/incidents", { eventOn: day(0), eventKind: "NEAR_MISS", description: "The alarm did not sound", assetId: id.asset })).id;
+  const paper = "----q", sheet = Buffer.from(`--${paper}\r\nContent-Disposition: form-data; name="file"; filename="bill.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 bill\r\n--${paper}--\r\n`);
+  const bill = await app.inject({ method: "POST", url: `/equipment/assets/${id.asset}/documents`, headers: { ...auth(boss), "x-branch-id": branchB, "content-type": `multipart/form-data; boundary=${paper}` }, payload: sheet }); assert.equal(bill.statusCode, 201, bill.body);
+  id.assetPaper = bill.json().id;
+  // Sterile supply: a released load with a set that is out, a load that waits, and an implant on the operation.
+  id.steriliser = (await make("/cssd/sterilisers", { name: "Autoclave", method: "STEAM" })).id;
+  const set = async (name: string) => (await make("/cssd/sets", { name, contents: [{ name: "Forceps", quantity: 2 }], shelfLifeDays: 30 })) as { id: string; setNo: string };
+  const s1 = await set("Suture set"), s2 = await set("Dressing set"), s3 = await set("Minor set"); id.set = s1.id;
+  const load = await make("/cssd/cycles", { steriliserId: id.steriliser, setIds: [s1.id, s3.id] }); id.load = load.id;
+  await make(`/cssd/cycles/${load.id}/results`, { chemical: "PASS" }); await make(`/cssd/cycles/${load.id}/release`, {});
+  id.issue = (await make("/cssd/issues", { code: s1.setNo, toKind: "WARD", toName: "Ward B" })).id; setOnShelf = s3.setNo;
+  id.load2 = (await make("/cssd/cycles", { steriliserId: id.steriliser, setIds: [s2.id] })).id;
+  await make(`/cssd/cycles/${id.load2}/results`, { chemical: "PASS" });
+  id.surgeryItem = (await make(`/cssd/surgeries/${id.surgery}/items`, { kind: "IMPLANT", name: "Plate", lotNo: "LOT-1" })).items[0].id;
+  // Waste: a bag, one that has gone, and an accident.
+  const bag = async () => (await make("/waste/bags", { category: "RED", area: "Ward B", grams: 500 })).id as string;
+  id.bag = await bag(); id.handover = (await make("/waste/handovers", { bagIds: [await bag()], facility: "Sweep Treatment" })).id;
+  id.accident = (await make("/waste/accidents", { happenedAt: new Date().toISOString(), kind: "SPILL", area: "Ward B", sequence: "A bag burst" })).id;
   id.er = (await make("/er/visits", { patientLabel: "Unknown man", complaint: "Fall", triage: 3 })).id;
   id.erCharge = (await make(`/er/visits/${id.er}/charges`, { items: [{ feeItemId: id.fee }] })).charges[0].id;
 
@@ -156,6 +184,10 @@ before(async () => {
   foreign.payer = (await call(away, "POST", "/insurance/payers", { name: "Foreign Payer", kind: "TPA" })).body.id;
   foreign.fee = (await call(away, "POST", "/price-list", { name: "Foreign fee", pricePaise: 5 })).body.id;
   foreign.theatre = (await call(away, "POST", "/ot/theatres", { name: "Foreign OT" })).body.id;
+  const far = (await call(away, "POST", "/equipment/assets", { name: "Foreign lamp" })).body, more = (await call(away, "POST", "/equipment/assets", { name: "Second lamp" })).body, third = (await call(away, "POST", "/equipment/assets", { name: "Third lamp" })).body; void more;
+  foreign.asset = far.id; foreign.assetNo = third.assetNo; // the third number exists only there
+  foreign.set = (await call(away, "POST", "/cssd/sets", { name: "Foreign set", contents: [{ name: "Forceps", quantity: 1 }], shelfLifeDays: 7 })).body.id;
+  foreign.bag = (await call(away, "POST", "/waste/bags", { category: "RED", area: "Ward", grams: 10 })).body.id;
   foreign.plan = (await call(away, "GET", "/card-plans")).body[0].id;
   const w = (await call(away, "POST", "/ipd/wards", { name: "Foreign ward", kind: "GENERAL", dailyRatePaise: 1, bedCount: 1 })).body;
   foreign.bed = (await inTenant(O, (tx) => tx.bed.findFirstOrThrow({ where: { wardId: w.id } }))).id;
@@ -201,6 +233,18 @@ const rows: Row[] = [
   ["POST /ipd/admissions/:id/transfer", "admission", "branch", () => ({ bedId: id.bed3, reason: "Near the window" })], ["PATCH /ipd/beds/:id", "bed", "branch", () => ({ status: "CLEANING" })], ["PATCH /ipd/wards/:id", "ward", "branch", () => ({ name: "Ward Bee" })], ["POST /ipd/wards/:id/beds", "ward", "branch", () => ({ count: 1 })],
   ["POST /package-sales/:id/admission", "packageSale", "branch", () => ({ admissionId: id.admission })], ["GET /ipd/admissions/:id/account", "admission", "branch"], ["GET /ipd/admissions/:id/interim-bill.pdf", "admission", "branch"],
   ["POST /ipd/admissions/:id/discharge", "admission", "branch", () => ({ type: "RECOVERED", summary: { diagnosis: "Fever, better" } })], ["POST /ipd/admissions/:id/bill", "admission", "branch", () => ({})],
+  // equipment
+  ["GET /equipment/assets/:id", "asset", "branch"], ["GET /equipment/assets/:id/label.pdf", "asset", "branch"], ["PATCH /equipment/assets/:id", "asset", "branch", () => ({ location: "OT 1" })], ["POST /equipment/assets/:id/schedules", "asset", "branch", () => ({ kind: "MAINTENANCE", title: "Clean the filter", every: 1, unit: "WEEK", nextDue: day(3) })],
+  ["GET /equipment/documents/:id/file", "assetPaper", "branch"], ["DELETE /equipment/documents/:id", "assetPaper", "branch", () => ({ reason: "Wrong bill" })], ["PATCH /equipment/schedules/:id", "schedule2", "branch", () => ({ every: 3 })], ["POST /equipment/schedules/:id/work", "schedule2", "branch", () => ({})],
+  ["GET /equipment/work/:id", "job", "branch"], ["POST /equipment/work/:id/parts", "job", "branch", () => ({ name: "Hose", unitPaise: 100 })], ["DELETE /equipment/work/:id/parts/:partId", "job,part", "branch"], ["POST /equipment/work/:id/act", "job", "branch", () => ({ action: "start" })],
+  ["POST /equipment/assets/:id/status", "asset", "branch", () => ({ status: "DOWN", reason: "Leaks" })], ["POST /equipment/assets/:id/condemn", "asset", "branch", () => ({ reason: "Too old", disposal: "SCRAP" })], ["POST /equipment/condemnations/:id/decide", "condemnation", "branch", () => ({ approve: true })],
+  ["GET /equipment/incidents/:id", "incident", "branch"], ["GET /equipment/incidents/:id/form.pdf", "incident", "branch"], ["PATCH /equipment/incidents/:id", "incident", "branch", () => ({ serious: true })], ["POST /equipment/incidents/:id/sent", "incident", "branch", () => ({ sentOn: day(0) })],
+  // sterile supply
+  ["GET /cssd/sets/:id", "set", "branch"], ["GET /cssd/sets/:id/label.pdf", "set", "branch"], ["PATCH /cssd/sets/:id", "set", "branch", () => ({ department: "Surgery" })], ["PATCH /cssd/sterilisers/:id", "steriliser", "branch", () => ({ name: "Autoclave 1" })], ["GET /cssd/cycles/:id", "load", "branch"],
+  ["GET /cssd/surgeries/:id", "surgery", "branch"], ["POST /cssd/surgeries/:id/sets", "surgery", "branch", () => ({ code: setOnShelf })], ["POST /cssd/surgeries/:id/items", "surgery", "branch", () => ({ kind: "CONSUMABLE", name: "Mesh" })], ["POST /cssd/items/:id/strike-out", "surgeryItem", "branch", () => ({ reason: "Wrong lot" })],
+  ["POST /cssd/issues/:id/return", "issue", "branch", () => ({ state: "COMPLETE" })], ["POST /cssd/cycles/:id/release", "load2", "branch", () => ({})], ["POST /cssd/cycles/:id/results", "load2", "branch", () => ({ chemical: "PASS" })], ["POST /cssd/cycles/:id/recall", "load2", "branch", () => ({ reason: "Wet packs" })],
+  // waste
+  ["GET /waste/bags/:id/label.pdf", "bag", "branch"], ["POST /waste/bags/:id/strike-out", "bag", "branch", () => ({ reason: "Weighed twice" })], ["GET /waste/handovers/:id", "handover", "branch"], ["PATCH /waste/accidents/:id", "accident", "branch", () => ({ prevention: "Two bags" })],
   // laboratory
   ["GET /lab/orders/:id", "labOrder", "branch"], ["GET /lab/orders/:id/history", "labOrder", "branch"], ["GET /lab/orders/:id/labels.pdf", "labOrder", "branch"], ["GET /lab/orders/:id/report.pdf", "labCritical", "branch"], ["POST /lab/orders/:id/collect", "labOrder", "branch", () => ({})],
   ["PUT /lab/orders/:id/results", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 4.1, expectedRevision: 1 }], reason: "Read again" })], ["POST /lab/orders/:id/release", "labCritical", "branch", () => ({})], ["POST /lab/orders/:id/amend", "labCritical", "branch", () => ({ results: [{ itemId: id.labItem, resultValue: 5 }], reason: "Mixed up" })],
@@ -242,6 +286,7 @@ const rows: Row[] = [
 ];
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
+  "POST /equipment/assets/:id/documents": "a file upload; equipment.test.ts", "GET /equipment/export/:sheet": "names a sheet; equipment.test.ts", "GET /waste/export/:sheet": "names a sheet; waste.test.ts",
   "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
   "GET /exports/patient-data/:set": "names a list, not a record", "GET /exports/:report": "names a report; branch scope is in chairman.test.ts",
   "GET /patients/:id/packages": "a list that is empty for a stranger, below", "GET /pos/patients/:id/packages": "a list that is empty for a stranger, below",
@@ -288,7 +333,7 @@ describe("a record is found only where it belongs", () => {
     // The bills and visits of a patient who also goes to another branch stay with that branch.
     const seen = (await call(here, "GET", `/patients/${id.patient}`)).body;
     assert.deepEqual([seen.fullName, seen.appointments.length, seen.invoices.length, seen.outstandingPaise], ["Sweep Patient", 0, 0, 0]);
-    for (const u of ["/appointments", "/invoices", "/lab/orders", "/ipd/admissions", "/er/visits", "/purchase-orders", "/goods-receipts", "/pos/sales"]) assert.deepEqual((await call(here, "GET", u)).body, [], u);
+    for (const u of ["/appointments", "/invoices", "/lab/orders", "/ipd/admissions", "/er/visits", "/purchase-orders", "/goods-receipts", "/pos/sales", "/equipment/assets", "/equipment/work", "/equipment/incidents", "/cssd/sets", "/cssd/cycles", "/cssd/issues", "/waste/handovers", "/waste/accidents"]) assert.deepEqual((await call(here, "GET", u)).body, [], u);
   });
 
   it("refuses ids of another hospital inside a form", async () => {
@@ -309,6 +354,8 @@ describe("a record is found only where it belongs", () => {
       ["POST", "/insurance/remittances", { payerId: foreign.payer, reference: "UTR-F", amountPaise: 1, receivedOn: day(0) }], ["POST", `/companies/${id.company}/bills`, { patientId: foreign.patient, memberId: id.member, lines: [{ description: "x", unitPaise: 1 }] }], ["PUT", `/companies/${id.company}/rates`, { rates: [{ feeItemId: foreign.fee, discountPercent: 5 }] }],
       ["POST", `/companies/${id.company}/members`, { members: [{ employeeNo: "F1", fullName: "Foreign", patientId: foreign.patient }] }], ["POST", "/packages", { code: "FGN", name: "Foreign package", kind: "CHECKUP", pricePaise: 1, items: [{ kind: "FEE", feeItemId: foreign.fee }] }], ["POST", "/packages", { code: "FGN", name: "Foreign package", kind: "CHECKUP", pricePaise: 1, items: [{ kind: "LAB_TEST", labTestId: foreign.labTest }] }],
       ["POST", `/patients/${foreign.patient}/packages`, { packageId: id.package }],
+      ["POST", "/equipment/assets", { name: "Lamp", theatreId: foreign.theatre, stopsTheatre: true }], ["POST", "/equipment/incidents", { eventOn: day(0), eventKind: "NEAR_MISS", description: "The alarm did not sound", patientId: foreign.patient }], ["POST", "/equipment/incidents", { eventOn: day(0), eventKind: "NEAR_MISS", description: "The alarm did not sound", assetId: foreign.asset }], ["POST", "/equipment/faults", { code: foreign.assetNo, problem: "Broken", unusable: true }],
+      ["POST", `/equipment/assets/${id.asset}/schedules`, { kind: "MAINTENANCE", title: "Service", every: 1, unit: "MONTH", nextDue: day(1), assignedTo: foreign.doctor }], ["POST", "/cssd/sterilisers", { name: "Oven", method: "DRY_HEAT", assetId: foreign.asset }], ["POST", "/cssd/cycles", { steriliserId: id.steriliser, setIds: [foreign.set] }], ["POST", `/cssd/surgeries/${id.surgery}/items`, { kind: "CONSUMABLE", name: "Mesh", feeItemId: foreign.fee }], ["POST", "/waste/handovers", { bagIds: [foreign.bag], facility: "Sweep Treatment" }],
       ["POST", "/feedback/requests", { patientId: foreign.patient }], ["POST", "/feedback/requests", { patientId: id.patient, doctorId: foreign.doctor }], ["POST", "/messages", { patientId: foreign.patient, text: "Hello" }],
       ["POST", "/tasks", { title: "Call", patientId: foreign.patient }], ["POST", "/tasks", { title: "Call", assignedTo: foreign.doctor }], ["PATCH", `/tasks/${id.task}`, { assignedTo: foreign.doctor }],
       ["POST", "/roster/shifts", { identityId: foreign.doctor, date: day(3), startTime: "09:00", endTime: "17:00" }], ["PUT", "/payouts/shares", { doctorId: foreign.doctor, source: "CONSULTATION", percent: 10, effectiveFrom: "2026-01-01" }],

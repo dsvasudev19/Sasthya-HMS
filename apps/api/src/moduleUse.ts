@@ -5,6 +5,14 @@ import { featuresOf, tenantInfo } from "./gates";
 export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
 
 const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging"];
+/** Modules that are in no plan. Most hospitals never have them, so they are looked at by themselves and cost the others nothing. */
+const ADD_ONS: Feature[] = ["equipment", "cssd", "waste"];
+const label = (feature: Feature) => FEATURE_CATALOG.find((f) => f.key === feature)!.label;
+async function addOnUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
+  const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Record<string, boolean>[]>`SELECT EXISTS (SELECT 1 FROM hms.assets) OR EXISTS (SELECT 1 FROM hms.device_events) AS equipment,
+    EXISTS (SELECT 1 FROM hms.instrument_sets) OR EXISTS (SELECT 1 FROM hms.surgery_items) AS cssd, EXISTS (SELECT 1 FROM hms.waste_bags) OR EXISTS (SELECT 1 FROM hms.waste_accidents) AS waste`);
+  return ADD_ONS.map((feature) => ({ feature, label: label(feature), holdsRecords: !!r![feature], activePatients: 0 }));
+}
 
 /** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
 export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
@@ -28,15 +36,14 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
     EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
     EXISTS (SELECT 1 FROM hms.messages) AS messaging`);
-  return RECORD_MODULES.map((feature) => ({
-    feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
-  }));
+  return [...RECORD_MODULES.map((feature) => ({ feature, label: label(feature), holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0) })), ...(await addOnUse(db, tenantId))];
 }
 
 /** What this hospital can use now, and what it can no longer add to but must still be able to open. */
 export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[] }> {
   const features = featuresOf(await tenantInfo(db, tenantId));
-  const use = RECORD_MODULES.every((f) => features.includes(f)) ? [] : await moduleUse(db, tenantId);
+  const have = (list: Feature[]) => list.every((f) => features.includes(f));
+  const use = !have(RECORD_MODULES) ? await moduleUse(db, tenantId) : have(ADD_ONS) ? [] : await addOnUse(db, tenantId);
   return { features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
 }
 

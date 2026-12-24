@@ -3,10 +3,11 @@ import { createBlobs, createFileStore, type Blobs, type SealedStore } from "./st
 
 /** Every stored file of every hospital, a page at a time, whatever the hospital's status: papers outlive the account. */
 export async function* storedKeys(db: PrismaClient, page = 200): AsyncGenerator<string> {
-  for (const t of await db.tenant.findMany({ select: { id: true }, orderBy: { id: "asc" } })) {
+  for (const t of await db.tenant.findMany({ select: { id: true }, orderBy: { id: "asc" } })) for (const kind of ["patients", "equipment"] as const) {
     let after: string | undefined;
     for (;;) {
-      const rows = await withTenant(db, t.id, (tx) => tx.patientDocument.findMany({ select: { id: true, storageKey: true }, orderBy: { id: "asc" }, take: page, ...(after ? { cursor: { id: after }, skip: 1 } : {}) }));
+      const next = { select: { id: true, storageKey: true }, orderBy: { id: "asc" as const }, take: page, ...(after ? { cursor: { id: after }, skip: 1 } : {}) };
+      const rows = await withTenant(db, t.id, (tx) => (kind === "patients" ? tx.patientDocument.findMany(next) : tx.assetDocument.findMany(next)));
       for (const r of rows) yield r.storageKey;
       if (rows.length < page) break;
       after = rows.at(-1)!.id;

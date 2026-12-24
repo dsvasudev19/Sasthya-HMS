@@ -34,8 +34,8 @@ describe("what a plan or an unpaid invoice may block", () => {
       "POST /ipd/admissions/:id/notes", "POST /ipd/admissions/:id/transfer", "POST /ipd/admissions/:id/discharge", "PATCH /ipd/beds/:id", "POST /ot/surgeries/:id/act", "POST /lab/orders/:id/collect", "PUT /lab/orders/:id/results", "POST /lab/orders/:id/release", "POST /invoices/:id/payments"])
       assert.equal(care.get(r), "always", r);
     for (const r of ["POST /ipd/wards", "POST /ot/theatres", "POST /appointments", "POST /team", "POST /lab/tests", "POST /medicines", "POST /patients/import", "POST /messages"]) assert.equal(care.get(r), "normal", r);
-    // These depend on whether the patient is already in the hospital's care; tests/continuity.test.ts proves both answers.
-    assert.deepEqual(list((r) => typeof r.care === "function"), ["PATCH /appointments/:id", "POST /appointments/:id/lab-orders", "POST /ipd/admissions", "POST /lab/orders", "POST /ot/surgeries", "POST /patients", "POST /patients/:id/advances", "POST /patients/:id/documents", "POST /pharmacy/dispense", "POST /pos/sales"]);
+    // These depend on whether the patient is already in the hospital's care; tests/continuity.test.ts proves both answers. For equipment, sterile supply and waste it depends on whether the module is on; tests/equipment.test.ts.
+    assert.deepEqual(list((r) => typeof r.care === "function"), ["PATCH /appointments/:id", "POST /appointments/:id/lab-orders", "POST /cssd/issues", "POST /cssd/surgeries/:id/items", "POST /cssd/surgeries/:id/sets", "POST /equipment/faults", "POST /equipment/incidents", "POST /ipd/admissions", "POST /lab/orders", "POST /ot/surgeries", "POST /patients", "POST /patients/:id/advances", "POST /patients/:id/documents", "POST /pharmacy/dispense", "POST /pos/sales", "POST /waste/accidents", "POST /waste/bags", "POST /waste/handovers", "PUT /waste/needle-sticks"]);
     // Nothing that hospital staff do may claim to be outside the gates.
     assert.deepEqual(list((r) => r.care === "open" && !/^\/(auth|platform|patient|public|webhooks)\//.test(r.url)), ["POST /signup"]);
   });

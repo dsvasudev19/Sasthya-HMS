@@ -1,11 +1,12 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
 import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
-import { featureGate } from "../gates";
+import { theatreStops } from "../equipment";
+import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { inUse, noteView } from "../patients";
 import { httpError } from "../util";
@@ -52,6 +53,9 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     throw httpError(409, `${why} from ${t(clash.scheduledStart)} to ${t(clash.scheduledEnd)}`);
   };
 
+  /** Whether this hospital keeps its equipment here, so that a machine marked out of order counts. */
+  const watched = async (req: FastifyRequest) => featuresOf(await tenantInfo(db, staff(req).tid)).includes("equipment");
+
   const input = z.object({
     theatreId: z.string().uuid(), patientId: z.string().uuid(), admissionId: z.string().uuid().optional(), procedure: z.string().trim().min(3).max(200), surgeonId: z.string().uuid(), anaesthetistId: z.string().uuid().optional(),
     start: when, end: when, notes: z.string().trim().max(1000).optional(),
@@ -78,7 +82,8 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       rows: await tx.surgery.findMany({ where: { ...inScope(req), scheduledStart: { gte: from, lt: to } }, include: { patient: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: { scheduledStart: "asc" } }),
     }));
     const who = await names(rows.flatMap((r) => [r.surgeonId, r.anaesthetistId]));
-    return { from, to, theatres, surgeries: rows.map((r) => ({ ...r, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
+    const equipmentDown = (await watched(req)) ? await withTenant(db, staff(req).tid, (tx) => theatreStops(tx, theatres.map((t) => t.id))) : [];
+    return { from, to, theatres, equipmentDown, surgeries: rows.map((r) => ({ ...r, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
   });
 
   app.post("/ot/surgeries", { ...write, config: { care: inHouseCare } }, async (req, reply) => {
@@ -118,9 +123,10 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
 
   app.post("/ot/surgeries/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
+    const i = z.object({ action: z.enum(["start", "complete", "cancel", "postpone"]), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField, /** Why the operation starts although something the theatre needs is out of order. */ equipmentReason: z.string().trim().min(3).max(300).optional() }).parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
+    const checksEquipment = i.action === "start" && (await watched(req));
     return withTenant(db, tenantId, async (tx) => {
       const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } } } });
       if (!s) throw httpError(404, "Surgery not found");
@@ -129,7 +135,14 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       const must = (ok: boolean, m: string) => { if (!ok) throw httpError(409, m); };
       let out;
       switch (i.action) {
-        case "start": must(s.status === "SCHEDULED", "Only a scheduled surgery can be started"); out = await to("IN_PROGRESS", { startedAt: now, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
+        case "start": must(s.status === "SCHEDULED", "Only a scheduled surgery can be started");
+          if (checksEquipment) {
+            const down = await theatreStops(tx, [s.theatreId]);
+            // An emergency cannot always wait for a repair, so a person can go on with a reason, which stays in the trail.
+            if (down.length && !i.equipmentReason) throw httpError(409, `Out of order in this theatre: ${down.map((d) => `${d.name} (${d.assetNo})`).join(", ")}. Move the operation, or say why it goes ahead.`, { code: "EQUIPMENT_DOWN" });
+            if (down.length) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.start.equipment_down", entity: "surgery", entityId: id, meta: { reason: i.equipmentReason, equipment: down.map((d) => d.assetNo) } } });
+          }
+          out = await to("IN_PROGRESS", { startedAt: now, ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
         case "complete":
           must(s.status === "IN_PROGRESS", "Start the surgery before completing it");
           if (!i.outcome) throw httpError(400, "Record the outcome");
