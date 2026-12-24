@@ -106,7 +106,7 @@ export default function Lab() {
 
   return (
     <div>
-      <PageHeader title="Laboratory" sub="Scan a label to open its order.">
+      <PageHeader title="Laboratory" sub={canWrite ? 'Scan a label to open its order.' : canVerify ? 'Check results and release reports.' : 'Follow orders and give out finished reports.'}>
         {canWrite && <Button variant="ghost" onClick={() => openCamera()}><ScanLine size={16} /> Scan a label</Button>}
         {canWrite && <Button onClick={() => setAdding(true)}><Plus size={16} /> New order</Button>}
       </PageHeader>

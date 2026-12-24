@@ -31,10 +31,10 @@ export default function TeleCall({ appointmentId, locked, wide, onWide }: { appo
   const said = locked ? 'This visit is signed.' : s?.status === 'ENDED' ? `The call ended${s.endedAt ? ` at ${fmtTime(s.endedAt)}` : ''}. Finish and sign the note.` : byPhone ? null
     : early ? `The room opens at ${fmtTime(data.window.from)}, 15 minutes before the appointment.` : !doctor ? 'Only the doctor can open the call.' : live ? 'The room is open. Join again to go on.' : waiting ? `The patient has been in the waiting room since ${fmtTime(s!.patientJoinedAt!)}.` : late ? 'The time for this visit has passed. You can still start it.' : 'The patient has not joined yet. When you start, they get a message and can join from the app.'
   return (
-    <section aria-label="Video visit" className="overflow-hidden rounded-2xl ring-1 ring-line">
+    <section aria-label="Video visit" className="overflow-hidden rounded-2xl bg-white ring-1 ring-line">
       <div className="flex flex-wrap items-center gap-2 bg-surface px-4 py-2.5">
         {byPhone ? <Phone size={16} className="text-brand-700" /> : <Video size={16} className="text-brand-700" />}<p className="mr-auto text-sm font-semibold">{byPhone ? 'Phone visit' : 'Video visit'}</p>
-        {live && <Pill className="bg-brand-100 text-brand-700">On call</Pill>}
+        {byPhone && <Pill className="bg-brand-100 text-brand-700">On call</Pill>}
         {waiting && <Pill className="bg-amber-100 text-amber-800">Patient is waiting</Pill>}
         {live && !byPhone && <Pill className={s.patientJoinedAt ? 'bg-brand-100 text-brand-700' : 'bg-white text-muted ring-1 ring-line'}>{s.patientJoinedAt ? 'Patient joined' : 'Patient not here yet'}</Pill>}
         {url && onWide && <button type="button" onClick={onWide} aria-label={wide ? 'Make the video smaller' : 'Make the video larger'} title={wide ? 'Make the video smaller' : 'Make the video larger'} className="rounded-lg p-1.5 text-muted outline-none hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200">{wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>}

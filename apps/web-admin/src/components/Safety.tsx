@@ -85,6 +85,8 @@ export const continues = (a: SafetyAlert) => a.level === 'CHECK' && a.kind === '
  */
 export function AlertReasons({ alerts, answers, onAnswer, onAllergies, firstRef }: { alerts: SafetyAlert[]; answers: ReasonedAnswers; onAnswer: (key: string, value: Reasoned | undefined) => void; onAllergies?: () => void; firstRef?: React.Ref<HTMLElement> }) {
   const again = alerts.filter(continues), rest = ranked(alerts.filter((a) => !continues(a)))
+  // A medicine given at every visit is on several papers at once. To the doctor it is one medicine.
+  const running = [...new Map([...again].reverse().map((a) => [a.lines[0], a])).values()].reverse()
   return (
     <ul className="space-y-2.5">
       {rest.map((a, i) => {
@@ -109,8 +111,8 @@ export function AlertReasons({ alerts, answers, onAnswer, onAllergies, firstRef 
       })}
       {again.length > 0 && (
         <li className={clsx('space-y-2 rounded-xl p-3 text-sm ring-1', LOOK.CHECK.box)}>
-          <p className={clsx('flex items-start gap-2 font-semibold', LOOK.CHECK.text)}><AlertTriangle size={16} className="mt-0.5 shrink-0" /> {again.length === 1 ? 'One medicine is' : `${again.length} medicines are`} still running from an earlier prescription</p>
-          <ul className="list-disc space-y-0.5 pl-5">{again.map((a) => <li key={a.key}>{a.detail}</li>)}</ul>
+          <p className={clsx('flex items-start gap-2 font-semibold', LOOK.CHECK.text)}><AlertTriangle size={16} className="mt-0.5 shrink-0" /> {running.length === 1 ? 'One medicine is' : `${running.length} medicines are`} still running from an earlier prescription</p>
+          <ul className="list-disc space-y-0.5 pl-5">{running.map((a) => <li key={a.key}>{a.detail}</li>)}</ul>
           <label className="flex min-h-9 items-center gap-2 font-semibold"><input ref={rest.length === 0 ? (firstRef as React.Ref<HTMLInputElement>) : undefined} type="checkbox" className="size-4 accent-brand-700" checked={again.every((a) => answers[a.key]?.ticked)} onChange={(e) => again.forEach((a) => onAnswer(a.key, e.target.checked ? { ticked: true } : undefined))} /> This prescription continues them. The patient does not take both.</label>
         </li>
       )}

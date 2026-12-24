@@ -271,4 +271,18 @@ describe("the laboratory's worklist", () => {
     const s = await ok(tech, "GET", "/lab/stats");
     assert.deepEqual([s.late - was.late, s.releasedToday - was.releasedToday, s.releasedWeek - was.releasedWeek, s.onTimeWeek - was.onTimeWeek], [1, 1, 1, 1]);
   });
+
+  it("ties a tube to one patient and finds its order by the number on it", async () => {
+    const test = (await ok(owner, "POST", "/lab/tests", { name: "Sodium desk", code: "NADESK", pricePaise: 10_000, unit: "mmol/L", refLow: 135, refHigh: 145 })).id;
+    const order = async (patientId: string) => ok(tech, "POST", "/lab/orders", { patientId, testIds: [test], payment: { method: "CASH" } });
+    const a = await waiting(), b = await waiting(), one = await order(a.patientId), again = await order(a.patientId), other = await order(b.patientId);
+    assert.equal((await call(tech, "POST", `/lab/orders/${other.id}/collect`, { sampleBarcode: one.orderNo.toLowerCase() })).body.code, "TUBE_IN_USE", "another order's label");
+    assert.equal((await ok(tech, "POST", `/lab/orders/${one.id}/collect`, { sampleBarcode: "Vac-77120" })).sampleBarcode, "Vac-77120");
+    assert.equal((await call(tech, "POST", `/lab/orders/${other.id}/collect`, { sampleBarcode: "VAC-77120" })).body.code, "TUBE_IN_USE", "a tube in use for someone else");
+    await ok(tech, "POST", `/lab/orders/${again.id}/collect`, { sampleBarcode: "VAC-77120" }); // two orders of one patient may share a tube
+    assert.equal((await ok(tech, "POST", `/lab/orders/${other.id}/collect`, { sampleBarcode: other.orderNo })).sampleBarcode, null, "its own label is not a second number");
+    const look = async (code: string) => (await ok(tech, "POST", "/scan", { code, action: "look" }));
+    assert.equal((await look("vac-77120")).order.id, again.id);
+    assert.equal((await look("VAC-00000")).outcome, "NOT_FOUND");
+  });
 });

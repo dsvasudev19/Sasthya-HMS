@@ -94,7 +94,7 @@ function Writing({ b, onSigned }: { b: ConsultationBundle; onSigned: () => void 
         <div className="ml-auto flex items-center gap-2">
           <button type="button" aria-expanded={keys} onClick={() => setKeys(!keys)} className="hidden items-center gap-1.5 rounded-lg px-2 py-2 text-sm text-muted outline-none hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200 md:flex"><Keyboard size={16} /> Keys</button>
           <Button type="button" variant="ghost" disabled={preview.isPending} onClick={() => preview.mutate()}><Eye size={16} /> {preview.isPending ? 'Opening…' : 'Preview'}</Button>
-          <Button type="button" onClick={review}>Check and sign <kbd className="ml-1 hidden rounded bg-white/20 px-1.5 text-xs font-normal sm:inline">Ctrl ↵</kbd></Button>
+          <Button type="button" onClick={review}>Check and sign <kbd className="ml-1 hidden rounded ring-1 ring-white/40 px-1.5 text-xs font-normal sm:inline">Ctrl ↵</kbd></Button>
         </div>
         {keys && <dl className="flex w-full flex-wrap gap-x-5 gap-y-1 text-xs text-muted">{KEYS.map(([k, v]) => <div key={k} className="flex items-center gap-1.5"><dt><kbd className="rounded bg-surface px-1.5 py-0.5 ring-1 ring-line">{k}</kbd></dt><dd>{v}</dd></div>)}</dl>}
       </div>
@@ -159,7 +159,7 @@ function Visit({ b }: { b: ConsultationBundle }) {
       <PatientBar b={b} conditions={record.data?.patient.chronicConditions ?? []} onScan={onScan} />
       <div className={clsx('grid gap-x-7 gap-y-8', wide && tele ? 'xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : 'xl:grid-cols-[minmax(0,1fr)_21.5rem]')}>
         {/* One call on the page, whatever its width: above the note on a tablet, beside it on a desk. */}
-        {tele && <div className="min-w-0 xl:sticky xl:top-28 xl:z-10 xl:col-start-2 xl:row-start-1 xl:self-start xl:bg-white"><TeleCall appointmentId={a.id} locked={signed} wide={wide} onWide={() => setWide(!wide)} /></div>}
+        {tele && <div className="min-w-0 xl:sticky xl:top-28 xl:z-10 xl:col-start-2 xl:row-start-1 xl:self-start"><TeleCall appointmentId={a.id} locked={signed} wide={wide} onWide={() => setWide(!wide)} /></div>}
         <div className={clsx('min-w-0 space-y-5 xl:col-start-1 xl:row-start-1', tele && 'xl:row-span-2')}>
           {can('lab:read') && <div className="empty:hidden"><LabAlerts patientId={p.id} /></div>}
           {mainPart}
