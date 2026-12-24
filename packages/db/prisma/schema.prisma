@@ -141,6 +141,14 @@ model Tenant {
   careContexts           AbdmCareContext[]
   abdmGatewayRequests    AbdmGatewayRequest[]
   consentArtifacts       AbdmConsentArtifact[]
+  abdmExchanges          AbdmExchange[]
+  abdmLinkTokens         AbdmLinkToken[]
+  abdmLinkSessions       AbdmLinkSession[]
+  abdmConsentRequests    AbdmConsentRequest[]
+  abdmTransfers          AbdmTransfer[]
+  abdmExternalRecords    AbdmExternalRecord[]
+  abdmProfileShares      AbdmProfileShare[]
+  abdmAbhaSessions       AbdmAbhaSession[]
   patientAdvances        PatientAdvance[]
   agreements             TenantAgreement[]
   tenantLimits           TenantLimits[]
@@ -219,40 +227,48 @@ enum Gender {
 }
 
 model Patient {
-  id                 String    @id @default(uuid(7)) @db.Uuid
-  tenantId           String    @map("tenant_id") @db.Uuid
-  patientNo          String    @map("patient_no")
-  identityId         String?   @map("identity_id") @db.Uuid
-  fullName           String    @map("full_name")
-  gender             Gender?
-  dateOfBirth        DateTime? @map("date_of_birth") @db.Date
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  tenantId            String    @map("tenant_id") @db.Uuid
+  patientNo           String    @map("patient_no")
+  identityId          String?   @map("identity_id") @db.Uuid
+  fullName            String    @map("full_name")
+  gender              Gender?
+  dateOfBirth         DateTime? @map("date_of_birth") @db.Date
   // True when only the age was known: the date above is then worked out from it.
-  dobEstimated       Boolean   @default(false) @map("dob_estimated")
-  phone              String?
+  dobEstimated        Boolean   @default(false) @map("dob_estimated")
+  phone               String?
   // Language for automated messages (en, hi). Reminders are skipped when the patient has opted out.
-  language           String    @default("en")
-  reminderOptOut     Boolean   @default(false) @map("reminder_opt_out")
+  language            String    @default("en")
+  reminderOptOut      Boolean   @default(false) @map("reminder_opt_out")
   // Ayushman Bharat Digital Mission health ID: 14 digits, and the optional ABHA address (name@abdm).
-  abhaNumber         String?   @map("abha_number")
-  abhaAddress        String?   @map("abha_address")
-  // UNVERIFIED (typed or scanned here) or VERIFIED (confirmed by the national gateway, which nothing here can do yet). Written only by src/abha.ts in the API.
-  abhaStatus         String?   @map("abha_status")
-  abhaCapturedBy     String?   @map("abha_captured_by") @db.Uuid
-  abhaCapturedAt     DateTime? @map("abha_captured_at") @db.Timestamptz(3)
+  abhaNumber          String?   @map("abha_number")
+  abhaAddress         String?   @map("abha_address")
+  // UNVERIFIED (typed or scanned here), VERIFIED (the national gateway confirmed it), SANDBOX (its test environment did) or TEST (the development stand-in did).
+  // Written only by src/abha.ts in the API.
+  abhaStatus          String?   @map("abha_status")
+  abhaCapturedBy      String?   @map("abha_captured_by") @db.Uuid
+  abhaCapturedAt      DateTime? @map("abha_captured_at") @db.Timestamptz(3)
+  // The gateway's own transaction id, so a confirmed ABHA can always be traced to the answer that confirmed it.
+  abhaVerifiedAt      DateTime? @map("abha_verified_at") @db.Timestamptz(3)
+  abhaVerifiedVia     String?   @map("abha_verified_via")
+  abhaVerificationRef String?   @map("abha_verification_ref")
+  // The patient agreed that this hospital may link their visits to their ABHA.
+  abhaSharingAgreedAt DateTime? @map("abha_sharing_agreed_at") @db.Timestamptz(3)
+  abhaSharingAgreedBy String?   @map("abha_sharing_agreed_by") @db.Uuid
   // Standing clinical facts shown on every consultation: allergies and long-term conditions matter more than any single visit.
-  bloodGroup         String?   @map("blood_group")
-  allergies          String[]  @default([])
+  bloodGroup          String?   @map("blood_group")
+  allergies           String[]  @default([])
   // NOT_RECORDED (nobody asked), NONE_KNOWN (asked, and who confirmed it) or RECORDED (the list above). Details are in PatientAllergy.
-  allergyStatus      String    @default("NOT_RECORDED") @map("allergy_status")
-  allergyConfirmedBy String?   @map("allergy_confirmed_by") @db.Uuid
-  allergyConfirmedAt DateTime? @map("allergy_confirmed_at") @db.Timestamptz(3)
-  chronicConditions  String[]  @default([]) @map("chronic_conditions")
-  clinicalNotes      String?   @map("clinical_notes")
+  allergyStatus       String    @default("NOT_RECORDED") @map("allergy_status")
+  allergyConfirmedBy  String?   @map("allergy_confirmed_by") @db.Uuid
+  allergyConfirmedAt  DateTime? @map("allergy_confirmed_at") @db.Timestamptz(3)
+  chronicConditions   String[]  @default([]) @map("chronic_conditions")
+  clinicalNotes       String?   @map("clinical_notes")
   // Set when this turned out to be a second record of someone: the one in use. Written only by src/merge.ts in the API.
-  mergedIntoId       String?   @map("merged_into_id") @db.Uuid
-  mergedAt           DateTime? @map("merged_at") @db.Timestamptz(3)
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  mergedIntoId        String?   @map("merged_into_id") @db.Uuid
+  mergedAt            DateTime? @map("merged_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant         Tenant                @relation(fields: [tenantId], references: [id])
   documents      PatientDocument[]
@@ -275,6 +291,12 @@ model Patient {
   messages       Message[]
   careContexts   AbdmCareContext[]
   consents       AbdmConsentArtifact[]
+  linkTokens     AbdmLinkToken[]
+  linkSessions   AbdmLinkSession[]
+  recordRequests AbdmConsentRequest[]
+  outsideRecords AbdmExternalRecord[]
+  profileShares  AbdmProfileShare[]
+  abhaSessions   AbdmAbhaSession[]
   advances       PatientAdvance[]
   allergyRecords PatientAllergy[]
   overrides      SafetyOverride[]
@@ -2873,19 +2895,32 @@ model TenantSecurity {
 
 // ABDM Facility Registry (HFR) and gateway bridge settings per hospital
 model AbdmFacilityConfig {
-  tenantId        String   @id @map("tenant_id") @db.Uuid
-  hfrFacilityId   String?  @map("hfr_facility_id") // National Health Facility Registry ID e.g. IN2910001234
-  facilityName    String?  @map("facility_name")
-  hipId           String?  @map("hip_id") // Health Information Provider ID
-  clientId        String?  @map("client_id")
+  tenantId          String    @id @map("tenant_id") @db.Uuid
+  hfrFacilityId     String?   @map("hfr_facility_id") // National Health Facility Registry ID e.g. IN2910001234
+  facilityName      String?   @map("facility_name")
+  hipId             String?   @map("hip_id") // Health Information Provider ID
+  clientId          String?   @map("client_id")
   // AES-GCM, sealed with the application key. Never returned by the API.
-  clientSecretEnc String?  @map("client_secret_enc")
+  clientSecretEnc   String?   @map("client_secret_enc")
   // Which NHA environment the credentials belong to.
-  sandbox         Boolean  @default(true)
-  // Answers gateway requests. Needs a gateway on this installation; one hospital per HIP id (partial unique index in SQL).
-  active          Boolean  @default(false)
-  updatedBy       String?  @map("updated_by") @db.Uuid
-  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sandbox           Boolean   @default(true)
+  // Answers gateway requests. Needs credentials that have worked and the owner's switch; one hospital per HIP id (partial unique index in SQL).
+  active            Boolean   @default(false)
+  // Set only from real answers of the gateway, never by hand.
+  lastOkAt          DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  lastOkCall        String?   @map("last_ok_call")
+  lastErrorAt       DateTime? @map("last_error_at") @db.Timestamptz(3)
+  lastErrorCall     String?   @map("last_error_call")
+  lastErrorText     String?   @map("last_error_text")
+  clockOffsetMs     Int?      @map("clock_offset_ms")
+  callbackUrl       String?   @map("callback_url")
+  callbackSetAt     DateTime? @map("callback_set_at") @db.Timestamptz(3)
+  facilityRoles     String[]  @default([]) @map("facility_roles")
+  facilityCheckedAt DateTime? @map("facility_checked_at") @db.Timestamptz(3)
+  liveBy            String?   @map("live_by") @db.Uuid
+  liveAt            DateTime? @map("live_at") @db.Timestamptz(3)
+  updatedBy         String?   @map("updated_by") @db.Uuid
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -2893,16 +2928,29 @@ model AbdmFacilityConfig {
   @@schema("hms")
 }
 
-// ABDM Care Contexts linking consultations, admissions, and reports to a patient's ABHA. linkedAt is set only when a gateway confirms the link.
+// One signed document (a visit, a prescription, a lab report, a discharge summary...) that can be linked to a patient's ABHA. LINKED is set only when the gateway confirms.
 model AbdmCareContext {
   id                String    @id @default(uuid(7)) @db.Uuid
   tenantId          String    @map("tenant_id") @db.Uuid
   patientId         String    @map("patient_id") @db.Uuid
-  careContextRef    String    @map("care_context_ref") // e.g. OPD-TOKEN-12, ADM-2026-0001
-  careContextType   String    @map("care_context_type") // OP_CONSULTATION, DISCHARGE_SUMMARY, DIAGNOSTIC_REPORT, PRESCRIPTION
+  careContextRef    String    @map("care_context_ref") // e.g. OP-<consultation id>, LAB-<order id>
+  careContextType   String    @map("care_context_type") // OP, RX, WELL, LAB, IP or DOC
   display           String
+  // What it is in ABDM's terms: OPConsultation, Prescription, DiagnosticReport, DischargeSummary, HealthDocumentRecord or WellnessRecord.
+  hiType            String?   @map("hi_type")
+  sourceId          String?   @map("source_id") @db.Uuid
+  recordDate        DateTime? @map("record_date") @db.Date
+  status            String    @default("WAITING") // WAITING, SENT, LINKED, FAILED
+  linkRequestId     String?   @map("link_request_id") @db.Uuid
+  linkError         String?   @map("link_error")
+  attempts          Int       @default(0)
+  nextTryAt         DateTime? @map("next_try_at") @db.Timestamptz(3)
+  linkedVia         String?   @map("linked_via") // HOSPITAL or PATIENT
   linkedAbhaAddress String?   @map("linked_abha_address")
   linkedAt          DateTime? @map("linked_at") @db.Timestamptz(3)
+  // An amended report is a new version. When it is ahead of the one the gateway was told about, the gateway is told again.
+  version           Int       @default(1)
+  toldVersion       Int?      @map("told_version")
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
@@ -2911,6 +2959,7 @@ model AbdmCareContext {
   @@unique([tenantId, id])
   @@unique([tenantId, patientId, careContextRef])
   @@index([tenantId, patientId])
+  @@index([tenantId, status, nextTryAt])
   @@map("abdm_care_contexts")
   @@schema("hms")
 }
@@ -2929,27 +2978,266 @@ model AbdmGatewayRequest {
   @@schema("hms")
 }
 
-// ABDM Consent Artifacts for health information exchange (M3)
+// A consent the patient gave through ABDM: for this hospital's records to go out (HIP), or for this hospital to receive some (HIU). Only the state changes.
 model AbdmConsentArtifact {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  tenantId  String   @map("tenant_id") @db.Uuid
-  consentId String   @map("consent_id")
-  patientId String?  @map("patient_id") @db.Uuid
-  status    String   @default("GRANTED") // REQUESTED, GRANTED, DENIED, REVOKED, EXPIRED
-  purpose   String   @default("CAETR") // Care Management (CAETR), Emergency (BTG), etc.
-  hiTypes   String[] @default(["OPConsultation", "Prescription", "DischargeSummary"]) @map("hi_types")
-  dateFrom  DateTime @map("date_from") @db.Timestamptz(3)
-  dateTo    DateTime @map("date_to") @db.Timestamptz(3)
-  expiry    DateTime @db.Timestamptz(3)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  role             String // HIP or HIU
+  consentId        String    @map("consent_id")
+  patientId        String?   @map("patient_id") @db.Uuid
+  abhaAddress      String?   @map("abha_address")
+  status           String // REQUESTED, GRANTED, DENIED, REVOKED, EXPIRED
+  purpose          String // CAREMGT, BTG, PUBHLTH, HPAYMT, DSRCH, PATRQT
+  purposeText      String?   @map("purpose_text")
+  hiTypes          String[]  @map("hi_types")
+  dateFrom         DateTime  @map("date_from") @db.Timestamptz(3)
+  dateTo           DateTime  @map("date_to") @db.Timestamptz(3)
+  // dataEraseAt in the artefact: nothing may be sent or kept after it.
+  expiry           DateTime  @db.Timestamptz(3)
+  hipId            String?   @map("hip_id")
+  hipName          String?   @map("hip_name")
+  hiuId            String?   @map("hiu_id")
+  hiuName          String?   @map("hiu_name")
+  requesterName    String?   @map("requester_name")
+  careContexts     String[]  @default([]) @map("care_contexts")
+  // The artefact and its signature exactly as received.
+  artefact         String?
+  signature        String?
+  signatureState   String    @default("NOT_CHECKED") @map("signature_state") // VALID or NOT_CHECKED
+  endedAt          DateTime? @map("ended_at") @db.Timestamptz(3)
+  consentRequestId String?   @map("consent_request_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant    Tenant               @relation(fields: [tenantId], references: [id])
+  patient   Patient?             @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  request   AbdmConsentRequest?  @relation(fields: [tenantId, consentRequestId], references: [tenantId, id])
+  transfers AbdmTransfer[]
+  records   AbdmExternalRecord[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, role, consentId])
+  @@index([tenantId, patientId])
+  @@map("abdm_consent_artifacts")
+  @@schema("hms")
+}
+
+// Requests sent to the gateway, which answers later on another connection. Joined by requestId. No personal data.
+model AbdmExchange {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  requestId  String    @map("request_id") @db.Uuid
+  kind       String
+  refId      String?   @map("ref_id") @db.Uuid
+  status     String    @default("SENT") // SENT, ANSWERED, FAILED, NO_ANSWER
+  errorCode  String?   @map("error_code")
+  errorText  String?   @map("error_text")
+  sentAt     DateTime  @default(now()) @map("sent_at") @db.Timestamptz(3)
+  answeredAt DateTime? @map("answered_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, requestId])
+  @@index([tenantId, status, sentAt])
+  @@map("abdm_exchanges")
+  @@schema("hms")
+}
+
+// Lets this hospital link one patient's visits. Sealed.
+model AbdmLinkToken {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  patientId    String    @map("patient_id") @db.Uuid
+  abhaAddress  String    @map("abha_address")
+  tokenEnc     String?   @map("token_enc")
+  expiresAt    DateTime? @map("expires_at") @db.Timestamptz(3)
+  requestId    String?   @map("request_id") @db.Uuid
+  requestedAt  DateTime? @map("requested_at") @db.Timestamptz(3)
+  blockedUntil DateTime? @map("blocked_until") @db.Timestamptz(3)
+  error        String?
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, patientId, abhaAddress])
+  @@map("abdm_link_tokens")
+  @@schema("hms")
+}
+
+// A patient linking their visits from their own health app: found, then confirmed with a code sent to the mobile number on file.
+model AbdmLinkSession {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  patientId     String    @map("patient_id") @db.Uuid
+  transactionId String    @map("transaction_id") @db.Uuid
+  linkRef       String?   @map("link_ref") @db.Uuid
+  abhaAddress   String?   @map("abha_address")
+  contextRefs   String[]  @default([]) @map("context_refs")
+  codeHash      String?   @map("code_hash")
+  attempts      Int       @default(0)
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt        DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, transactionId])
+  @@unique([tenantId, linkRef])
+  @@map("abdm_link_sessions")
+  @@schema("hms")
+}
+
+// A doctor here asking a patient, through ABDM, for records held elsewhere.
+model AbdmConsentRequest {
+  id               String   @id @default(uuid(7)) @db.Uuid
+  tenantId         String   @map("tenant_id") @db.Uuid
+  patientId        String   @map("patient_id") @db.Uuid
+  requestedBy      String   @map("requested_by") @db.Uuid
+  abhaAddress      String   @map("abha_address")
+  gatewayRequestId String?  @map("gateway_request_id")
+  status           String   @default("SENDING") // SENDING, REQUESTED, GRANTED, DENIED, REVOKED, EXPIRED, FAILED
+  purpose          String
+  hiTypes          String[] @map("hi_types")
+  dateFrom         DateTime @map("date_from") @db.Timestamptz(3)
+  dateTo           DateTime @map("date_to") @db.Timestamptz(3)
+  eraseAt          DateTime @map("erase_at") @db.Timestamptz(3)
+  error            String?
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant    Tenant                @relation(fields: [tenantId], references: [id])
+  patient   Patient               @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  artefacts AbdmConsentArtifact[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, gatewayRequestId])
+  @@index([tenantId, patientId])
+  @@map("abdm_consent_requests")
+  @@schema("hms")
+}
+
+// One transfer of records under a consent, out (HIP) or in (HIU). Keys and the address to send to are cleared when it ends (check constraint in SQL).
+model AbdmTransfer {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  role              String // HIP or HIU
+  consentArtifactId String    @map("consent_artifact_id") @db.Uuid
+  transactionId     String?   @map("transaction_id")
+  dateFrom          DateTime  @map("date_from") @db.Timestamptz(3)
+  dateTo            DateTime  @map("date_to") @db.Timestamptz(3)
+  status            String    @default("WAITING") // WAITING, RUNNING, DONE, PARTLY, FAILED
+  pushUrl           String?   @map("push_url")
+  pushTokenHash     String?   @map("push_token_hash")
+  peerKey           Json?     @map("peer_key")
+  ownKeyEnc         String?   @map("own_key_enc")
+  pagesExpected     Int?      @map("pages_expected")
+  pagesDone         Int[]     @default([]) @map("pages_done")
+  // Care context by care context: what was delivered or received. References only.
+  results           Json      @default("[]")
+  error             String?
+  deadline          DateTime  @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt        DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id])
+  consent AbdmConsentArtifact @relation(fields: [tenantId, consentArtifactId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, role, transactionId])
+  @@index([tenantId, status, deadline])
+  @@map("abdm_transfers")
+  @@schema("hms")
+}
+
+// Records received from other hospitals: read only, sealed, and emptied when the consent ends. The row stays as evidence that it was held.
+model AbdmExternalRecord {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  tenantId          String    @map("tenant_id") @db.Uuid
+  patientId         String    @map("patient_id") @db.Uuid
+  consentArtifactId String    @map("consent_artifact_id") @db.Uuid
+  sourceId          String    @map("source_id")
+  sourceName        String?   @map("source_name")
+  careContextRef    String    @map("care_context_ref")
+  hiType            String?   @map("hi_type")
+  title             String?
+  recordDate        DateTime? @map("record_date") @db.Timestamptz(3)
+  contentEnc        String?   @map("content_enc")
+  digest            String
+  // Where it does not follow the published profiles.
+  issues            String[]  @default([])
+  receivedAt        DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  eraseAt           DateTime  @map("erase_at") @db.Timestamptz(3)
+  erasedAt          DateTime? @map("erased_at") @db.Timestamptz(3)
+  erasedWhy         String?   @map("erased_why") // REVOKED or EXPIRED
+
+  tenant  Tenant              @relation(fields: [tenantId], references: [id])
+  patient Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  consent AbdmConsentArtifact @relation(fields: [tenantId, consentArtifactId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, consentArtifactId, digest])
+  @@index([tenantId, patientId, receivedAt])
+  @@index([tenantId, eraseAt])
+  @@map("abdm_external_records")
+  @@schema("hms")
+}
+
+// "Scan and share": a person scanned the hospital's QR code and sent their profile to the desk. Sealed, and cleared once handled or a day old.
+model AbdmProfileShare {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  requestId  String    @map("request_id") @db.Uuid
+  tokenNo    Int       @map("token_no")
+  counter    String?
+  status     String    @default("WAITING") // WAITING, DONE, DISMISSED, EXPIRED
+  profileEnc String?   @map("profile_enc")
+  patientId  String?   @map("patient_id") @db.Uuid
+  handledBy  String?   @map("handled_by") @db.Uuid
+  handledAt  DateTime? @map("handled_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant  Tenant   @relation(fields: [tenantId], references: [id])
   patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
 
   @@unique([tenantId, id])
-  @@unique([tenantId, consentId])
-  @@index([tenantId, patientId])
-  @@map("abdm_consent_artifacts")
+  @@unique([tenantId, requestId])
+  @@index([tenantId, status, createdAt])
+  @@map("abdm_profile_shares")
+  @@schema("hms")
+}
+
+// One ABHA being created or checked at the desk. An Aadhaar number or a one-time code is never written here or anywhere else.
+model AbdmAbhaSession {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  patientId      String?   @map("patient_id") @db.Uuid
+  staffId        String    @map("staff_id") @db.Uuid
+  purpose        String // CREATE or VERIFY
+  method         String // AADHAAR, MOBILE, ABHA_NUMBER_MOBILE, ABHA_NUMBER_AADHAAR, ABHA_ADDRESS_MOBILE, ABHA_ADDRESS_AADHAAR
+  step           String
+  txnId          String?   @map("txn_id")
+  // Which consent text the person was shown, and its fingerprint.
+  consentCode    String?   @map("consent_code")
+  consentVersion String?   @map("consent_version")
+  consentSha256  String?   @map("consent_sha256")
+  consentAt      DateTime? @map("consent_at") @db.Timestamptz(3)
+  // The profile and access token the gateway returned, sealed until the session ends.
+  stateEnc       String?   @map("state_enc")
+  attempts       Int       @default(0)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant   @relation(fields: [tenantId], references: [id])
+  patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, expiresAt])
+  @@map("abdm_abha_sessions")
   @@schema("hms")
 }
 
