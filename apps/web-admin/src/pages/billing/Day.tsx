@@ -2,6 +2,7 @@ import { Kpi, numCls, Table } from '@hms/ui-web'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Hold, MoneyNotice } from '../../components/Money'
 import { Load } from '../../components/States'
@@ -88,7 +89,9 @@ function Closed({ c, onReopen }: { c: Closing; onReopen?: () => void }) {
 export default function Day() {
   const { can, branchId } = useAuth()
   const qc = useQueryClient()
-  const [date, setDate] = useState(today())
+  const [params] = useSearchParams()
+  const asked = params.get('date') ?? ''
+  const [date, setDate] = useState(/^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today() ? asked : today())
   const [reopen, setReopen] = useState<Closing | null>(null)
   const q = useQuery({ queryKey: ['collections', date, branchId], queryFn: () => api<Collections>(`/billing/collections?date=${date}`) })
   const history = useQuery({ queryKey: ['closings', branchId], queryFn: () => api<Closing[]>('/billing/closings') })

@@ -6,7 +6,8 @@ import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
-import { MOVES, moneyBetween } from "../money";
+import { MOVES } from "../money";
+import { byDoctor, bySource, duesNow, periodMoney, periodVisits } from "../summary";
 import { httpError } from "../util";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -151,10 +152,10 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         SELECT doctor_id, count(*) FILTER (WHERE status <> 'CANCELLED') AS total, count(*) FILTER (WHERE status = 'COMPLETED') AS completed, count(*) FILTER (WHERE channel = 'TELE' AND status <> 'CANCELLED') AS tele
         FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} GROUP BY 1 ORDER BY total DESC LIMIT 15`;
       const names = new Map((await db.identity.findMany({ where: { id: { in: doctors.map((d) => d.doctor_id).filter(Boolean) as string[] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-      const total = status.reduce((a, s) => a + s._count._all, 0);
+      const total = status.reduce((a, s) => a + s._count._all, 0), v = await periodVisits(tx, ids, from, to);
       out["visits"] = {
-        total, byStatus: Object.fromEntries(status.map((s) => [s.status, s._count._all])), byChannel: Object.fromEntries(channel.map((c) => [c.channel, c._count._all])),
-        noShowRate: total ? Math.round(((status.find((s) => s.status === "NO_SHOW")?._count._all ?? 0) / total) * 1000) / 10 : 0,
+        total, booked: v.booked, byStatus: Object.fromEntries(status.map((s) => [s.status, s._count._all])), byChannel: Object.fromEntries(channel.map((c) => [c.channel, c._count._all])),
+        noShowRate: v.noShowPercent ?? 0,
         perDay: fill(perDay.map((r) => ({ day: r.day, booked: num(r.booked), completed: num(r.completed) })), { booked: 0, completed: 0 }),
         byHour: Array.from({ length: 24 }, (_, h) => ({ hour: h, n: num(byHour.find((r) => r.hour === h)?.n) })),
         byWeekday: Array.from({ length: 7 }, (_, d) => ({ weekday: d, n: num(byWeekday.find((r) => r.wd === d)?.n) })),
@@ -173,7 +174,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         FROM hms.patients WHERE id IN (SELECT patient_id FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} AND status <> 'CANCELLED') GROUP BY 1`;
       const gender = await tx.$queryRaw<{ g: string | null; n: bigint }[]>`SELECT gender::text AS g, count(*) AS n FROM hms.patients WHERE id IN (SELECT patient_id FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} AND status <> 'CANCELLED') GROUP BY 1`;
       out["patients"] = {
-        total: await tx.patient.count(), newInRange: newPerDay.reduce((a, r) => a + num(r.n), 0), newPerDay: fill(newPerDay.map((r) => ({ day: r.day, n: num(r.n) })), { n: 0 }),
+        total: await tx.patient.count({ where: { mergedIntoId: null } }), newInRange: newPerDay.reduce((a, r) => a + num(r.n), 0), newPerDay: fill(newPerDay.map((r) => ({ day: r.day, n: num(r.n) })), { n: 0 }),
         seen: num(rep?.seen), returning: num(rep?.returning), returningRate: num(rep?.seen) ? Math.round((num(rep?.returning) / num(rep?.seen)) * 1000) / 10 : 0,
         ageBands: ["0-4", "5-17", "18-39", "40-59", "60+", "Unknown"].map((b) => ({ band: b, n: num(ageBands.find((r) => r.band === b)?.n) })),
         gender: gender.map((g) => ({ gender: g.g ?? "Not recorded", n: num(g.n) })),
@@ -202,18 +203,17 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
           SELECT d.day, COALESCE(b.billed, 0) AS billed, COALESCE(c.collected, 0) AS collected FROM (SELECT to_char(g, 'YYYY-MM-DD') AS day FROM generate_series(${from}::date, ${to}::date, interval '1 day') g) d
           LEFT JOIN (SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS billed FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1) b ON b.day = d.day
           LEFT JOIN (SELECT to_char(business_date, 'YYYY-MM-DD') AS day, sum(amount) AS collected FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1) c ON c.day = d.day ORDER BY d.day`;
-        const bySource = await tx.$queryRaw<{ source: string; total: bigint; n: bigint }[]>`SELECT source::text AS source, sum(total_paise) AS total, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1 ORDER BY total DESC`;
+        const sources = await bySource(tx, ids, from, to);
         const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`SELECT method, sum(amount) AS total FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1 ORDER BY total DESC`;
-        const { refundedPaise } = await moneyBetween(tx, ids, from, to);
+        const m = await periodMoney(tx, ids, from, to), dues = await duesNow(tx, ids), income = await byDoctor(tx, ids, from, to);
+        const who = new Map((await db.identity.findMany({ where: { id: { in: income.map((d) => d.doctorId).filter(Boolean) as string[] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
         const byBranch = await tx.$queryRaw<{ code: string; billed: bigint; n: bigint }[]>`SELECT b.code, COALESCE(sum(i.total_paise), 0) AS billed, count(i.id) AS n FROM hms.branches b LEFT JOIN hms.invoices i ON i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${A} AND i.created_at < ${Z} WHERE b.id = ANY(${ids}::uuid[]) GROUP BY 1 ORDER BY billed DESC`;
-        const [aging] = await tx.$queryRaw<{ d0: bigint; d7: bigint; d30: bigint }[]>`
-          SELECT COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d0, COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d7,
-                 COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS d30 FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
         const series = billed.map((r) => ({ day: r.day, billed: num(r.billed), collected: num(r.collected) }));
         out["money"] = {
-          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise, series,
-          bySource: bySource.map((s) => ({ source: s.source, totalPaise: num(s.total), bills: num(s.n) })), byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: num(m.total) })),
-          byBranch: byBranch.map((b) => ({ code: b.code, billedPaise: num(b.billed), bills: num(b.n) })), outstanding: { under7Paise: num(aging?.d0), under30Paise: num(aging?.d7), over30Paise: num(aging?.d30) },
+          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise: m.refundedPaise, bills: m.bills, discountPaise: m.discountPaise, discountedBills: m.discounted, voidedBills: m.voided, creditedPaise: m.creditedPaise, creditNotes: m.creditNotes, settledPercent: m.settledPercent, series,
+          byDoctor: income.map((d) => ({ ...d, name: d.doctorId ? who.get(d.doctorId) ?? "Doctor" : null })),
+          bySource: sources.map((s) => ({ source: s.source, totalPaise: s.billedPaise, bills: s.bills })), byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: num(m.total) })),
+          byBranch: byBranch.map((b) => ({ code: b.code, billedPaise: num(b.billed), bills: num(b.n) })), outstanding: { under7Paise: dues.underWeekPaise, under30Paise: dues.underMonthPaise, over30Paise: dues.overMonth.paise, companiesPaise: dues.companiesPaise },
         };
       }
       return out;

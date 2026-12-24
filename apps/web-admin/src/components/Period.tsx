@@ -8,7 +8,7 @@ const YMD = /^\d{4}-\d{2}-\d{2}$/
 /** The dates a report is for. They live in the page's address, so going back, reloading or sending the link shows the same report. */
 export function usePeriod(standard: Preset = 'month') {
   const [params, setParams] = useSearchParams()
-  const asked = params.get('period') as Preset | null, preset: Preset = asked && (asked === 'custom' || PRESETS.some((p) => p.value === asked)) ? asked : standard
+  const asked = params.get('period') as Preset | null, preset: Preset = asked && (asked === 'custom' || PRESETS.some((p) => p.value === asked)) ? asked : params.has('from') && params.has('to') ? 'custom' : standard
   const [f, t] = rangeOf(standard), a = params.get('from') ?? '', b = params.get('to') ?? ''
   const [from, to] = preset === 'custom' ? [YMD.test(a) ? a : f, YMD.test(b) ? b : t] : rangeOf(preset)
   const set = (v: Record<string, string>) => setParams((old) => { const n = new URLSearchParams(old); for (const k of ['period', 'from', 'to']) n.delete(k); for (const [k, x] of Object.entries(v)) n.set(k, x); return n }, { replace: true })

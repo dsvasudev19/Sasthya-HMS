@@ -32,6 +32,10 @@ function Bills({ toBill, onToBill, onDay }: { toBill?: { count: number; pendingP
   const { can, branchId } = useAuth()
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? 'DUE'
+  // A figure in a report opens here with the bills it was added up from.
+  const narrow = Object.fromEntries((['from', 'to', 'doctorId', 'discounted'] as const).flatMap((k) => (params.get(k) ? [[k, params.get(k)!]] : []))) as Partial<Record<'from' | 'to' | 'doctorId' | 'discounted', string>>
+  const narrowed = Object.keys(narrow).length > 0
+  const change = (v: string) => setParams((old) => { const n = new URLSearchParams(old); if (v === 'DUE') n.delete('status'); else n.set('status', v); return n })
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -39,7 +43,7 @@ function Bills({ toBill, onToBill, onDay }: { toBill?: { count: number; pendingP
   useEffect(() => { const id = params.get('invoice'); if (id) { setOpen(id); setParams({}, { replace: true }) } }, [params, setParams])
   const find = q.trim()
   // Somebody looking for a bill by name or number wants it whatever its state.
-  const bills = useOlder<Bill>(['invoices', status, find], `/invoices?${new URLSearchParams(find ? { q: find } : status === 'ALL' ? {} : { status })}`, 100)
+  const bills = useOlder<Bill>(['invoices', status, find, narrow], `/invoices?${new URLSearchParams(find ? { q: find } : { ...(status === 'ALL' ? {} : { status }), ...narrow })}`, 100)
   const dues = useQuery({ queryKey: ['dues', branchId], queryFn: () => api<Dues>('/billing/dues') })
   const day = useQuery({ queryKey: ['collections', today(), branchId], queryFn: () => api<Collections>(`/billing/collections?date=${today()}`) })
   const ways = day.data ? (Object.entries(day.data.byMethod).filter(([, v]) => v !== 0).map(([k, v]) => `${methodLabel(k)} ${rupees(v)}`).join(' · ')) : ''
@@ -52,9 +56,10 @@ function Bills({ toBill, onToBill, onDay }: { toBill?: { count: number; pendingP
       </div>
       <Toolbar>
         <SearchBox value={q} onChange={setQ} placeholder="Bill number, patient name or mobile" label="Find a bill" className="w-80 max-sm:w-full" />
-        <div className="w-48"><Select value={find ? 'ALL' : status} disabled={!!find} onChange={(v) => setParams(v === 'DUE' ? {} : { status: v })} ariaLabel="Which bills" options={[{ value: 'DUE', label: 'To be paid' }, { value: 'PAID', label: 'Paid' }, { value: 'REFUNDED', label: 'Refunded' }, { value: 'VOID', label: 'Cancelled' }, { value: 'ALL', label: 'All bills' }]} /></div>
+        <div className="w-48"><Select value={find ? 'ALL' : status} disabled={!!find} onChange={change} ariaLabel="Which bills" options={[{ value: 'DUE', label: 'To be paid' }, ...(status === 'BILLED' ? [{ value: 'BILLED', label: 'All but cancelled' }] : []), { value: 'PAID', label: 'Paid' }, { value: 'REFUNDED', label: 'Refunded' }, { value: 'VOID', label: 'Cancelled' }, { value: 'ALL', label: 'All bills' }]} /></div>
         {can('billing:write') && <Button className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> New bill</Button>}
       </Toolbar>
+      {narrowed && !find && <p className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="rounded-xl bg-brand-50 px-3 py-1.5 font-medium text-brand-800 ring-1 ring-brand-200">{[narrow.discounted && 'Bills with a discount', narrow.doctorId && `Visits and admissions of ${params.get('doctor') ?? 'one doctor'}`, (narrow.from || narrow.to) && `${narrow.from ? fmtDate(narrow.from) : 'the start'} to ${narrow.to ? fmtDate(narrow.to) : 'today'}`].filter(Boolean).join(', ')}</span><button type="button" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-400" onClick={() => setParams({})}>Show all bills to be paid</button></p>}
       <Load q={bills} what="The bills">{(data) => (
         <Table label="Bills" minWidth={760} head={['Bill', 'Patient', 'Date', 'Status', { label: 'Total', right: true }, { label: 'Received', right: true }, { label: 'Due', right: true }, { label: '', sr: 'Actions' }]}
           empty={data.length ? undefined : find ? <Empty>No bill matches “{find}”.</Empty> : status === 'DUE' ? <Empty>Every bill is paid. Choose “All bills” to look at older ones.</Empty> : <Empty>No bills here.</Empty>}>

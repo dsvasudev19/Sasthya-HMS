@@ -175,6 +175,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     const tenantId = staff(req).tid;
     const s = (await doctorStatement(db, tenantId, q.period)).find((x) => x.doctorId === q.doctorId);
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    if (s.sharePaise < 0) throw httpError(409, "More was refunded than received on this doctor's bills that month, so there is nothing to pay out. Settle the difference with the doctor.");
     const { payout, head } = await withTenant(db, tenantId, async (tx) => ({ payout: await tx.doctorPayout.findFirst({ where: { period: q.period, doctorId: q.doctorId } }), head: await headOf(tx, tenantId, req.access!.branchId) }));
     return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="payout-${q.period}.pdf"`).send(await payoutPdf({ ...s, doctor: s.doctor ?? "Doctor", payout }, head));
   });
@@ -184,6 +185,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
     const s = (await doctorStatement(db, tenantId, i.period)).find((x) => x.doctorId === i.doctorId);
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    if (s.sharePaise < 0) throw httpError(409, "More was refunded than received on this doctor's bills that month, so there is nothing to pay out. Settle the difference with the doctor.");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
   });
   app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {
