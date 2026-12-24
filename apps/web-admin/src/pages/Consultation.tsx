@@ -166,7 +166,7 @@ function Visit({ b }: { b: ConsultationBundle }) {
         </div>
         <aside aria-label="Patient record" className={clsx('min-w-0 xl:col-start-2', tele && 'xl:row-start-2')}><SidePanel q={record} onScan={onScan} /></aside>
       </div>
-      {scanning && <ScanModal patientId={p.id} appointmentId={a.id} onClose={() => setScanning(false)} />}
+      {scanning && <ScanModal patientId={p.id} patientName={p.fullName} appointmentId={a.id} onClose={() => setScanning(false)} />}
       {allergies && <AllergyEditor patientId={p.id} onClose={() => setAllergies(false)} />}
       {booking && <NewAppointmentModal initialPatient={p} initialChannel={a.channel} initialDoctorId={c?.doctorId ?? a.doctor?.id ?? ''} initialWhen={c?.followUpOn && c.followUpOn.slice(0, 10) >= new Date().toISOString().slice(0, 10) ? new Date(`${c.followUpOn.slice(0, 10)}T10:00:00`) : undefined} onClose={() => { setBooking(false); again() }} />}
     </div>

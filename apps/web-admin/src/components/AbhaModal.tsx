@@ -5,7 +5,8 @@ import { fmtDate } from '../lib/format'
 import type { PatientRow } from '../lib/types'
 import { useAsk } from './Ask'
 import AbhaStatus, { formatAbha } from './AbhaStatus'
-import { Button, Field, inputCls, Modal } from './ui'
+import { Problem } from './States'
+import { Button, Field, inputCls, Modal, toast } from './ui'
 
 /** Records the ABHA a patient shows or tells the desk. It cannot create or check one: that needs the national gateway. */
 export default function AbhaModal({ patient, onClose }: { patient: PatientRow; onClose: () => void }) {
@@ -17,6 +18,7 @@ export default function AbhaModal({ patient, onClose }: { patient: PatientRow; o
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['patient', patient.id] })
     void qc.invalidateQueries({ queryKey: ['patient-history'] })
+    toast(remove.isPending ? 'ABHA removed' : 'ABHA saved')
     onClose()
   }
   const save = useMutation({ mutationFn: () => api(`/patients/${patient.id}/abha`, { method: 'PUT', body: JSON.stringify({ abhaNumber: number, abhaAddress: address.trim() || null }) }), onSuccess: done })
@@ -35,9 +37,9 @@ export default function AbhaModal({ patient, onClose }: { patient: PatientRow; o
         </div>
         <Field label="ABHA number (14 digits)"><input className={inputCls} inputMode="numeric" placeholder="12-3456-7890-1234" value={number} onChange={(e) => setNumber(e.target.value)} autoFocus /></Field>
         <Field label="ABHA address (optional)"><input className={inputCls} placeholder="name@abdm" value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
-        {error && <p className="text-sm text-red-600">{error.message}</p>}
+        <Problem error={error} />
         <div className="flex gap-2">
-          {has && <Button type="button" variant="ghost" disabled={busy} onClick={() => { void ask({ title: 'Remove the ABHA from this patient?', yes: 'Remove', danger: true }).then((v) => v !== null && remove.mutate()) }}>{remove.isPending ? 'Removing…' : 'Remove'}</Button>}
+          {has && <Button type="button" variant="ghost" disabled={busy} onClick={() => { void ask({ title: 'Remove the ABHA from this patient?', body: 'The number is taken off the record. It can be entered again later.', yes: 'Remove', danger: true }).then((v) => v !== null && remove.mutate()) }}>{remove.isPending ? 'Removing…' : 'Remove'}</Button>}
           <Button type="submit" className="flex-1" disabled={!/^\d{14}$/.test(digits) || busy}>{save.isPending ? 'Saving…' : 'Save'}</Button>
         </div>
         <p className="text-xs text-muted">A patient without an ABHA can create one with the Government's ABHA app or website. It cannot be created here.</p>

@@ -132,6 +132,27 @@ export async function uploadFile<T>(path: string, form: FormData, retry = true):
   return body as T
 }
 
+/** The same, telling how much has gone out, for a slow line. The browser's fetch cannot say that, so this uses the older request object. */
+export async function uploadWithProgress<T>(path: string, form: FormData, onProgress: (share: number) => void, retry = true): Promise<T> {
+  const r = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('POST', `${BASE}${path}`)
+    x.setRequestHeader('x-requested-with', 'hms')
+    if (accessToken) x.setRequestHeader('authorization', `Bearer ${accessToken}`)
+    if (branchHeader) x.setRequestHeader('x-branch-id', branchHeader)
+    x.timeout = 180_000
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total) }
+    x.onload = () => resolve({ status: x.status, text: x.responseText })
+    x.onerror = x.ontimeout = () => reject(new ApiError(0, 'The connection broke off. Nothing is lost: try again.'))
+    x.send(form)
+  })
+  if (r.status === 401 && retry && (await renew())) return uploadWithProgress<T>(path, form, onProgress, false)
+  let body: Record<string, unknown> | undefined
+  try { body = r.text ? JSON.parse(r.text) : undefined } catch { body = undefined }
+  if (r.status < 200 || r.status > 299) throw new ApiError(r.status, typeof body?.['error'] === 'string' && r.status < 500 ? body['error'] : 'The server could not take the file. Try again.', body)
+  return body as T
+}
+
 /** A protected file as an object URL, for showing inside the page. The caller revokes it. */
 export async function fetchBlobUrl(path: string, retry = true): Promise<{ url: string; type: string }> {
   const res = await fetch(`${BASE}${path}`, { credentials: 'same-origin', headers: { 'x-requested-with': 'hms', ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}) } })

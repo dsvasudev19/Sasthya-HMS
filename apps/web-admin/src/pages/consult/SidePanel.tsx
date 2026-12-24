@@ -33,7 +33,7 @@ export default function SidePanel({ q, onScan }: { q: ReturnType<typeof useRecor
   const none = (text: string) => <p className="py-6 text-center text-sm text-muted">{text}</p>
   return (
     <div className="space-y-3">
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'visits', label: 'Visits', count: q.data?.counts.visits }, { key: 'results', label: 'Results', count: labs.length }, { key: 'vitals', label: 'Vitals' }, { key: 'files', label: 'Files', count: papers.length }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'visits', label: 'Visits', count: q.data?.counts.visits }, { key: 'results', label: 'Results', count: labs.length }, { key: 'vitals', label: 'Vitals' }, { key: 'files', label: 'Files' }]} />
       <Load q={q} what="The patient's record">{(d) => (
         <>
           {tab === 'visits' && d.patient.clinicalNotes && <p className="rounded-xl bg-surface px-3 py-2 text-sm ring-1 ring-line"><b className="font-semibold">For every doctor: </b>{d.patient.clinicalNotes}</p>}
@@ -60,12 +60,12 @@ export default function SidePanel({ q, onScan }: { q: ReturnType<typeof useRecor
           ) : none('No earlier readings. They are listed here from the second visit.'))}
           {tab === 'files' && <>
             {papers.length ? <ul className="space-y-1.5">{papers.map((p) => <li key={p.id}><button type="button" onClick={() => setViewing(p)} className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200"><DocThumb id={p.id} mimeType={p.mimeType} className="size-11" /><span className="min-w-0"><b className="block truncate text-sm font-semibold">{p.title}</b><span className="text-xs text-muted">{KIND_LABEL[p.kind]} · {shortDay(p.at)}{p.fromPatient ? ' · sent by the patient' : ''}</span></span></button></li>)}</ul> : none(can('documents:read') ? 'No files yet. Scan the papers the patient brings.' : 'Your role does not include files.')}
-            {onScan && <Button size="sm" variant="ghost" onClick={onScan}><Camera size={14} /> Scan or upload</Button>}
+            {onScan && <Button size="sm" variant="ghost" className="mt-2" onClick={onScan}><Camera size={14} /> Scan or upload</Button>}
           </>}
         </>
       )}</Load>
       <Problem error={failed} />
-      {viewing && <DocumentViewer doc={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <DocumentViewer manage doc={viewing} onClose={() => setViewing(null)} />}
     </div>
   )
 }

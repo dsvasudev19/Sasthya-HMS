@@ -60,7 +60,7 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
           <Field label="Doctor">
             <Select value={doctorId} onChange={(v) => { setDoctorId(v); setSlot(null) }} placeholder="Any available doctor" options={[{ value: '', label: 'Any available doctor' }, ...(doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ?? 'Doctor', hint: d.specialty ?? (d.hasProfile ? undefined : 'No fixed schedule') }))]} />
           </Field>
-          <Field label="Visit type"><Select value={channel} onChange={setChannel} options={[{ value: 'IN_PERSON', label: 'In person' }, { value: 'TELE', label: 'Tele-consultation' }]} /></Field>
+          <Field label="Visit type"><Select value={channel} onChange={setChannel} options={[{ value: 'IN_PERSON', label: 'In person' }, { value: 'TELE', label: 'Video visit' }]} /></Field>
         </div>
 
         {scheduled ? (
