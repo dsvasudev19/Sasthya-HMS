@@ -33,6 +33,8 @@ Then sign in at `https://<OPERATOR_HOST>`, set up two-step sign-in, open **Syste
 
 **SMS through Gupshup.** `pnpm --filter @hms/notifications templates` prints every text to register, with its variables tagged the way TRAI asks. Put the approved numbers into `infra/compose/config/dlt-templates.json`, set `MESSAGING_PROVIDER=gupshup`, `SMS_DLT_TEMPLATES=yes` and the `GUPSHUP_` and `SMS_` lines. In Gupshup's console give `https://<ADMIN_HOST>/api/webhooks/messages/gupshup?key=<MESSAGE_REPORTS_TOKEN>` as the address for delivery reports. Messages without an approved template are not sent and say so.
 
+**WhatsApp.** Optional, on top of SMS. In Meta's dashboard make a WhatsApp Business app and number, and create the texts that `pnpm --filter @hms/notifications templates` prints under "WhatsApp", with the same names. Set the five `WHATSAPP_` lines and give Meta `https://<ADMIN_HOST>/api/webhooks/messages/whatsapp` with your `WHATSAPP_VERIFY_TOKEN`, subscribed to "messages". Each hospital then chooses what goes by WhatsApp. Sign-in codes stay on SMS and email.
+
 **Video.** Off until you have a Jitsi server of your own. Name it in `TELE_ORIGIN`, with `TELE_JWT_APP_ID` and `TELE_JWT_SECRET` so that only invited people get in; the page's security rules follow it. The public Jitsi service is used on developers' computers only.
 
 **Watching.** `docker compose --profile monitoring up -d` adds Prometheus and Grafana, reachable only from the server itself (`ssh -L 3000:localhost:3000 server`). Add an Alertmanager in `infra/monitoring/prometheus.yml` so that alerts reach a phone.

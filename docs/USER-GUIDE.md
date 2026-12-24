@@ -170,6 +170,14 @@ After that the note is locked. **Correct this note** makes a new version with a 
 
 **The month on one page.** Overview; **Print summary** gives it on paper.
 
+**The day on your phone.** Overview, **Evening summary**: what was collected, billed and is still open, visits, admissions, discounts and the cash, every evening at the time the hospital sets. It is off until an administrator switches it on. Each person who sees the hospital's money asks for it themselves and confirms their own number or address with a code. It says so when the day is not closed.
+
+**Messages by WhatsApp.** Messages, Automatic, **By WhatsApp**: tick what goes that way. It needs the patient's yes: write it down on the patient's page (**Record agreement**). Everyone else, and anyone whose number is not on WhatsApp, gets an SMS. A patient who answers STOP gets no more.
+
+**Send a paper to the patient.** On a bill, a signed prescription or a released report: **Send to patient**. By SMS it is a private link that works for 7 days; on WhatsApp it is the PDF. The message names no illness, test or medicine. **Receipt after a payment** under Messages, Automatic sends receipts by itself.
+
+**Files for Tally.** Exports, **Tally and other accounts**. First give the ledgers the names your accountant uses. Choose the days (whole days that are over) and daily totals or bill by bill, and stay with one form. The page adds everything up a second way, against the GST summary and the day book, and makes no file if they differ. In Tally, import the ledgers first if they are new, then the vouchers, with "Overwrite voucher when a voucher with same GUID exists" set to Yes, so that a second import replaces and does not double. It has not been tried with a real Tally: use a copy of the company the first time. Opening balances are your accountant's to enter.
+
 **Look every morning at** Today, Needs attention. **Every month:** who has access; the GST summary with your accountant; Settings, Download records, once, to see that it works.
 
 ## Optional modules
