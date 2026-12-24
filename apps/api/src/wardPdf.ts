@@ -7,8 +7,15 @@ const dr = (n: string) => (n ? `Dr ${n.replace(/^Dr\.? /i, "")}` : "");
 const TEAL = "#0f5a5b", INK = "#111827", MUTE = "#6b7280", LINE = "#d1d5db", RED = "#b91c1c";
 const TYPE_LABEL: Record<string, string> = { RECOVERED: "Recovered, sent home", REFERRED: "Referred to another hospital", LAMA: "Left against medical advice", ABSCONDED: "Left without telling the hospital", DEATH: "Died" };
 
+// The built-in fonts hold Western letters only. Signs with a plain twin are written with it; anything else is said to be missing, because a garbled
+// instruction on a discharge paper is worse than a gap that sends the reader to the screen.
+const TWIN: Record<string, string> = { "₂": "2", "₹": "Rs ", "−": "-", "≥": ">=", "≤": "<=", "→": "to", "′": "'", "″": '"', "\u00a0": " ", "\u202f": " ", "\u2011": "-" };
+export const printable = (t: string) => t.replace(/[₂₹−≥≤→′″\u00a0\u202f\u2011]/g, (c) => TWIN[c]!).replace(/[^\n\r\t\x20-\x7e\u00a1-\u00ff‘’‚“”„–—•…€™ŠšŽžŒœŸƒˆ˜†‡‰‹›]+(?:\s+[^\n\r\t\x20-\x7e\u00a1-\u00ff‘’‚“”„–—•…€™ŠšŽžŒœŸƒˆ˜†‡‰‹›]+)*/g, "[in another script: read it on screen]");
+
 const pages = (o: PDFKit.PDFDocumentOptions, draw: (pdf: PDFKit.PDFDocument) => void) => new Promise<Buffer>((resolve, reject) => {
   const pdf = new PDFDocument({ size: "A4", bufferPages: true, ...o }), chunks: Buffer[] = [];
+  const text = pdf.text.bind(pdf) as (t: string, ...r: unknown[]) => PDFKit.PDFDocument, height = pdf.heightOfString.bind(pdf);
+  pdf.text = ((t: string, ...r: unknown[]) => text(printable(String(t)), ...r)) as typeof pdf.text; pdf.heightOfString = (t, o) => height(printable(String(t)), o);
   pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
   draw(pdf); pdf.end();
 });

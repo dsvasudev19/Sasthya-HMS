@@ -59,7 +59,7 @@ export const LEVEL: Record<Level, string> = { 0: 'Score 0, routine', 1: 'Low sco
 export const respond = (l: Level) => RESPONSE[l].who
 
 /** The name of a reading inside a sentence: "breathing rate", "upper BP", but "SpO₂". */
-export const inside = (label: string) => (label.startsWith('SpO') ? label : label[0]!.toLowerCase() + label.slice(1))
+export const inside = (label: string) => (/^[A-Z]([A-Z]| |pO)/.test(label) ? label : label[0]!.toLowerCase() + label.slice(1))
 /** How a medicine is given, inside a sentence. */
 export const how = (route: string) => (/^I[VM]$/.test(route) ? route : route.toLowerCase())
 /** How long an alert has been waiting for someone. */

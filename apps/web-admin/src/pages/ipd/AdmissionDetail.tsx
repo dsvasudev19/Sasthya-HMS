@@ -76,13 +76,13 @@ function Stay({ a }: { a: Adm }) {
         title={<>{a.patient.fullName} <Pill className={open ? 'bg-sky-100 text-sky-800' : 'bg-surface text-muted ring-1 ring-line'}>{open ? `Day ${dayNo(a.admittedAt)}` : `${outcomeName(a.dischargeType) || 'Discharged'}, ${fmtDate(a.dischargedAt)}`}</Pill></>}
         sub={[[age, sex].filter(Boolean).join(', '), a.patient.patientNo, a.admissionNo].filter(Boolean).join(' · ')}>
         {open && a.may.nursingNotes && <Button onClick={() => setMode('readings')}><HeartPulse size={16} /> Record observations</Button>}
-        {!open && a.may.summaryPdf && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> {pdf.isPending ? 'Opening…' : 'Discharge summary'}</Button>}
+        {!open && a.may.summaryPdf && tab !== 'discharge' && <Button variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate()}><FileText size={15} /> {pdf.isPending ? 'Opening…' : 'Discharge summary'}</Button>}
         {!open && a.invoiceId && can('billing:read') && <Link to={`/billing?invoice=${a.invoiceId}`} className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line hover:bg-surface"><ReceiptText size={15} /> Final bill</Link>}
         <RowMenu label="More actions" items={[open && can('ipd:write') && { label: 'Move to another bed', onSelect: () => setMode('transfer') }, open && can('ipd:discharge') && clinical && { label: 'Prepare the discharge', onSelect: () => setTab('discharge') }, can('insurance:write') && canStart('insurance') && { label: 'Start an insurance claim', onSelect: () => setMode('claim') }]} />
       </PageHeader>
       <div className="space-y-4">
         <Problem error={pdf.error} />
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Bed">{a.bed ? `${a.bed.ward}, ${a.bed.code}` : 'None'}</Fact><Fact label="Doctor">{dr(a.doctorName)}</Fact><Fact label="Admitted">{fmtDate(a.admittedAt)}, {fmtTime(a.admittedAt)}</Fact><Fact label="Expected to leave">{a.expectedDischargeOn ? fmtDate(a.expectedDischargeOn) : 'Not set'}</Fact></dl>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Bed">{a.bed ? `${a.bed.ward}, ${a.bed.code}` : 'None'}</Fact><Fact label="Doctor">{dr(a.doctorName)}</Fact><Fact label="Admitted">{fmtDate(a.admittedAt)}, {fmtTime(a.admittedAt)}</Fact>{open ? <Fact label="Expected to leave">{a.expectedDischargeOn ? fmtDate(a.expectedDischargeOn) : 'Not set'}</Fact> : <Fact label="Left">{a.dischargedAt ? `${fmtDate(a.dischargedAt)}, ${fmtTime(a.dischargedAt)}` : '-'}</Fact>}</dl>
         <AllergyLine className="text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
         {open && w?.alert && <AlertBar a={a} alert={w.alert} points={latest?.score?.points} />}
         {clinical && obs.error && !obs.data && <Problem error={obs.error} retry={() => void obs.refetch()} />}

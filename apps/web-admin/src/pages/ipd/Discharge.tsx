@@ -13,7 +13,7 @@ import { useMoney } from '../../lib/money'
 import type { SafetyResult } from '../../lib/safety'
 import { useTyped } from '../../lib/typed'
 import { useAccount } from './Account'
-import { post, put, refreshStay, vitalsLine, when, type Adm, type Score, type Vitals } from './care'
+import { inside, post, put, refreshStay, vitalsLine, when, type Adm, type Score, type Vitals } from './care'
 import { MedicineField, useSafety, type OrderRow } from './Medicines'
 
 export const OUTCOMES = [['RECOVERED', 'Went home'], ['REFERRED', 'Referred to another hospital'], ['LAMA', 'Left against medical advice'], ['ABSCONDED', 'Left without telling anyone'], ['DEATH', 'Died']] as const
@@ -158,7 +158,7 @@ function Writing({ a, plan, openAccount, onDone }: { a: Adm; plan: Plan; openAcc
   const homeOk = f.takeHome.every((m) => m.dose.trim() && m.howOften.trim()), homeDone = home ? homeOk && safety.ready : f.noMedicines
   const written = f.diagnosis.trim().length >= 3 && !!f.course.trim() && !!f.treatment.trim() && (dead || (!!f.condition.trim() && !!f.advice.trim()))
   const stop = f.diagnosis.trim().length < 3 ? 'Write the final diagnosis' : home && !homeOk ? 'Say the dose and how often for each medicine' : home && !safety.ready ? (safety.loading ? 'Checking allergies…' : 'Answer the safety alerts') : planned && !homeDone ? 'List the medicines to take home, or tick that there are none' : d.state.clash ? 'Choose which draft to keep' : null
-  const wardLeft = WARD.filter(([k]) => !plan.wardChecks[k]).map(([, l]) => l.toLowerCase()), days = f.followUpOn && f.followUpOn < new Date().toISOString().slice(0, 10)
+  const wardLeft = WARD.filter(([k]) => !plan.wardChecks[k]).map(([, l]) => inside(l)), days = f.followUpOn && f.followUpOn < new Date().toISOString().slice(0, 10)
   const area = (k: 'course' | 'treatment' | 'condition' | 'advice' | 'warningSigns', label: string, rows: number, placeholder: string, max: number, hint?: ReactNode) => <Field label={label} hint={hint}><textarea className={inputCls} rows={rows} maxLength={max} value={f[k]} placeholder={placeholder} onChange={(e) => set({ [k]: e.target.value })} /></Field>
   const last = plan.lastReadings
   return (
@@ -171,10 +171,10 @@ function Writing({ a, plan, openAccount, onDone }: { a: Adm; plan: Plan; openAcc
           {area('course', 'Course in hospital', 4, 'Why the patient came, what was found, how it went', 3000)}
           {area('treatment', dead ? 'Treatment given' : 'Treatment and procedures', 3, 'IV fluids, antibiotics for 3 days, appendix removed on 22 Dec', 3000)}
           {!dead && <>
-            {area('condition', 'Condition when leaving', 2, 'No fever for 24 hours, eating well, walking', 300, last && <>Last readings, {when(last.at)}: {vitalsLine(last.vitals)}. <button type="button" className="font-semibold text-brand-700" onClick={() => set({ condition: `${f.condition.trim()}${f.condition.trim() ? '. ' : ''}${vitalsLine(last.vitals)}`.slice(0, 300) })}>Add them</button></>)}
+            {area('condition', 'Condition when leaving', 2, 'No fever for 24 hours, eating well, walking', 300, last && <>Last readings, {when(last.at)}: {vitalsLine(last.vitals)}. {!f.condition.includes(vitalsLine(last.vitals)) && <button type="button" className="font-semibold text-brand-700" onClick={() => set({ condition: `${f.condition.trim()}${f.condition.trim() ? '. ' : ''}${vitalsLine(last.vitals)}`.slice(0, 300) })}>Add them</button>}</>)}
             {area('advice', 'Advice', 2, 'Rest for a week, plenty of water, keep the wound dry', 2000)}
             {area('warningSigns', 'Come back at once if', 2, 'Fever above 38.5 °C, vomiting, bleeding, more pain', 1000)}
-            <div className="grid gap-3 sm:grid-cols-2"><Field label="Follow-up on" error={days ? 'This date has passed' : null}><input type="date" className={inputCls} value={f.followUpOn} onChange={(e) => set({ followUpOn: e.target.value })} /></Field><Field label="With"><input className={inputCls} maxLength={120} value={f.followUpWith} placeholder={a.doctorName ? `Dr ${a.doctorName.replace(/^Dr\.?\s+/i, '')}` : 'Doctor or department'} onChange={(e) => set({ followUpWith: e.target.value })} /></Field></div>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="Follow-up on" error={days ? 'This date has passed' : null}><input type="date" className={inputCls} value={f.followUpOn} onChange={(e) => set({ followUpOn: e.target.value })} /></Field><Field label="With"><input className={inputCls} maxLength={120} value={f.followUpWith} placeholder="Doctor or department" onChange={(e) => set({ followUpWith: e.target.value })} /></Field></div>
           </>}
         </Part>
         {!dead && <Part n={2} title="Medicines to take home" done={homeDone} note={home ? `${f.takeHome.length} ${f.takeHome.length === 1 ? 'medicine' : 'medicines'}${safety.stops ? ', safety alert to answer' : ''}` : f.noMedicines ? 'None' : 'Not listed yet'}><HomeMedicines a={a} f={f} set={set} safety={safety} /></Part>}

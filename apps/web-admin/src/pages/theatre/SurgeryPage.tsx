@@ -100,12 +100,12 @@ export default function SurgeryPage({ id, rooms }: { id: string; rooms: Room[] }
   const now = planned ? (!s.arrivedAt ? 'arrive' : !did('SIGN_IN') ? 'SIGN_IN' : !did('TIME_OUT') ? 'TIME_OUT' : 'start') : running ? 'complete' : over && !s.leftAt ? (did('SIGN_OUT') ? 'leave' : 'SIGN_OUT') : null
   return (
     <div className="pb-6">
-      <PageHeader back={back} title={s.procedure} sub={`${s.patient.fullName}, ${s.patient.patientNo}`}>
+      <PageHeader back={back} title={s.procedure} sub={`${s.patient.fullName}, ${s.patient.patientNo} · ${s.theatre.name}`}>
         {(running || over) && can('ot:write', 'billing:write') && <Button variant="ghost" onClick={() => setOpen('charges')}>Charges and consumables</Button>}
         {w && !began && <RowMenu label="Actions for this booking" items={[s.status !== 'CANCELLED' && { label: 'Change the booking', hint: 'Time, theatre, surgeon', onSelect: () => setOpen('change') }, planned && { label: 'Postpone', onSelect: () => end('postpone') }, s.status !== 'CANCELLED' && { label: 'Cancel the operation', danger: true, onSelect: () => end('cancel') }]} />}
       </PageHeader>
       <div className="space-y-4">
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Now">{where({ ...s })}</Fact><Fact label="Booked">{fmtDate(s.scheduledStart)}, {fmtTime(s.scheduledStart)} to {fmtTime(s.scheduledEnd)}, {s.theatre.name}</Fact><Fact label="Surgeon">{dr(s.surgeon)}</Fact><Fact label="Anaesthetist">{s.anaesthetist ? dr(s.anaesthetist) : 'Not chosen'}{s.anaesthesia ? `, ${s.anaesthesia.toLowerCase()}` : ''}</Fact></dl>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Now">{where({ ...s })}</Fact><Fact label="Booked">{fmtDate(s.scheduledStart)}, {fmtTime(s.scheduledStart)} to {fmtTime(s.scheduledEnd)}</Fact><Fact label="Surgeon">{dr(s.surgeon)}</Fact><Fact label="Anaesthetist">{s.anaesthetist ? dr(s.anaesthetist) : 'Not chosen'}{s.anaesthesia ? `, ${s.anaesthesia.toLowerCase()}` : ''}</Fact></dl>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"><AllergyLine status={s.patient.allergyStatus} allergies={s.patient.allergies} />{s.admissionId && can('ipd:read') && <Link className="font-semibold text-brand-700 hover:underline" to={`/ipd/${s.admissionId}`}>Inpatient page</Link>}</div>
         <Problem error={act.error} />
         <div className="grid gap-5 lg:grid-cols-2">

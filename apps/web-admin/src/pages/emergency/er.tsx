@@ -60,8 +60,8 @@ export function ReadingBoxes({ value, onChange }: { value: Typed; onChange: (t: 
 export function LevelPicker({ value, onChange }: { value: number | null; onChange: (l: number) => void }) {
   return (
     <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="How urgent, 1 is the sickest">{[1, 2, 3, 4, 5].map((l) => (
-      <button key={l} type="button" role="radio" aria-checked={value === l} onClick={() => onChange(l)} className={clsx('min-h-20 rounded-xl px-1 py-2 text-center outline-none transition focus-visible:ring-4 focus-visible:ring-brand-300', LEVEL[l]!.cls, value === l ? 'ring-4 ring-ink ring-offset-2 ring-offset-white dark:ring-offset-[var(--color-card)]' : value === null ? '' : 'opacity-45 hover:opacity-80')}>
-        <span className="block text-2xl font-bold">{l}</span><span className="block text-xs font-medium">{LEVEL[l]!.name}</span>
+      <button key={l} type="button" role="radio" aria-checked={value === l} onClick={() => onChange(l)} className={clsx('min-h-20 rounded-xl px-1 py-2 text-center outline-none transition focus-visible:ring-4 focus-visible:ring-brand-300', value === null || value === l ? LEVEL[l]!.cls : 'bg-white text-ink ring-1 ring-line hover:bg-surface', value === l && 'ring-4 ring-ink ring-offset-2 ring-offset-white dark:ring-offset-[var(--color-card)]')}>
+        <span className={clsx('mx-auto grid size-8 place-items-center rounded-lg text-2xl font-bold', value !== null && value !== l && LEVEL[l]!.cls)}>{l}</span><span className="block text-xs font-medium">{LEVEL[l]!.name}</span>
       </button>))}</div>
   )
 }
