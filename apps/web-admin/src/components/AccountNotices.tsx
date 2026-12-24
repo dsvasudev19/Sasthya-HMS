@@ -46,10 +46,9 @@ export function AccountBanner() {
       {n?.overdue && <Notice tone="amber" icon={warn}><b>{rupees(n.overdue.paise)} is overdue to Swasthya since {fmtDate(n.overdue.since)}.</b> {n.overdue.locksOn && <>Unless it is paid, the account stops taking new patients after {fmtDate(n.overdue.locksOn)}. Records and patients already in your care are not affected.</>} {link}</Notice>}
       {n?.trial ? (
         <Notice tone="amber" icon={<Clock size={17} />}>
-          <b>Your free trial ends {n.trial.daysLeft <= 1 ? 'within a day' : `in ${n.trial.daysLeft} days`} ({fmtDate(n.trial.endsAt)}).</b> You will then be on the {n.trial.plan} plan
-          {n.trial.wouldLock.length > 0 ? <>, which does not include modules you use: <b>{listModules(n.trial.wouldLock)}</b>. Their records stay open and care already under way can be finished, but nothing new can be started there.</> : ', which covers everything you use.'} {link}
+          <b>Your free trial ends {n.trial.daysLeft <= 1 ? 'within a day' : `in ${n.trial.daysLeft} days`} ({fmtDate(n.trial.endsAt)}).</b> You will then be on the {n.trial.plan} plan          {n.trial.wouldLock.length > 0 ? <>, which does not include modules you use: <b>{listModules(n.trial.wouldLock)}</b>. Their records stay open and care already under way can be finished, but nothing new can be started there.</> : ', which covers everything you use.'} {link}
         </Notice>
-      ) : t.status === 'TRIAL' && <Notice tone="brand">Free trial: <b>{days} day{days === 1 ? '' : 's'} left</b> with every feature unlocked. {link}</Notice>}
+      ) : t.status === 'TRIAL' && <Notice tone="brand">Free trial: <b>{days} day{days === 1 ? '' : 's'} left</b> with every module open. {link}</Notice>}
       {stuck.length > 0 && <Notice tone="amber" icon={<BookOpen size={17} />}><b>Not in your plan, with patients still in them: {listModules(stuck)}.</b> Staff can read everything and finish their care, but cannot start anything new there. {link}</Notice>}
     </>
   )

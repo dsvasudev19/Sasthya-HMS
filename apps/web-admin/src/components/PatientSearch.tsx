@@ -85,7 +85,7 @@ export default function PatientSearch({ value, onChange, exclude = [], placehold
         {isFetching && open && <span className="size-4 shrink-0 animate-spin rounded-full border-2 border-brand-200 border-t-brand-700" />}
       </div>
       <Floating anchor={box} open={open} onClose={close} minWidth={variant === 'pill' ? 380 : undefined}>
-        {!debounced && results.length > 0 && <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted">Recent patients</p>}
+        {!debounced && results.length > 0 && <p className="px-3 pb-1 pt-2 text-xs font-medium text-muted">Recent patients</p>}
         <ul role="listbox">
           {results.map((p, i) => <Row key={p.id} p={p} active={i === active} onPick={() => pick(p)} onHover={() => setActive(i)} />)}
         </ul>

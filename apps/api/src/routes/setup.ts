@@ -11,6 +11,12 @@ import { nextSeq } from "@hms/db";
 
 interface Step { key: string; title: string; detail: string; done: boolean; href: string; /** Worth doing, but patients can be seen and billed without it. */ optional?: boolean }
 
+const COLUMN: Record<string, string> = { fullName: "name", phone: "mobile number", gender: "gender", dateOfBirth: "date of birth", ageYears: "age", language: "language" };
+/** What is wrong with a row of a spreadsheet, with the names its columns have there. */
+function importProblem(issues: { path: PropertyKey[]; message: string; code?: string }[], row: Record<string, unknown>): string {
+  return [...new Set(issues.map((x) => { const k = String(x.path[0] ?? ""); return x.code === "custom" ? x.message : row[k] === undefined || row[k] === "" ? `The ${COLUMN[k] ?? "row"} is missing` : k === "phone" ? "The mobile number is not a 10-digit Indian number" : `The ${COLUMN[k] ?? "row"} cannot be read: ${String(row[k]).slice(0, 40)}`; }))].join(". ");
+}
+
 /** Day-one readiness: what a new hospital still has to set up, worked out from its own data so it can never go stale. */
 export default async function setupRoutes(app: FastifyInstance, { db, messagingLive, paymentsLive }: { db: PrismaClient; messagingLive: boolean; paymentsLive: boolean }) {
   app.get("/setup/status", { preHandler: staffGuard() }, async (req) => {
@@ -68,7 +74,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
       const seen = new Set<string>();
       for (const [i, raw] of rows.entries()) {
         const parsed = patientRow.safeParse(raw);
-        if (!parsed.success) { out.errors.push({ row: i + 1, name: typeof raw["fullName"] === "string" ? raw["fullName"] : undefined, message: parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ") }); continue; }
+        if (!parsed.success) { out.errors.push({ row: i + 1, name: typeof raw["fullName"] === "string" ? raw["fullName"] : undefined, message: importProblem(parsed.error.issues, raw) }); continue; }
         const r = parsed.data;
         // The same person twice (same phone and name, in the file or already registered) is not added again.
         const key = `${r.fullName.toLowerCase()}|${r.phone ?? ""}`;

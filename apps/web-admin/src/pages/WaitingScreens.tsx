@@ -80,7 +80,7 @@ export default function WaitingScreens() {
       {!oneBranch && <p className="mb-4 rounded-xl bg-surface px-4 py-3 text-sm ring-1 ring-line">Choose one branch at the top to add a screen or change rooms.</p>}
       <Load q={q} what="The screens">{(d) => (
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-          <Table label="Waiting-room screens" minWidth={620} head={['Screen', 'Doctors', 'Language', 'Working', { label: '', sr: 'Actions', className: 'w-14' }]} empty={d.displays.length === 0 && <Empty action={<Button disabled={!oneBranch} onClick={() => setOpen('new')}>Add a screen</Button>}>No screen yet. Any TV or tablet with a web browser will do.</Empty>}>
+          <Table label="Waiting-room screens" minWidth={620} head={['Screen', 'Doctors', 'Language', 'Working', { label: '', sr: 'Actions', className: 'w-14' }]} empty={d.displays.length === 0 && <Empty>No screen yet. Any TV or tablet with a web browser will do.</Empty>}>
             {d.displays.map((s) => { const on = !!s.lastSeenAt && Date.now() - new Date(s.lastSeenAt).getTime() < 3 * 60_000; return ( // eslint-disable-line react/purity
               <tr key={s.id}>
                 <td><span className="font-medium">{s.name}</span>{(me?.branches.length ?? 0) > 1 && <span className="block text-xs text-muted">{me?.branches.find((b) => b.id === s.branchId)?.name}</span>}</td>

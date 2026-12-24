@@ -4,14 +4,17 @@ import { Plus, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth'
 import PatientSearch from '../components/PatientSearch'
-import { Empty, Load, LoadError, Loading, Problem } from '../components/States'
-import { Button, Field, inputCls, Modal } from '../components/ui'
+import { Empty, Load, LoadError, Loading, Pill, Problem, Tabs } from '../components/States'
+import Select from '../components/Select'
+import { Button, Field, inputCls, Modal, PageHeader, SearchBox, Table, toast, Toolbar } from '../components/ui'
 import { api } from '../lib/api'
+import { fmtDate, fmtTime } from '../lib/format'
 import { useOlder } from '../lib/older'
 import type { MessageRow, MessagingSettings, PatientRow } from '../lib/types'
 
-const BADGE = { SENT: 'bg-brand-50 text-brand-700 ring-1 ring-brand-200', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-600', SKIPPED: 'bg-stone-200 text-stone-600' } as const
-const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Manual message' }
+const BADGE = { SENT: 'bg-surface text-ink ring-1 ring-line', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-700', SKIPPED: 'bg-stone-200 text-stone-600' } as const
+const STATE: Record<MessageRow['status'], string> = { QUEUED: 'Waiting to go', SENT: 'Sent', DELIVERED: 'Delivered', FAILED: 'Failed', SKIPPED: 'Not sent' }
+const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Written by hand', OTP: 'Sign-in code', FEEDBACK: 'Feedback link' }
 const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText'>; title: string; hint: string }[] = [
   { key: 'appointmentConfirmed', title: 'Booking confirmation', hint: 'Sent right after an appointment is booked.' },
   { key: 'appointmentReminder', title: 'Appointment reminder', hint: 'One reminder within 24 hours of the visit. Skipped for same-day bookings.' },
@@ -35,7 +38,7 @@ function Settings() {
   const qc = useQueryClient()
   const canEdit = can('settings:write')
   const q = useSettings()
-  const save = useMutation({ mutationFn: ({ freeText: _, ...s }: MessagingSettings) => api<MessagingSettings>('/settings/messaging', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: (s) => qc.setQueryData(['messaging-settings'], s) })
+  const save = useMutation({ mutationFn: ({ freeText: _, ...s }: MessagingSettings) => api<MessagingSettings>('/settings/messaging', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: (s) => { qc.setQueryData(['messaging-settings'], s); toast('Saved') } })
   const [quiet, setQuiet] = useState<{ quietFrom: string; quietTo: string } | null>(null)
   const saved = q.data?.quietFrom
   useEffect(() => setQuiet(null), [saved, q.data?.quietTo])
@@ -55,7 +58,7 @@ function Settings() {
         {([['quietFrom', 'From'], ['quietTo', 'Until']] as const).map(([k, l]) => <label key={k} className="grid gap-1 text-sm font-medium">{l}<input type="time" required disabled={!canEdit} className={`${inputCls} !w-36`} value={at[k]} onChange={(e) => setQuiet({ quietFrom: at.quietFrom, quietTo: at.quietTo, [k]: e.target.value })} /></label>)}
         {quiet && canEdit && <Button type="submit" disabled={save.isPending}>Save</Button>}
       </form>
-      {!canEdit && <p className="text-sm text-muted">Only the owner or an admin can change these.</p>}
+      {!canEdit && <p className="text-sm text-muted">Your administrator can change these.</p>}
       <Problem error={save.error} />
       <p className="text-xs text-muted">Patients can opt out of reminders (booking confirmations and report alerts are always sent). Messages go out in the patient's language, English or Hindi.</p>
     </div>
@@ -66,14 +69,14 @@ function SendModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient()
   const [patient, setPatient] = useState<PatientRow | null>(null)
   const [text, setText] = useState('')
-  const send = useMutation({ mutationFn: () => api('/messages', { method: 'POST', body: JSON.stringify({ patientId: patient!.id, text }) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['messages'] }); onClose() } })
+  const send = useMutation({ mutationFn: () => api('/messages', { method: 'POST', body: JSON.stringify({ patientId: patient!.id, text }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['messages'] }); toast('Message on its way'); onClose() } })
   return (
     <Modal title="Send a message" onClose={onClose}>
       <div className="space-y-4">
         <Field label="Patient"><PatientSearch value={patient} onChange={setPatient} allowCreate={false} autoFocus /></Field>
-        <Field label="Message"><textarea className={`${inputCls} min-h-24`} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} /></Field>
+        <Field label="Message" hint={`${text.length} of 500 letters. It goes out under the hospital’s name.`}><textarea className={`${inputCls} min-h-24`} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} /></Field>
         <Problem error={send.error} />
-        <Button className="w-full" disabled={!patient || text.trim().length < 2 || send.isPending} onClick={() => send.mutate()}>Send SMS</Button>
+        <Button className="w-full" disabled={!patient || text.trim().length < 2 || send.isPending} onClick={() => send.mutate()}>{send.isPending ? 'Sending…' : 'Send the message'}</Button>
       </div>
     </Modal>
   )
@@ -84,50 +87,42 @@ export default function Messages() {
   const qc = useQueryClient()
   const [tab, setTab] = useState<'log' | 'auto'>('log')
   const [status, setStatus] = useState('')
-  const [sending, setSending] = useState(false)
-  const { data = [], isLoading, error, refetch, older } = useOlder<MessageRow>(['messages', status], `/messages${status ? `?status=${status}` : ''}`, 100, { refetchInterval: 15_000 })
+  const [sending, setSending] = useState(false), [text, setText] = useState(''), [q, setQ] = useState('')
+  useEffect(() => { const t = setTimeout(() => setQ(text.trim()), 250); return () => clearTimeout(t) }, [text])
+  const { data = [], isLoading, error, refetch, older } = useOlder<MessageRow>(['messages', status, q], `/messages?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`, 100, { refetchInterval: 15_000 })
   const settings = useSettings()
   const usage = useQuery({ queryKey: ['messages-usage'], queryFn: () => api<{ month: string; sent: number; delivered: number; queued: number; failed: number }>('/messages/usage') })
-  const retry = useMutation({ mutationFn: (id: string) => api(`/messages/${id}/retry`, { method: 'POST' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['messages'] }) })
+  const retry = useMutation({ mutationFn: (id: string) => api(`/messages/${id}/retry`, { method: 'POST' }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['messages'] }); toast('Trying again') }, onError: (e: Error) => toast(e.message, 'bad') })
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">Messages</h1>
-        <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {([['log', 'Sent messages'], ['auto', 'Automatic messages']] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
-        </div>
-        {tab === 'log' && can('messages:write') && settings.data?.freeText && <Button className="ml-auto" onClick={() => setSending(true)}><Plus size={18} /> New message</Button>}
-      </div>
-      {tab === 'auto' ? <Settings /> : (
+    <div className="pb-6">
+      <PageHeader title="Messages" sub="Texts to patients: what was sent, and what goes out automatically.">
+        {tab === 'log' && can('messages:write') && settings.data?.freeText && <Button onClick={() => setSending(true)}><Plus size={16} /> New message</Button>}
+      </PageHeader>
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'log', label: 'Sent' }, { key: 'auto', label: 'Automatic' }]} />
+      <div className="mt-5">{tab === 'auto' ? <Settings /> : (
         <>
-          {usage.data && <p className="mb-4 text-sm text-muted">This month: <b className="text-ink">{usage.data.sent}</b> sent{usage.data.delivered > 0 && <>, {usage.data.delivered} confirmed as delivered</>}{usage.data.queued > 0 && <>, {usage.data.queued} waiting</>}{usage.data.failed > 0 && <>, <span className="font-semibold text-red-600">{usage.data.failed} failed</span></>}</p>}
-          <div className="mb-4 flex flex-wrap gap-2">
-            {[['', 'All'], ['QUEUED', 'Waiting'], ['SENT', 'Sent'], ['DELIVERED', 'Delivered'], ['FAILED', 'Failed']].map(([v, label]) => <button key={v} onClick={() => setStatus(v!)} className={clsx('rounded-full px-4 py-2 text-sm font-medium ring-1', status === v ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line')}>{label}</button>)}
-          </div>
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['When', 'Patient', 'Type', 'Message', 'Status', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line">
-                {data.map((m) => (
-                  <tr key={m.id}>
-                    <td className="whitespace-nowrap px-4 py-3.5 text-muted">{new Date(m.createdAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</td>
-                    <td className="px-4 py-3.5 font-medium">{m.patient?.fullName ?? '-'}<div className="text-xs font-normal text-muted">{m.toPhone}</div></td>
-                    <td className="px-4 py-3.5 text-muted">{LABEL[m.template] ?? m.template}</td>
-                    <td className="max-w-xs px-4 py-3.5 text-xs text-muted">{m.body}{m.error && <div className="mt-1 font-semibold text-red-600">{m.error}</div>}</td>
-                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BADGE[m.status]}`}>{m.status === 'QUEUED' && m.attempts > 0 ? `Retrying (${m.attempts})` : m.status.charAt(0) + m.status.slice(1).toLowerCase()}</span></td>
-                    <td className="px-2 py-3.5">{m.status === 'FAILED' && <button onClick={() => retry.mutate(m.id)} className="rounded-full p-2 text-brand-700 hover:bg-brand-50" aria-label="Retry" title="Retry"><RotateCw size={16} /></button>}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {error && <LoadError error={error} retry={() => void refetch()} what="The messages" />}
-            {isLoading && <Loading />}
-            {!isLoading && !error && data.length === 0 && <Empty>{status ? 'No messages like that.' : 'No messages yet. They appear here when appointments are booked.'}</Empty>}
-          </div>
+          <Toolbar>
+            <SearchBox value={text} onChange={setText} label="Search by patient or number" placeholder="Patient or number" className="w-full sm:w-72" />
+            <div className="w-44"><Select value={status} onChange={setStatus} ariaLabel="Which messages" options={[{ value: '', label: 'All messages' }, { value: 'QUEUED', label: 'Waiting to go' }, { value: 'SENT', label: 'Sent' }, { value: 'DELIVERED', label: 'Delivered' }, { value: 'FAILED', label: 'Failed' }]} /></div>
+            {usage.data && <p className="ml-auto text-sm text-muted">This month: <b className="text-ink">{usage.data.sent.toLocaleString('en-IN')}</b> sent{usage.data.delivered > 0 && <>, {usage.data.delivered.toLocaleString('en-IN')} delivered</>}{usage.data.queued > 0 && <>, {usage.data.queued} waiting</>}{usage.data.failed > 0 && <>, <span className="font-semibold text-red-600">{usage.data.failed} failed</span></>}</p>}
+          </Toolbar>
+          {error ? <LoadError error={error} retry={() => void refetch()} what="The messages" /> : (
+            <Table label="Messages" minWidth={760} head={['When', 'Patient', 'What it is', 'Message', 'Status', { label: '', sr: 'Actions' }]} empty={isLoading ? <Loading /> : data.length === 0 && <Empty>{status || q ? 'No message matches.' : 'No messages yet. They appear here when an appointment is booked.'}</Empty>}>
+              {data.map((m) => (
+                <tr key={m.id} className="[&>td]:!align-top">
+                  <td className="whitespace-nowrap text-muted">{fmtDate(m.createdAt)}<span className="block text-xs">{fmtTime(m.createdAt)}</span></td>
+                  <td className="font-medium">{m.patient?.fullName ?? '-'}<span className="block text-xs font-normal tabular-nums text-muted">{m.toPhone}</span></td>
+                  <td className="text-muted">{LABEL[m.template] ?? 'Message'}</td>
+                  <td className="max-w-sm text-sm text-muted">{m.body}{m.error && <span className="mt-1 block font-medium text-red-600">{m.error}</span>}</td>
+                  <td><Pill className={BADGE[m.status]}>{m.status === 'QUEUED' && m.attempts > 0 ? 'Trying again' : STATE[m.status]}</Pill></td>
+                  <td className="text-right">{m.status === 'FAILED' && can('messages:write') && <Button size="sm" variant="ghost" disabled={retry.isPending} onClick={() => retry.mutate(m.id)} aria-label={`Send again to ${m.patient?.fullName ?? m.toPhone}`}><RotateCw size={14} /> Send again</Button>}</td>
+                </tr>
+              ))}
+            </Table>
+          )}
           {older}
-          <Problem error={retry.error} />
         </>
-      )}
+      )}</div>
       {sending && <SendModal onClose={() => setSending(false)} />}
     </div>
   )

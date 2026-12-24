@@ -238,16 +238,17 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   );
 
   app.get("/cards", { preHandler: staffGuard("cards:read") }, async (req) => {
-    const { q } = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
+    const { q, before: b } = z.object({ q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
     const tenantId = staff(req).tid;
+    const older = !b ? {} : b.id ? { AND: [{ issuedAt: { lte: b.at } }, { OR: [{ issuedAt: { lt: b.at } }, { id: { lt: b.id } }] }] } : { issuedAt: { lt: b.at } };
     return withTenant(db, tenantId, async (tx) => {
       const cards = await tx.healthCard.findMany({
-        where: q ? { OR: [{ cardNo: { contains: q, mode: "insensitive" } }, { owner: { fullName: { contains: q, mode: "insensitive" } } }, { owner: { phone: { contains: q } } }] } : {},
+        where: { ...older, ...(q ? { OR: [{ cardNo: { contains: q, mode: "insensitive" } }, { owner: { fullName: { contains: q, mode: "insensitive" } } }, { owner: { phone: { contains: q } } }] } : {}) },
         include: { plan: true, owner: { select: patientBrief }, members: true, subscriptions: { orderBy: { endsAt: "desc" }, take: 1 } },
-        orderBy: { issuedAt: "desc" },
+        orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
         take: 50,
       });
-      return cards.map((c) => ({ ...c, planEndsAt: c.subscriptions[0]?.endsAt ?? null }));
+      return cards.map((c) => ({ ...c, createdAt: c.issuedAt, planEndsAt: c.subscriptions[0]?.endsAt ?? null }));
     });
   });
 

@@ -11,8 +11,8 @@ import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from './DocumentViewer'
 import ScanModal from './ScanModal'
-import { LoadError, Loading, Problem } from './States'
-import { Button, Field, inputCls, Modal } from './ui'
+import { LoadError, Loading, Pill as Tag, Problem, Tabs } from './States'
+import { Button, Field, inputCls, Modal, toast } from './ui'
 
 interface Item { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity?: number; qty?: number }
 type Ev =
@@ -28,6 +28,7 @@ interface History {
 }
 
 const FLAG_CLS: Record<string, string> = { LOW: 'text-amber-700', HIGH: 'text-amber-700', CRITICAL_LOW: 'font-bold text-red-600', CRITICAL_HIGH: 'font-bold text-red-600', NORMAL: 'text-brand-700' }
+const LAB: Record<string, string> = { ORDERED: 'Sample not taken yet', COLLECTED: 'In the lab', RESULTED: 'Being checked', RELEASED: 'Report ready', CANCELLED: 'Cancelled' }
 const BLOOD = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
 
 function Spark({ label, unit, points, color = '#17915c', second }: { label: string; unit: string; points: { at: string; v: number }[]; color?: string; second?: { at: string; v: number }[] }) {
@@ -60,20 +61,20 @@ function ProfileModal({ h, onClose }: { h: History['patient']; onClose: () => vo
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
   const save = useMutation({
     mutationFn: () => api(`/patients/${h.id}/clinical-profile`, { method: 'PUT', body: JSON.stringify({ bloodGroup: f.bloodGroup || null, chronicConditions: list(f.conditions), clinicalNotes: f.notes.trim() || null, ...(f.abha === (h.abhaNumber ?? '') ? {} : { abhaNumber: f.abha.trim() || null }), ...(f.abhaAddress === (h.abhaAddress ?? '') ? {} : { abhaAddress: f.abhaAddress.trim() || null }) }) }), // an ABHA left alone is not sent, so it keeps its history and nobody else's change is undone
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['patient-history'] }); onClose() },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['patient-history'] }); void qc.invalidateQueries({ queryKey: ['patient'] }); toast('Saved'); onClose() },
   })
   return (
     <Modal title="Conditions, blood group and ABHA" onClose={onClose}>
       <div className="space-y-4">
-        <Field label="Blood group"><div className="flex flex-wrap gap-1.5">{BLOOD.map((b) => <button key={b} type="button" onClick={() => setF({ ...f, bloodGroup: f.bloodGroup === b ? '' : b })} className={clsx('rounded-full border px-3 py-1.5 text-xs font-semibold', f.bloodGroup === b ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white')}>{b}</button>)}</div></Field>
+        <Field label="Blood group" group><div className="flex flex-wrap gap-1.5">{BLOOD.map((b) => <button key={b} type="button" aria-pressed={f.bloodGroup === b} onClick={() => setF({ ...f, bloodGroup: f.bloodGroup === b ? '' : b })} className={clsx('h-10 min-w-12 rounded-xl px-3 text-sm font-semibold outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200', f.bloodGroup === b ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white ring-line hover:bg-surface')}>{b}</button>)}</div></Field>
         <Field label="Long-term conditions"><input className={inputCls} value={f.conditions} onChange={(e) => setF({ ...f, conditions: e.target.value })} placeholder="Type 2 diabetes, hypertension" /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="ABHA number (not verified)"><input className={inputCls} inputMode="numeric" value={f.abha} onChange={(e) => setF({ ...f, abha: e.target.value })} placeholder="12-3456-7890-1234" /></Field>
           <Field label="ABHA address"><input className={inputCls} value={f.abhaAddress} onChange={(e) => setF({ ...f, abhaAddress: e.target.value })} placeholder="name@abdm" /></Field>
         </div>
         <Field label="Notes for every doctor"><textarea className={`${inputCls} min-h-20`} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <Button className="w-full" disabled={save.isPending} onClick={() => save.mutate()}>Save</Button>
+        <Problem error={save.error} />
+        <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={save.isPending} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save'}</Button></div>
       </div>
     </Modal>
   )
@@ -97,7 +98,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
   const [scanning, setScanning] = useState(false)
   const [editing, setEditing] = useState(false)
   const { data: h, isLoading, error, refetch } = useQuery({ queryKey: ['patient-history', patientId, excludeAppointmentId], queryFn: () => api<History>(`/patients/${patientId}/history${excludeAppointmentId ? `?exclude=${excludeAppointmentId}` : ''}`) })
-  const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['patient-history'] }) })
+  const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['patient-history'] }); toast('Hidden from the record') } })
   const rx = useMutation({ mutationFn: (visit: string) => openFile(`/consultations/${visit}/prescription.pdf`) })
   if (isLoading) return <Loading>Loading the record…</Loading>
   if (error || !h) return <LoadError error={error} retry={() => void refetch()} what="The record" />
@@ -121,10 +122,8 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
       </section>
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
-          {([['timeline', `History (${h.counts.visits})`], ['vitals', 'Vitals'], ['files', `Files (${docs.length})`]] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-4 py-1.5 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
-        </div>
-        {canDocs && <Button variant="ghost" className="ml-auto !px-4 !py-2" onClick={() => setScanning(true)}><Camera size={15} /> Scan / upload</Button>}
+        <div className="min-w-0 flex-1"><Tabs value={tab} onChange={setTab} tabs={[{ key: 'timeline', label: 'History', count: h.counts.visits }, { key: 'vitals', label: 'Vitals' }, { key: 'files', label: 'Files', count: docs.length }]} /></div>
+        {canDocs && <Button variant="ghost" size="sm" onClick={() => setScanning(true)}><Camera size={15} /> Add a paper</Button>}
       </div>
 
       {tab === 'timeline' && (
@@ -133,10 +132,10 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             if (e.type === 'VISIT') return (
               <li key={`v${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
                 <div className="flex flex-wrap items-center gap-2 text-sm"><Stethoscope size={15} className="text-brand-700" /><b>{fmtDate(e.at)}</b>
-                  {e.channel === 'TELE' && <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-700"><Video size={10} />Video</span>}
-                  {!e.completed && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700">Not signed</span>}
+                  {e.channel === 'TELE' && <Tag className="bg-sky-50 text-sky-700"><Video size={12} className="mr-1 inline" aria-hidden />Video</Tag>}
+                  {!e.completed && <Tag className="bg-amber-100 text-amber-800">Not signed</Tag>}
                   <span className="text-xs text-muted">{e.doctor ? `Dr ${e.doctor.replace(/^Dr\.?\s+/i, '')}` : ''} · {e.branch}</span>
-                  <button onClick={() => rx.mutate(e.id)} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" title="Print or save the prescription"><Printer size={13} />Rx {e.rxNo ?? 'draft'}</button></div>
+                  <button onClick={() => rx.mutate(e.id)} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" title="Print or save the prescription"><Printer size={13} />{e.rxNo ? `Prescription ${e.rxNo}` : 'Draft prescription'}</button></div>
                 {e.complaints && <p className="mt-2 text-xs text-muted">Complaints: {e.complaints}</p>}
                 {e.diagnosis && <p className="mt-1 text-sm font-semibold">{e.diagnosis}</p>}
                 <Medicines items={e.items} />
@@ -146,8 +145,8 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             )
             if (e.type === 'LAB') return (
               <li key={`l${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
-                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'provisional, not verified' : e.version > 1 ? `amended, version ${e.version}` : e.status.toLowerCase()}</span></div>
-                <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'pending'} {i.unit ?? ''}{i.result !== null && !i.flag && <span className="ml-1 text-muted">(not auto-flagged)</span>}</span></li>)}</ul>
+                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto"><Tag className="bg-surface ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'Not checked yet' : e.version > 1 ? `Corrected, version ${e.version}` : LAB[e.status] ?? 'In the lab'}</Tag></span></div>
+                <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'waiting'} {i.unit ?? ''}{i.result !== null && !i.flag && <span className="ml-1 text-muted">(no range to compare with)</span>}</span></li>)}</ul>
                 {e.amendments.map((a) => <p key={a.version} className="mt-2 text-xs text-red-700">Version {a.version}, {fmtDate(a.at)}: {a.changes.map((c) => `${c.testName} was ${c.from}, corrected to ${c.to}`).join('; ')}. Reason: {a.reason}</p>)}
               </li>
             )
@@ -158,12 +157,12 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
               <li key={`f${e.id}`}><button onClick={() => setViewing(e)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50"><FileText size={16} className="text-amber-700" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{e.title}</b><span className="text-xs text-muted">{fmtDate(e.at)} · {KIND_LABEL[e.kind]}{e.fromPatient ? ' · sent by the patient' : e.uploadedByName ? ` · ${e.uploadedByName}` : ''}</span></span></button></li>
             )
           })}
-          {h.events.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-2" size={22} />This is the patient's first visit. Nothing on record yet.</li>}
+          {h.events.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-2" size={22} />Nothing on record yet.</li>}
         </ol>
       )}
 
       {tab === 'vitals' && (
-        h.vitals.length === 0 ? <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><HeartPulse className="mx-auto mb-2" size={22} />Vitals will chart here from the second visit.</p> : (
+        h.vitals.length === 0 ? <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><HeartPulse className="mx-auto mb-2" size={22} />No vitals have been taken yet.</p> : (
           <div className="grid gap-3 sm:grid-cols-2">
             <Spark label="Blood pressure" unit="mmHg" points={series('bpSystolic')} second={series('bpDiastolic')} />
             <Spark label="Pulse" unit="/min" points={series('pulse')} color="#e11d48" />
@@ -179,7 +178,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
           {docs.map((d) => (
             <li key={d.id} className="flex items-center gap-3 rounded-2xl p-3 ring-1 ring-line">
               <button onClick={() => setViewing(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><DocThumb id={d.id} mimeType={d.mimeType} className="size-14" /><span className="min-w-0"><b className="block truncate text-sm">{d.title}</b><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.at)}</span></span></button>
-              {canDocs && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Remove document" onClick={() => void ask({ title: `Hide “${d.title}” from the record?`, body: 'The file is kept, and an administrator can still find it.', yes: 'Hide it', danger: true, input: { label: 'Why?', placeholder: 'Belongs to another patient' } }).then((reason) => reason && remove.mutate({ id: d.id, reason }))}><Trash2 size={15} /></button>}
+              {canDocs && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label={`Hide ${d.title}`} onClick={() => void ask({ title: `Hide “${d.title}” from the record?`, body: 'The file is kept, and an administrator can still find it.', yes: 'Hide it', danger: true, input: { label: 'Why?', placeholder: 'Belongs to another patient' } }).then((reason) => reason && remove.mutate({ id: d.id, reason }))}><Trash2 size={15} /></button>}
             </li>
           ))}
           {docs.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted sm:col-span-2">No files yet. Scan the paper prescription a patient brings, or upload outside reports.</li>}

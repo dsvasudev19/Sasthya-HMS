@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import clsx from 'clsx'
-import { ArrowLeft, CalendarPlus, Combine, IdCard, Pencil, Receipt } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, Combine, IdCard, Pencil, Receipt, UserCheck } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
+import { ArrivalModal } from '../components/Arrival'
 import PatientAllergies from '../components/AllergyEditor'
 import AbhaModal from '../components/AbhaModal'
 import AppAccess from '../components/AppAccess'
@@ -16,13 +16,15 @@ import NewInvoiceModal from '../components/NewInvoiceModal'
 import PatientRecord from '../components/PatientRecord'
 import EditPatientModal from '../components/EditPatientModal'
 import { DuplicateBanner, MergeModal } from '../components/MergePatients'
-import { LoadError, Loading, Problem } from '../components/States'
+import { Empty, LoadError, Loading, Pill, Problem, Tabs } from '../components/States'
+import ButtonLink from '../components/ButtonLink'
 import PatientPackages from '../components/PatientPackages'
 import Policies from '../components/Policies'
-import { Avatar, Button } from '../components/ui'
+import { Avatar, Button, RowMenu, rowCls, Table } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageText, fmtDate, fmtDob, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
+import { GENDER } from '../lib/patient'
 import type { AppointmentRow, Coverage, InvoiceRow, PatientRow } from '../lib/types'
 
 interface Detail extends PatientRow {
@@ -44,10 +46,10 @@ interface Detail extends PatientRow {
 
 export default function PatientDetail() {
   const { id } = useParams()
-  const { can, hasFeature, isReadOnly } = useAuth()
+  const { can, canStart, hasFeature, isReadOnly } = useAuth()
   const clinical = can('clinical:read')
   const [chosen, setTab] = useState<'visits' | 'bills' | 'packages' | 'insurance' | 'record' | null>(null)
-  const [booking, setBooking] = useState(false)
+  const [booking, setBooking] = useState(false), [arriving, setArriving] = useState(false)
   const [billing, setBilling] = useState(false)
   const [abhaOpen, setAbhaOpen] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
@@ -64,33 +66,39 @@ export default function PatientDetail() {
     <div className="mx-auto max-w-lg space-y-3 py-14 text-center">
       <h1 className="text-lg font-semibold">{p.patientNo} was a second record of the same patient</h1>
       <p className="text-sm text-muted">Everything on it is now under {p.mergedInto.fullName}, {p.mergedInto.patientNo}.</p>
-      <Link to={`/patients/${p.mergedInto.id}`} className="inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Open {p.mergedInto.patientNo}</Link>
+      <ButtonLink to={`/patients/${p.mergedInto.id}`}>Open {p.mergedInto.patientNo}</ButtonLink>
     </div>
   )
   const age = ageText(p)
-  const tabs = [...(p.sees.visits ? [['visits', `Visits (${p.appointments.length})`]] : []), ...(p.sees.bills ? [['bills', `Bills (${p.invoices.length})`]] : []), ...(can('billing:read') ? [['packages', 'Packages']] : []), ...(can('insurance:read') && (hasFeature('insurance') || isReadOnly('insurance')) ? [['insurance', 'Insurance']] : []), ...(clinical ? [['record', 'Medical record']] : [])] as [NonNullable<typeof chosen>, string][]
-  const tab = tabs.some(([k]) => k === chosen) ? chosen : tabs[0]?.[0]
+  const tabs: { key: NonNullable<typeof chosen>; label: string; count?: number }[] = [
+    ...(p.sees.visits ? [{ key: 'visits' as const, label: 'Visits', count: p.appointments.length }] : []), ...(p.sees.bills ? [{ key: 'bills' as const, label: 'Bills', count: p.invoices.length }] : []), ...(can('billing:read') ? [{ key: 'packages' as const, label: 'Packages' }] : []),
+    ...(can('insurance:read') && (hasFeature('insurance') || isReadOnly('insurance')) ? [{ key: 'insurance' as const, label: 'Insurance' }] : []), ...(clinical ? [{ key: 'record' as const, label: 'Medical record' }] : []),
+  ]
+  const tab = tabs.some((t) => t.key === chosen) ? chosen : tabs[0]?.key
   const cov = p.coverage
 
   return (
-    <div className="space-y-6">
-      <Link to="/patients" className="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink"><ArrowLeft size={16} /> All patients</Link>
+    <div className="space-y-5 pb-6">
+      <Link to="/patients" className="inline-flex items-center gap-1 rounded text-sm font-medium text-muted outline-none hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200"><ArrowLeft size={16} /> All patients</Link>
 
       <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-line bg-white p-5 shadow-sm">
-        <Avatar name={p.fullName} className="size-16 text-xl" />
-        <div className="min-w-72 flex-1">
+        <Avatar name={p.fullName} className="size-14 text-lg" />
+        <div className="min-w-60 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">{p.fullName}</h1>
-          <p className="mt-1 text-sm text-muted">{p.patientNo}{p.phone ? ` · ${p.phone}` : ''}{age ? ` · ${age}` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''}{p.dateOfBirth && !p.dobEstimated ? ` · born ${fmtDob(p.dateOfBirth)}` : p.dobEstimated ? ' · age is an estimate' : ' · age not recorded'}{p.bloodGroup ? ` · ${p.bloodGroup}` : ''}</p>
+          <p className="mt-1 text-sm text-muted">{[p.patientNo, p.phone, p.gender ? GENDER[p.gender] : null, age ? `${age.replace('~', 'about ')}${p.dateOfBirth && !p.dobEstimated ? `, born ${fmtDob(p.dateOfBirth)}` : ''}` : 'age not recorded', p.bloodGroup ? `blood group ${p.bloodGroup}` : null].filter(Boolean).join(' · ')}</p>
           {!!p.formerNos?.length && <p className="mt-0.5 text-xs text-muted">Earlier {p.formerNos.length === 1 ? 'number' : 'numbers'}: {p.formerNos.join(', ')}</p>}
-          {!!p.outstandingPaise && p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-red-600">Outstanding {rupees(p.outstandingPaise)}</p>}
+          {!!p.outstandingPaise && p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-amber-700">{rupees(p.outstandingPaise)} still to be paid</p>}
           {p.companyDuePaise > 0 && <p className="mt-1 text-sm text-muted">{rupees(p.companyDuePaise)} more is for their company to pay</p>}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {can('patients:write') && <Button variant="ghost" onClick={() => setEditing(true)}><Pencil size={16} /> Edit</Button>}
-          {can('patients:merge') && <Button variant="ghost" onClick={() => setJoining(true)}><Combine size={16} /> Join duplicate</Button>}
-          <Button variant="ghost" disabled={card.isPending} onClick={() => card.mutate()}><IdCard size={16} /> Print ID card</Button>
+        <div className="flex flex-wrap items-center gap-2">
           {can('billing:write') && <Button variant="ghost" onClick={() => setBilling(true)}><Receipt size={16} /> New bill</Button>}
-          {can('appointments:write') && <Button onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book appointment</Button>}
+          {can('appointments:write') && <Button variant="ghost" disabled={!canStart()} onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book</Button>}
+          {can('appointments:write') && <Button disabled={!canStart()} onClick={() => setArriving(true)}><UserCheck size={16} /> Check in</Button>}
+          <RowMenu label={`More for ${p.fullName}`} items={[
+            can('patients:write') && { label: 'Correct their details', icon: <Pencil size={16} />, onSelect: () => setEditing(true) },
+            { label: 'Print the patient card', icon: <IdCard size={16} />, disabled: card.isPending, onSelect: () => card.mutate() },
+            can('patients:merge') && { label: 'Join a duplicate record', icon: <Combine size={16} />, onSelect: () => setJoining(true) },
+          ]} />
         </div>
       </div>
       <Problem error={card.error ?? prefs.error} />
@@ -99,26 +107,26 @@ export default function PatientDetail() {
       {tab !== 'record' && <PatientAllergies patientId={p.id} canEdit={can('vitals:write')} />}
 
       <div className="grid gap-4 md:grid-cols-2">
-        {can('cards:read') && <div className="rounded-2xl bg-surface p-5 ring-1 ring-line">
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted">Health card</p>
+        {can('cards:read') && <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
+          <h2 className="text-sm font-semibold">Health card</h2>
           {cov ? (
             <div className="mt-2 flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
               <span className="text-lg font-bold tracking-wide">{cov.cardNo}</span>
               <span className="text-muted">{cov.planName}</span>
               {cov.subscriptionId ? (
                 <>
-                  <span>Valid till <b>{fmtDate(cov.endsAt)}</b></span>
-                  <span><b className="text-brand-700">{cov.remaining.inPerson}</b>/{cov.limits.inPerson} in person left</span>
-                  <span><b className="text-brand-700">{cov.remaining.tele}</b>/{cov.limits.tele} tele left</span>
+                  <span>Valid until <b>{fmtDate(cov.endsAt)}</b></span>
+                  <span><b>{cov.remaining.inPerson}</b> of {cov.limits.inPerson} visits left</span>
+                  <span><b>{cov.remaining.tele}</b> of {cov.limits.tele} video visits left</span>
                 </>
-              ) : <span className="font-semibold text-red-600">Plan expired</span>}
+              ) : <span className="font-semibold text-amber-700">The plan has ended</span>}
             </div>
           ) : <p className="mt-2 text-sm text-muted">No health card. {can('cards:write') ? 'Issue one from the Health cards page.' : 'The front desk can issue one.'}</p>}
         </div>}
 
-        {p.abhaStatus !== undefined && <div className="rounded-2xl bg-surface p-5 ring-1 ring-line">
+        {p.abhaStatus !== undefined && <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">ABHA (health ID)</p>
+            <h2 className="text-sm font-semibold">ABHA number</h2>
             {can('patients:write') && <button onClick={() => setAbhaOpen(true)} className="text-xs font-semibold text-brand-700 hover:underline">{p.abhaNumber || p.abhaAddress ? 'Change' : 'Record ABHA'}</button>}
           </div>
           {p.abhaNumber || p.abhaAddress ? (
@@ -131,42 +139,33 @@ export default function PatientDetail() {
       </div>
 
       {p.phone && can('patients:write') && (
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl p-4 text-sm ring-1 ring-line">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-line bg-white px-5 py-3 text-sm shadow-sm">
           <span className="font-semibold">Messages</span>
           <div className="flex items-center gap-2">Language
             <span className="w-36"><Select value={p.language as 'en' | 'hi'} onChange={(v) => prefs.mutate({ language: v })} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी' }]} className="!py-1.5" /></span>
           </div>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={!p.reminderOptOut} onChange={(e) => prefs.mutate({ reminderOptOut: !e.target.checked })} /> Send reminders</label>
+          <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-700" disabled={prefs.isPending} checked={!p.reminderOptOut} onChange={(e) => prefs.mutate({ reminderOptOut: !e.target.checked })} /> Send reminders</label>
         </div>
       )}
       {can('patients:write') && <AppAccess patientId={p.id} name={p.fullName} />}
 
       <div>
-        {tabs.length > 0 && <div className="mb-4 flex max-w-full overflow-x-auto rounded-full bg-surface p-1 ring-1 ring-line sm:w-fit">
-          {tabs.map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)} className={clsx('whitespace-nowrap rounded-full px-5 py-2 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>
-          ))}
-        </div>}
+        {tabs.length > 0 && tab && <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>}
         {tab === 'record' ? (
           <PatientRecord patientId={p.id} />
         ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Bill', 'Date', 'Total', 'Paid', 'Due', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line">
-                {p.invoices.map((i) => (
-                  <tr key={i.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(i.id)}>
-                    <td className="px-4 py-3.5 font-semibold"><button className="outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="px-4 py-3.5 text-muted">{fmtDate(i.createdAt)}</td>
-                    <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{rupees(i.paidPaise)}</td><td className="px-4 py-3.5 font-semibold">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
-                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BILL_STATUS[i.status].cls}`}>{BILL_STATUS[i.status].label}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {p.invoices.length === 0 && <p className="py-10 text-center text-sm text-muted">No bills yet.</p>}
-          </div>
+          <Table label="Bills" minWidth={560} head={['Bill', 'Date', { label: 'Total', right: true }, { label: 'Paid', right: true }, { label: 'Due', right: true }, 'Status']} empty={p.invoices.length === 0 && <Empty>No bill has been made for this patient.</Empty>}>
+            {p.invoices.map((i) => (
+              <tr key={i.id} className={rowCls} onClick={() => setOpen(i.id)}>
+                <td><button type="button" className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="text-muted">{fmtDate(i.createdAt)}</td>
+                <td className="text-right tabular-nums">{rupees(i.totalPaise)}</td><td className="text-right tabular-nums text-muted">{rupees(i.paidPaise)}</td><td className="text-right font-semibold tabular-nums">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
+                <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
+              </tr>
+            ))}
+          </Table>
         )}
       </div>
+      {arriving && <ArrivalModal who={{ kind: 'known', patientId: p.id }} onClose={() => { setArriving(false); void qc.invalidateQueries({ queryKey: ['patient', id] }) }} />}
       {booking && <NewAppointmentModal initialPatient={p} onClose={() => setBooking(false)} />}
       {billing && <NewInvoiceModal initialPatient={p} onClose={() => setBilling(false)} onCreated={(i) => { setBilling(false); setOpen(i) }} />}
       {open && <InvoiceModal invoiceId={open} onClose={() => setOpen(null)} />}
