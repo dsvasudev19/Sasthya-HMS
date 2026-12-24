@@ -53,7 +53,7 @@ describe("finding a patient by what is typed", () => {
 
 describe("finding a bill", () => {
   it("by its number, the patient, the name on a counter bill and a credit note's number, within the other filters", async () => {
-    const p = await reg(rec, { fullName: "Billable Bharti" }), line = [{ description: "Dressing", qty: 1, unitPaise: 20_000 }];
+    const p = await reg(rec, { fullName: "Billable Bharti" }), line = [{ description: "Dressing", quantity: 1, unitPaise: 20_000 }];
     const mine = await call(rec, "POST", "/invoices", { patientId: p.id, lines: line }); assert.equal(mine.status, 201, JSON.stringify(mine.body));
     const walkIn = await inTenant(A, async (tx) => {
       const branchId = (await tx.branch.findFirstOrThrow()).id, i = await tx.invoice.create({ data: { tenantId: A.tenantId, branchId, invoiceNo: "T-9-00771", customerName: "Counter Chandran", subtotalPaise: 100, totalPaise: 100 } });
