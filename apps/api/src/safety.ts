@@ -19,10 +19,19 @@ export interface AllergyView {
 
 /** Only what is needed to hand over a medicine safely: the allergies and who confirmed them, nothing else from the record. */
 export async function allergyView(tx: TenantTx, patientId: string): Promise<AllergyView> {
-  const p = await tx.patient.findUnique({ where: { id: patientId }, select: { allergies: true, allergyStatus: true, allergyConfirmedAt: true, allergyConfirmedBy: true } });
-  if (!p) throw httpError(404, "Patient not found");
-  const details = await tx.patientAllergy.findMany({ where: { patientId, endedAt: null } });
-  const by = p.allergyConfirmedBy ? await tx.identity.findUnique({ where: { id: p.allergyConfirmedBy }, select: { fullName: true } }) : null;
+  const v = (await allergyViews(tx, [patientId])).get(patientId);
+  if (!v) throw httpError(404, "Patient not found");
+  return v;
+}
+/** The same for a whole list of patients, in three questions to the database however long the list is. */
+export async function allergyViews(tx: TenantTx, patientIds: string[]): Promise<Map<string, AllergyView>> {
+  const ids = [...new Set(patientIds)];
+  const people = await tx.patient.findMany({ where: { id: { in: ids } }, select: { id: true, allergies: true, allergyStatus: true, allergyConfirmedAt: true, allergyConfirmedBy: true } });
+  const details = await tx.patientAllergy.findMany({ where: { patientId: { in: ids }, endedAt: null } });
+  const names = new Map((await tx.identity.findMany({ where: { id: { in: [...new Set(people.map((p) => p.allergyConfirmedBy).filter((x): x is string => !!x))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+  return new Map(people.map((p) => [p.id, viewOf(p, details.filter((d) => d.patientId === p.id), p.allergyConfirmedBy ? names.get(p.allergyConfirmedBy) ?? null : null)]));
+}
+function viewOf(p: { allergies: string[]; allergyStatus: string; allergyConfirmedAt: Date | null }, details: { text: string; reaction: string | null; severity: string | null; recordedAt: Date }[], confirmedBy: string | null): AllergyView {
   // The list on the patient decides what is checked, so an entry that reached it by any route counts even without a detail row.
   const texts = (p.allergies ?? []).filter((t) => t.trim());
   return {
@@ -32,7 +41,7 @@ export async function allergyView(tx: TenantTx, patientId: string): Promise<Alle
       const r = readAllergy(text);
       return { text, reaction: d?.reaction ?? null, severity: d?.severity ?? null, recordedAt: d?.recordedAt ?? null, recognised: r.kind === "NON_DRUG" || (r.kind === "DRUG" && r.unread.length === 0) };
     }),
-    confirmedAt: p.allergyConfirmedAt, confirmedBy: by?.fullName ?? null,
+    confirmedAt: p.allergyConfirmedAt, confirmedBy,
   };
 }
 
@@ -122,10 +131,13 @@ export const view = (r: CheckResult) => ({ allergy: r.allergy, alerts: r.alerts,
 export const snapshot = (r: CheckResult) => JSON.parse(JSON.stringify({ checkedAt: r.checkedAt, reference: r.reference, rules: r.rules, allergyStatus: r.allergy?.status ?? "NO_PATIENT", allergies: r.allergy?.allergies.map((a) => ({ text: a.text, reaction: a.reaction, severity: a.severity })) ?? [], alerts: r.alerts })) as object;
 
 /** The prescriber's reasons, for the counter. */
-export async function prescriberReasons(tx: TenantTx, consultationId: string) {
-  const rows = await tx.safetyOverride.findMany({ where: { consultationId, stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } });
+export const prescriberReasons = async (tx: TenantTx, consultationId: string) => (await prescriberReasonsOf(tx, [consultationId])).get(consultationId) ?? [];
+export async function prescriberReasonsOf(tx: TenantTx, consultationIds: string[]) {
+  const rows = await tx.safetyOverride.findMany({ where: { consultationId: { in: consultationIds }, stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } });
   const names = new Map((await tx.identity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdBy))] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-  return rows.map((r) => ({ key: r.alertKey, level: r.level, title: r.title, reason: r.reason, by: names.get(r.createdBy) ?? null, at: r.createdAt }));
+  const out = new Map<string, { key: string; level: string; title: string; reason: string | null; by: string | null; at: Date }[]>();
+  for (const r of rows) out.set(r.consultationId!, [...(out.get(r.consultationId!) ?? []), { key: r.alertKey, level: r.level, title: r.title, reason: r.reason, by: names.get(r.createdBy) ?? null, at: r.createdAt }]);
+  return out;
 }
 
 /** The whole counter step for one sale: check what is actually being sold, insist on answers, and hand back what to store once the sale exists. */

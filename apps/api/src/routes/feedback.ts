@@ -10,7 +10,6 @@ import { inUse } from "../patients";
 import { httpError } from "../util";
 
 const publicUrl = () => (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173").replace(/\/$/, "");
-const nps = (scores: number[]) => (scores.length ? Math.round(((scores.filter((s) => s >= 9).length - scores.filter((s) => s <= 6).length) / scores.length) * 100) : null);
 
 /** Asks patients how it went and tells the chairman. The patient's link needs no sign-in. Gated as the "feedback" feature. */
 export default async function feedbackRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
@@ -52,17 +51,25 @@ export default async function feedbackRoutes(app: FastifyInstance, { db }: { db:
 
   app.get("/feedback", { config: { care: "commercial" }, preHandler: [gate, staffGuard("feedback:read")] }, async (req) => {
     const { days } = z.object({ days: z.coerce.number().int().min(7).max(365).default(90) }).parse(req.query);
-    const since = new Date(Date.now() - days * 86_400_000);
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.feedback.findMany({ where: { createdAt: { gte: since } }, include: { patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" } }));
-    const answered = rows.filter((r) => r.score !== null);
-    const scores = answered.map((r) => r.score!);
-    const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.doctorId).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((x) => [x.id, x.fullName]));
-    const weeks = Array.from({ length: 12 }, (_, i) => { const end = Date.now() - (11 - i) * 7 * 86_400_000; const w = answered.filter((r) => r.answeredAt!.getTime() <= end && r.answeredAt!.getTime() > end - 7 * 86_400_000).map((r) => r.score!); return { weekEnding: new Date(end + 19_800_000).toISOString().slice(0, 10), responses: w.length, nps: nps(w) }; });
+    const since = new Date(Date.now() - days * 86_400_000), now = new Date();
+    // Counted by the database: a year of answers is a few hundred lines of numbers, not every answer.
+    const { all, weekly, comments } = await withTenant(db, staff(req).tid, async (tx) => ({
+      all: await tx.$queryRaw<{ doctor_id: string | null; sent: number; n: number; sum: number; up: number; mid: number; down: number }[]>`
+        SELECT doctor_id, count(*)::int AS sent, count(score)::int AS n, COALESCE(sum(score), 0)::int AS sum, count(*) FILTER (WHERE score >= 9)::int AS up, count(*) FILTER (WHERE score BETWEEN 7 AND 8)::int AS mid, count(*) FILTER (WHERE score <= 6)::int AS down
+        FROM hms.feedback WHERE created_at >= ${since} GROUP BY doctor_id`,
+      weekly: await tx.$queryRaw<{ ago: number; n: number; up: number; down: number }[]>`
+        SELECT floor(extract(epoch FROM ${now}::timestamptz - answered_at) / 604800)::int AS ago, count(*)::int AS n, count(*) FILTER (WHERE score >= 9)::int AS up, count(*) FILTER (WHERE score <= 6)::int AS down
+        FROM hms.feedback WHERE created_at >= ${since} AND score IS NOT NULL AND answered_at > ${new Date(now.getTime() - 84 * 86_400_000)} GROUP BY 1`,
+      comments: await tx.feedback.findMany({ where: { createdAt: { gte: since }, score: { not: null }, comment: { not: null } }, include: { patient: { select: { fullName: true } } }, orderBy: [{ score: "asc" }, { createdAt: "desc" }], take: 15 }),
+    }));
+    const total = (k: "sent" | "n" | "sum" | "up" | "mid" | "down") => all.reduce((a, r) => a + r[k], 0), npsOf = (r: { n: number; up: number; down: number }) => (r.n ? Math.round(((r.up - r.down) / r.n) * 100) : null);
+    const sent = total("sent"), n = total("n"), average = (r: { n: number; sum: number }) => (r.n ? Math.round((r.sum / r.n) * 10) / 10 : null);
+    const who = new Map((await db.identity.findMany({ where: { id: { in: all.map((r) => r.doctor_id).filter((x): x is string => !!x) } }, select: { id: true, fullName: true } })).map((x) => [x.id, x.fullName]));
+    const weeks = Array.from({ length: 12 }, (_, i) => { const w = weekly.find((r) => r.ago === 11 - i); return { weekEnding: new Date(now.getTime() - (11 - i) * 7 * 86_400_000 + 19_800_000).toISOString().slice(0, 10), responses: w?.n ?? 0, nps: w ? npsOf(w) : null }; });
     return {
-      days, sent: rows.length, responses: answered.length, responseRatePct: rows.length ? Math.round((answered.length / rows.length) * 1000) / 10 : 0, nps: nps(scores), average: scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null,
-      promoters: scores.filter((s) => s >= 9).length, passives: scores.filter((s) => s >= 7 && s <= 8).length, detractors: scores.filter((s) => s <= 6).length, weeks,
-      byDoctor: [...new Set(answered.map((r) => r.doctorId).filter(Boolean) as string[])].map((d) => { const s = answered.filter((r) => r.doctorId === d).map((r) => r.score!); return { doctorId: d, doctor: who.get(d) ?? null, responses: s.length, nps: nps(s), average: Math.round((s.reduce((a, b) => a + b, 0) / s.length) * 10) / 10 }; }).sort((a, b) => (b.nps ?? -101) - (a.nps ?? -101)),
-      comments: answered.filter((r) => r.comment).sort((a, b) => a.score! - b.score!).slice(0, 15).map((r) => ({ id: r.id, score: r.score, comment: r.comment, patient: r.patient?.fullName ?? null, at: r.answeredAt, context: r.context })),
+      days, sent, responses: n, responseRatePct: sent ? Math.round((n / sent) * 1000) / 10 : 0, nps: npsOf({ n, up: total("up"), down: total("down") }), average: average({ n, sum: total("sum") }), promoters: total("up"), passives: total("mid"), detractors: total("down"), weeks,
+      byDoctor: all.filter((r) => r.doctor_id && r.n).map((r) => ({ doctorId: r.doctor_id, doctor: who.get(r.doctor_id!) ?? null, responses: r.n, nps: npsOf(r), average: average(r) })).sort((a, b) => (b.nps ?? -101) - (a.nps ?? -101)),
+      comments: comments.map((r) => ({ id: r.id, score: r.score, comment: r.comment, patient: r.patient?.fullName ?? null, at: r.answeredAt, context: r.context })),
     };
   });
 }

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { Prisma, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, hasPermission, inScope, need } from "../authz";
 import {
   ACTIONS, DONE, addDeductions, checkPolicy, checklistOf, contestable, dayOf, decideDeduction, estimate, lockClaim, missingPapers, MOVES, nextActions, nextClaimNo, policyRoom, policyState, receivable, recoverDeductions,
@@ -159,35 +159,50 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     return q.stage ? out.filter((c) => c.stage === q.stage) : out;
   });
 
+  interface Past { payerId: string; status: string; n: number; paise: number; settled: number; tds: number; disallowed: number; decided: number; preauthN: number; preauthDays: number; decideN: number; decideDays: number; settleN: number; settleDays: number }
+  const OVER = Prisma.sql`(c.status IN ('SETTLED', 'CLOSED', 'REJECTED', 'PREAUTH_REJECTED') AND NOT EXISTS (SELECT 1 FROM hms.claim_queries q WHERE q.claim_id = c.id AND q.answered_at IS NULL)
+    AND (c.pay_to <> 'HOSPITAL' OR COALESCE((SELECT sum(d.amount_paise - d.patient_paise - d.written_off_paise - d.recovered_paise) FROM hms.claim_deductions d WHERE d.claim_id = c.id), 0) = 0))`;
   // Money the insurers owe, how old it is, how each one behaves, and how many claims wait at each step.
   app.get("/insurance/summary", { ...read, config: { care: "commercial" } }, async (req) => {
     return withTenant(db, staff(req).tid, async (tx) => {
-      const claims = (await tx.claim.findMany({ where: { ...inScope(req) }, include: listInclude })).map((c) => ({ ...view(c as Row), payer: c.payer }));
+      // A claim that is over, with nothing left to decide and no question open, only adds to the totals: the database adds those up, however many years there are.
+      const past = await tx.$queryRaw<Past[]>`
+        SELECT c.payer_id AS "payerId", c.status, count(*)::int AS n, sum(CASE WHEN c.billed_paise <> 0 THEN c.billed_paise ELSE c.preauth_requested_paise END)::float8 AS paise,
+          sum(c.settled_paise)::float8 AS settled, sum(c.tds_paise)::float8 AS tds, sum(c.disallowed_paise)::float8 AS disallowed, count(c.decided_at)::int AS decided,
+          count(c.preauth_decided_at - c.preauth_requested_at)::int AS "preauthN", COALESCE(sum(extract(epoch FROM c.preauth_decided_at - c.preauth_requested_at)), 0)::float8 / 86400 AS "preauthDays",
+          count(c.decided_at - c.submitted_at)::int AS "decideN", COALESCE(sum(extract(epoch FROM c.decided_at - c.submitted_at)), 0)::float8 / 86400 AS "decideDays",
+          count(c.closed_at - c.submitted_at)::int AS "settleN", COALESCE(sum(extract(epoch FROM c.closed_at - c.submitted_at)), 0)::float8 / 86400 AS "settleDays"
+        FROM hms.claims c WHERE c.branch_id = ANY(${req.access!.branchIds}::uuid[]) AND ${OVER} GROUP BY 1, 2`;
+      const live = (await tx.$queryRaw<{ id: string }[]>`SELECT c.id FROM hms.claims c WHERE c.branch_id = ANY(${req.access!.branchIds}::uuid[]) AND NOT ${OVER}`).map((c) => c.id);
+      const claims = (await tx.claim.findMany({ where: { id: { in: live } }, include: listInclude })).map((c) => ({ ...view(c as Row), payer: c.payer }));
+      const pastPayers = await tx.payer.findMany({ where: { id: { in: [...new Set(past.map((p) => p.payerId))] } }, select: { id: true, name: true, kind: true, creditDays: true } });
       const remit = await tx.payerRemittance.aggregate({ where: inScope(req), _sum: { amountPaise: true, matchedPaise: true } });
       const byStatus: Record<string, { count: number; paise: number }> = {}, stages: Partial<Record<Stage, number>> = {};
       for (const c of claims) {
         const e = (byStatus[c.status] ??= { count: 0, paise: 0 }); e.count++; e.paise += c.status === "APPROVED" ? receivable(c) : c.billedPaise || c.preauthRequestedPaise;
         stages[c.stage] = (stages[c.stage] ?? 0) + 1;
       }
+      for (const p of past) { const e = (byStatus[p.status] ??= { count: 0, paise: 0 }); e.count += p.n; e.paise += p.paise; const g = stageOf({ status: p.status, invoiceId: null }); stages[g] = (stages[g] ?? 0) + p.n; }
       const days = (a: Date | null, b: Date | null) => (a && b ? (b.getTime() - a.getTime()) / DAY : null);
-      const avg = (v: (number | null)[]) => { const x = v.filter((n): n is number => n !== null); return x.length ? Math.round((x.reduce((a, b) => a + b, 0) / x.length) * 10) / 10 : null; };
-      const payers = [...new Map(claims.map((c) => [c.payerId, c.payer])).values()].map((p) => {
-        const mine = claims.filter((c) => c.payerId === p.id), decided = mine.filter((c) => c.decidedAt), rejected = mine.filter((c) => c.status === "REJECTED").length;
+      const mean = (v: (number | null)[], n: number, sum: number) => { const x = v.filter((a): a is number => a !== null), all = x.length + n; return all ? Math.round(((x.reduce((a, b) => a + b, 0) + sum) / all) * 10) / 10 : null; };
+      const payers = [...new Map([...pastPayers, ...claims.map((c) => c.payer)].map((p) => [p.id, p])).values()].map((p) => {
+        const mine = claims.filter((c) => c.payerId === p.id), old = past.filter((x) => x.payerId === p.id), of = (k: Exclude<keyof Past, "payerId" | "status">, only?: string) => old.reduce((a, x) => a + (only && x.status !== only ? 0 : x[k]), 0);
+        const decided = mine.filter((c) => c.decidedAt).length + of("decided"), rejected = mine.filter((c) => c.status === "REJECTED").length + of("n", "REJECTED");
         const bucket = (lo: number, hi: number) => mine.reduce((a, c) => a + (c.ageDays >= lo && c.ageDays < hi ? receivable(c) : 0), 0);
         const owed = mine.filter((c) => receivable(c) > 0);
         return {
-          id: p.id, name: p.name, creditDays: p.creditDays, claims: mine.length, receivablePaise: owed.reduce((a, c) => a + receivable(c), 0), overduePaise: owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > p.creditDays * DAY).reduce((a, c) => a + receivable(c), 0),
+          id: p.id, name: p.name, creditDays: p.creditDays, claims: mine.length + of("n"), receivablePaise: owed.reduce((a, c) => a + receivable(c), 0), overduePaise: owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > p.creditDays * DAY).reduce((a, c) => a + receivable(c), 0),
           withPayerPaise: mine.filter((c) => ["SUBMITTED", "QUERY"].includes(c.status) && c.payTo === "HOSPITAL").reduce((a, c) => a + c.claimedPaise, 0),
           ageing: { d30: bucket(-1, 31), d60: bucket(31, 61), d90: bucket(61, 91), older: bucket(91, Infinity) },
-          settledPaise: mine.reduce((a, c) => a + c.settledPaise, 0), tdsPaise: mine.reduce((a, c) => a + c.tdsPaise, 0), disallowedPaise: mine.reduce((a, c) => a + c.disallowedPaise, 0),
-          decided: decided.length, rejected, rejectionPct: decided.length ? Math.round((rejected / decided.length) * 1000) / 10 : 0,
-          avgPreauthHours: ((h) => (h === null ? null : Math.round(h * 240) / 10))(avg(mine.map((c) => days(c.preauthRequestedAt, c.preauthDecidedAt)))),
-          avgDaysToDecide: avg(mine.map((c) => days(c.submittedAt, c.decidedAt))), avgDaysToSettle: avg(mine.filter((c) => c.status === "SETTLED").map((c) => days(c.submittedAt, c.closedAt))),
+          settledPaise: mine.reduce((a, c) => a + c.settledPaise, of("settled")), tdsPaise: mine.reduce((a, c) => a + c.tdsPaise, of("tds")), disallowedPaise: mine.reduce((a, c) => a + c.disallowedPaise, of("disallowed")),
+          decided, rejected, rejectionPct: decided ? Math.round((rejected / decided) * 1000) / 10 : 0,
+          avgPreauthHours: ((h) => (h === null ? null : Math.round(h * 240) / 10))(mean(mine.map((c) => days(c.preauthRequestedAt, c.preauthDecidedAt)), of("preauthN"), of("preauthDays"))),
+          avgDaysToDecide: mean(mine.map((c) => days(c.submittedAt, c.decidedAt)), of("decideN"), of("decideDays")), avgDaysToSettle: mean(mine.filter((c) => c.status === "SETTLED").map((c) => days(c.submittedAt, c.closedAt)), of("settleN", "SETTLED"), of("settleDays", "SETTLED")),
         };
       }).sort((a, b) => b.receivablePaise - a.receivablePaise);
       const sum = (f: (c: (typeof claims)[number]) => number) => claims.reduce((a, c) => a + f(c), 0);
       return {
-        openClaims: claims.filter((c) => !["SETTLED", ...CLAIM_OVER].includes(c.status)).length, receivablePaise: sum(receivable), overduePaise: payers.reduce((a, p) => a + p.overduePaise, 0), settledPaise: sum((c) => c.settledPaise), tdsPaise: sum((c) => c.tdsPaise), disallowedPaise: sum((c) => c.disallowedPaise),
+        openClaims: claims.filter((c) => !["SETTLED", ...CLAIM_OVER].includes(c.status)).length, receivablePaise: sum(receivable), overduePaise: payers.reduce((a, p) => a + p.overduePaise, 0), settledPaise: payers.reduce((a, p) => a + p.settledPaise, 0), tdsPaise: payers.reduce((a, p) => a + p.tdsPaise, 0), disallowedPaise: payers.reduce((a, p) => a + p.disallowedPaise, 0),
         undecidedPaise: sum((c) => c.undecidedPaise), unmatchedPaise: (remit._sum.amountPaise ?? 0) - (remit._sum.matchedPaise ?? 0), overdueQueries: claims.filter((c) => c.query?.overdue).length, byStatus, stages, payers,
       };
     });

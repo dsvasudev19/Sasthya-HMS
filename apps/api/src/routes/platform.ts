@@ -10,7 +10,8 @@ import { patientsInCare } from "../moduleUse";
 import { platformInvoicePdf } from "../platformInvoice";
 import { gstRules } from "../tax";
 import { settlePlatformInvoice } from "../platformPay";
-import { httpError } from "../util";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { httpError, inTurns } from "../util";
 import { operatorAudit } from "./platformOps";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -33,10 +34,8 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     const by = (s: string) => tenants.filter((t) => t.status === s).length;
     const paying = tenants.filter((t) => t.status === "ACTIVE");
     const mrr = paying.reduce((s, t) => s + PLANS[t.planCode].monthlyPaise, 0);
-    const [patients, usage] = await Promise.all([
-      Promise.all(tenants.map((t) => patientCount(t.id))).then((a) => a.reduce((x, y) => x + y, 0)),
-      Promise.all(tenants.map((t) => tenantUsage(db, t.id, month))),
-    ]);
+    const counted = await inTurns(tenants, async (t) => ({ patients: await patientCount(t.id), usage: await tenantUsage(db, t.id, month) }));
+    const patients = counted.reduce((a, c) => a + c.patients, 0), usage = counted.map((c) => c.usage);
     const due = await db.platformInvoice.findMany({ where: { status: "DUE" } });
     const today = new Date();
     return {
@@ -52,18 +51,18 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     };
   });
 
+  // The newest 200; `before` (the "since" and id of the last one on screen) asks for older ones.
   app.get("/platform/tenants", async (req) => {
-    const { q, status } = z.object({ q: z.string().trim().max(60).optional(), status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional() }).parse(req.query);
+    const { q, status, before, limit } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200), q: z.string().trim().max(60).optional(), status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional() }).parse(req.query);
     const tenants = await db.tenant.findMany({
-      where: { ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}) },
+      where: { ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}), ...olderThan(before) },
       include: { memberships: { select: { identityId: true } }, platformInvoices: { orderBy: { periodStart: "desc" }, take: 1 } },
-      orderBy: { createdAt: "desc" },
-      take: 200,
+      orderBy: NEWEST_FIRST, take: limit,
     });
-    return Promise.all(tenants.map(async (t) => ({
+    return inTurns(tenants, async (t) => ({
       id: t.id, name: t.name, slug: t.slug, kind: t.kind, status: t.status, planCode: t.planCode, trialEndsAt: t.trialEndsAt, createdAt: t.createdAt, suspendedReason: t.suspendedReason, billingGraceUntil: t.billingGraceUntil, handoverUntil: t.handoverUntil,
       staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(t.id), lastInvoice: t.platformInvoices[0] ? { status: t.platformInvoices[0].status, totalPaise: t.platformInvoices[0].totalPaise, dueDate: t.platformInvoices[0].dueDate } : null,
-    })));
+    }));
   });
 
   app.get("/platform/tenants/:id", async (req) => {
@@ -169,8 +168,8 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
   // ── Swasthya's invoices to hospitals ──
   app.get("/platform/invoices", async (req) => {
-    const { status } = z.object({ status: z.enum(["DUE", "PAID", "VOID"]).optional() }).parse(req.query);
-    return db.platformInvoice.findMany({ where: status ? { status } : {}, include: { tenant: { select: { id: true, name: true } } }, orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }], take: 200 });
+    const { status, after } = z.object({ /** The last one on screen: gives the 200 after it. */ after: z.string().uuid().optional(), status: z.enum(["DUE", "PAID", "VOID"]).optional() }).parse(req.query);
+    return db.platformInvoice.findMany({ where: status ? { status } : {}, include: { tenant: { select: { id: true, name: true } } }, orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 200, ...(after ? { cursor: { id: after }, skip: 1 } : {}) });
   });
 
   app.post("/platform/invoices/generate", { config: { care: "open" } }, async (req) => {
