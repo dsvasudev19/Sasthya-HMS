@@ -141,8 +141,8 @@ export async function deliverDue(db: PrismaClient, provider: MessageProvider, no
     const claimed = await withTenant(db, t.id, async (tx) => {
       const held = isQuiet(await getSettings(tx, t.id), now) ? OPT_OUT_APPLIES : [];
       return tx.$queryRaw<Claimed[]>`
-        UPDATE hms.messages m SET next_attempt_at = ${lease}
-        WHERE m.tenant_id = ${t.id}::uuid AND m.id IN (SELECT id FROM hms.messages WHERE tenant_id = ${t.id}::uuid AND status = 'QUEUED' AND next_attempt_at <= ${now} AND NOT template = ANY (${held}::text[]) ORDER BY next_attempt_at LIMIT ${batch} FOR UPDATE SKIP LOCKED)
+        WITH turn AS MATERIALIZED (SELECT id FROM hms.messages WHERE tenant_id = ${t.id}::uuid AND status = 'QUEUED' AND next_attempt_at <= ${now} AND NOT template = ANY (${held}::text[]) ORDER BY next_attempt_at LIMIT ${batch} FOR UPDATE SKIP LOCKED)
+        UPDATE hms.messages m SET next_attempt_at = ${lease} FROM turn WHERE m.tenant_id = ${t.id}::uuid AND m.id = turn.id
         RETURNING m.id, m.to_phone, m.body, m.channel, m.attempts, m.template, m.language, m.vars, m.sending_at IS NOT NULL AS unsure, coalesce(m.expires_at <= ${now}, false) AS expired,
           m.template = ANY (${OPT_OUT_APPLIES}::text[]) AND coalesce((SELECT p.reminder_opt_out FROM hms.patients p WHERE p.tenant_id = m.tenant_id AND p.id = m.patient_id), false) AS opted_out`;
     });

@@ -121,7 +121,7 @@ export class JobRunner {
     const busy = [...count].filter(([, n]) => n >= 2).map(([s]) => s);
     const kinds = Prisma.join(this.jobs.map((j) => Prisma.sql`(${j.name}, ${j.tenants ?? [PLATFORM]}::text[], ${j.urgent ? 0 : 1}::int, ${j.budgetMs / 1000 + 30}::float8)`));
     const rows = await this.db.$queryRaw<{ job: string; scope: string; failures: number }[]>`
-      WITH kind (job, statuses, rank, lease_s) AS (VALUES ${kinds}), due AS (
+      WITH kind (job, statuses, rank, lease_s) AS (VALUES ${kinds}), due AS MATERIALIZED (
         SELECT s.job, s.scope, k.lease_s FROM platform.job_states s JOIN kind k ON k.job = s.job LEFT JOIN platform.tenants t ON t.id::text = s.scope
         WHERE s.next_run_at <= now() AND (s.lease_until IS NULL OR s.lease_until < now()) AND coalesce(t.status::text, ${PLATFORM}) = ANY (k.statuses) AND (t.id IS NOT NULL OR s.scope = ${PLATFORM})
           AND NOT s.scope = ANY (${busy}::text[]) AND (${this.o.onlyScopes ?? null}::text[] IS NULL OR s.scope = ANY (${this.o.onlyScopes ?? null}::text[]))
@@ -149,7 +149,7 @@ export class JobRunner {
           const wait = backoffMs(failures + 1, job.everyMs, job.maxBackoffMs);
           log.warn({ err: error, failures: failures + 1, retryInSeconds: Math.round(wait / 1000) }, "background run failed");
           await this.db.$executeRaw`UPDATE platform.job_states SET lease_owner = NULL, lease_until = NULL, failures = failures + 1, last_error = ${scrub(error.message).slice(0, 300)}, last_error_at = now(), last_duration_ms = ${ms}, next_run_at = now() + make_interval(secs => ${(wait / 1000) * (0.9 + Math.random() * 0.2)}::float8) WHERE job = ${job.name} AND scope = ${scope} AND lease_owner = ${this.id}::uuid`;
-        } else await this.db.$executeRaw`UPDATE platform.job_states SET lease_owner = NULL, lease_until = NULL, failures = 0, last_error = NULL, last_success_at = now(), last_duration_ms = ${ms}, next_run_at = now() + make_interval(secs => ${more ? 0 : job.everyMs / 1000}::float8) WHERE job = ${job.name} AND scope = ${scope} AND lease_owner = ${this.id}::uuid`;
+        } else await this.db.$executeRaw`UPDATE platform.job_states SET lease_owner = NULL, lease_until = NULL, failures = 0, last_error = NULL, last_success_at = now(), last_duration_ms = ${ms}, next_run_at = now() + make_interval(secs => ${more ? -0.001 : job.everyMs / 1000}::float8) WHERE job = ${job.name} AND scope = ${scope} AND lease_owner = ${this.id}::uuid`;
       } catch (e) { log.error({ err: e }, "could not record the end of a run; its lease will run out"); }
       this.running.delete(key);
     })();

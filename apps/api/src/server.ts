@@ -49,7 +49,10 @@ async function stop(why: string, code = 0) {
   log.info({ why }, "stopping");
   setTimeout(() => process.exit(code || 1), 30_000 + Number(env["SHUTDOWN_DELAY_MS"] ?? 0)).unref();
   await new Promise((r) => setTimeout(r, Number(env["SHUTDOWN_DELAY_MS"] ?? 0)));
+  // A browser keeps its connection open long after the answer; those are closed as they fall idle, or closing would wait for them.
+  const idle = setInterval(() => app.server.closeIdleConnections(), 100);
   await app.close().catch((err) => log.error({ err }, "closing"));
+  clearInterval(idle);
   await flushLogs();
   await leaveCaches(); inside?.close(); redis?.disconnect();
   await db.$disconnect().catch(() => undefined);

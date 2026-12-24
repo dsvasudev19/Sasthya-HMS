@@ -49,8 +49,8 @@ const MAX = 6, WAIT = [15_000, 30_000, 120_000, 600_000, 1_800_000];
 export async function deliverPush(db: PrismaClient, push: PushProvider, tenantId: string, now = new Date()): Promise<{ sent: number; failed: number; retried: number; more: boolean }> {
   const lease = new Date(now.getTime() + 60_000), out = { sent: 0, failed: 0, retried: 0, more: false };
   const rows = await withTenant(db, tenantId, (tx) => tx.$queryRaw<{ id: string; token: string; title: string; body: string; data: Record<string, string> | null; urgent: boolean; attempts: number; expires_at: Date | null; live: boolean }[]>`
-    UPDATE hms.push_messages m SET next_attempt_at = ${lease}
-    WHERE m.tenant_id = ${tenantId}::uuid AND m.id IN (SELECT id FROM hms.push_messages WHERE tenant_id = ${tenantId}::uuid AND status = 'QUEUED' AND next_attempt_at <= ${now} ORDER BY urgent DESC, next_attempt_at LIMIT ${PUSH_BATCH} FOR UPDATE SKIP LOCKED)
+    WITH turn AS MATERIALIZED (SELECT id FROM hms.push_messages WHERE tenant_id = ${tenantId}::uuid AND status = 'QUEUED' AND next_attempt_at <= ${now} ORDER BY urgent DESC, next_attempt_at LIMIT ${PUSH_BATCH} FOR UPDATE SKIP LOCKED)
+    UPDATE hms.push_messages m SET next_attempt_at = ${lease} FROM turn WHERE m.tenant_id = ${tenantId}::uuid AND m.id = turn.id
     RETURNING m.id, m.token, m.title, m.body, m.data, m.urgent, m.attempts, m.expires_at,
       EXISTS (SELECT 1 FROM platform.push_tokens k JOIN platform.sessions s ON s.id = k.session_id WHERE k.token = m.token AND k.identity_id = m.identity_id AND s.ended_at IS NULL AND s.expires_at > now()) AS live`);
   out.more = rows.length === PUSH_BATCH;

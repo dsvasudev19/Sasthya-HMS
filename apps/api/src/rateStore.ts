@@ -28,13 +28,13 @@ export class SharedRateStore {
     }
     const row = c;
     row.pending++;
-    const answer = () => done(null, { current: row.known + row.pending, ttl: Math.max(1, row.endsAt - Date.now()) });
-    if (max <= EXACT_UP_TO || row.syncedAt === 0) { void this.sync(name, row, windowMs, true).then(answer, answer); return; }
+    const answer = (current = row.known + row.pending) => done(null, { current, ttl: Math.max(1, row.endsAt - Date.now()) });
+    if (max <= EXACT_UP_TO || row.syncedAt === 0) { void this.sync(name, row, windowMs, true).then(answer, () => answer()); return; }
     if (!row.busy && (row.pending >= max / 40 || now - row.syncedAt > 1_000)) void this.sync(name, row, windowMs, false).catch(() => undefined);
     answer();
   }
 
-  private async sync(name: string, c: Count, windowMs: number, alone: boolean) {
+  private async sync(name: string, c: Count, windowMs: number, alone: boolean): Promise<number> {
     // Counting exactly: this request's own one. Otherwise everything counted here since the last time.
     const n = alone ? 1 : c.pending;
     c.busy = true;
@@ -44,6 +44,7 @@ export class SharedRateStore {
         ON CONFLICT (key) DO UPDATE SET hits = CASE WHEN t.window_ends_at <= now() THEN excluded.hits ELSE t.hits + excluded.hits END, window_ends_at = CASE WHEN t.window_ends_at <= now() THEN excluded.window_ends_at ELSE t.window_ends_at END
         RETURNING hits, (extract(epoch FROM window_ends_at - now()) * 1000)::float8 AS ttl`;
       c.pending = Math.max(0, c.pending - n); c.known = Math.max(c.known, r!.hits); c.endsAt = Date.now() + r!.ttl; c.syncedAt = Date.now();
+      return r!.hits;
     } finally { c.busy = false; }
   }
 }

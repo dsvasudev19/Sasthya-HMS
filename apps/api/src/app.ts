@@ -83,7 +83,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   if (opts.systemLog !== false) configureSyslog(db);
   const logger = opts.logger === false ? null : typeof opts.logger === "object" ? opts.logger : createLogger("api");
   const app = Fastify({
-    ...(logger ? { loggerInstance: logger as FastifyBaseLogger } : {}), maxParamLength: 1000, trustProxy: opts.trustProxy ?? false, // download links carry a signed token in the path
+    ...(logger ? { loggerInstance: logger as FastifyBaseLogger } : {}), routerOptions: { maxParamLength: 1000 }, trustProxy: opts.trustProxy ?? false, // download links carry a signed token in the path
     // Our own line per request (observe.ts) says the same without the address, which can hold a name or a signed link.
     logController: new LogController({ disableRequestLogging: true }),
     // Every server numbers its own requests, so the number has to be unique across them. It is in the answer, the log and the system log.
@@ -112,7 +112,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
     ...(opts.redis ? { redis: opts.redis, nameSpace: "hms-rate-" } : { store: class extends SharedRateStore { constructor() { super(db); } } as never }),
   });
   // A change to roles, sessions or plans is on its way to the other servers before the person who made it gets the answer.
-  app.addHook("onSend", async () => { await announced(); });
+  app.addHook("onSend", async (_req, reply) => { await announced(); if (opts.closing?.closing) reply.header("connection", "close"); });
 
   // Every route that changes something says what it means for patients (care.ts). Kept as a list so a test can find one that does not.
   app.decorate("routeCare", []);
