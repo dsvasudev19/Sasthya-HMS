@@ -230,12 +230,13 @@ export const dispenseInput = z.object({
 });
 
 // ── lab ──
-const decimal = z.number().min(-1e9).max(1e9);
-export const labTestInput = z.object({
+// Stored with three decimal places. A finer value is refused, never rounded without telling anyone.
+const decimal = z.number().min(-999_999_999).max(999_999_999).refine((v) => Number(v.toFixed(3)) === v, "Use at most 3 decimal places");
+const labTestFields = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9_]{2,20}$/),
   name: z.string().trim().min(2).max(120),
   department: z.string().trim().max(60).optional(),
-  sampleType: z.enum(["BLOOD", "URINE", "STOOL", "SWAB", "OTHER"]).default("BLOOD"),
+  sampleType: z.enum(["BLOOD", "URINE", "STOOL", "SWAB", "OTHER"]),
   method: z.string().trim().max(60).optional(),
   pricePaise: z.number().int().min(0).max(10_000_000),
   unit: z.string().trim().max(20).optional(),
@@ -243,16 +244,65 @@ export const labTestInput = z.object({
   refHigh: decimal.optional().nullable(),
   critLow: decimal.optional().nullable(),
   critHigh: decimal.optional().nullable(),
-  turnaroundHours: z.number().int().min(1).max(168).default(4),
+  turnaroundHours: z.number().int().min(1).max(168),
 });
-export const labTestPatch = labTestInput.partial().extend({ active: z.boolean().optional() });
+export const labTestInput = labTestFields.extend({ sampleType: labTestFields.shape.sampleType.default("BLOOD"), turnaroundHours: labTestFields.shape.turnaroundHours.default(4) });
+// Built from the fields without their defaults: changing a price must not reset the sample type.
+export const labTestPatch = labTestFields.partial().extend({ active: z.boolean().optional() });
+
+export interface LabLimits { refLow?: number | null; refHigh?: number | null; critLow?: number | null; critHigh?: number | null }
+/** Why a set of limits cannot be right, or null. A critical limit inside the normal range would mark healthy values as critical. */
+export function labLimitsProblem(l: LabLimits): string | null {
+  const has = (v: number | null | undefined): v is number => v !== null && v !== undefined;
+  if (has(l.refLow) && has(l.refHigh) && l.refLow > l.refHigh) return "The low end of the reference range is above its high end";
+  if (has(l.critLow) && has(l.critHigh) && l.critLow >= l.critHigh) return "The critical low limit must be below the critical high limit";
+  if (has(l.critLow) && has(l.refLow) && l.critLow > l.refLow) return "The critical low limit is above the low end of the reference range";
+  if (has(l.critHigh) && has(l.refHigh) && l.critHigh < l.refHigh) return "The critical high limit is below the high end of the reference range";
+  if (has(l.critLow) && has(l.refHigh) && l.critLow >= l.refHigh) return "The critical low limit is above the reference range";
+  if (has(l.critHigh) && has(l.refLow) && l.critHigh <= l.refLow) return "The critical high limit is below the reference range";
+  return null;
+}
+/** Optional limits per sex and age band. Ages are completed units and both ends count. */
+export const labTestRangesInput = z.object({
+  ranges: z.array(z.object({
+    sex: genderSchema.nullable().optional(),
+    ageUnit: z.enum(["DAYS", "MONTHS", "YEARS"]).default("YEARS"),
+    ageFrom: z.number().int().min(0).max(50_000).nullable().optional(),
+    ageTo: z.number().int().min(0).max(50_000).nullable().optional(),
+    refLow: decimal.nullable().optional(), refHigh: decimal.nullable().optional(), critLow: decimal.nullable().optional(), critHigh: decimal.nullable().optional(),
+  })).max(30),
+});
 export const labOrderInput = z.object({ testIds: z.array(z.string().uuid()).min(1).max(20), sampleBarcode: z.string().trim().max(40).optional(), clinicalNotes: z.string().trim().max(500).optional() });
 export const walkInLabOrderInput = labOrderInput.extend({ patientId: z.string().uuid(), payment: z.object({ method: paymentMethodSchema }).optional() });
 export const sampleRejectInput = z.object({ reason: z.string().trim().min(3).max(300) });
-export const labResultsInput = z.object({
-  results: z.array(z.object({ itemId: z.string().uuid(), resultValue: decimal.optional(), resultText: z.string().trim().max(200).optional(), notes: z.string().trim().max(300).optional() })).min(1).max(30),
+const labResultRow = z.object({
+  itemId: z.string().uuid(), resultValue: decimal.optional(), resultText: z.string().trim().max(200).optional(), notes: z.string().trim().max(300).optional(),
+  /** The revision the person was looking at. Needed to change a value that is already there. */
+  expectedRevision: z.number().int().min(0).optional(),
+  /** Why an existing value is changed. */
+  reason: z.string().trim().max(300).optional(),
 });
-export const releaseInput = z.object({ force: z.boolean().default(false) });
+export type LabResultRow = z.infer<typeof labResultRow>;
+export const labResultsInput = z.object({
+  results: z.array(labResultRow).min(1).max(30),
+  /** One reason for every correction in this save; a row's own reason wins. */
+  reason: z.string().trim().max(300).optional(),
+});
+export const labAmendInput = z.object({ results: z.array(labResultRow.omit({ reason: true })).min(1).max(30), reason: z.string().trim().min(3, "Say why the report is amended").max(300) });
+export const releaseInput = z.object({
+  force: z.boolean().default(false),
+  /** The revision of each result as the verifier saw it, so nobody releases a value that changed under them. */
+  seen: z.array(z.object({ itemId: z.string().uuid(), revision: z.number().int().min(0) })).max(30).optional(),
+});
+export const labCancelInput = z.object({ reason: z.string().trim().max(300).optional() });
+export const labAckInput = z.object({ action: z.string().trim().min(3, "Say what you did").max(500) });
+export const labPhoneInput = z.object({
+  informedName: z.string().trim().min(2, "Name the person you told").max(120),
+  informedAt: z.coerce.date(),
+  readBack: z.boolean(),
+  note: z.string().trim().max(500).optional(),
+});
+export const labSettingsPatch = z.object({ allowSameVerifier: z.boolean().optional(), criticalEscalateMinutes: z.number().int().min(5).max(1440).optional() });
 
 // ── messaging ──
 export const messagingSettingsInput = z.object({

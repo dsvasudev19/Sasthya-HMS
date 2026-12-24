@@ -18,6 +18,7 @@ import billingRoutes from "./routes/billing";
 import clinicalRoutes from "./routes/clinical";
 import doctorRoutes from "./routes/doctors";
 import labRoutes from "./routes/lab";
+import labAlertRoutes from "./routes/labAlerts";
 import messagesRoutes from "./routes/messages";
 import pharmacyAdminRoutes from "./routes/pharmacyAdmin";
 import pharmacyRoutes from "./routes/pharmacy";
@@ -125,6 +126,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(purchasingRoutes, { db });
   await app.register(pharmacyReportRoutes, { db });
   await app.register(labRoutes, { db });
+  await app.register(labAlertRoutes, { db });
   await app.register(patientAppRoutes, { db, gateway: opts.gateway ?? null });
   const store = opts.store ?? createFileStore();
   await app.register(documentRoutes, { db, store });

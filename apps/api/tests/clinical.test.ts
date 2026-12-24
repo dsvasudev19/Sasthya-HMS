@@ -4,7 +4,7 @@ import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
-let rec: string, doc: string, nurse: string, pharm: string, lab: string, owner: string, other: string;
+let rec: string, doc: string, nurse: string, pharm: string, lab: string, path: string, owner: string, other: string;
 const patientPhone = newPhone();
 
 const call = async (token: string, method: "GET" | "POST" | "PUT" | "PATCH", url: string, payload?: unknown) => {
@@ -26,6 +26,7 @@ before(async () => {
   nurse = await staffToken(app, n.phone);
   pharm = await staffToken(app, p.phone);
   lab = await staffToken(app, l.phone);
+  path = await staffToken(app, (await addStaff(T, "PATHOLOGIST", "Path")).phone);
   owner = await staffToken(app, w.phone);
   other = await staffToken(app, O.receptionist.phone);
 });
@@ -200,15 +201,16 @@ describe("laboratory", () => {
     const done = await call(lab, "PUT", `/lab/orders/${id}/results`, { results: [{ itemId: item("Malaria"), resultText: "Negative" }] });
     assert.equal(done.body.status, "RESULTED");
 
-    assert.equal((await call(lab, "POST", `/lab/orders/${id}/release`, {})).status, 409, "unpaid bill blocks release");
-    assert.equal((await call(lab, "POST", `/lab/orders/${id}/release`, { force: true })).status, 409, "a lab tech cannot override");
+    assert.equal((await call(lab, "POST", `/lab/orders/${id}/release`, {})).status, 403, "a technician enters results; someone else releases them");
+    assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, {})).status, 409, "unpaid bill blocks release");
+    assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, { force: true })).status, 409, "a pathologist cannot override the bill");
 
     const ptok = await patientToken(app, patientPhone);
     await app.inject({ method: "POST", url: `/patient/hospitals/${T.tenantId}/join`, headers: auth(ptok), payload: {} });
     assert.equal((await app.inject({ method: "GET", url: "/patient/records", headers: auth(ptok) })).json().labReports.length, 0, "not visible before release");
 
     await call(rec, "POST", `/invoices/${order.body.invoice.id}/payments`, { amountPaise: order.body.invoice.totalPaise, method: "UPI" });
-    assert.equal((await call(lab, "POST", `/lab/orders/${id}/release`, {})).status, 200);
+    assert.equal((await call(path, "POST", `/lab/orders/${id}/release`, {})).status, 200);
     assert.equal((await call(lab, "PUT", `/lab/orders/${id}/results`, { results: [{ itemId: item("Haemoglobin"), resultValue: 12 }] })).status, 409, "released results are locked");
 
     const records = (await app.inject({ method: "GET", url: "/patient/records", headers: auth(ptok) })).json();
@@ -296,7 +298,7 @@ describe("laboratory", () => {
       amountPaise: orderRes.body.invoice.totalPaise,
       method: "CASH",
     });
-    const releaseRes = await call(lab, "POST", `/lab/orders/${orderId}/release`, {});
+    const releaseRes = await call(path, "POST", `/lab/orders/${orderId}/release`, {});
     assert.equal(releaseRes.status, 200);
     assert.equal(releaseRes.body.status, "RELEASED");
 

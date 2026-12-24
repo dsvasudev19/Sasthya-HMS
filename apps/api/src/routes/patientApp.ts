@@ -7,6 +7,7 @@ import { assertBookable, doctorSlots, nextToken } from "../booking";
 import { listDoctors } from "../doctorList";
 import { coverageFor } from "../cards";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
+import { amendmentsOf } from "../labReport";
 import { confirmAppointment } from "../notify";
 import { languageSchema } from "@hms/contracts";
 
@@ -197,13 +198,18 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
           });
           const labReports = await tx.labOrder.findMany({
             where: { patientId: l.patientId, status: "RELEASED" },
-            include: { items: { orderBy: { testName: "asc" } } },
+            include: { items: { orderBy: { testName: "asc" } }, versions: { orderBy: { version: "asc" } }, revisions: { orderBy: { revision: "asc" } } },
             orderBy: { releasedAt: "desc" },
             take: 20,
           });
           return {
             consultations: consultations.map((c) => ({ id: c.id, date: c.completedAt, hospital, doctor: c.doctor?.fullName ?? null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, vitals: c.vitals, items: c.items })),
-            labReports: labReports.map((o) => ({ id: o.id, orderNo: o.orderNo, date: o.releasedAt, hospital, items: o.items })),
+            // Only what the printed report says. An amended report says so, why, and what each value was before.
+            labReports: labReports.map((o) => ({
+              id: o.id, orderNo: o.orderNo, date: o.releasedAt, hospital, version: o.reportVersion,
+              items: o.items.map((i) => ({ id: i.id, testName: i.testName, unit: i.unit, refRange: i.refRange, resultValue: i.resultValue, resultText: i.resultText, flag: i.flag, notes: i.notes })),
+              amendments: amendmentsOf(o).map((a) => ({ version: a.version, date: a.at, reason: a.reason, changes: a.changes.map((c) => ({ itemId: c.itemId, testName: c.testName, from: c.from, to: c.to })) })),
+            })),
           };
         }),
       ),

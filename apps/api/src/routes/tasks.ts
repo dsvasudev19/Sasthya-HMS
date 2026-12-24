@@ -6,6 +6,7 @@ import { effectivePlan, readOnlyReason } from "@hms/billing-core";
 import { hasPermission, inScope } from "../authz";
 import { featureGate, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -15,7 +16,7 @@ const rupees = (p: number) => `₹${(p / 100).toLocaleString("en-IN", { maximumF
 export interface Suggestion { key: string; kind: string; title: string; detail: string; href: string; patientId?: string; priority: "NORMAL" | "HIGH" | "URGENT" }
 
 /** Things that need doing, found in the data itself: follow-ups, unpaid bills, slow lab results, expiring cards, missed visits. */
-async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: string) => boolean): Promise<Suggestion[]> {
+async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: string) => boolean, labAlerts: Parameters<typeof findAlerts>[1]): Promise<Suggestion[]> {
   const out: Suggestion[] = [];
   const now = new Date();
   if (can("clinical:read")) {
@@ -33,6 +34,9 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     for (const i of unpaid) out.push({ key: `bill:${i.id}`, kind: "COLLECT", title: `Collect ${rupees(i.totalPaise - i.paidPaise)} from ${i.patient?.fullName ?? "customer"}`, detail: `Bill ${i.invoiceNo} has been open for ${Math.floor((now.getTime() - i.createdAt.getTime()) / DAY)} days.`, href: `/billing`, patientId: i.patientId ?? undefined, priority: i.totalPaise - i.paidPaise >= 500_000 ? "HIGH" : "NORMAL" });
   }
   if (can("lab:read")) {
+    const critical = await findAlerts(tx, { AND: [labAlerts, { status: "OPEN", kind: "CRITICAL" }] }, 30);
+    // Making a task of it never closes the alert: that takes an acknowledgement.
+    for (const a of critical) out.unshift({ key: `lab-critical:${a.id}`, kind: "LAB_CRITICAL", title: `Critical ${a.item.testName} ${valueText(a.result)}: ${a.patient.fullName}`, detail: `On ${a.order.orderNo}. No doctor has acknowledged it yet.`, href: "/lab?tab=alerts", patientId: a.patientId, priority: "URGENT" });
     const slow = await tx.labOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["ORDERED", "COLLECTED"] }, createdAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, take: 15 });
     for (const o of slow) out.push({ key: `lab:${o.id}`, kind: "LAB", title: `Lab result pending: ${o.orderNo}`, detail: `${o.patient.fullName}'s order is over a day old and not resulted.`, href: `/lab`, patientId: o.patientId, priority: "HIGH" });
   }
@@ -47,7 +51,9 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
 }
 
 export default async function taskRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.addHook("preHandler", featureGate(db, "tasks"));
+  // The bell also carries critical results, so it does not go dark when a hospital's plan has no task list.
+  const gate = featureGate(db, "tasks");
+  app.addHook("preHandler", async (req, reply) => (req.routeOptions.url === "/inbox" ? undefined : gate(req, reply)));
   const can = (req: Parameters<typeof hasPermission>[0]) => (p: string) => hasPermission(req, p);
 
   // People a task can be handed to: everyone on the staff, shown by name and role.
@@ -117,7 +123,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
 
   app.get("/tasks/suggestions", { preHandler: staffGuard("tasks:manage") }, async (req) => {
     return withTenant(db, staff(req).tid, async (tx) => {
-      const all = await findSuggestions(tx, req.access!.branchIds, can(req));
+      const all = await findSuggestions(tx, req.access!.branchIds, can(req), alertScope(req));
       const existing = await tx.task.findMany({ where: { createdAt: { gte: new Date(Date.now() - 14 * DAY) } }, select: { title: true, patientId: true } });
       return all.filter((s) => !existing.some((e) => e.title === s.title && e.patientId === (s.patientId ?? null)));
     });
@@ -134,10 +140,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         const waiting = await tx.teleSession.count({ where: { status: "WAITING", patientJoinedAt: { not: null }, appointment: { branchId: { in: ids } } } });
         if (waiting) alerts.push({ key: "tele-waiting", severity: "critical", title: `${waiting} patient${waiting > 1 ? "s" : ""} waiting in the video room`, detail: "Open the tele-consultation desk to start the call.", href: "/consultations", count: waiting });
       }
-      if (hasPermission(req, "lab:read")) {
-        const crit = await tx.labOrderItem.count({ where: { flag: { in: ["CRITICAL_LOW", "CRITICAL_HIGH"] }, order: { branchId: { in: ids }, status: { in: ["RESULTED", "RELEASED"] }, createdAt: { gte: new Date(Date.now() - 2 * DAY) } } } });
-        if (crit) alerts.push({ key: "lab-critical", severity: "critical", title: `${crit} critical lab result${crit > 1 ? "s" : ""}`, detail: "In the last two days. Make sure the doctor has seen them.", href: "/lab", count: crit });
-      }
+      if (hasPermission(req, "lab:read")) alerts.push(...(await labInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`
           SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > CURRENT_DATE), 0) <= m.reorder_level) AS low,

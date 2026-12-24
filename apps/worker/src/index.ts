@@ -1,5 +1,6 @@
 import { monthOf } from "@hms/billing-core";
 import { createDb } from "@hms/db";
+import { escalateLabAlerts } from "@hms/db/lab";
 import { enforceBilling, generateInvoices } from "@hms/db/platform-billing";
 import { createProvider, deliverDue, scheduleReminders } from "@hms/notifications";
 
@@ -15,6 +16,8 @@ async function tick() {
   if (running) return;
   running = true;
   try {
+    const { escalated } = await escalateLabAlerts(db);
+    if (escalated) console.log(`[worker] ${escalated} critical lab alerts passed the time limit`);
     const { queued } = await scheduleReminders(db);
     const r = await deliverDue(db, provider);
     if (queued || r.sent || r.retried || r.failed) console.log(`[worker] queued ${queued}, sent ${r.sent}, retried ${r.retried}, failed ${r.failed}`);

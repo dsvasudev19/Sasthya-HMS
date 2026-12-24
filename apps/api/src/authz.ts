@@ -114,6 +114,19 @@ export async function permissionsFor(tenantId: string, roles: string[], identity
   return [...resolve(await loadTenant(tenantId), roles, identityId)];
 }
 
+/** Everyone on the staff who holds a permission right now, with the branches they can use it in. For telling people who to ask. */
+export async function staffWith(tenantId: string, permission: string): Promise<{ id: string; name: string | null; branchIds: string[] }[]> {
+  const rows = await db.tenantMembership.findMany({ where: { tenantId }, select: { identityId: true, role: true, identity: { select: { fullName: true } } } });
+  const people = new Map<string, { name: string | null; roles: string[] }>();
+  for (const r of rows) people.set(r.identityId, { name: r.identity.fullName, roles: [...(people.get(r.identityId)?.roles ?? []), r.role] });
+  const out: { id: string; name: string | null; branchIds: string[] }[] = [];
+  for (const [id, p] of people) {
+    const a = await buildAccess({ kind: "staff", sub: id, tid: tenantId, role: p.roles[0]!, roles: p.roles }, undefined);
+    if (can(a.permissions, permission)) out.push({ id, name: p.name, branchIds: a.allowed.map((b) => b.id) });
+  }
+  return out.sort((x, y) => (x.name ?? "").localeCompare(y.name ?? ""));
+}
+
 export async function branchesFor(claims: StaffClaims): Promise<BranchInfo[]> {
   return (await buildAccess(claims, undefined)).allowed;
 }

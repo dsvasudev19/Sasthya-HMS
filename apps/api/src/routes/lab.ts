@@ -1,32 +1,111 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { labResultsInput, labTestInput, labTestPatch, releaseInput, sampleRejectInput, walkInLabOrderInput } from "@hms/contracts";
-import { withTenant, type PrismaClient } from "@hms/db";
+import {
+  labAmendInput, labCancelInput, labLimitsProblem, labResultsInput, labSettingsPatch, labTestInput, labTestPatch, labTestRangesInput, releaseInput, sampleRejectInput, walkInLabOrderInput, type LabLimits,
+} from "@hms/contracts";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { getLabSettings, saveLabSettings } from "@hms/db/lab";
 import { featureGate } from "../gates";
-import { authorize, hasPermission, inScope } from "../authz";
+import { authorize, hasPermission, inScope, staffWith } from "../authz";
 import { staff, staffGuard } from "../guards";
-import { createLabOrder, flagFor, orderInclude } from "../lab";
+import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrder, orderInclude, saveResults, withdrawResults, type LockedOrder } from "../lab";
+import { alertScope } from "../labAlerts";
+import { labReport } from "../labReport";
 import { reportReady } from "../notify";
-import { labReportPdf } from "../pdf";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
 
 export default async function labRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.addHook("preHandler", featureGate(db, "lab"));
+  const audit = (tx: TenantTx, req: FastifyRequest, action: string, entity: string, entityId: string, meta: object = {}) =>
+    tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action, entity, entityId, meta } });
+  const checkLimits = (l: LabLimits, prefix = "") => {
+    const problem = labLimitsProblem(l);
+    if (problem) throw httpError(400, `${prefix}${problem}`);
+  };
+
   // ── catalogue ──
+  const withRanges = { ranges: { where: { active: true }, orderBy: [{ sex: "asc" as const }, { ageUnit: "asc" as const }, { ageFrom: { sort: "asc" as const, nulls: "first" as const } }] } };
   app.get("/lab/tests", { preHandler: staffGuard("lab:read") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.labTest.findMany({ where: { active: true }, orderBy: { name: "asc" } })),
+    withTenant(db, staff(req).tid, (tx) => tx.labTest.findMany({ where: { active: true }, include: withRanges, orderBy: { name: "asc" } })),
   );
   app.post("/lab/tests", { preHandler: staffGuard("lab:write") }, async (req, reply) => {
     const input = labTestInput.parse(req.body);
-    const created = await withTenant(db, staff(req).tid, (tx) => tx.labTest.create({ data: { tenantId: staff(req).tid, ...input } }));
+    checkLimits(input);
+    const created = await withTenant(db, staff(req).tid, async (tx) => {
+      const t = await tx.labTest.create({ data: { tenantId: staff(req).tid, ...input } });
+      await audit(tx, req, "lab.test_create", "lab_test", t.id, { code: t.code, limits: limitsOf(t) });
+      return t;
+    });
     return reply.code(201).send(created);
   });
+  // Orders already placed keep the limits they were placed with; a change here applies to new orders.
   app.patch("/lab/tests/:id", { preHandler: staffGuard("lab:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = labTestPatch.parse(req.body);
-    return withTenant(db, staff(req).tid, (tx) => tx.labTest.update({ where: { id }, data: input }));
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const before = await tx.labTest.findUnique({ where: { id }, include: withRanges });
+      if (!before) throw httpError(404, "Test not found");
+      const limitKeys = ["refLow", "refHigh", "critLow", "critHigh"] as const;
+      if (limitKeys.some((k) => input[k] !== undefined)) {
+        const merged = { ...limitsOf(before), ...Object.fromEntries(limitKeys.filter((k) => input[k] !== undefined).map((k) => [k, input[k]])) };
+        checkLimits(merged);
+        for (const r of before.ranges) { const l = limitsOf(r); checkLimits({ ...l, critLow: l.critLow ?? merged.critLow, critHigh: l.critHigh ?? merged.critHigh }, `${bandLabel(r)}: `); }
+      }
+      const after = await tx.labTest.update({ where: { id }, data: input, include: withRanges });
+      await audit(tx, req, "lab.test_update", "lab_test", id, { code: after.code, changed: Object.keys(input), before: limitsOf(before), after: limitsOf(after) });
+      return after;
+    });
+  });
+  // Replaces the whole set. Old rows are retired, not removed; results already flagged keep the limits they were judged by.
+  app.put("/lab/tests/:id/ranges", { preHandler: staffGuard("lab:write") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { ranges } = labTestRangesInput.parse(req.body);
+    const tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM hms.lab_tests WHERE id = ${id}::uuid FOR UPDATE`;
+      if (locked.length === 0) throw httpError(404, "Test not found");
+      const general = limitsOf(await tx.labTest.findUniqueOrThrow({ where: { id } }));
+      const rows = ranges.map((r) => ({ sex: r.sex ?? null, ageUnit: r.ageUnit, ageFrom: r.ageFrom ?? null, ageTo: r.ageTo ?? null, refLow: r.refLow ?? null, refHigh: r.refHigh ?? null, critLow: r.critLow ?? null, critHigh: r.critHigh ?? null }));
+      rows.forEach((r, i) => {
+        const label = `${bandLabel(r)}: `;
+        if (r.refLow === null && r.refHigh === null) throw httpError(400, `${label}Give at least one end of the reference range`);
+        if (r.ageFrom !== null && r.ageTo !== null && r.ageFrom > r.ageTo) throw httpError(400, `${label}The ages are the wrong way round`);
+        checkLimits({ ...r, critLow: r.critLow ?? general.critLow, critHigh: r.critHigh ?? general.critHigh }, label);
+        const clash = rows.slice(0, i).find((o) => o.sex === r.sex && o.ageUnit === r.ageUnit && (o.ageFrom ?? 0) <= (r.ageTo ?? Infinity) && (r.ageFrom ?? 0) <= (o.ageTo ?? Infinity) && (o.ageFrom === null && o.ageTo === null) === (r.ageFrom === null && r.ageTo === null));
+        if (clash) throw httpError(400, `${bandLabel(clash)} and ${bandLabel(r)} overlap`);
+      });
+      await tx.labTestRange.updateMany({ where: { testId: id, active: true }, data: { active: false } });
+      if (rows.length) await tx.labTestRange.createMany({ data: rows.map((r) => ({ tenantId, testId: id, createdBy: staff(req).sub, ...r })) });
+      await audit(tx, req, "lab.test_ranges", "lab_test", id, { ranges: rows });
+      return tx.labTest.findUniqueOrThrow({ where: { id }, include: withRanges });
+    });
+  });
+
+  // ── how this hospital runs its laboratory ──
+  const settingsView = async (req: FastifyRequest) => {
+    const tenantId = staff(req).tid;
+    const s = await withTenant(db, tenantId, (tx) => getLabSettings(tx, tenantId));
+    // Who can release here, so a technician is told whom to ask instead of meeting a closed door.
+    const verifiers = (await staffWith(tenantId, "lab:verify")).filter((v) => v.branchIds.some((b) => req.access!.branchIds.includes(b)));
+    return { ...s, verifiers: verifiers.map((v) => ({ id: v.id, name: v.name })) };
+  };
+  app.get("/lab/settings", { preHandler: staffGuard("lab:read") }, settingsView);
+  app.patch("/lab/settings", { preHandler: staffGuard("settings:write") }, async (req) => {
+    const input = labSettingsPatch.parse(req.body);
+    const tenantId = staff(req).tid;
+    if (input.allowSameVerifier !== undefined) {
+      if (!hasPermission(req, "lab:policy")) throw httpError(403, "Only the owner can decide whether one person may enter and verify results");
+      authorize(req, "lab:policy");
+    }
+    await withTenant(db, tenantId, async (tx) => {
+      const before = await getLabSettings(tx, tenantId);
+      const after = { ...before, ...input };
+      await saveLabSettings(tx, tenantId, after);
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "lab.settings", entity: "settings", meta: { before: { ...before }, after: { ...after } } } });
+    });
+    return settingsView(req);
   });
 
   // ── orders ──
@@ -42,6 +121,25 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     return withTenant(db, staff(req).tid, (tx) => tx.labOrder.findFirstOrThrow({ where: { id, ...inScope(req) }, include: orderInclude }));
   });
 
+  // Every value ever entered on an order, who entered it and why it changed, with each issue of the report.
+  app.get("/lab/orders/:id/history", { preHandler: staffGuard("lab:read") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { revisions, versions } = await withTenant(db, staff(req).tid, async (tx) => {
+      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, select: { id: true } });
+      if (!o) throw httpError(404, "Order not found");
+      return {
+        revisions: await tx.labResultRevision.findMany({ where: { orderId: id }, include: { item: { select: { testName: true } } }, orderBy: [{ itemId: "asc" }, { revision: "asc" }] }),
+        versions: await tx.labReportVersion.findMany({ where: { orderId: id }, orderBy: { version: "asc" } }),
+      };
+    });
+    const people = await db.identity.findMany({ where: { id: { in: [...new Set([...revisions.map((r) => r.enteredBy), ...versions.map((v) => v.issuedBy)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true } });
+    const name = (x: string | null) => (x ? people.find((p) => p.id === x)?.fullName ?? null : null);
+    return {
+      revisions: revisions.map(({ item, tenantId: _t, ...r }) => ({ ...r, testName: item.testName, enteredByName: name(r.enteredBy) })),
+      versions: versions.map((v) => ({ version: v.version, reason: v.reason, verification: v.verification, issuedAt: v.issuedAt, issuedByName: name(v.issuedBy) })),
+    };
+  });
+
   // Walk-in or desk order (the doctor's in-visit order is POST /appointments/:id/lab-orders).
   app.post("/lab/orders", { preHandler: staffGuard("lab:write") }, async (req, reply) => {
     const input = walkInLabOrderInput.parse(req.body);
@@ -49,121 +147,112 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     const prefix = await prefixOf(db, tenantId);
     const order = await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
-      return createLabOrder(tx, { tenantId, prefix, branch: { id: req.access!.branchId, code: req.access!.branchCode }, patientId: input.patientId, testIds: input.testIds, orderedBy: staff(req).sub, payment: input.payment });
+      return createLabOrder(tx, { tenantId, prefix, branch: { id: req.access!.branchId, code: req.access!.branchCode }, patientId: input.patientId, testIds: input.testIds, orderedBy: staff(req).sub, payment: input.payment, sampleBarcode: input.sampleBarcode, clinicalNotes: input.clinicalNotes });
     });
     return reply.code(201).send(order);
   });
 
+  /** Runs one step on one order, alone: the order is locked first, so what the step checks is still true when it writes. */
+  const onOrder = <T>(req: FastifyRequest, fn: (tx: TenantTx, order: LockedOrder, tenantId: string) => Promise<T>) => {
+    const { id } = idParam.parse(req.params);
+    return withTenant(db, staff(req).tid, async (tx) => fn(tx, await lockOrder(tx, id, req.access!.branchIds), staff(req).tid));
+  };
+
   app.post("/lab/orders/:id/collect", { preHandler: staffGuard("lab:write") }, async (req) => {
-    const { id } = idParam.parse(req.params);
     const body = z.object({ sampleBarcode: z.string().trim().max(40).optional() }).parse(req.body ?? {});
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) } });
-      if (!o) throw httpError(404, "Order not found");
-      if (o.status !== "ORDERED") throw httpError(409, `Order is already ${o.status.toLowerCase()}`);
-      return tx.labOrder.update({
-        where: { id },
-        data: {
-          status: "COLLECTED",
-          collectedAt: new Date(),
-          sampleBarcode: body.sampleBarcode ?? o.sampleBarcode,
-        },
-        include: orderInclude,
-      });
-    });
+    return onOrder(req, (tx, order, tenantId) => collectSample(tx, { tenantId, order, by: staff(req).sub, sampleBarcode: body.sampleBarcode || undefined }));
   });
 
+  // Up to release, a bad sample can be sent back. Values read from it are withdrawn, so none of them can end up on the report.
   app.post("/lab/orders/:id/sample-reject", { preHandler: staffGuard("lab:write") }, async (req) => {
-    const { id } = idParam.parse(req.params);
     const { reason } = sampleRejectInput.parse(req.body);
-    const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) } });
-      if (!o) throw httpError(404, "Order not found");
-      if (o.status !== "COLLECTED") throw httpError(409, "Only collected samples can be rejected");
-
-      await tx.auditLog.create({
-        data: {
-          tenantId,
-          actorIdentityId: staff(req).sub,
-          action: "lab.sample_reject",
-          entity: "lab_order",
-          entityId: id,
-          meta: { reason },
-        },
-      });
-
-      return tx.labOrder.update({
-        where: { id },
-        data: { status: "ORDERED", collectedAt: null, rejectionReason: reason },
-        include: orderInclude,
-      });
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "RELEASED" ? "The report is already released. Amend it instead." : "Only collected samples can be rejected");
+      const withdrawn = o.items.filter(hasResult).length;
+      await withdrawResults(tx, { tenantId, order: o, by: staff(req).sub, reason });
+      await audit(tx, req, "lab.sample_reject", "lab_order", o.id, { reason, withdrawn, sampleBarcode: o.sampleBarcode });
+      return tx.labOrder.update({ where: { id: o.id }, data: { status: "ORDERED", collectedAt: null, rejectionReason: reason }, include: orderInclude });
     });
   });
 
-  // Enter results. Numeric results are flagged against the test's reference and critical limits.
+  // Enter or correct results before release. Numeric results are flagged against the limits copied onto the order.
   app.put("/lab/orders/:id/results", { preHandler: staffGuard("lab:write") }, async (req) => {
-    const { id } = idParam.parse(req.params);
-    const { results } = labResultsInput.parse(req.body);
-    const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, include: { items: true } });
-      if (!o) throw httpError(404, "Order not found");
-      if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "ORDERED" ? "Collect the sample first" : "Results are locked once released");
-      for (const r of results) {
-        const item = o.items.find((i) => i.id === r.itemId);
-        if (!item) throw httpError(404, "Test not found in this order");
-        const test = await tx.labTest.findUniqueOrThrow({ where: { id: item.testId } });
-        if (r.resultValue === undefined && !r.resultText) throw httpError(400, `Enter a result for ${item.testName}`);
-        await tx.labOrderItem.update({
-          where: { id: item.id },
-          data: {
-            resultValue: r.resultValue ?? null,
-            resultText: r.resultText ?? null,
-            notes: r.notes ?? null,
-            flag: r.resultValue !== undefined ? flagFor(r.resultValue, test) : null,
-            resultedBy: staff(req).sub,
-            resultedAt: new Date(),
-          },
-        });
-      }
-      const items = await tx.labOrderItem.findMany({ where: { orderId: id } });
-      const done = items.every((i) => i.resultedAt);
-      return tx.labOrder.update({ where: { id }, data: { status: done ? "RESULTED" : "COLLECTED" }, include: orderInclude });
+    const { results, reason } = labResultsInput.parse(req.body);
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (!["COLLECTED", "RESULTED"].includes(o.status)) throw httpError(409, o.status === "ORDERED" ? "Collect the sample first" : o.status === "CANCELLED" ? "This order was cancelled" : "Results are locked once released. A person who verifies reports can amend it.");
+      await saveResults(tx, { tenantId, order: o, rows: results, by: staff(req).sub, reason });
+      const items = await tx.labOrderItem.findMany({ where: { orderId: o.id } });
+      return tx.labOrder.update({ where: { id: o.id }, data: { status: items.every(hasResult) ? "RESULTED" : "COLLECTED" }, include: orderInclude });
     });
   });
 
-  // Release the report to the patient. The bill must be paid, unless an owner/admin overrides.
-  app.post("/lab/orders/:id/release", { preHandler: staffGuard("lab:write") }, async (req) => {
-    const { id } = idParam.parse(req.params);
-    const { force } = releaseInput.parse(req.body ?? {});
-    const tenantId = staff(req).tid;
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    return withTenant(db, tenantId, async (tx) => {
-      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, include: { invoice: true } });
-      if (!o) throw httpError(404, "Order not found");
-      if (o.status !== "RESULTED") throw httpError(409, "All results must be entered before release");
+  // Verify and release. Someone other than whoever entered the results puts their name to the report. The bill must be paid, unless an owner/admin overrides.
+  app.post("/lab/orders/:id/release", { preHandler: staffGuard("lab:verify") }, async (req) => {
+    const { force, seen } = releaseInput.parse(req.body ?? {});
+    const me = staff(req).sub;
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
+    const others = async (branchId: string) => (await staffWith(tenant.id, "lab:verify")).filter((v) => v.id !== me && v.branchIds.includes(branchId)).map((v) => v.name ?? "a colleague");
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (o.status !== "RESULTED" || !o.items.every(hasResult)) throw httpError(409, o.status === "RELEASED" ? "This report is already released" : "All results must be entered before release");
+      if (seen?.some((s) => o.items.find((i) => i.id === s.itemId)?.revision !== s.revision)) throw httpError(409, "A result changed after you opened this order. Check it again before you release it.", { code: "RESULT_CHANGED" });
+      const enteredByMe = o.items.some((i) => i.resultedBy === me);
+      if (enteredByMe && !(await getLabSettings(tx, tenantId)).allowSameVerifier) {
+        const who = await others(o.branchId);
+        throw httpError(409, `You entered a result on this order, so someone else has to verify it. ${who.length ? `Ask ${who.slice(0, 4).join(", ")}.` : "Nobody else here can: the owner can give someone the Pathologist role, or allow one person to do both in the laboratory settings."}`, { code: "SAME_PERSON" });
+      }
       if (o.invoice && o.invoice.status !== "PAID") {
         const canOverride = hasPermission(req, "lab:release_override");
         if (!(force && canOverride)) throw httpError(409, "The bill is not paid yet. Collect payment before releasing the report.");
         authorize(req, "lab:release_override");
-        await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "lab.release_unpaid", entity: "lab_order", entityId: id } });
+        await audit(tx, req, "lab.release_unpaid", "lab_order", o.id);
       }
-      const released = await tx.labOrder.update({ where: { id }, data: { status: "RELEASED", releasedAt: new Date(), releasedBy: staff(req).sub }, include: orderInclude });
+      const verification = enteredByMe ? "SAME_PERSON" : "SECOND_PERSON";
+      const now = new Date();
+      await tx.labReportVersion.create({ data: { tenantId, orderId: o.id, version: 1, verification, issuedBy: me, issuedAt: now } });
+      await audit(tx, req, "lab.release", "lab_order", o.id, { verification });
+      const released = await tx.labOrder.update({ where: { id: o.id }, data: { status: "RELEASED", releasedAt: now, releasedBy: me, reportVersion: 1, verification }, include: orderInclude });
       await reportReady(tx, tenant, { id: o.id, orderNo: o.orderNo, patientId: o.patientId });
       return released;
     });
   });
 
+  // Corrects a released report: the old value stays in the history and on the new report, which goes out as the next version.
+  app.post("/lab/orders/:id/amend", { preHandler: staffGuard("lab:verify") }, async (req) => {
+    const { results, reason } = labAmendInput.parse(req.body);
+    const me = staff(req).sub;
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
+    return onOrder(req, async (tx, o, tenantId) => {
+      if (o.status !== "RELEASED") throw httpError(409, "Only a released report can be amended. Correct the result instead.");
+      const version = o.reportVersion + 1;
+      const now = new Date();
+      const changed = await saveResults(tx, { tenantId, order: o, rows: results, by: me, reason, amendVersion: version });
+      if (changed.length === 0) throw httpError(400, "Nothing was changed");
+      // Correcting your own entry is the case where nobody else has looked at either value.
+      const own = changed.some((i) => i.resultedBy === me);
+      if (own && !(await getLabSettings(tx, tenantId)).allowSameVerifier) throw httpError(409, "You entered the value that is being corrected, so someone else has to amend the report.", { code: "SAME_PERSON" });
+      const verification = own ? "SAME_PERSON" : "AMENDER";
+      await tx.labReportVersion.create({ data: { tenantId, orderId: o.id, version, reason, verification, issuedBy: me, issuedAt: now } });
+      await audit(tx, req, "lab.amend", "lab_order", o.id, { version, reason, verification, items: changed.map((i) => i.id) });
+      const amended = await tx.labOrder.update({ where: { id: o.id }, data: { reportVersion: version, verification }, include: orderInclude });
+      await reportReady(tx, tenant, { id: o.id, orderNo: o.orderNo, patientId: o.patientId }, version);
+      return amended;
+    });
+  });
+
+  // Only an order nothing has been measured on can be cancelled. Once a sample has been taken, the reason is needed.
   app.post("/lab/orders/:id/cancel", { preHandler: staffGuard("lab:write") }, async (req) => {
-    const { id } = idParam.parse(req.params);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const o = await tx.labOrder.findFirst({ where: { id, ...inScope(req) }, include: { invoice: true } });
-      if (!o) throw httpError(404, "Order not found");
+    const { reason } = labCancelInput.parse(req.body ?? {});
+    return onOrder(req, async (tx, o) => {
       if (!["ORDERED", "COLLECTED"].includes(o.status)) throw httpError(409, "Only orders without results can be cancelled");
-      if (o.invoice && o.invoice.paidPaise > 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
-      if (o.invoice) await tx.invoice.update({ where: { id: o.invoice.id }, data: { status: "VOID", voidedAt: new Date() } });
-      return tx.labOrder.update({ where: { id }, data: { status: "CANCELLED" }, include: orderInclude });
+      if (o.items.some(hasResult)) throw httpError(409, "Results have been entered on this order, so it cannot be cancelled. If the sample was bad, reject the sample.");
+      if (o.status === "COLLECTED" && (!reason || reason.length < 3)) throw httpError(400, "The sample has been taken. Say why the order is cancelled.", { code: "REASON_REQUIRED" });
+      if (o.invoice && o.invoice.status !== "VOID") {
+        // Checked and voided in one step: a payment taken at the desk at the same moment is not lost.
+        const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date() } });
+        if (voided.count === 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
+      }
+      await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
+      return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });
     });
   });
 
@@ -174,7 +263,7 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         tx.labOrder.count({ where: { ...inScope(req), status: "COLLECTED" } }),
         tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } }),
         tx.labOrder.count({ where: { ...inScope(req), status: "RELEASED" } }),
-        tx.labOrderItem.count({ where: { order: inScope(req), flag: { in: ["CRITICAL_LOW", "CRITICAL_HIGH"] } } }),
+        tx.labResultAlert.count({ where: { AND: [alertScope(req), { status: "OPEN", kind: "CRITICAL" }] } }), // still waiting for someone
       ]);
       return { ordered, collected, resulted, released, critical };
     });
@@ -182,66 +271,12 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
 
   app.get("/lab/orders/:id/report.pdf", { preHandler: staffGuard("lab:read") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
-    const tenantId = staff(req).tid;
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
-
-    const order = await withTenant(db, tenantId, async (tx) => {
-      return tx.labOrder.findFirst({
-        where: { id, ...inScope(req) },
-        include: {
-          ...orderInclude,
-          branch: { select: { name: true, address: true, phone: true } },
-          consultation: { include: { appointment: { include: { doctor: { select: { fullName: true } } } } } },
-        },
-      });
-    });
-    if (!order) throw httpError(404, "Lab order not found");
-
-    const releasedStaff = order.releasedBy ? await db.identity.findUnique({ where: { id: order.releasedBy } }) : null;
-
-    const pdf = await labReportPdf({
-      hospital: {
-        name: profile?.legalName || tenant.name,
-        branchName: order.branch.name,
-        address: profile?.addressLine1 || order.branch.address,
-        phone: profile?.contactPhone || order.branch.phone,
-        gstin: profile?.gstin,
-      },
-      order: {
-        orderNo: order.orderNo,
-        sampleBarcode: order.sampleBarcode,
-        createdAt: order.createdAt,
-        collectedAt: order.collectedAt,
-        releasedAt: order.releasedAt,
-        doctor: order.consultation?.appointment?.doctor?.fullName,
-        clinicalNotes: order.clinicalNotes,
-      },
-      patient: {
-        name: order.patient.fullName,
-        patientNo: order.patient.patientNo,
-        gender: order.patient.gender,
-        dob: order.patient.dateOfBirth,
-        phone: order.patient.phone,
-      },
-      items: order.items.map((i) => ({
-        testName: i.testName,
-        unit: i.unit,
-        refRange: i.refRange,
-        resultText: i.resultText,
-        resultValue: i.resultValue ? i.resultValue.toString() : null,
-        flag: i.flag,
-        notes: i.notes,
-        method: i.method,
-      })),
-      releasedBy: {
-        name: releasedStaff?.fullName || "Pathologist On Duty",
-      },
-    });
-
+    // An unreleased report is for the people working on it, not for the counter to hand out.
+    const mayPreview = ["lab:write", "lab:verify", "clinical:read"].some((p) => hasPermission(req, p));
+    const { pdf, orderNo } = await labReport(db, staff(req).tid, { id, ...inScope(req) }, mayPreview);
     return reply
       .header("content-type", "application/pdf")
-      .header("content-disposition", `inline; filename="lab-report-${order.orderNo}.pdf"`)
+      .header("content-disposition", `inline; filename="lab-report-${orderNo}.pdf"`)
       .send(pdf);
   });
 }
