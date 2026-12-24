@@ -5,7 +5,8 @@
 const RULES: [RegExp, string][] = [
   [/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, "[token]"],
   [/\b(Bearer|Basic)\s+[\w.~+/=-]+/gi, "$1 [token]"],
-  [/((?:password|passwd|pwd|secret|token|authkey|api[_-]?key|authorization|otp|code)["']?\s*[:=]\s*["']?)(?!\[token\]|\[hidden\])[^\s"'&,;}]+/gi, "$1[hidden]"],
+  [/((?:password|passwd|pwd|secret|token|authkey|api[_-]?key|authorization|otp)["']?\s*[:=]\s*["']?)(?!\[token\]|\[hidden\])[^\s"'&,;}]+/gi, "$1[hidden]"],
+  [/(\bcode["']?\s*[:=]\s*["'`]?)\d{6}(?!\d)/gi, "$1[hidden]"],
   [/(\w+:\/\/[^\s:/@]+:)[^\s@]+@/g, "$1[hidden]@"], // a connection address with its password
   [/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]"],
   [/ExponentPushToken\[[^\]]+\]/g, "[push token]"],
