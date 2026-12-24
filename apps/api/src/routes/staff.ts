@@ -22,6 +22,7 @@ import { listDoctors } from "../doctorList";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { mergePatients, mergePreview } from "../merge";
 import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDuplicates } from "../patients";
+import { endAccessByOldPhone } from "../patientAccess";
 import { confirmAppointment } from "../notify";
 import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
@@ -117,6 +118,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (changed.length) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patient.update", entity: "patient", entityId: id, meta: { changed } } });
       return patientFor(req, after);
     });
+      if (before.phone && changed.includes("phone")) await endAccessByOldPhone(tx, { tenantId, patientId: id, phone: after.phone, by: staff(req).sub });
   });
 
   app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {

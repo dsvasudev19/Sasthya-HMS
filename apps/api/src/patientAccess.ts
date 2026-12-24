@@ -72,3 +72,20 @@ export async function knowsPerson(db: PrismaClient, identityId: string, p: Patie
   if (Math.abs(p.dateOfBirth!.getUTCFullYear() - year) > (p.dobEstimated ? 2 : 0)) throw httpError(403, "That is not the year of birth the hospital has. Check it, or ask the front desk.", { code: "WRONG_YEAR" });
   await clearHits(db, key);
 }
+
+/**
+ * The record has another phone number now, because the old one was wrong or has a new owner. Whoever opens it in the app only because the old number was
+ * theirs stops seeing it at once; with the new number the right person signs in again. Family members the hospital confirmed itself stay.
+ */
+export async function endAccessByOldPhone(tx: TenantTx, o: { tenantId: string; patientId: string; phone: string | null; by: string }): Promise<void> {
+  const own = await tx.patientLink.findMany({ where: { tenantId: o.tenantId, patientId: o.patientId }, select: { id: true, identityId: true, identity: { select: { phone: true } } } });
+  const family = await tx.familyLink.findMany({ where: { patientId: o.patientId, endedAt: null, via: "PHONE" }, select: { id: true, identityId: true } });
+  const known = new Map((await tx.identity.findMany({ where: { id: { in: family.map((f) => f.identityId) } }, select: { id: true, phone: true } })).map((i) => [i.id, i.phone]));
+  const goneOwn = own.filter((l) => !o.phone || l.identity.phone !== o.phone), goneFamily = family.filter((f) => !o.phone || known.get(f.identityId) !== o.phone);
+  if (goneOwn.length) {
+    await tx.patientLink.deleteMany({ where: { id: { in: goneOwn.map((l) => l.id) } } });
+    await tx.patient.updateMany({ where: { id: o.patientId, identityId: { in: goneOwn.map((l) => l.identityId) } }, data: { identityId: null } });
+  }
+  if (goneFamily.length) await tx.familyLink.updateMany({ where: { id: { in: goneFamily.map((f) => f.id) } }, data: { endedAt: new Date(), endedBy: o.by, endedReason: "The phone number on the record was changed" } });
+  if (goneOwn.length + goneFamily.length) await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "app_access.end", entity: "patient", entityId: o.patientId, meta: { reason: "phone changed", own: goneOwn.length, family: goneFamily.length } } });
+}
