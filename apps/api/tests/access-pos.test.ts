@@ -90,7 +90,7 @@ describe("policies", () => {
     assert.equal(big.status, 403, JSON.stringify(big.body));
     assert.equal(big.body.code, "POLICY");
     assert.match(big.body.message ?? big.body.error, /manager/);
-    const small = await call(rec, "POST", "/invoices", { patientId: patient.id, lines: [{ kind: "OTHER", description: "Dressing", quantity: 1, unitPaise: 10_000 }], discountPaise: 500 });
+    const small = await call(rec, "POST", "/invoices", { patientId: patient.id, lines: [{ kind: "OTHER", description: "Dressing", quantity: 1, unitPaise: 10_000 }], discountPaise: 500, discountReason: "Senior citizen" });
     assert.equal(small.status, 201, JSON.stringify(small.body));
   });
 

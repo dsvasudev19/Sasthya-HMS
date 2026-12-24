@@ -96,6 +96,12 @@ export async function cleanupTenant(f: Fixture) {
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
     await tx.abdmFacilityConfig.deleteMany();
+    await tx.idempotencyKey.deleteMany();
+    await tx.unmatchedPayment.deleteMany();
+    await tx.discountApproval.deleteMany();
+    await tx.admissionCharge.deleteMany();
+    await tx.advanceAllocation.deleteMany();
+    await tx.advanceRefund.deleteMany();
     await tx.claimEvent.deleteMany();
     await tx.claim.deleteMany();
     await tx.patientPolicy.deleteMany();
@@ -111,6 +117,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.feedback.deleteMany();
     await tx.reportRun.deleteMany();
     await tx.reportSchedule.deleteMany();
+    await tx.patientAdvance.deleteMany();
     await tx.admissionNote.deleteMany();
     await tx.bedStay.deleteMany();
     await tx.admission.deleteMany();
@@ -141,7 +148,6 @@ export async function cleanupTenant(f: Fixture) {
     await tx.patientAllergy.deleteMany();
     await tx.dispenseLine.deleteMany();
     await tx.dispense.deleteMany();
-    await tx.posShift.deleteMany();
     await tx.stockMovement.deleteMany();
     await tx.stockBatch.deleteMany();
     await tx.prescriptionItem.deleteMany();
@@ -149,10 +155,11 @@ export async function cleanupTenant(f: Fixture) {
     await tx.medicine.deleteMany();
     await tx.refund.deleteMany();
     await tx.paymentLink.deleteMany();
+    await tx.payment.deleteMany({ where: { reversesId: { not: null } } });
     await tx.payment.deleteMany();
     await tx.invoiceLine.deleteMany();
     await tx.invoice.deleteMany();
-    await tx.patientAdvance.deleteMany();
+    await tx.posShift.deleteMany();
     await tx.dailyClosing.deleteMany();
     await tx.feeItem.deleteMany();
     await tx.counter.deleteMany();
