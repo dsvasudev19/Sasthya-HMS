@@ -15,7 +15,7 @@ import Records from './settings/Records'
 import SafetyRules from './settings/SafetyRules'
 import SignInRules from './settings/SignInRules'
 
-interface Page { k: string; label: string; perm: string; sub: string; view: ComponentType; /** Nothing a shop without doctors needs. */ hospital?: boolean }
+interface Page { k: string; label: string; perm: string; sub: string; view: ComponentType; /** Nothing a shop without doctors needs. */ hospital?: boolean; /** Only where Swasthya has switched it on. */ feature?: string }
 const GROUPS: { title: string; pages: Page[] }[] = [
   { title: 'Your hospital', pages: [
     { k: 'profile', label: 'Name and address', perm: 'settings:write', sub: 'Printed at the top of bills, receipts, prescriptions and reports.', view: Details },
@@ -34,7 +34,7 @@ const GROUPS: { title: string; pages: Page[] }[] = [
   { title: 'Access and records', pages: [
     { k: 'signin', label: 'Sign-in rules', perm: 'security:manage', sub: 'When an unused screen locks, and whether everyone needs two-step sign-in.', view: SignInRules },
     { k: 'records', label: 'Download records', perm: 'patients:export', sub: 'Everything the hospital holds, as spreadsheets.', view: Records },
-    { k: 'abdm', label: 'ABDM', perm: 'abdm:read', sub: 'Your registration with the national health record network.', view: Abdm, hospital: true },
+    { k: 'abdm', label: 'ABDM', perm: 'abdm:read', sub: 'Your registration with the national health record network.', view: Abdm, hospital: true, feature: 'abdm' },
   ] },
   { title: 'Swasthya', pages: [{ k: 'subscription', label: 'Plan and invoices', perm: 'team:manage', sub: 'What you use, what it costs and what is due.', view: Plan }] },
 ]
@@ -45,11 +45,11 @@ const MOVED: Record<string, string> = { team: '/staff', roles: '/staff?tab=roles
 export default function Settings() {
   const [params] = useSearchParams()
   const nav = useNavigate()
-  const { can, me } = useAuth()
+  const { can, me, hasFeature } = useAuth()
   const asked = params.get('tab') ?? ''
   if (MOVED[asked]) return <Navigate to={MOVED[asked]} replace />
   const shop = me?.tenant.kind === 'PHARMACY'
-  const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => can(p.perm) && !(shop && p.hospital)) })).filter((g) => g.pages.length > 0)
+  const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => can(p.perm) && !(shop && p.hospital) && (!p.feature || hasFeature(p.feature))) })).filter((g) => g.pages.length > 0)
   const pages = groups.flatMap((g) => g.pages)
   const page = pages.find((p) => p.k === asked) ?? pages[0]
   if (!page) return <Empty>You do not have access to any settings.</Empty>

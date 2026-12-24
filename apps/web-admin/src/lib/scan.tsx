@@ -1,7 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { AlertTriangle, Camera, CheckCircle2, Info, UserPlus, X, XCircle } from 'lucide-react'
-import jsQR from 'jsqr'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -81,12 +80,12 @@ export function ScanCard({ r, onChoice, onWalkIn, onClose, compact }: { r: ScanO
         <div className="min-w-0 flex-1">
           <p className="truncate font-bold">{r.title}</p>
           <p className={clsx('text-sm', compact ? 'opacity-90' : '')}>{r.message}</p>
-          {r.facts && r.facts.length > 0 && <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">{r.facts.map((f) => <div key={f.label}><dt className="inline opacity-70">{f.label}: </dt><dd className="inline font-semibold">{f.value}</dd></div>)}</dl>}
+          {r.facts && r.facts.length > 0 && <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs">{r.facts.map((f) => <div key={f.label}><dt className="inline">{f.label}: </dt><dd className="inline font-semibold">{f.value}</dd></div>)}</dl>}
           {r.choices && <div className="mt-3 flex flex-wrap gap-2">{r.choices.map((c) => <button key={c.id} onClick={() => onChoice?.(c.id)} className="rounded-xl bg-white px-3.5 py-2 text-left text-sm font-semibold shadow-sm ring-1 ring-black/10 hover:bg-brand-50"><span className="block">{c.label}</span>{c.sub && <span className="block text-xs font-normal text-muted">{c.sub}</span>}</button>)}</div>}
           {r.outcome === 'NEEDS_BOOKING' && onWalkIn && <button onClick={onWalkIn} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800"><UserPlus size={15} /> Check in</button>}
           {r.appointmentId && r.outcome === 'DONE' && <button onClick={() => void printPdf(`/appointments/${r.appointmentId}/slip.pdf`).catch((e: Error) => say(e.message, 'bad'))} className="mt-3 inline-flex items-center gap-2 rounded-xl bg-white px-3.5 py-2 text-sm font-semibold ring-1 ring-black/10 hover:bg-surface">Print token slip</button>}
         </div>
-        {onClose && <button onClick={onClose} className="rounded-md p-1 opacity-60 hover:opacity-100" aria-label="Dismiss"><X size={16} /></button>}
+        {onClose && <button onClick={onClose} className="rounded-md p-1 hover:bg-white/50" aria-label="Dismiss"><X size={16} /></button>}
       </div>
     </div>
   )
@@ -110,11 +109,11 @@ function CameraScanner({ continuous, onCode, onClose }: { continuous: boolean; o
         let value: string | null = null
         try {
           if (detector) value = (await detector.detect(v))[0]?.rawValue ?? null
-          else {
+          else { // a large reader, fetched only by browsers that cannot read codes themselves
             canvas.width = v.videoWidth; canvas.height = v.videoHeight
             const ctx = canvas.getContext('2d', { willReadFrequently: true })!
             ctx.drawImage(v, 0, 0)
-            value = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)?.data ?? null
+            value = (await import('jsqr')).default(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)?.data ?? null
           }
         } catch { /* a frame that cannot be read is skipped */ }
         // The same code held in view is reported once every few seconds, not forty times a second.

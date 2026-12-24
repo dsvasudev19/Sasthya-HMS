@@ -2,53 +2,56 @@ import { Toaster } from '@hms/ui-web'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth'
+import { page, Waiting } from './lib/page'
 import { ScanProvider } from './lib/scan'
 import { viewsFor } from './lib/workspace'
 import { AskProvider } from './components/Ask'
 import Layout from './components/Layout'
-import Appointments from './pages/Appointments'
-import Billing from './pages/Billing'
-import ChangePassword from './pages/ChangePassword'
-import Settings from './pages/Settings'
-import Signup from './pages/Signup'
-import Cards from './pages/Cards'
-import Consultation from './pages/Consultation'
-import Lab from './pages/Lab'
-import PharmacyApp from './pages/pharmacy/PharmacyApp'
-import ForgotPassword from './pages/ForgotPassword'
-import Join from './pages/Join'
-import Login from './pages/Login'
-import ResetPassword from './pages/ResetPassword'
-import Messages from './pages/Messages'
-import PatientDetail from './pages/PatientDetail'
-import PatientRequests from './pages/PatientRequests'
-import Patients from './pages/Patients'
-import Documents from './pages/Documents'
-import AdmissionDetail from './pages/ipd/AdmissionDetail'
-import Ipd from './pages/ipd/Ipd'
-import Emergency from './pages/emergency/Emergency'
-import Exports from './pages/Exports'
-import Feedback from './pages/Feedback'
-import GiveFeedback from './pages/GiveFeedback'
-import ClaimPage from './pages/insurance/ClaimPage'
-import CompanyPage from './pages/insurance/CompanyPage'
-import Insurance from './pages/insurance/Insurance'
-import Packages from './pages/Packages'
-import Security from './pages/Security'
-import Theatre from './pages/theatre/Theatre'
-import Workforce from './pages/Workforce'
-import Executive from './pages/Executive'
-import Organization from './pages/Organization'
-import Reports from './pages/Reports'
-import Audit from './pages/Audit'
 import CheckIn from './pages/CheckIn'
-import NotFound from './pages/NotFound'
-import Tasks from './pages/Tasks'
-import VerifyRx from './pages/VerifyRx'
-import Tele from './pages/Tele'
+import Login from './pages/Login'
 import Workspace from './pages/Workspace'
-import Display from './pages/Display'
-import WaitingScreens from './pages/WaitingScreens'
+
+// The shell and the first page come with the app; every other page is fetched when it is first opened.
+const Appointments = page(() => import('./pages/Appointments'))
+const Billing = page(() => import('./pages/Billing'))
+const ChangePassword = page(() => import('./pages/ChangePassword'))
+const Settings = page(() => import('./pages/Settings'))
+const Signup = page(() => import('./pages/Signup'))
+const Cards = page(() => import('./pages/Cards'))
+const Consultation = page(() => import('./pages/Consultation'))
+const Lab = page(() => import('./pages/Lab'))
+const PharmacyApp = page(() => import('./pages/pharmacy/PharmacyApp'))
+const ForgotPassword = page(() => import('./pages/ForgotPassword'))
+const Join = page(() => import('./pages/Join'))
+const ResetPassword = page(() => import('./pages/ResetPassword'))
+const Messages = page(() => import('./pages/Messages'))
+const PatientDetail = page(() => import('./pages/PatientDetail'))
+const PatientRequests = page(() => import('./pages/PatientRequests'))
+const Patients = page(() => import('./pages/Patients'))
+const Documents = page(() => import('./pages/Documents'))
+const AdmissionDetail = page(() => import('./pages/ipd/AdmissionDetail'))
+const Ipd = page(() => import('./pages/ipd/Ipd'))
+const Emergency = page(() => import('./pages/emergency/Emergency'))
+const Exports = page(() => import('./pages/Exports'))
+const Feedback = page(() => import('./pages/Feedback'))
+const GiveFeedback = page(() => import('./pages/GiveFeedback'))
+const ClaimPage = page(() => import('./pages/insurance/ClaimPage'))
+const CompanyPage = page(() => import('./pages/insurance/CompanyPage'))
+const Insurance = page(() => import('./pages/insurance/Insurance'))
+const Packages = page(() => import('./pages/Packages'))
+const Security = page(() => import('./pages/Security'))
+const Theatre = page(() => import('./pages/theatre/Theatre'))
+const Workforce = page(() => import('./pages/Workforce'))
+const Executive = page(() => import('./pages/Executive'))
+const Organization = page(() => import('./pages/Organization'))
+const Reports = page(() => import('./pages/Reports'))
+const Audit = page(() => import('./pages/Audit'))
+const NotFound = page(() => import('./pages/NotFound'))
+const Tasks = page(() => import('./pages/Tasks'))
+const VerifyRx = page(() => import('./pages/VerifyRx'))
+const Tele = page(() => import('./pages/Tele'))
+const Display = page(() => import('./pages/Display'))
+const WaitingScreens = page(() => import('./pages/WaitingScreens'))
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -56,7 +59,7 @@ function Protected() {
   const { me, loading } = useAuth()
   if (loading) return <div className="grid min-h-screen place-items-center text-sm text-muted">Loading…</div>
   if (!me) return <Navigate to="/login" replace />
-  return me.mustChangePassword ? <ChangePassword /> : <AskProvider><ScanProvider><Outlet /></ScanProvider></AskProvider>
+  return me.mustChangePassword ? <Waiting><ChangePassword /></Waiting> : <AskProvider><ScanProvider><Waiting><Outlet /></Waiting></ScanProvider></AskProvider>
 }
 
 /** For the people of the front desk this is their first page already, so an old link or a bookmark goes there and the menu shows where they are. */
@@ -67,12 +70,13 @@ function DeskPage() {
 
 export default function App() {
   // The TV in the waiting room is not part of the staff app: no sign-in is looked for, and nothing here leads to one.
-  if (window.location.pathname.replace(/\/$/, '') === '/display') return <Display />
+  if (window.location.pathname.replace(/\/$/, '') === '/display') return <Waiting quiet><Display /></Waiting>
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Toaster />
         <BrowserRouter>
+          <Waiting>
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/signup" element={<Signup />} />
@@ -120,6 +124,7 @@ export default function App() {
               </Route>
             </Route>
           </Routes>
+          </Waiting>
         </BrowserRouter>
       </AuthProvider>
     </QueryClientProvider>
