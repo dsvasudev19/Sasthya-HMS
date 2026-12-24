@@ -2,15 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { BedDouble, Plus, Settings2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Kpi } from '../../components/charts'
+import { LoadState } from '../../components/Money'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
+import { FinalBillModal } from './Account'
 
 interface Bed { id: string; code: string; status: 'AVAILABLE' | 'OCCUPIED' | 'CLEANING' | 'MAINTENANCE'; active: boolean; admission: { id: string; admissionNo: string; patientName: string; patientNo: string; admittedAt: string; expectedDischargeOn: string | null; doctorName: string | null } | null }
 interface Ward { id: string; name: string; kind: string; dailyRatePaise: number; active: boolean; beds: Bed[] }
@@ -85,19 +87,49 @@ function WardModal({ ward, onClose }: { ward?: Ward; onClose: () => void }) {
   )
 }
 
+interface ToBill { id: string; admissionNo: string; dischargedAt: string | null; dischargeType: string | null; patient: { id: string; fullName: string; patientNo: string; phone: string | null }; doctorName: string | null }
+
+/** Patients who have left the bed but not the books. Oldest first: these are the easiest bills to lose. */
+function BillsToRaise({ q }: { q: { data?: ToBill[]; isLoading: boolean; error: unknown; refetch: () => unknown } }) {
+  const { can } = useAuth()
+  const [bill, setBill] = useState<ToBill | null>(null)
+  if (!q.data) return <LoadState q={q} what="The bills to raise" />
+  return (
+    <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
+      <table className="w-full min-w-[680px] text-left text-sm">
+        <thead className="bg-surface text-xs font-semibold"><tr>{['Patient', 'Admission', 'Discharged', 'Consultant', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
+        <tbody className="divide-y divide-line">{q.data.map((r) => (
+          <tr key={r.id}>
+            <td className="px-4 py-3 font-semibold"><Link to={`/ipd/${r.id}`} className="hover:underline">{r.patient.fullName}</Link><div className="text-xs font-normal text-muted">{r.patient.patientNo}{r.patient.phone ? ` · ${r.patient.phone}` : ''}</div></td>
+            <td className="px-4 py-3 text-muted">{r.admissionNo}</td><td className="px-4 py-3">{fmtDate(r.dischargedAt)}</td><td className="px-4 py-3 text-muted">{r.doctorName ?? '-'}</td>
+            <td className="px-4 py-3 text-right">{can('billing:write') && <Button className="!px-3 !py-1.5 text-xs" onClick={() => setBill(r)}>Prepare the bill</Button>}</td>
+          </tr>))}</tbody>
+      </table>
+      {q.data.length === 0 && <p className="py-10 text-center text-sm text-muted">Every discharged patient has a final bill.</p>}
+      {bill && <FinalBillModal stay={bill} onClose={() => setBill(null)} />}
+    </div>
+  )
+}
+
 export default function Ipd() {
   const { can, branchId, canStart } = useAuth()
   const planned = canStart('ipd')
   const qc = useQueryClient()
   const nav = useNavigate()
-  const [tab, setTab] = useState<'board' | 'in' | 'out'>('board')
+  const [params, setParams] = useSearchParams()
+  const seesBills = can('billing:read')
+  const view = params.get('view')
+  const tab: 'board' | 'in' | 'out' | 'bills' = view === 'in' || view === 'out' || (view === 'bills' && seesBills) ? view : 'board'
+  const setTab = (t: typeof tab) => setParams(t === 'board' ? {} : { view: t })
   const [admit, setAdmit] = useState<{ bed?: Bed } | null>(null)
   const [ward, setWard] = useState<{ ward?: Ward } | null>(null)
   const [q, setQ] = useState('')
-  const { data: o } = useQuery({ queryKey: ['ipd', 'overview', branchId], queryFn: () => api<Overview>('/ipd/overview'), refetchInterval: 20000 })
-  const { data: list = [] } = useQuery({ queryKey: ['ipd', 'list', tab, q, branchId], queryFn: () => api<Row[]>(`/ipd/admissions?${new URLSearchParams({ status: tab === 'out' ? 'DISCHARGED' : 'ADMITTED', ...(q ? { q } : {}) })}`), enabled: tab !== 'board' })
+  const toBill = useQuery({ queryKey: ['ipd', 'bills', branchId], queryFn: () => api<ToBill[]>('/ipd/bills-to-raise'), enabled: seesBills })
+  const overview = useQuery({ queryKey: ['ipd', 'overview', branchId], queryFn: () => api<Overview>('/ipd/overview'), refetchInterval: 20000 })
+  const stays = useQuery({ queryKey: ['ipd', 'list', tab, q, branchId], queryFn: () => api<Row[]>(`/ipd/admissions?${new URLSearchParams({ status: tab === 'out' ? 'DISCHARGED' : 'ADMITTED', ...(q ? { q } : {}) })}`), enabled: tab === 'in' || tab === 'out' })
+  const o = overview.data, list = stays.data ?? []
   const free = useMutation({ mutationFn: (id: string) => api(`/ipd/beds/${id}`, { method: 'PATCH', body: JSON.stringify({ status: 'AVAILABLE' }) }), onSuccess: () => qc.invalidateQueries({ queryKey: ['ipd'] }) })
-  if (!o) return <p className="py-16 text-center text-sm text-muted">Loading…</p>
+  if (!o) return <LoadState q={overview} what="The bed board" />
   return (
     <div className="space-y-5 pb-6">
       <div className="flex flex-wrap items-center gap-3">
@@ -113,7 +145,7 @@ export default function Ipd() {
         <Kpi label="Discharged today" value={o.today.discharges} />
       </div>
       <div className="flex flex-wrap gap-1 border-b border-line">
-        {([['board', 'Bed board'], ['in', 'In hospital'], ['out', 'Discharged']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}
+        {([['board', 'Bed board'], ['in', 'In hospital'], ['out', 'Discharged'], ...(seesBills ? [['bills', `Bills to raise${toBill.data?.length ? ` (${toBill.data.length})` : ''}`] as const] : [])] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}
       </div>
       {tab === 'board' ? (
         o.wards.length === 0 ? <div className="rounded-2xl bg-surface p-10 text-center ring-1 ring-line"><BedDouble className="mx-auto mb-2 text-muted" /><p className="font-semibold">No wards yet</p><p className="text-sm text-muted">Create a ward and its beds to start admitting patients.</p></div> : (
@@ -127,15 +159,15 @@ export default function Ipd() {
                   {w.beds.filter((b) => b.active).map((b) => (
                     <button key={b.id} type="button" onClick={() => b.admission ? nav(`/ipd/${b.admission.id}`) : b.status === 'AVAILABLE' ? can('ipd:write') && planned && setAdmit({ bed: b }) : (b.status === 'CLEANING' || b.status === 'MAINTENANCE') && can('ipd:write') ? free.mutate(b.id) : undefined}
                       title={b.status === 'CLEANING' || b.status === 'MAINTENANCE' ? 'Click to make bed available' : undefined} className={clsx('min-h-20 rounded-xl border p-3 text-left text-sm transition hover:shadow', TONE[b.status])}>
-                      <span className="flex justify-between font-bold">{b.code}{(b.status === 'CLEANING' || b.status === 'MAINTENANCE') && <span className="text-[10px] font-semibold text-amber-700">tap when ready</span>}</span>
-                      {b.admission ? <><span className="block truncate font-medium">{b.admission.patientName}</span><span className="block text-[11px] text-muted">Day {days(b.admission.admittedAt)}{b.admission.expectedDischargeOn && new Date(b.admission.expectedDischargeOn) < new Date(Date.now() - 86_400_000) ? ' · past expected discharge' : ''}</span></> : <span className="text-xs text-muted">{b.status === 'AVAILABLE' ? 'Free' : b.status.toLowerCase()}</span>}
+                      <span className="flex justify-between font-bold">{b.code}{(b.status === 'CLEANING' || b.status === 'MAINTENANCE') && <span className="text-xs font-semibold text-amber-700">tap when ready</span>}</span>
+                      {b.admission ? <><span className="block truncate font-medium">{b.admission.patientName}</span><span className="block text-xs text-muted">Day {days(b.admission.admittedAt)}{b.admission.expectedDischargeOn && new Date(b.admission.expectedDischargeOn) < new Date(Date.now() - 86_400_000) ? ' · past expected discharge' : ''}</span></> : <span className="text-xs text-muted">{b.status === 'AVAILABLE' ? 'Free' : b.status.toLowerCase()}</span>}
                     </button>
                   ))}
                 </div>
               </section>
             ))}
           </div>)
-      ) : (
+      ) : tab === 'bills' ? <BillsToRaise q={toBill} /> : (
         <div className="space-y-3">
           <input className={`${inputCls} max-w-sm`} placeholder="Search name, patient number or admission number" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
@@ -149,7 +181,8 @@ export default function Ipd() {
                   <td className="px-4 py-3">{tab === 'in' ? `Day ${days(r.admittedAt)}` : fmtDate(r.dischargedAt)}</td><td className="max-w-56 truncate px-4 py-3 text-muted">{r.reason}</td>
                 </tr>))}</tbody>
             </table>
-            {list.length === 0 && <p className="py-10 text-center text-sm text-muted">{tab === 'in' ? 'Nobody is admitted.' : 'No discharges found.'}</p>}
+            <LoadState q={stays} what="The list" />
+            {stays.data && list.length === 0 && <p className="py-10 text-center text-sm text-muted">{tab === 'in' ? 'Nobody is admitted.' : 'No discharges found.'}</p>}
           </div>
         </div>
       )}
