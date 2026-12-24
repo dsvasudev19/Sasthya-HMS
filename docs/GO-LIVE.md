@@ -52,7 +52,7 @@ The list on the start page (Workspace) ticks itself off from your own data.
 | # | Step | Who | Done when |
 |---|---|---|---|
 | 27 | Accounts at Apple, Google and expo.dev in the hospital's or provider's name. Change the names and identifiers in `apps/mobile-*/app.json` to your own | Owner, IT | |
-| 28 | Build with `EXPO_PUBLIC_API_URL` set to `https://<staff address>/api` (`README.md`), try it on real phones of the kinds your people have, then submit. The stores ask for a privacy page on the web, and Apple asks for a way to delete an account from inside the app, **which the patient app does not have yet** | IT | The app from the store opens a real account |
+| 28 | Build with `EXPO_PUBLIC_API_URL` set to `https://<staff address>/api` (`README.md`), try it on real phones of the kinds your people have, then submit. The stores ask for a privacy page on the web, and Apple asks for a way to delete an account from inside the app: it is in the patient app under **Me**, Delete my app account (`docs/COMPLIANCE.md`, Erasure) | IT | The app from the store opens a real account |
 
 The apps were built and tested on computers. Nobody has yet used them for a day on many kinds of phones: plan a trial week.
 

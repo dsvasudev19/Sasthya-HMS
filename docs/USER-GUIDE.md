@@ -25,6 +25,8 @@ One part for each desk. Words in **bold** are on the screen. You see only what y
 
 **A request from the phone app.** Patient requests: agree or refuse, with a word why.
 
+**A patient wants to stop using the app here,** or the phone is lost: open the patient, app access, **End access**, and say why. They can link the record again later with a code. Deleting the whole app account is for the patient, in the app under Me.
+
 **An outside paper.** Documents, **Scan or upload**. Choose the right patient and the right kind of paper. Papers signed by the patient go under Consent.
 
 ## Nurse
@@ -143,6 +145,10 @@ After that the notes are closed. To add something, see the patient again or writ
 **Doctors' hours and leave.** Settings, Doctors. Only free times inside these hours can be booked.
 
 **Limits for discounts and refunds.** Settings, Money limits.
+
+**Someone is away for long, or must not work for now.** Settings, Team: pause their access. A paused doctor is not offered for visits, admissions, emergency or theatre until you let them back in.
+
+**Doctors' payouts.** Approve the months in order. In a month where more was given back than earned there is nothing to pay; what is below zero is taken off the next month by itself, and both statements show it.
 
 **Who did what.** Audit trail.
 

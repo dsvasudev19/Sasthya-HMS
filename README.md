@@ -156,7 +156,8 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 - **Wards, emergency, theatre.** Beds, chart, rounds, orders, discharge summary; five-level board; theatre list without double bookings.
 - **Money.** Price list, bills, credit notes, deposits, refunds, discounts with approval, packages, day closing, GST summary, insurance claims followed by hand, companies' monthly statements.
 - **Management.** Roles, personal exceptions, rules, branches, audit trail, reports, spreadsheets, attendance, leave, roster, doctors' shares, tasks, feedback.
-- **Phone apps.** Staff: queue, check-in, readings, orders. Patient: booking, queue number, prescriptions, released reports, bills.
+- **Phone apps.** Staff: queue, check-in, readings, orders. Patient: booking, queue number, prescriptions, released reports, bills, and deleting the app account.
+- **Print.** Names, allergies and instructions in English, Hindi and Marathi, Tamil, Telugu, Kannada, Malayalam, Bengali, Gujarati, Punjabi (Gurmukhi) and Odia. In another script the paper says that it could not be printed. The screens of the staff are in English.
 - **Operator console.** Hospitals, plans and switches, invoices to hospitals, system health, logs, announcements.
 
 **Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
