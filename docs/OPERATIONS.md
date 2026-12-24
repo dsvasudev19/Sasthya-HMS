@@ -119,4 +119,4 @@ At 200 the processor is the limit: use 8 cores, or the database on a server of i
 
 ## Commands for developers
 
-`pnpm verify` runs everything that is checked on each change. `pnpm test` runs the tests side by side on throwaway databases. `pnpm db:seed:demo` fills a development database with a made-up hospital and prints its passwords; it refuses to run in production.
+`pnpm verify` runs everything that is checked on each change. `pnpm test` runs the tests side by side on throwaway databases. `pnpm db:seed:demo` loads a made-up hospital and `pnpm db:reset:demo` removes it; both refuse on a production server unless it is set apart for that (`docs/DEMO.md`).

@@ -33,7 +33,7 @@ Then sign in at `https://<OPERATOR_HOST>`, set up two-step sign-in, open **Syste
 
 **SMS through Gupshup.** `pnpm --filter @hms/notifications templates` prints every text to register, with its variables tagged the way TRAI asks. Put the approved numbers into `infra/compose/config/dlt-templates.json`, set `MESSAGING_PROVIDER=gupshup`, `SMS_DLT_TEMPLATES=yes` and the `GUPSHUP_` and `SMS_` lines. In Gupshup's console give `https://<ADMIN_HOST>/api/webhooks/messages/gupshup?key=<MESSAGE_REPORTS_TOKEN>` as the address for delivery reports. Messages without an approved template are not sent and say so.
 
-**Video.** The default is the public Jitsi service. For real consultations use your own Jitsi server and name it in `TELE_ORIGIN`; the page's security rules follow it.
+**Video.** Off until you have a Jitsi server of your own. Name it in `TELE_ORIGIN`, with `TELE_JWT_APP_ID` and `TELE_JWT_SECRET` so that only invited people get in; the page's security rules follow it. The public Jitsi service is used on developers' computers only.
 
 **Watching.** `docker compose --profile monitoring up -d` adds Prometheus and Grafana, reachable only from the server itself (`ssh -L 3000:localhost:3000 server`). Add an Alertmanager in `infra/monitoring/prometheus.yml` so that alerts reach a phone.
 

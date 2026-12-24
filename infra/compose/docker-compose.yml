@@ -67,6 +67,27 @@ services:
       PLATFORM_ADMIN_PHONE: ${OPERATOR_PHONE:-}
     networks: [inside]
 
+  # The made-up hospital, on a server that is only for showing the product: docs/DEMO.md. It refuses where a hospital has patients.
+  demo:
+    image: ${REGISTRY:-swasthya}/demo:${HMS_VERSION:-latest}
+    build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: build }
+    profiles: [demo]
+    user: "1000:1000"
+    working_dir: /src/apps/api
+    entrypoint: ["node", "node_modules/tsx/dist/cli.mjs", "scripts/demo.ts"]
+    command: ["load"]
+    environment:
+      NODE_ENV: production
+      ALLOW_DEMO: ${ALLOW_DEMO:-}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      MIGRATOR_DATABASE_URL: "postgresql://hms_migrator:${MIGRATOR_DB_PASSWORD}@postgres:5432/swasthya_hms?schema=platform"
+      DATABASE_URL: "postgresql://hms_app:${APP_DB_PASSWORD}@postgres:5432/swasthya_hms"
+      DOCUMENTS_KEY: ${DOCUMENTS_KEY}
+      DOCUMENTS_KEYS: ${DOCUMENTS_KEYS:-}
+      DOCUMENTS_DIR: /data/documents
+    volumes: ["documents:/data/documents"]
+    networks: [inside]
+
   api:
     <<: *safe
     image: ${REGISTRY:-swasthya}/api:${HMS_VERSION:-latest}
@@ -108,7 +129,7 @@ services:
     <<: *safe
     image: ${REGISTRY:-swasthya}/web-admin:${HMS_VERSION:-latest}
     build: { context: ../.., dockerfile: infra/docker/Dockerfile, target: web-admin }
-    environment: { FRAME_ORIGIN: "${TELE_ORIGIN:-https://meet.jit.si}", CAMERA: '(self "${TELE_ORIGIN:-https://meet.jit.si}")' }
+    environment: { FRAME_ORIGIN: "${TELE_ORIGIN:-}", CAMERA: '(self${TELE_ORIGIN:+ "${TELE_ORIGIN}"})' }
     tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101"]
     networks: [outside]
   web-platform:
