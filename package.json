@@ -15,10 +15,15 @@
     "db:check": "pnpm --filter @hms/db check:policy && pnpm --filter @hms/db check:schema",
     "mobile:staff": "pnpm --filter @hms/mobile-staff start",
     "mobile:patient": "pnpm --filter @hms/mobile-patient start",
-    "test": "pnpm --filter @hms/api test",
-    "db:seed": "pnpm --filter @hms/db seed"
+    "test": "node scripts/test.mjs",
+    "db:seed": "pnpm --filter @hms/db seed",
+    "verify": "node scripts/verify.mjs",
+    "start:api": "pnpm --filter @hms/api start",
+    "start:worker": "pnpm --filter @hms/worker start",
+    "db:seed:demo": "pnpm --filter @hms/db seed:demo"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "prettier": "3.9.6",
     "turbo": "^2.11.8",
     "typescript": "~6.0.3"

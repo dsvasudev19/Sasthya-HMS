@@ -3,8 +3,7 @@
   "version": "0.0.0",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "templates": "tsx src/print-templates.ts",
-    "test": "tsx --test src/*.test.ts"
+    "templates": "tsx src/print-templates.ts"
   },
   "type": "module",
   "private": true,
