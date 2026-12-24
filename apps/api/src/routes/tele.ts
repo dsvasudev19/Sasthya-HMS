@@ -5,7 +5,7 @@ import { enqueue } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
 import { featureGate } from "../gates";
-import { staff, staffGuard } from "../guards";
+import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { joinWindow, newRoom, noVideo, teleJoinUrl, videoService } from "../tele";
 import { httpError } from "../util";
 
@@ -83,7 +83,8 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
 
   // The tele-consultation desk: today and the next week, with who is waiting.
   app.get("/tele/schedule", { preHandler: staffGuard("appointments:read") }, async (req) => {
-    const from = new Date(Date.now() - 3 * 3600_000);
+    // The whole of today: a visit nobody opened at its time still has to be answered.
+    const from = startOfDay(todayIst());
     const to = new Date(Date.now() + 7 * 86_400_000);
     return withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.appointment.findMany({

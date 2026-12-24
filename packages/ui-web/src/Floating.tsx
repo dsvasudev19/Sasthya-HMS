@@ -17,6 +17,7 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
 }) {
   const [pos, setPos] = useState<Pos | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const seen = useRef<string | null>(null)
 
   useLayoutEffect(() => {
     if (!open || !anchor.current) return
@@ -57,10 +58,11 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
 
   // Moving through a long list with the arrow keys keeps the chosen line in sight.
   useEffect(() => {
-    if (!open || !anchor.current) return
+    if (!open || !anchor.current) { seen.current = null; return }
     const field = anchor.current.matches('[aria-activedescendant]') ? anchor.current : anchor.current.querySelector('[aria-activedescendant]')
     const at = field?.getAttribute('aria-activedescendant')
-    if (at) document.getElementById(at)?.scrollIntoView({ block: 'nearest' })
+    if (at && at !== seen.current) document.getElementById(at)?.scrollIntoView({ block: 'nearest' })
+    seen.current = at ?? null
   })
 
   if (!open || !pos) return null

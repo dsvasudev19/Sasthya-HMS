@@ -1,6 +1,6 @@
 import { auditWords, AUDIT_GROUPS, Button, ConfirmModal, CopyBox, Empty, Fact, Field, fieldError, inputCls, Kpi, Load, LoadError, Loading, Modal, Notice, numCls, PageHeader, Panel, Pill, Problem, restOf, RowMenu, Select, Table, Tabs, toast, Toolbar, useLeaveWarning } from '@hms/ui-web'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { ArrowLeft, Plus } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import OrgAnalytics from '../components/OrgAnalytics'
@@ -304,7 +304,7 @@ export default function HospitalDetail() {
   return (
     <Load q={q} what="This hospital">{(d) => (
       <div>
-        <PageHeader back={<Link to="/hospitals" className="hover:text-ink hover:underline">Hospitals</Link>} title={<>{d.name} <Pill className={STATUS[d.status].cls}>{STATUS[d.status].label}</Pill></>} sub={`${KIND[d.kind] ?? d.kind} · ${PLAN[d.planCode]} · joined ${fmtDate(d.createdAt)}`} />
+        <PageHeader back={<Link to="/hospitals" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Hospitals</Link>} title={<>{d.name} <Pill className={STATUS[d.status].cls}>{STATUS[d.status].label}</Pill></>} sub={`${KIND[d.kind] ?? d.kind} · ${PLAN[d.planCode]} · joined ${fmtDate(d.createdAt)}`} />
         <div className="mb-5"><Tabs value={tab} onChange={go} tabs={TABS.map(([key, label]) => ({ key, label, ...(key === 'invoices' && d.overdue ? { count: d.overdue.count, alert: true } : {}) }))} /></div>
         {tab === 'account' && <AccountTab d={d} go={go} />}
         {tab === 'details' && <DetailsTab d={d} />}

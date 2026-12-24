@@ -1,7 +1,7 @@
 import { Button, CopyBox, Field, inputCls, Load, PageHeader, Problem, Select, useLeaveWarning } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Check } from 'lucide-react'
+import { ArrowLeft, Check } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AddressFields, addressProblems, BLANK_ORG, EMAIL, orgBody, orgProblems, RegistrationFields, type Org } from '../components/OrgFields'
@@ -100,7 +100,7 @@ export default function Onboard() {
   )
   return (
     <div>
-      <PageHeader back={<Link to="/hospitals" className="hover:text-ink hover:underline">Hospitals</Link>} title="Set up a hospital" sub="What you have typed stays here until you finish, as long as this tab is open." />
+      <PageHeader back={<Link to="/hospitals" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Hospitals</Link>} title="Set up a hospital" sub="What you have typed stays here until you finish, as long as this tab is open." />
       <div className="grid gap-8 lg:grid-cols-[14rem_minmax(0,1fr)]">
         <nav aria-label="Steps" className="lg:sticky lg:top-0 lg:self-start">
           <ol className="flex gap-1 overflow-x-auto pb-1 lg:flex-col">

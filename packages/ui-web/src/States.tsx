@@ -48,7 +48,14 @@ export function Notice({ title, items, children, tone = 'amber' }: { title?: str
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { key: T; label: string; count?: number; alert?: boolean }[] }) {
   const bar = useRef<HTMLDivElement>(null)
   // On a narrow screen the open tab can be past the edge.
-  useEffect(() => { bar.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [value])
+  // Only the strip moves, sideways. The page stays where it is, also when the tabs are further down.
+  useEffect(() => {
+    const box = bar.current, tab = box?.querySelector('[aria-selected=true]')
+    if (!box || !tab) return
+    const b = box.getBoundingClientRect(), t = tab.getBoundingClientRect()
+    if (t.left < b.left) box.scrollLeft -= b.left - t.left
+    else if (t.right > b.right) box.scrollLeft += t.right - b.right
+  }, [value])
   return (
     <div ref={bar} role="tablist" className="flex gap-1 overflow-x-auto border-b border-line">
       {tabs.map((t) => (

@@ -17,7 +17,7 @@ export default function AppointmentsTable({ rows, dates, empty }: { rows: Appoin
   const bills = can('billing:read')
   return (
     <>
-      <Table label="Visits" minWidth={720} head={[{ label: 'Token', className: 'w-16' }, { label: dates ? 'Date and time' : 'Time' }, ...(dates ? [] : ['Patient']), 'Doctor', 'Reason', 'Status', ...(bills ? [{ label: 'Bill', right: true }] : []), { label: '', sr: 'Actions', className: 'w-14' }]}
+      <Table label="Visits" minWidth={760} head={[{ label: 'Token', className: 'w-16' }, { label: dates ? 'Date and time' : 'Time' }, ...(dates ? [] : ['Patient']), 'Doctor', 'Reason', 'Status', ...(bills ? [{ label: 'Bill', right: true }] : []), { label: '', sr: 'Actions', className: 'w-14' }]}
         empty={rows.length === 0 && <Empty>{empty ?? 'No visits here.'}</Empty>}>
         {rows.map((a) => {
           const due = a.invoice ? dueOf(a.invoice) : 0
@@ -26,8 +26,8 @@ export default function AppointmentsTable({ rows, dates, empty }: { rows: Appoin
               <td className="font-semibold tabular-nums">{a.tokenNo ?? '-'}</td>
               <td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5">{dates ? `${fmtDate(a.scheduledAt)}, ` : ''}{fmtTime(a.scheduledAt)}{a.channel === 'TELE' && <span className="text-sky-700" title="Video visit"><Video size={14} aria-label="Video visit" /></span>}</span></td>
               {!dates && <td><Link to={`/patients/${a.patient.id}`} className="rounded font-medium outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{a.patient.fullName}</Link><div className="text-xs text-muted">{a.patient.patientNo}</div></td>}
-              <td className="text-muted">{a.doctor ? drName(a.doctor.fullName) : 'Any available doctor'}</td>
-              <td className="max-w-56 truncate text-muted" title={a.reason ?? undefined}>{a.reason ?? '-'}</td>
+              <td className="min-w-32 text-muted">{a.doctor ? drName(a.doctor.fullName) : 'Any available doctor'}</td>
+              <td className="min-w-32 max-w-56 truncate text-muted" title={a.reason ?? undefined}>{a.reason ?? '-'}</td>
               <td><StatusBadge status={a.status} /></td>
               {bills && <td className="text-right">{a.invoice && a.invoice.status !== 'VOID' && (
                 a.feeWaived ? <Pill className="bg-surface text-muted ring-1 ring-line">Card</Pill>

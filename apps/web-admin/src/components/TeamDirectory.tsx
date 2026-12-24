@@ -1,3 +1,4 @@
+import { roleName } from '@hms/ui-web'
 import { ConfirmModal, CopyBox, Empty, Load, Notice, Pill, Problem, RowMenu, SearchBox, Table, toast, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -135,7 +136,7 @@ export default function TeamDirectory() {
   const { me, can } = useAuth()
   const qc = useQueryClient()
   const { data: roleList } = useRoles()
-  const roleLabel = (r: string) => roleList?.find((x) => x.key === r)?.name ?? r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, ' ')
+  const roleLabel = (r: string) => roleList?.find((x) => x.key === r)?.name ?? roleName(r)
   const { data: allBranches } = useQuery({ queryKey: ['branches-manage'], queryFn: () => api<BranchRow[]>('/branches/manage'), enabled: can('branches:manage') })
   const team = useQuery({ queryKey: ['team'], queryFn: () => api<Team>('/team') })
   const [query, setQuery] = useState(''), [role, setRole] = useState(''), [state, setState] = useState('')

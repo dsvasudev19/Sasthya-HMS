@@ -94,7 +94,7 @@ export default function Suppliers() {
   const [find, setFind] = useState('')
   return (
     <div>
-      <PageHeader title="Suppliers" sub="Whom you buy from and what you owe them"><Button onClick={() => setEdit('new')}><Plus size={16} /> Add supplier</Button></PageHeader>
+      <PageHeader title="Suppliers" sub="Whom you buy from and what you owe them."><Button onClick={() => setEdit('new')}><Plus size={16} /> Add supplier</Button></PageHeader>
       <Load q={q} what="The suppliers">{(data) => {
         const text = find.trim().toLowerCase(), rows = data.filter((s) => !text || `${s.name} ${s.phone ?? ''} ${s.gstin ?? ''}`.toLowerCase().includes(text)), owing = data.filter((s) => s.duePaise > 0)
         return (

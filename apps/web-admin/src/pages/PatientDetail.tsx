@@ -77,6 +77,8 @@ export default function PatientDetail() {
   ]
   const tab = tabs.some((t) => t.key === chosen) ? chosen : tabs[0]?.key
   const cov = p.coverage
+  // For whoever sees patients: the visit that is going on now matters more than starting another.
+  const here = can('clinical:write') ? p.appointments.find((a) => a.status === 'IN_PROGRESS' || a.status === 'CHECKED_IN') : undefined
 
   return (
     <div className="space-y-5 pb-6">
@@ -89,12 +91,14 @@ export default function PatientDetail() {
           <p className="mt-1 text-sm text-muted">{[p.patientNo, p.phone, p.gender ? GENDER[p.gender] : null, age ? `${age.replace('~', 'about ')}${p.dateOfBirth && !p.dobEstimated ? `, born ${fmtDob(p.dateOfBirth)}` : ''}` : 'age not recorded', p.bloodGroup ? `blood group ${p.bloodGroup}` : null].filter(Boolean).join(' · ')}</p>
           {!!p.formerNos?.length && <p className="mt-0.5 text-xs text-muted">Earlier {p.formerNos.length === 1 ? 'number' : 'numbers'}: {p.formerNos.join(', ')}</p>}
           {!!p.outstandingPaise && p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-amber-700">{rupees(p.outstandingPaise)} still to be paid</p>}
+          {can('cards:read') && cov?.subscriptionId && <p className="mt-1 text-sm text-muted">Health card: {cov.remaining.inPerson} of {cov.limits.inPerson} visits left, until {fmtDate(cov.endsAt)}</p>}
           {p.companyDuePaise > 0 && <p className="mt-1 text-sm text-muted">{rupees(p.companyDuePaise)} more is for their company to pay</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {can('billing:write') && <Button variant="ghost" onClick={() => setBilling(true)}><Receipt size={16} /> New bill</Button>}
           {can('appointments:write') && <Button variant="ghost" disabled={!canStart()} onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book</Button>}
-          {can('appointments:write') && <Button disabled={!canStart()} onClick={() => setArriving(true)}><UserCheck size={16} /> Check in</Button>}
+          {here && <ButtonLink to={`/consult/${here.id}`}>Open the visit</ButtonLink>}
+          {can('appointments:write') && !here && <Button disabled={!canStart()} onClick={() => setArriving(true)}><UserCheck size={16} /> Check in</Button>}
           <RowMenu label={`More for ${p.fullName}`} items={[
             can('patients:write') && { label: 'Correct their details', icon: <Pencil size={16} />, onSelect: () => setEditing(true) },
             { label: 'Print the patient card', icon: <IdCard size={16} />, disabled: card.isPending, onSelect: () => card.mutate() },
@@ -108,6 +112,22 @@ export default function PatientDetail() {
 
       {tab !== 'record' && <PatientAllergies patientId={p.id} canEdit={can('vitals:write')} />}
 
+      <div>
+        {tabs.length > 0 && tab && <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>}
+        {tab === 'record' ? (
+          <PatientRecord patientId={p.id} />
+        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
+          <Table label="Bills" minWidth={560} head={['Bill', 'Date', { label: 'Total', right: true }, { label: 'Paid', right: true }, { label: 'Due', right: true }, 'Status']} empty={p.invoices.length === 0 && <Empty>No bill has been made for this patient.</Empty>}>
+            {p.invoices.map((i) => (
+              <tr key={i.id} className={rowCls} onClick={() => setOpen(i.id)}>
+                <td><button type="button" className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="text-muted">{fmtDate(i.createdAt)}</td>
+                <td className="text-right tabular-nums">{rupees(i.totalPaise)}</td><td className="text-right tabular-nums text-muted">{rupees(i.paidPaise)}</td><td className="text-right font-semibold tabular-nums">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
+                <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
+              </tr>
+            ))}
+          </Table>
+        )}
+      </div>
       <div className="grid gap-4 md:grid-cols-2">
         {can('cards:read') && <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">
           <h2 className="text-sm font-semibold">Health card</h2>
@@ -150,23 +170,6 @@ export default function PatientDetail() {
         </div>
       )}
       {can('patients:write') && <AppAccess patientId={p.id} name={p.fullName} />}
-
-      <div>
-        {tabs.length > 0 && tab && <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>}
-        {tab === 'record' ? (
-          <PatientRecord patientId={p.id} />
-        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
-          <Table label="Bills" minWidth={560} head={['Bill', 'Date', { label: 'Total', right: true }, { label: 'Paid', right: true }, { label: 'Due', right: true }, 'Status']} empty={p.invoices.length === 0 && <Empty>No bill has been made for this patient.</Empty>}>
-            {p.invoices.map((i) => (
-              <tr key={i.id} className={rowCls} onClick={() => setOpen(i.id)}>
-                <td><button type="button" className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="text-muted">{fmtDate(i.createdAt)}</td>
-                <td className="text-right tabular-nums">{rupees(i.totalPaise)}</td><td className="text-right tabular-nums text-muted">{rupees(i.paidPaise)}</td><td className="text-right font-semibold tabular-nums">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
-                <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
-              </tr>
-            ))}
-          </Table>
-        )}
-      </div>
       {arriving && <ArrivalModal who={{ kind: 'known', patientId: p.id }} onClose={() => { setArriving(false); void qc.invalidateQueries({ queryKey: ['patient', id] }) }} />}
       {booking && <NewAppointmentModal initialPatient={p} onClose={() => setBooking(false)} />}
       {billing && <NewInvoiceModal initialPatient={p} onClose={() => setBilling(false)} onCreated={(i) => { setBilling(false); setOpen(i) }} />}

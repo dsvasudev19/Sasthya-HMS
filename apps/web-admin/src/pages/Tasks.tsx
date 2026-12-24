@@ -1,3 +1,4 @@
+import { roleName } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { CalendarClock, Check, Plus, RotateCcw, XCircle } from 'lucide-react'
@@ -44,7 +45,7 @@ function TaskModal({ initial, onClose }: { initial?: { title?: string; details?:
         <Field label="What has to be done?" required><input className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} autoFocus placeholder="Call about the sugar test" maxLength={200} /></Field>
         <Field label="Details (optional)"><textarea className={`${inputCls} min-h-16`} value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Who does it"><Select value={f.assignee} onChange={(assignee) => setF({ ...f, assignee })} disabled={!can('tasks:manage')} options={(people.data ?? []).filter((p) => can('tasks:manage') || p.id === me?.user.id).map((p) => ({ value: p.id, label: p.id === me?.user.id ? `${p.name ?? 'Me'} (me)` : p.name ?? 'Staff', hint: p.roles.join(', ').toLowerCase().replace(/_/g, ' ') }))} /></Field>
+          <Field label="Who does it"><Select value={f.assignee} onChange={(assignee) => setF({ ...f, assignee })} disabled={!can('tasks:manage')} options={(people.data ?? []).filter((p) => can('tasks:manage') || p.id === me?.user.id).map((p) => ({ value: p.id, label: p.id === me?.user.id ? `${p.name ?? 'Me'} (me)` : p.name ?? 'Staff', hint: p.roles.map(roleName).join(', ') }))} /></Field>
           <Field label="Priority"><Select value={f.priority} onChange={(priority) => setF({ ...f, priority })} options={(['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const).map((p) => ({ value: p, label: p.charAt(0) + p.slice(1).toLowerCase() }))} /></Field>
         </div>
         <Field label="Due (optional)"><input type="datetime-local" className={inputCls} value={f.due} min={localDT(new Date())} onChange={(e) => setF({ ...f, due: e.target.value })} /></Field>

@@ -37,7 +37,7 @@ export default function ManageToday() {
                 {m && <Kpi label="Still to collect" value={rupees(m.outstandingPaise)} icon={<Wallet size={16} />} tone={m.outstandingPaise > 0 ? 'warn' : 'plain'} sub={`${m.unpaidBills} unpaid bill${m.unpaidBills === 1 ? '' : 's'}`} onClick={() => nav('/billing')} />}
               </Figures>
               <div className="grid gap-5 lg:grid-cols-2">
-                {d.collectionsWeek && <Panel title="Collected, last 7 days">{d.collectionsWeek.some((x) => x.paise > 0) ? <Bars items={d.collectionsWeek.map((x) => ({ label: day(x.day), value: x.paise / 100 }))} highlight={6} format={(n) => rupees(n * 100)} /> : <Empty>No money taken in the last 7 days.</Empty>}</Panel>}
+                {d.collectionsWeek && <Panel title="Collected, last 7 days">{d.collectionsWeek.some((x) => x.paise > 0) ? <Bars items={d.collectionsWeek.map((x) => ({ label: day(x.day), value: x.paise / 100 }))} highlight={6} format={(n) => rupees(n * 100)} short={(n) => (n < 1000 ? rupees(Math.round(n) * 100) : `₹${n.toLocaleString('en-IN', { notation: 'compact', maximumFractionDigits: n < 10_000 ? 1 : 0 })}`)} /> : <Empty>No money taken in the last 7 days.</Empty>}</Panel>}
                 {d.visitsWeek && <Panel title="Visits, last 7 days">{d.visitsWeek.some((x) => x.n > 0) ? <Bars items={d.visitsWeek.map((x) => ({ label: day(x.day), value: x.n }))} highlight={6} /> : <Empty>No visits in the last 7 days.</Empty>}</Panel>}
               </div>
             </>

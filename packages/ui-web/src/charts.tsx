@@ -71,13 +71,13 @@ export function LineChart({ labels, series, height = 200, format = (n) => String
 }
 
 /** Vertical bars from zero with the figure above each, for short categorical axes (hours, weekdays). */
-export function Bars({ items, height = 150, format = (n) => String(n), highlight }: { items: { label: string; value: number }[]; height?: number; format?: (n: number) => string; highlight?: number }) {
+export function Bars({ items, height = 150, format = (n) => String(n), short = format, highlight }: { items: { label: string; value: number }[]; height?: number; format?: (n: number) => string; /** For the label over the bar, when the whole figure is too wide. */ short?: (n: number) => string; highlight?: number }) {
   const max = Math.max(1, ...items.map((i) => i.value)), room = height - 40, few = items.length <= 14
   return (
     <div className="flex items-end gap-1.5" style={{ height }}>
       {items.map((it, i) => (
         <div key={i} className="group relative flex h-full min-w-0 flex-1 flex-col justify-end" title={`${it.label}: ${format(it.value)}`}>
-          {few && it.value > 0 && <span className="mb-0.5 truncate text-center text-xs tabular-nums text-muted">{format(it.value)}</span>}
+          {few && it.value > 0 && <span className="mb-0.5 truncate text-center text-xs tabular-nums text-muted">{short(it.value)}</span>}
           <div className={clsx('w-full rounded-t transition', i === highlight ? 'bg-brand-600' : 'bg-brand-300 group-hover:bg-brand-500')} style={{ height: it.value ? Math.max(2, (it.value / max) * room) : 1 }} />
           <span className="mt-1 truncate text-center text-xs text-muted">{it.label}</span>
         </div>

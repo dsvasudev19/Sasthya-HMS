@@ -80,7 +80,7 @@ export default function WaitingScreens() {
       </PageHeader>
       {!oneBranch && <p className="mb-4 rounded-xl bg-surface px-4 py-3 text-sm ring-1 ring-line">Choose one branch at the top to add a screen or change rooms.</p>}
       <Load q={q} what="The screens">{(d) => (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
           <Table label="Waiting-room screens" minWidth={620} head={['Screen', 'Doctors', 'Language', 'Working', { label: '', sr: 'Actions', className: 'w-14' }]} empty={d.displays.length === 0 && <Empty>No screen yet. Any TV or tablet with a web browser will do.</Empty>}>
             {d.displays.map((s) => { const on = !!s.lastSeenAt && Date.now() - new Date(s.lastSeenAt).getTime() < 3 * 60_000; return ( // eslint-disable-line react/purity
               <tr key={s.id}>

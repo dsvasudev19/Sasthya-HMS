@@ -73,7 +73,7 @@ function ResultRow({ i, value, onChange, edit, previous, seesValues, status, onN
         )}
       </div>
       <div className="text-xs leading-5 text-muted sm:pt-2">
-        <p>{i.refRange ? <>Normal {i.refRange} {i.unit}</> : 'No normal range'}{i.rangeLabel && ` (${i.rangeLabel})`}</p>
+        <p>{i.refRange ? <>Normal <span className="whitespace-nowrap">{i.refRange}</span> <span className="whitespace-nowrap">{i.unit}</span></> : 'No normal range'}{i.rangeLabel && ` (${i.rangeLabel})`}</p>
         {seesValues && previous && <p>Last time <span className={clsx('font-medium', previous.flag && previous.flag !== 'NORMAL' ? FLAG_CLS[previous.flag] : 'text-ink')}>{previous.value}{previous.unit && previous.unit !== i.unit ? ` ${previous.unit}` : ''}</span>, {shortDate(previous.at)}</p>}
       </div>
     </div>

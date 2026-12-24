@@ -1,3 +1,4 @@
+import { SearchBox } from '@hms/ui-web'
 import { toast } from '@hms/ui-web'
 import { taxBill, taxOf } from '@hms/billing-core/gst'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -118,6 +119,8 @@ export default function Pos() {
   useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 140); return () => clearTimeout(t) }, [q])
   const { data: meds = [] } = useQuery({ queryKey: ['medicines', 'pos', dq], queryFn: () => api<Medicine[]>(`/medicines?q=${encodeURIComponent(dq)}`), staleTime: 4000 })
   const rxs = useQuery({ queryKey: ['pharmacy-rx'], queryFn: () => api<PendingRx[]>('/pharmacy/prescriptions') })
+  const [rxQ, setRxQ] = useState('')
+  const rxShown = (rxs.data ?? []).filter((r) => `${r.patient.fullName} ${r.patient.patientNo}`.toLowerCase().includes(rxQ.trim().toLowerCase()))
 
   const status = useGoodsTax().data?.gstStatus, registered = status === undefined || status === 'REGISTERED'
 
@@ -363,15 +366,17 @@ export default function Pos() {
             </div>
           ) : (
             <div className="space-y-3">
-              {rxs.data?.map((r) => (
+              {(rxs.data?.length ?? 0) > 5 && <SearchBox value={rxQ} onChange={setRxQ} placeholder="Patient name or number" label="Find a prescription" />}
+              {rxShown.map((r) => (
                 <div key={r.id} className="rounded-2xl p-4 ring-1 ring-line">
-                  <div className="flex items-start justify-between gap-3"><div><p className="font-semibold">{r.patient.fullName} <span className="text-xs font-normal text-muted">{r.patient.patientNo}</span></p><p className="text-xs text-muted">{r.doctor?.fullName ? `Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')} · ` : ''}{new Date(r.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div><Button className="!py-2" onClick={() => loadRx(r)}>Load into cart</Button></div>
+                  <div className="flex items-start justify-between gap-3"><div><p className="font-semibold">{r.patient.fullName} <span className="text-xs font-normal text-muted">{r.patient.patientNo}</span></p><p className="text-xs text-muted">{r.doctor?.fullName ? `Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')} · ` : ''}{new Date(r.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div><Button variant="ghost" className="shrink-0 !py-2" onClick={() => loadRx(r)}>Load into cart</Button></div>
                   <AllergyLine className="mt-2 text-xs" status={r.allergy.status} allergies={r.allergy.allergies.map((x) => x.text)} />
-                  {r.prescriber.map((x) => <p key={x.key} className="mt-1 text-xs text-amber-800">{x.title}.{x.reason ? ` Doctor's reason: “${x.reason}”` : ' Checked by the doctor.'}</p>)}
+                  {r.prescriber.filter((x, i, all) => all.findIndex((y) => y.title === x.title && y.reason === x.reason) === i).map((x) => <p key={x.key} className="mt-1 text-xs text-amber-800">{x.title}.{x.reason ? ` Doctor's reason: “${x.reason}”` : ' Checked by the doctor.'}</p>)}
                   <ul className="mt-2 space-y-0.5 text-sm text-muted">{r.items.map((i) => <li key={i.id ?? i.name}>{i.name} × {i.quantity}</li>)}</ul>
                 </div>
               ))}
               {rxs.data?.length === 0 && <p className="py-16 text-center text-sm text-muted">No prescriptions are waiting.</p>}
+              {!!rxs.data?.length && rxShown.length === 0 && <p className="py-16 text-center text-sm text-muted">No waiting prescription for “{rxQ.trim()}”.</p>}
             </div>
           )}
         </div>

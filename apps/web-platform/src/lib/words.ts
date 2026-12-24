@@ -1,3 +1,4 @@
+import { roleName } from '@hms/ui-web'
 import { fmtDate, fmtMonth, rupees } from './format'
 
 export type Status = 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'
@@ -6,8 +7,7 @@ export const STATUS: Record<Status, { label: string; cls: string }> = {
 }
 export const PLAN: Record<string, string> = { PAY_PER_PATIENT: 'Pay per patient', STARTER: 'Starter', UNLIMITED: 'Unlimited' }
 export const KIND: Record<string, string> = { HOSPITAL: 'Hospital', CLINIC: 'Clinic', PHARMACY: 'Pharmacy' }
-export const ROLE: Record<string, string> = { OWNER: 'Organization admin', ADMIN: 'Administrator', DOCTOR: 'Doctor', NURSE: 'Nurse', RECEPTIONIST: 'Reception', PHARMACIST: 'Pharmacist', CASHIER: 'Pharmacy cashier', LAB_TECH: 'Lab technician', PATHOLOGIST: 'Pathologist' }
-export const roleWord = (k: string) => ROLE[k] ?? (k[0] + k.slice(1).toLowerCase()).replace(/_/g, ' ')
+export const roleWord = roleName
 export const INVOICE = { DUE: { label: 'To be paid', cls: 'bg-amber-100 text-amber-800' }, PAID: { label: 'Paid', cls: 'bg-brand-100 text-brand-800' }, VOID: { label: 'Cancelled', cls: 'bg-surface text-muted ring-1 ring-line' } } as const
 export const AGREEMENT: Record<string, string> = { MSA: 'Master services agreement', DPA: 'Data processing agreement', ORDER_FORM: 'Order form', BAA: 'Business associate agreement', OTHER: 'Other agreement' }
 export const ENTITY: Record<string, string> = { PRIVATE_LIMITED: 'Private limited company', LLP: 'LLP', PARTNERSHIP: 'Partnership firm', PROPRIETORSHIP: 'Proprietorship', TRUST: 'Trust or society', GOVERNMENT: 'Government', OTHER: 'Other' }

@@ -21,6 +21,7 @@ import { canOpen } from '../lib/access'
 import { moneyUser, useOrphans } from '../lib/money'
 import { Waiting } from '../lib/page'
 import { featureOf, PHARMACY_PAGES, useMenu } from '../lib/nav'
+import { roleName } from '@hms/ui-web'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
 function Sidebar({ drawer = false }: { drawer?: boolean }) {
@@ -79,7 +80,7 @@ export function PersonMenu() {
   const btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
   useEffect(() => { if (open) requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[role^=menuitem]')?.focus()) }, [open])
-  const roles = me?.user.roles.map((r) => r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, ' ')).join(', ')
+  const roles = me?.user.roles.map(roleName).join(', ')
   const move = (d: number) => { const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role^=menuitem]') ?? []); all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus() }
   return (
     <>

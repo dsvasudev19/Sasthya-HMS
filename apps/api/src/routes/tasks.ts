@@ -19,6 +19,9 @@ const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
 const rupees = (p: number) => `₹${(p / 100).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
+/** A date kept without a time, as people write it: 24 Dec 2026. */
+const dayWords = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 export interface Suggestion { key: string; kind: string; title: string; detail: string; href: string; patientId?: string; priority: "NORMAL" | "HIGH" | "URGENT" }
 
 /** Things that need doing, found in the data itself: follow-ups, unpaid bills, slow lab results, expiring cards, missed visits. */
@@ -30,7 +33,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const due = await tx.consultation.findMany({ where: { completedAt: { not: null }, followUpOn: { gte: from, lte: to }, appointment: { branchId: { in: branchIds } } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { followUpOn: "asc" }, take: 30 });
     for (const c of due) {
       if (await tx.appointment.count({ where: { patientId: c.patientId, scheduledAt: { gt: c.completedAt! }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } } })) continue;
-      out.push({ key: `followup:${c.id}`, kind: "FOLLOW_UP", title: `Follow-up due: ${c.patient.fullName}`, detail: `Doctor asked for a visit on ${c.followUpOn!.toISOString().slice(0, 10)}${c.patient.phone ? `. Call ${c.patient.phone}.` : ""}`, href: `/patients/${c.patientId}`, patientId: c.patientId, priority: "NORMAL" });
+      out.push({ key: `followup:${c.id}`, kind: "FOLLOW_UP", title: `Follow-up due: ${c.patient.fullName}`, detail: `Doctor asked for a visit on ${dayWords(c.followUpOn!)}${c.patient.phone ? `. Call ${c.patient.phone}.` : ""}`, href: `/patients/${c.patientId}`, patientId: c.patientId, priority: "NORMAL" });
     }
     const missed = await tx.appointment.findMany({ where: { branchId: { in: branchIds }, status: "NO_SHOW", scheduledAt: { gte: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, take: 20 });
     for (const a of missed) out.push({ key: `noshow:${a.id}`, kind: "NO_SHOW", title: `Missed visit: ${a.patient.fullName}`, detail: `Did not come on ${istDateOf(a.scheduledAt)}. Offer a new slot.`, href: `/patients/${a.patientId}`, patientId: a.patientId, priority: "NORMAL" });
@@ -56,7 +59,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const today = new Date(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10));
     // A query already has its own task. This brings back one that is late even if that task was closed or put aside.
     const late = await tx.claimQuery.findMany({ where: { answeredAt: null, dueOn: { lt: today }, claim: { branchId: { in: branchIds } } }, include: { claim: { select: { id: true, claimNo: true, patientId: true, payer: { select: { name: true } }, patient: { select: { fullName: true } } } } }, orderBy: { dueOn: "asc" }, take: 20 });
-    for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${q.dueOn!.toISOString().slice(0, 10)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
+    for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${dayWords(q.dueOn!)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
   }
   if (can("cards:read")) {
     const ending = await tx.cardSubscription.findMany({ where: { endsAt: { gt: now, lt: new Date(now.getTime() + 14 * DAY) } }, include: { card: { include: { owner: { select: { id: true, fullName: true, phone: true } } } } }, take: 20 });

@@ -147,7 +147,8 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
         where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: { voidedAt: null } }, appointment: inScope(req) },
         // The counter needs the medicines and the allergies, not the diagnosis or the notes.
         select: { id: true, rxNo: true, completedAt: true, items: { orderBy: IN_ORDER }, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
-        orderBy: { completedAt: "asc" },
+        // Whoever has just come out of the doctor's room is at the counter now.
+        orderBy: { completedAt: "desc" },
       });
       const medIds = [...new Set(rows.flatMap((r) => r.items.map((i) => i.medicineId).filter(Boolean) as string[]))];
       const totals = await stockTotals(tx, req.access!.branchIds, medIds);

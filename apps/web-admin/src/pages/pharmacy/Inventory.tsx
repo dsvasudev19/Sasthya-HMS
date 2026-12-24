@@ -191,7 +191,7 @@ export default function Inventory() {
   const download = () => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])
   return (
     <div>
-      <PageHeader title="Inventory" sub="Medicines, batches and expiry in the branch you are viewing">
+      <PageHeader title="Inventory" sub="Medicines, batches and expiry in the branch you are viewing.">
         {can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import</Button>}
         {can('pharmacy:write') && <Button onClick={() => setEditing('new')}><Plus size={16} /> Add medicine</Button>}
       </PageHeader>

@@ -29,7 +29,7 @@ export default function PharmacyToday() {
               <Rows n={p.next.length} empty="No prescription is waiting for its medicines.">{p.next.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
                   <span className="min-w-48 flex-1"><span className="text-sm font-semibold">{r.patient.fullName}</span><span className="ml-2 text-xs text-muted">{r.patient.patientNo}</span><span className="block text-xs text-muted">{[`${r.medicines} medicine${r.medicines === 1 ? '' : 's'}`, r.doctor?.fullName ? drName(r.doctor.fullName) : null, `signed ${waited(r.completedAt, now).replace(/^(?!just now)(.*)$/, '$1 ago')}`].filter(Boolean).join(' · ')}</span></span>
-                  {p.counter && <ButtonLink to={`/pharmacy/pos?rx=${r.id}`} size="sm">Give the medicines</ButtonLink>}
+                  {p.counter && <ButtonLink to={`/pharmacy/pos?rx=${r.id}`} size="sm">Give out</ButtonLink>}
                 </li>
               ))}</Rows>
               {p.prescriptions > p.next.length && <p className="border-t border-line pt-3 text-xs text-muted">{p.prescriptions - p.next.length} more at the counter.</p>}

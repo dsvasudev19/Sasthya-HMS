@@ -122,5 +122,5 @@ export function AlertReasons({ alerts, answers, onAnswer, onAllergies, firstRef 
 
 /** What the check does and does not cover, next to every place it is used. */
 export function SafetyScope({ rules, className }: { rules: number; className?: string }) {
-  return <p className={clsx('text-xs text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
+  return <p className={clsx('text-xs text-muted', className)}>Interactions are checked only against rules your hospital has entered ({rules || 'none yet'}). This is a decision aid: it compares ingredients and drug classes and does not replace clinical judgement.</p>
 }

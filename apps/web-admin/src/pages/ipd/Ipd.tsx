@@ -57,7 +57,7 @@ export default function Ipd() {
   const setView = (v: View) => setParams(v === 'board' ? {} : { view: v })
   return (
     <div className="pb-6">
-      <PageHeader title="Inpatients" sub="Who is in which bed, what is due, and who needs someone first">
+      <PageHeader title="Inpatients" sub="Who is in which bed, what is due, and who needs someone first.">
         {toBill > 0 && <Link to="/billing?tab=unbilled" className="rounded-xl bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-900 ring-1 ring-amber-300">{toBill} final {toBill === 1 ? 'bill' : 'bills'} to raise</Link>}
         {can('ipd:write') && planned && <Button onClick={() => setAdmit({})} disabled={o.totals.available === 0} title={o.totals.available === 0 ? 'No bed is free' : undefined}><Plus size={16} /> Admit patient</Button>}
         {can('ipd:manage') && <RowMenu label="Wards and settings" items={[planned && { label: 'Add a ward', onSelect: () => setWard({}) }, { label: 'Ward settings', hint: 'How often, how late, double checks', onSelect: () => setSetup(true) }]} />}

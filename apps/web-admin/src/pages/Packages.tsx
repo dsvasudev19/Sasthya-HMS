@@ -149,7 +149,7 @@ export default function Packages() {
   const asked = params.get('tab'), tab = asked === 'sold' || asked === 'report' ? asked : 'offer', setTab = (t: string) => setParams(t === 'offer' ? {} : { tab: t })
   return (
     <div className="space-y-5 pb-6">
-      <PageHeader title="Packages" sub="Procedures and health checks at one price, and how much of each has been used" />
+      <PageHeader title="Packages" sub="Procedures and health checks at one price, and how much of each has been used." />
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'offer', label: 'On offer' }, { key: 'sold', label: 'Sold' }, { key: 'report', label: 'Price against use' }]} />
       {tab === 'offer' ? <Offer /> : tab === 'sold' ? <Sold /> : <Report />}
     </div>

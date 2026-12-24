@@ -1,3 +1,4 @@
+import { roleName } from '@hms/ui-web'
 import { AuthCard, CodeInput, PasswordInput, Problem, useAct } from '@hms/ui-web'
 import { ClipboardList, Receipt, ScanLine } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -42,7 +43,7 @@ export default function Login() {
       <div className="space-y-2">
         {choices.map((c, i) => (
           <button type="button" key={c.tenantId} autoFocus={i === 0} disabled={act.busy} onClick={() => void go(c.tenantId)} className="w-full rounded-2xl border-2 border-line p-4 text-left outline-none transition hover:border-brand-300 focus-visible:ring-4 focus-visible:ring-brand-200 disabled:opacity-60">
-            <p className="font-semibold">{c.name}</p><p className="text-xs text-muted">{c.roles.map((r) => { const w = r.toLowerCase().replace(/_/g, ' '); return w[0]!.toUpperCase() + w.slice(1) }).join(', ')}</p>
+            <p className="font-semibold">{c.name}</p><p className="text-xs text-muted">{c.roles.map(roleName).join(', ')}</p>
           </button>
         ))}
       </div>

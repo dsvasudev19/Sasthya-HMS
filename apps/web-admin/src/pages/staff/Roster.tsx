@@ -1,3 +1,4 @@
+import { roleName } from '@hms/ui-web'
 import { Empty, Load, Problem, toast, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -83,7 +84,7 @@ function Week() {
             <tbody className="divide-y divide-line">
               {d.people.map((p) => (
                 <tr key={p.id}>
-                  <th scope="row" className="sticky left-0 z-[1] bg-white px-4 py-2.5 text-left font-semibold">{p.name ?? 'No name'}<span className="block text-xs font-normal text-muted">{p.roles.map((r) => roles?.find((x) => x.key === r)?.name ?? r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, ' ')).join(', ')}</span></th>
+                  <th scope="row" className="sticky left-0 z-[1] bg-white px-4 py-2.5 text-left font-semibold">{p.name ?? 'No name'}<span className="block text-xs font-normal text-muted">{p.roles.map((r) => roles?.find((x) => x.key === r)?.name ?? roleName(r)).join(', ')}</span></th>
                   {days.map((x) => {
                     const shifts = d.shifts.filter((s) => s.identityId === p.id && s.date === x), off = d.leave.find((l) => l.identityId === p.id && l.from <= x && l.to >= x)
                     return (

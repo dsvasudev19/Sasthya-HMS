@@ -61,15 +61,15 @@ function Bills({ toBill, onToBill, onDay }: { toBill?: { count: number; pendingP
       </Toolbar>
       {narrowed && !find && <p className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="rounded-xl bg-brand-50 px-3 py-1.5 font-medium text-brand-800 ring-1 ring-brand-200">{[narrow.discounted && 'Bills with a discount', narrow.doctorId && `Visits and admissions of ${params.get('doctor') ?? 'one doctor'}`, (narrow.from || narrow.to) && `${narrow.from ? fmtDate(narrow.from) : 'the start'} to ${narrow.to ? fmtDate(narrow.to) : 'today'}`].filter(Boolean).join(', ')}</span><button type="button" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-400" onClick={() => setParams({})}>Show all bills to be paid</button></p>}
       <Load q={bills} what="The bills">{(data) => (
-        <Table label="Bills" minWidth={760} head={['Bill', 'Patient', 'Date', 'Status', { label: 'Total', right: true }, { label: 'Received', right: true }, { label: 'Due', right: true }, { label: '', sr: 'Actions' }]}
+        <Table label="Bills" minWidth={680} head={['Bill', 'Patient', 'Date', 'Status', { label: 'Total', right: true }, { label: 'Received', right: true, className: 'hidden xl:table-cell' }, { label: 'Due', right: true }, { label: '', sr: 'Actions' }]}
           empty={data.length ? undefined : find ? <Empty>No bill matches “{find}”.</Empty> : status === 'DUE' ? <Empty>Every bill is paid. Choose “All bills” to look at older ones.</Empty> : <Empty>No bills here.</Empty>}>
           {data.map((i) => (
             <tr key={i.id} className={rowCls} onClick={() => setOpen(i.id)}>
               <td className="whitespace-nowrap"><button type="button" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-400" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td>
-              <td>{i.patient?.fullName ?? i.customerName ?? 'Walk-in'}{i.patient && <span className="block text-xs text-muted">{i.patient.patientNo}</span>}</td>
+              <td className="min-w-32">{i.patient?.fullName ?? i.customerName ?? 'Walk-in'}{i.patient && <span className="block text-xs text-muted">{i.patient.patientNo}</span>}</td>
               <td className="whitespace-nowrap text-muted">{fmtDate(i.createdAt)}</td>
               <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
-              <td className={numCls}>{rupees(i.totalPaise)}</td><td className={`${numCls} text-muted`}>{rupees(i.paidPaise)}</td>
+              <td className={numCls}>{rupees(i.totalPaise)}</td><td className={`${numCls} hidden text-muted xl:table-cell`}>{rupees(i.paidPaise)}</td>
               <td className={`${numCls} font-semibold`}>{i.patientDuePaise > 0 ? rupees(i.patientDuePaise) : dueOf(i) > 0 ? <span className="text-xs font-normal text-muted">company to pay</span> : <span className="font-normal text-muted">-</span>}</td>
               <td className="text-right">{can('billing:write') && i.patientDuePaise > 0 && <Button size="sm" variant="ghost" aria-label={`Take payment for ${i.invoiceNo}`} onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>Take payment</Button>}</td>
             </tr>

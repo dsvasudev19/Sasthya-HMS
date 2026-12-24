@@ -93,7 +93,7 @@ export default function Reports() {
   const today = istDate()
   return (
     <div>
-      <PageHeader title="Pharmacy reports" sub="For the branch you are viewing" />
+      <PageHeader title="Pharmacy reports" sub="For the branch you are viewing." />
       <div className="mb-4"><Tabs value={tab} onChange={(t) => setParams(t === 'sales' ? {} : { tab: t })} tabs={[{ key: 'sales', label: 'Sales' }, { key: 'stock', label: 'Stock value' }, { key: 'expiry', label: 'Expiry' }, { key: 'registers', label: 'Drug registers' }]} /></div>
       {tab === 'sales' ? <SalesReport /> : tab === 'stock' ? <StockReport /> : tab === 'expiry' ? <ExpiryReport /> : <Registers from={`${today.slice(0, 8)}01`} to={today} />}
     </div>

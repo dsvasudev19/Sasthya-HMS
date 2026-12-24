@@ -115,7 +115,7 @@ export default function Purchases() {
   ]
   return (
     <div>
-      <PageHeader title="Purchases" sub="What to order, what is on its way and what was delivered">
+      <PageHeader title="Purchases" sub="What to order, what is on its way and what was delivered.">
         <Button variant="ghost" onClick={() => setOrder([])}><Plus size={16} /> New order</Button>
         <Button onClick={() => receive()}><PackagePlus size={16} /> Receive goods</Button>
       </PageHeader>

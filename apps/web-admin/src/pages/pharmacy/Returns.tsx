@@ -94,7 +94,7 @@ export default function Returns() {
   const rets = useQuery({ queryKey: ['pos-returns'], queryFn: () => api<ReturnRow[]>('/pos/returns'), enabled: tab === 'history' })
   return (
     <div>
-      <PageHeader title="Returns" sub="Find the bill, say what came back, and give the money back the way it was paid" />
+      <PageHeader title="Returns" sub="Find the bill, say what came back, and give the money back the way it was paid." />
       <div className="mb-4"><Tabs value={tab} onChange={(v) => setParams(v === 'new' ? {} : { tab: v })} tabs={[{ key: 'new', label: 'Take a return' }, { key: 'history', label: 'Past returns' }]} /></div>
       {tab === 'new' ? (
         <>

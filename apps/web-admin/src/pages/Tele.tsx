@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { CalendarPlus, Video } from 'lucide-react'
+import { CalendarPlus } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -35,14 +35,14 @@ export default function Tele() {
   const waiting = q.data?.filter(waits).length ?? 0
   return (
     <div>
-      <PageHeader title="Video visits" sub="The next seven days.">
+      <PageHeader title="Video visits" sub="Today and the next seven days.">
         {can('appointments:write') && <Button onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book a video visit</Button>}
       </PageHeader>
       <div className="space-y-5">
         {none && <Notice title="Video is not set up for this hospital yet"><p>Visits booked here are done by phone: open the visit, ring the patient and write the note as usual. To have video, whoever looks after this system connects a video server.</p></Notice>}
         {service.data?.video === 'OPEN' && <Notice title="The video service in use is a public one"><p>Anyone who has a visit's link can enter its room. It is fine for trying things out. For real patients, connect the hospital's own video server.</p></Notice>}
         {waiting > 0 && <p role="status" className="text-sm font-semibold text-amber-800">{waiting === 1 ? 'One patient is waiting now.' : `${waiting} patients are waiting now.`}</p>}
-        <Load q={q} what="The video visits">{(rows) => rows.length === 0 ? <Empty action={<Video className="mx-auto text-muted" size={24} />}>No video visits are booked for the next seven days.</Empty> : [...new Set(rows.map((r) => dayLabel(r.scheduledAt)))].map((day) => (
+        <Load q={q} what="The video visits">{(rows) => rows.length === 0 ? <Empty>No video visits are booked for today or the next seven days.</Empty> : [...new Set(rows.map((r) => dayLabel(r.scheduledAt)))].map((day) => (
           <section key={day}>
             <h2 className="mb-2 text-sm font-semibold">{day}</h2>
             <Table label={`Video visits, ${day}`} minWidth={680} head={['Time', 'Patient', 'Doctor', 'Reason', 'State', { label: '', sr: 'Action' }]}>
@@ -54,7 +54,7 @@ export default function Tele() {
                     <td><Link to={`/patients/${r.patient.id}`} className="font-semibold hover:underline">{r.patient.fullName}</Link><span className="block text-xs text-muted">{r.patient.patientNo}</span></td>
                     <td>{r.doctor?.fullName ? drName(r.doctor.fullName) : <span className="text-muted">Any doctor</span>}</td>
                     <td className="max-w-60 text-muted">{r.reason}</td>
-                    <td>{live ? <Pill className="bg-brand-100 text-brand-700">On call</Pill> : wait ? <Pill className="bg-amber-100 text-amber-800">Patient is waiting</Pill> : r.tele?.status === 'ENDED' ? <span className="text-muted">Call ended, not signed</span> : <span className="text-muted">{r.canJoin ? 'Can start now' : 'Opens 15 minutes before'}</span>}</td>
+                    <td>{live ? <Pill className="bg-brand-100 text-brand-700">On call</Pill> : wait ? <Pill className="bg-amber-100 text-amber-800">Patient is waiting</Pill> : r.tele?.status === 'ENDED' ? <span className="text-muted">Call ended, not signed</span> : <span className="text-muted">{r.canJoin ? 'Can start now' : new Date(r.scheduledAt) < new Date() ? 'Its time has passed' : 'Opens 15 minutes before'}</span>}</td>
                     <td className="text-right">{care && <Button size="sm" variant={wait || live ? 'primary' : 'ghost'} onClick={() => nav(`/consult/${r.id}`)}>{live ? 'Back to the call' : 'Open the visit'}</Button>}</td>
                   </tr>
                 )

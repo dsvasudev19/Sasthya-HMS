@@ -2,7 +2,7 @@ import { numCls, PageHeader, toast } from '@hms/ui-web'
 import { addDaysTo, istDate } from '@hms/contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Copy, PackagePlus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, PackagePlus, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
@@ -109,7 +109,7 @@ function Entry({ po, meds = [] }: { po: PO | null; meds?: Medicine[] }) {
   const cell = '!px-2.5 !py-2'
   return (
     <div>
-      <PageHeader title={po ? `Receive goods for ${po.poNo}` : 'Receive goods'} sub={`Into ${branch?.name ?? 'this branch'}. Copy it from the supplier’s bill.`} back={<Link to="/pharmacy/purchases" className="hover:text-ink hover:underline">Purchases</Link>}>
+      <PageHeader title={po ? `Receive goods for ${po.poNo}` : 'Receive goods'} sub={`Into ${branch?.name ?? 'this branch'}. Copy it from the supplier’s bill.`} back={<Link to="/pharmacy/purchases" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Purchases</Link>}>
         {touched && <Button variant="ghost" onClick={drop}><Trash2 size={15} /> Clear</Button>}
       </PageHeader>
       {resumed && <p role="status" className="mb-4 rounded-xl bg-brand-50 px-4 py-2.5 text-sm text-brand-800 ring-1 ring-brand-200">You are back where you left this delivery.</p>}

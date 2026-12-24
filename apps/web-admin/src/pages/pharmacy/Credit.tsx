@@ -69,7 +69,7 @@ export default function Credit() {
   const isOld = (r: Row) => Date.now() - new Date(r.oldest).getTime() > 30 * 86_400_000
   return (
     <div>
-      <PageHeader title="Customer credit" sub="Registered customers who took medicines and will pay later" />
+      <PageHeader title="Customer credit" sub="Registered customers who took medicines and will pay later." />
       <Load q={list} what="Customer credit">{(data) => {
         const old = data.filter(isOld), text = find.trim().toLowerCase()
         const rows = data.filter((r) => !text || `${r.patient.fullName} ${r.patient.patientNo} ${r.patient.phone ?? ''}`.toLowerCase().includes(text))

@@ -41,7 +41,7 @@ export default function Theatre() {
   const live = d.surgeries.filter((s) => s.status !== 'CANCELLED' && s.status !== 'POSTPONED'), label = date === today() ? 'today' : date === dayAfter(today(), 1) ? 'tomorrow' : 'that day'
   return (
     <div className="pb-6">
-      <PageHeader title="Operation theatre" sub="The list by theatre and time, with the safety checklist for each operation">
+      <PageHeader title="Operation theatre" sub="The list by theatre and time, with the safety checklist for each operation.">
         {can('ot:write') && <Button onClick={() => setOpen('book')} disabled={!d.theatres.length}><Plus size={16} /> Book an operation</Button>}
         <RowMenu label="Theatres and figures" items={[{ label: 'The last 30 days', hint: 'Length, delays, use', onSelect: () => setOpen('use') }, manage && { label: 'Add a theatre', onSelect: () => setOpen('room') }]} />
       </PageHeader>

@@ -46,7 +46,7 @@ export default function PharmacyApp() {
   const alone = me?.tenant.kind === 'PHARMACY'
   const asks = useAsks(can('billing:discount_approve'))
   const waiting = asks.data?.filter((a) => !a.mine).length ?? 0
-  const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')) && (!n.alone || alone))
+  const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')) && (!n.alone || alone) && (n.to !== 'transfers' || (me?.branches.length ?? 0) > 1))
   const allowed = (to: string) => items.some((n) => n.to === to)
   const { pathname } = useLocation()
   useEffect(() => setMenu(false), [pathname])

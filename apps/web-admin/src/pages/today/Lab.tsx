@@ -9,7 +9,7 @@ import { useNow, useWork } from '../../lib/today'
 import { waited } from '../../lib/workspace'
 import { Columns, Figures, More, Rows } from './parts'
 
-const STEP = { ORDERED: { tab: 'Samples to take', act: 'Take the sample', since: 'Ordered' }, COLLECTED: { tab: 'Results to enter', act: 'Enter the results', since: 'Sample taken' }, RESULTED: { tab: 'To check and release', act: 'Check and release', since: 'Ordered' } } as const
+const STEP = { ORDERED: { tab: 'Samples to take', act: 'Take sample', since: 'Ordered' }, COLLECTED: { tab: 'Results to enter', act: 'Enter results', since: 'Sample taken' }, RESULTED: { tab: 'To check and release', act: 'Check and release', since: 'Ordered' } } as const
 type Step = keyof typeof STEP
 
 /** The laboratory's worklist: each order at the step it is waiting at, the longest wait first. A person sees the steps that are theirs to do. */
