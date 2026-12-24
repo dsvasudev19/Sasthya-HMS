@@ -23,7 +23,7 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
     const monthStart = `${today.slice(0, 8)}01`;
     const dom = Number(today.slice(8, 10));
     const prevStart = (() => { const d = new Date(`${monthStart}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 10); })();
-    const prevSame = addDays(prevStart, dom); // the same number of days into last month
+    const sameDays = addDays(prevStart, dom), prevSame = sameDays < monthStart ? sameDays : monthStart; // the same number of days into last month, which may be shorter
     const A = istDay(monthStart).from, Z = istDay(today).to, PA = istDay(prevStart).from, PZ = istDay(addDays(prevSame, -1)).to;
     const d30 = istDay(addDays(today, -29)).from;
 

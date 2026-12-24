@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
 
 const date = (d: Date | string) => new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
@@ -19,7 +20,7 @@ const allergyText = (status?: string) => (status === "NONE_KNOWN" ? "No known al
 /** The prescription a patient carries to any pharmacy. Unsigned drafts are stamped as such; signed ones carry a QR anyone can verify. */
 export function prescriptionPdf(d: RxData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margins: { top: 44, left: 44, right: 44, bottom: 20 }, info: { Title: `Prescription ${d.rxNo ?? "draft"}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margins: { top: 44, left: 44, right: 44, bottom: 20 }, info: { Title: `Prescription ${d.rxNo ?? "draft"}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     const green = "#14532d", mute = "#6b7280";
@@ -99,7 +100,7 @@ export interface SlipData { hospital: string; branch?: string; token: number | n
 export function tokenSlipPdf(d: SlipData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const W = 226, M = 10, IW = W - 2 * M;
-    const pdf = new PDFDocument({ size: [W, 300], margins: { top: M, left: M, right: M, bottom: 0 }, info: { Title: `Token ${d.token ?? ""}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [W, 300], margins: { top: M, left: M, right: M, bottom: 0 }, info: { Title: `Token ${d.token ?? ""}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     pdf.font("Helvetica-Bold").fontSize(10).fillColor("#000").text(d.hospital, M, M, { width: IW, align: "center" });
@@ -122,7 +123,7 @@ export function tokenSlipPdf(d: SlipData): Promise<Buffer> {
 /** A credit-card sized patient ID. The barcode is the patient number, so any desk can pull the record up with one scan. */
 export function patientCardPdf(d: { hospital: string; name: string; patientNo: string; phone?: string | null; bloodGroup?: string | null; barcode: Buffer }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: [243, 153], margins: { top: 0, left: 0, right: 0, bottom: 0 }, info: { Title: `Patient card ${d.patientNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [243, 153], margins: { top: 0, left: 0, right: 0, bottom: 0 }, info: { Title: `Patient card ${d.patientNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     pdf.rect(0, 0, 243, 30).fill("#0b1a33");
@@ -138,7 +139,7 @@ export function patientCardPdf(d: { hospital: string; name: string; patientNo: s
 /** One label per sample tube: patient, order number, tests and a barcode the lab scans to mark the sample collected. */
 export function sampleLabelsPdf(labels: { patient: string; age?: string; orderNo: string; tests: string; when: Date; barcode: Buffer; copy: number; of: number }[]): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: "Sample labels", Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: [180, 90], margins: { top: 0, left: 0, right: 0, bottom: 0 }, autoFirstPage: false, info: { Title: "Sample labels", Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     for (const l of labels) {
@@ -163,7 +164,7 @@ export function dischargeSummaryPdf(d: {
   summary: { diagnosis: string; course?: string; treatment?: string; condition?: string; advice?: string; medicines?: string; followUpOn?: string };
 }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `Discharge summary ${d.admissionNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margin: 44, info: { Title: `Discharge summary ${d.admissionNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));
@@ -233,7 +234,7 @@ export function verificationLines(i: LabReportData["issued"]): [string, string] 
 /** Laboratory report with reference intervals and flags. Says plainly when it is provisional and when it replaces an earlier one. */
 export function labReportPdf(d: LabReportData): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `${d.issued ? "" : "PROVISIONAL "}Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margin: 44, info: { Title: `${d.issued ? "" : "PROVISIONAL "}Lab Report ${d.order.orderNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));

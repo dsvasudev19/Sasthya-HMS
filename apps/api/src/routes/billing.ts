@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { closingInput, createInvoiceInput, profileInput, refundInput, voidInput } from "@hms/contracts";
 import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
-import { enqueueManual } from "@hms/notifications";
+import { enqueue } from "@hms/notifications";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, dueOn, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
@@ -16,13 +17,15 @@ import { allowDiscount, belowList, usedOn } from "../discounts";
 import { assertPatientPart, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
-import { moneyBetween, postingDay } from "../money";
+import { payLink } from "../payLinks";
+import { lockPatientMoney, moneyBetween, postingDay } from "../money";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { findBills } from "../search";
 import { httpError } from "../util";
 import { voidInvoice } from "../voids";
 
-const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(todayIst()) });
+/** Today is worked out for each request: a value made when the server started would still be yesterday's after midnight. */
+const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(() => todayIst()) });
 
 export default async function billingRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
   // What can be put on a bill. The list itself is kept under /price-list (routes/charges.ts).
@@ -111,7 +114,9 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
-      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId } }))) throw httpError(404, "Appointment not found");
+      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId, ...inScope(req) } }))) throw httpError(404, "Appointment not found");
+      // A visit has one bill of its own, and this takes its place: without the fee on it, the visit would never be charged.
+      if (input.appointmentId && !input.lines.some((l) => l.kind === "CONSULTATION")) throw httpError(400, "Put the consultation on the bill of a visit, or make this bill without the visit");
       const subtotal = input.lines.reduce((a, l) => a + l.quantity * l.unitPaise, 0);
       if (input.discountPaise > subtotal) throw httpError(400, "Discount cannot be more than the bill");
       const fees = await tx.feeItem.findMany({ where: { id: { in: input.lines.flatMap((l) => l.feeItemId ?? []) } } });
@@ -140,9 +145,11 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const input = bodySchema.parse(req.body);
     const tenantId = staff(req).tid;
     return once(db, req, reply, 201, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
-      if (!inv) throw httpError(404, "Invoice not found");
+      const found = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { patientId: true } });
+      if (!found) throw httpError(404, "Invoice not found");
       authorize(req, "billing:write", { amountPaise: input.amountPaise });
+      await lockPatientMoney(tx, tenantId, found.patientId); // then read: what a company takes on at this moment is no longer the patient's to pay
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
       await assertPatientPart(tx, inv, input.amountPaise);
 
       if (input.method === "ADVANCE") {
@@ -305,19 +312,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { sendSms } = z.object({ sendSms: z.boolean().default(false) }).parse(req.body ?? {});
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
-    return once(db, req, reply, 201, async (tx) => {
+    const { url, amountPaise, invoice: inv } = await payLink(db, gateway, req, tenant, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
       if (!inv) throw httpError(404, "Invoice not found");
-      const due = (await whoPays(tx, inv)).patientDuePaise;
-      if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this invoice");
-      const link = await gateway.createPaymentLink({
-        amountPaise: due, reference: inv.id, description: `${tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName ?? inv.customerName ?? undefined,
-        customerPhone: (inv.patient?.phone ?? inv.customerPhone) ? `+91${inv.patient?.phone ?? inv.customerPhone}` : undefined, notes: { tenantId: tenant.id, invoiceId: inv.id },
-      });
-      await tx.paymentLink.create({ data: { tenantId: tenant.id, invoiceId: inv.id, gatewayRef: link.gatewayRef, url: link.url, amountPaise: due } });
+      return inv;
+    });
+    return once(db, req, reply, 201, async (tx) => {
       let sms = false;
-      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId!, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(due / 100).toFixed(2)} online: ${link.url}` });
-      return { url: link.url, amountPaise: due, smsQueued: sms };
+      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueue(tx, { tenantId: tenant.id, patientId: inv.patientId, template: "PAYMENT_LINK", dedupeKey: `pay-link:${randomUUID()}`, vars: () => ({ hospital: tenant.name, billNo: inv.invoiceNo, amount: (amountPaise / 100).toFixed(2), link: url }) });
+      return { url, amountPaise, smsQueued: sms };
     });
   });
 

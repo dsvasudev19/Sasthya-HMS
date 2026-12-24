@@ -20,7 +20,8 @@ export const addDays = (date: string, n: number) => new Date(new Date(`${date}T0
 /** Quotes a cell so a name with a comma, or one that starts like a formula, cannot break or hijack a spreadsheet. */
 export const cell = (v: Cell) => {
   let s = v === null ? "" : String(v);
-  if (/^[=+\-@\t\r]/.test(s) && typeof v === "string") s = `'${s}`;
+  // An amount below zero (money given back) starts with a minus too, and has to stay a number, or the column no longer adds up.
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s) && !/^-\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 /** Tells a spreadsheet program that the file is UTF-8, so names in Hindi or Kannada open correctly. */

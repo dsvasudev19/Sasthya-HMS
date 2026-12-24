@@ -87,6 +87,8 @@ export async function buildAccess(claims: StaffClaims, branchHeader: string | un
   if (!everywhere) {
     const mine = await staffBranches(claims.tid, claims.sub);
     const own = t.branches.filter((b) => mine.includes(b.id));
+    // Given to nobody in particular: the main branch. Given to a branch that has closed: nowhere, until an admin says where.
+    if (mine.length > 0 && own.length === 0) throw httpError(403, "The branch you work in is closed. Ask your hospital admin to give you another one.");
     allowed = own.length > 0 ? own : [main];
   }
   const viewingAll = branchHeader === "all" && allowed.length > 1;

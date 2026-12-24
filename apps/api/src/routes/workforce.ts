@@ -73,19 +73,22 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
 
   // ── attendance ──
   const today = () => new Date(`${todayIst()}T00:00:00Z`);
+  /** Today's line, or yesterday's while a night shift is still running: signing out in the morning ends the evening before, it does not start a new day. */
+  const mark = async (tx: TenantTx, tenantId: string, identityId: string) =>
+    (await tx.attendance.findUnique({ where: { tenantId_identityId_date: { tenantId, identityId, date: today() } } })) ??
+    (await tx.attendance.findFirst({ where: { identityId, date: new Date(today().getTime() - DAY), checkOutAt: null, checkInAt: { gt: new Date(Date.now() - 16 * 3_600_000) } } }));
   app.get("/attendance/me", { ...self, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
-    const a = await tx.attendance.findUnique({ where: { tenantId_identityId_date: { tenantId: staff(req).tid, identityId: staff(req).sub, date: today() } } });
+    const a = await mark(tx, staff(req).tid, staff(req).sub);
     return { checkedIn: !!a && !a.checkOutAt, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
   }));
   app.post("/attendance/punch", { ...self, config: { care: "continue" } }, async (req) => {
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx: TenantTx) => {
-      const where = { tenantId_identityId_date: { tenantId, identityId: staff(req).sub, date: today() } };
-      const a = await tx.attendance.findUnique({ where });
+      const a = await mark(tx, tenantId, staff(req).sub);
       const now = new Date();
       if (!a) { await tx.attendance.create({ data: { tenantId, branchId: req.access!.branchId, identityId: staff(req).sub, date: today(), checkInAt: now } }); return { checkedIn: true, at: now }; }
       if (a.checkOutAt) throw httpError(409, "You have already signed out for today");
-      await tx.attendance.update({ where, data: { checkOutAt: now } });
+      await tx.attendance.update({ where: { id: a.id }, data: { checkOutAt: now } });
       return { checkedIn: false, at: now };
     });
   });
@@ -120,8 +123,8 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     }));
   });
   app.get("/leave", { ...self, config: { care: "commercial" } }, async (req) => {
-    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.coerce.boolean().optional() }).parse(req.query);
-    const all = hasPermission(req, "roster:read") && !q.mine;
+    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.enum(["true", "false"]).optional() }).parse(req.query);
+    const all = hasPermission(req, "roster:read") && q.mine !== "true";
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.leaveRequest.findMany({ where: { ...(all ? {} : { identityId: staff(req).sub }), ...(q.status ? { status: q.status } : {}) }, orderBy: { createdAt: "desc" }, take: 100 }));
     const who = await names(rows.map((r) => r.identityId));
     return rows.map((r) => ({ ...r, name: who.get(r.identityId) ?? null }));
@@ -174,6 +177,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
     const s = (await doctorStatement(db, tenantId, i.period)).find((x) => x.doctorId === i.doctorId);
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    if (s.sharePaise < 0 || s.grossPaise < s.sharePaise) throw httpError(409, "More was refunded than this doctor earned in that month, so there is nothing to pay. Settle the difference with the doctor by hand");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
   });
   app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {

@@ -22,6 +22,7 @@ import { listDoctors } from "../doctorList";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { mergePatients, mergePreview } from "../merge";
 import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDuplicates } from "../patients";
+import { endAccessByOldPhone } from "../patientAccess";
 import { confirmAppointment } from "../notify";
 import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
@@ -92,13 +93,15 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (!p) throw httpError(404, "Patient not found");
       // An old link or a printed card with the number of a joined record: say where the patient is now.
       if (p.mergedInto) return { id: p.id, patientNo: p.patientNo, fullName: p.fullName, mergedInto: p.mergedInto };
-      const [coverage, appointments, invoices] = await Promise.all([
+      const [coverage, appointments, invoices, open] = await Promise.all([
         hasPermission(req, "cards:read") ? coverageFor(tx, tenantId, id) : null,
         seesVisits ? tx.appointment.findMany({ where: { patientId: id, ...inAnyBranch(req) }, include: appointmentInclude, orderBy: { scheduledAt: "desc" }, take: 30 }) : [],
         seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true } }) : [],
+        // What is owed counts every open bill, however old, not only the newest ones listed.
+        seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req), status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } }) : [],
       ]);
-      const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + dueOn(i), 0);
-      const company = [...(await companyDue(tx, invoices.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
+      const owed = open.reduce((a, i) => a + dueOn(i), 0);
+      const company = [...(await companyDue(tx, open.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
       await noteView(tx, req, "patient.view", "patient", id);
       return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? Math.max(0, owed - company) : null, companyDuePaise: company, sees: { visits: seesVisits, bills: seesBills } };
     });
@@ -115,6 +118,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       const after = await tx.patient.update({ where: { id }, data });
       const changed = Object.keys(data).filter((k) => String(before[k as keyof typeof before] ?? "") !== String(after[k as keyof typeof after] ?? ""));
       if (changed.length) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patient.update", entity: "patient", entityId: id, meta: { changed } } });
+      if (before.phone && changed.includes("phone")) await endAccessByOldPhone(tx, { tenantId, patientId: id, phone: after.phone, by: staff(req).sub });
       return patientFor(req, after);
     });
   });
@@ -203,6 +207,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const prefix = await tenantPrefix(tenantId);
     return withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "VISIT_STATUS", { recordedAt: enteredAt }, async () => {
       const at = recordedAt(enteredAt);
+      // One change at a time: checking in and cancelling at the same moment must not leave a bill for a visit that is off.
+      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${id}::uuid FOR UPDATE`;
       const appt = await tx.appointment.findFirst({ where: { id, ...inScope(req) } });
       if (!appt) throw httpError(404, "Appointment not found");
       // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.
@@ -342,6 +348,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const { patientId } = addMemberInput.parse(req.body);
     const tenantId = staff(req).tid;
     const view = await withTenant(db, tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM hms.health_cards WHERE id = ${id}::uuid FOR NO KEY UPDATE`; // two people added at once are counted one after the other
       const card = await tx.healthCard.findUnique({ where: { id }, include: { plan: true, members: true } });
       if (!card) throw httpError(404, "Card not found");
       if (card.members.length >= card.plan.maxMembers) throw httpError(409, `This card already has ${card.plan.maxMembers} member(s)`);

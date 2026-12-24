@@ -40,7 +40,8 @@ export async function gstLedger(db: PrismaClient, tenantId: string, from: string
     if (i.docType === "RECEIPT") { out.receipts.bills++; out.receipts.totalPaise += i.totalPaise; for (const l of linesWithTax(i)) if (l.taxCategory === "TAXABLE") out.receipts.taxablePaise += l.netPaise; }
     for (const l of linesWithTax(i)) (i.docType === "RECEIPT" ? out.receiptRows : out.rows).push({ sign: 1, docId: i.id, docNo: i.invoiceNo, docTitle: title, against: null, date: i.createdAt, ...head(i), category: l.taxCategory, gstPercent: l.gstPercent, hsn: l.hsnSac, unit: l.unitLabel, quantity: l.quantity, valuePaise: l.valuePaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise });
   });
-  await each((tx, after) => tx.creditNote.findMany({ where: { ...scope, createdAt: range }, include: { invoice: { select }, lines: { include: { invoiceLine: { select: lineSelect } } } }, ...next(after) }), (n) => {
+  await each((tx, after) => tx.creditNote.findMany({ where: { ...scope, createdAt: range }, include: { invoice: { select: { ...select, creditNotes: { where: { kind: "VOID" }, select: { id: true } } } }, lines: { include: { invoiceLine: { select: lineSelect } } } }, ...next(after) }), (n) => {
+    if (n.invoice.status === "VOID" && n.invoice.creditNotes.length === 0) return; // its bill is not in the figures either
     if (!n.withinTime) { out.late.push({ noteNo: n.noteNo, against: n.invoice.invoiceNo, date: n.createdAt, taxPaise: taxOf(n) }); return; }
     for (const l of n.lines) out.rows.push({ sign: -1, docId: n.id, docNo: n.noteNo, docTitle: "Credit note", against: n.invoice.invoiceNo, date: n.createdAt, ...head(n.invoice), gstin: (n.seller as unknown as Seller).gstin, category: l.invoiceLine.taxCategory, gstPercent: l.invoiceLine.gstPercent, hsn: l.invoiceLine.hsnSac, unit: l.invoiceLine.unitLabel, quantity: l.quantity ?? 0, valuePaise: l.valuePaise, cgstPaise: l.cgstPaise, sgstPaise: l.sgstPaise, igstPaise: l.igstPaise });
   });

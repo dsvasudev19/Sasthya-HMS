@@ -3,9 +3,9 @@ import { z } from "zod";
 import type { Role } from "@hms/auth";
 import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { staffBranchesInput, teamAddInput, teamRolesInput, teamUpdateInput } from "@hms/contracts";
-import { withTenant } from "@hms/db";
+import { withTenant, type Prisma } from "@hms/db";
 import type { AuthDeps } from "../authCodes";
-import { clearAuthzCache } from "../authz";
+import { clearAuthzCache, hasPermission } from "../authz";
 import { staff, staffGuard, todayIst } from "../guards";
 import { tenantInfo } from "../gates";
 import { cancelInvitesBy, coversRoles, createInvite, inviteView, renewInvite, seats } from "../invites";
@@ -21,6 +21,12 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
   const { db } = d;
   /** A role can be handed out only by someone who already holds every permission it grants (the owner holds all). */
   const mayGrant = (req: Parameters<typeof staff>[0], tenantId: string, keys: Role[]): Promise<boolean> => coversRoles(db, req.access!.permissions, tenantId, keys);
+
+  /** Someone who does not work in every branch can open only their own branches to others, so nobody widens their own reach this way. */
+  const mayOpenBranches = (req: Parameters<typeof staff>[0], ids: string[]) => {
+    const mine = new Set(req.access!.allowed.map((b) => b.id));
+    if (!hasPermission(req, "branches:all") && ids.some((id) => !mine.has(id))) throw httpError(403, "You can give access only to branches you work in yourself");
+  };
 
   const list = async (tenantId: string) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId }, include: { identity: true }, orderBy: { createdAt: "asc" } });
@@ -45,6 +51,7 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     const { oneTimePassword, ...input } = teamAddInput.parse(req.body);
     const tenantId = staff(req).tid;
     if (!(await mayGrant(req, tenantId, input.roles))) throw httpError(403, "You cannot give a role that grants more than you have");
+    mayOpenBranches(req, input.branchIds ?? []);
     await limit(db, throttleKey("invites", tenantId), RULES.invites, "Too many invitations in an hour");
     const r = await createInvite(d, { tenantId, ...input, invitedBy: staff(req).sub, withPassword: oneTimePassword });
     await logAccess(db, tenantId, staff(req).sub, "access.invite.create", r.invite.id, { name: input.fullName, roles: input.roles, branchIds: input.branchIds ?? [], ...(r.temporaryPassword ? { oneTimePassword: true } : {}) });
@@ -74,8 +81,10 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     return { cancelled: true };
   });
 
-  const lastOwnerGuard = async (tenantId: string, identityId: string) => {
-    const owners = await db.tenantMembership.findMany({ where: { tenantId, role: "OWNER", pausedAt: null } });
+  /** Two owners taking each other off at the same moment take turns, so one of them always stays. */
+  const lastOwnerGuard = async (tx: Prisma.TransactionClient, tenantId: string, identityId: string) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`owners:${tenantId}`}, 0))`;
+    const owners = await tx.tenantMembership.findMany({ where: { tenantId, role: "OWNER", pausedAt: null } });
     if (owners.length === 1 && owners[0]!.identityId === identityId) throw httpError(409, "A hospital needs at least one owner");
   };
 
@@ -88,11 +97,11 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     if (current.length === 0) throw httpError(404, "Staff member not found");
     const changed = [...roles.filter((r) => !current.includes(r)), ...current.filter((r) => !roles.includes(r))];
     if (!(await mayGrant(req, tenantId, changed))) throw httpError(403, "You cannot change roles that grant more than you have");
-    if (current.includes("OWNER") && !roles.includes("OWNER")) await lastOwnerGuard(tenantId, id);
-    await db.$transaction([
-      db.tenantMembership.deleteMany({ where: { tenantId, identityId: id, role: { notIn: roles } } }),
-      db.tenantMembership.createMany({ data: roles.filter((r) => !current.includes(r)).map((role) => ({ tenantId, identityId: id, role, displayName: rows[0]!.displayName, pausedAt: rows[0]!.pausedAt })), skipDuplicates: true }),
-    ]);
+    await db.$transaction(async (tx) => {
+      if (current.includes("OWNER") && !roles.includes("OWNER")) await lastOwnerGuard(tx, tenantId, id);
+      await tx.tenantMembership.deleteMany({ where: { tenantId, identityId: id, role: { notIn: roles } } });
+      await tx.tenantMembership.createMany({ data: roles.filter((r) => !current.includes(r)).map((role) => ({ tenantId, identityId: id, role, displayName: rows[0]!.displayName, pausedAt: rows[0]!.pausedAt })), skipDuplicates: true });
+    });
     clearAuthzCache(tenantId);
     clearSessionCache(); // their next request is refused, and the app renews itself with the new roles without signing them out
     await logAccess(db, tenantId, staff(req).sub, "access.team.roles", id, { before: current, after: roles });
@@ -106,8 +115,7 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     const current = (await db.tenantMembership.findMany({ where: { tenantId, identityId: id } })).map((m) => m.role as Role);
     if (current.length === 0) throw httpError(404, "Staff member not found");
     if (!(await mayGrant(req, tenantId, current))) throw httpError(403, "You cannot remove someone with more access than you have");
-    await lastOwnerGuard(tenantId, id);
-    await db.tenantMembership.deleteMany({ where: { tenantId, identityId: id } });
+    await db.$transaction(async (tx) => { await lastOwnerGuard(tx, tenantId, id); await tx.tenantMembership.deleteMany({ where: { tenantId, identityId: id } }); });
     await db.staffBranch.deleteMany({ where: { tenantId, identityId: id } });
     await db.passwordReset.updateMany({ where: { identityId: id, tenantId, usedAt: null }, data: { usedAt: new Date() } });
     await cancelInvitesBy(db, tenantId, id);
@@ -125,6 +133,11 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: id } })) === 0) throw httpError(404, "Staff member not found");
     const valid = await withTenant(db, tenantId, (tx) => tx.branch.findMany({ where: { id: { in: branchIds }, active: true }, select: { id: true } }));
     if (valid.length !== new Set(branchIds).size) throw httpError(404, "Branch not found");
+    const had = (await db.staffBranch.findMany({ where: { tenantId, identityId: id }, select: { branchId: true } })).map((b) => b.branchId);
+    // No branch at all means the main one, so that is what somebody is given who loses the last.
+    const main = await withTenant(db, tenantId, (tx) => tx.branch.findFirst({ where: { isMain: true }, select: { id: true } })), meant = (ids: string[]) => (ids.length || !main ? ids : [main.id]);
+    const was = meant(had), will = meant(branchIds);
+    mayOpenBranches(req, [...will.filter((b) => !was.includes(b)), ...was.filter((b) => !will.includes(b))]);
     await db.$transaction([
       db.staffBranch.deleteMany({ where: { tenantId, identityId: id } }),
       db.staffBranch.createMany({ data: valid.map((b) => ({ tenantId, identityId: id, branchId: b.id })) }),
@@ -143,8 +156,7 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     const roles = (await db.tenantMembership.findMany({ where: { tenantId, identityId: id } })).map((m) => m.role as Role);
     if (roles.length === 0) throw httpError(404, "Staff member not found");
     if (!(await mayGrant(req, tenantId, roles))) throw httpError(403, "You cannot pause someone with more access than you have");
-    if (paused) await lastOwnerGuard(tenantId, id);
-    await db.tenantMembership.updateMany({ where: { tenantId, identityId: id }, data: { pausedAt: paused ? new Date() : null } });
+    await db.$transaction(async (tx) => { if (paused) await lastOwnerGuard(tx, tenantId, id); await tx.tenantMembership.updateMany({ where: { tenantId, identityId: id }, data: { pausedAt: paused ? new Date() : null } }); });
     clearAuthzCache(tenantId);
     if (paused) { await cancelInvitesBy(db, tenantId, id); await endSessions(db, { identityId: id, tenantId }, "paused"); }
     await logAccess(db, tenantId, staff(req).sub, paused ? "access.team.pause" : "access.team.resume", id, { reason: reason ?? null });

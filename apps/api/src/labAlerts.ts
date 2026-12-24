@@ -25,6 +25,8 @@ export const alertScope = (req: FastifyRequest): Prisma.LabResultAlertWhereInput
   return { OR: [{ branchId: { in: req.access!.branchIds } }, { ...everyBranch, doctorId: staff(req).sub }, { ...everyBranch, admissionDoctorId: staff(req).sub }] };
 };
 
+/** Open alerts are never cut off at a page: the ones that would fall off the end are the oldest, which nobody has dealt with. */
+export const ALL_OPEN = 2_000;
 export const findAlerts = (tx: TenantTx, where: Prisma.LabResultAlertWhereInput, take = 100) =>
   tx.labResultAlert.findMany({ where, include: alertInclude, orderBy: [{ raisedAt: "desc" }], take });
 
@@ -70,7 +72,7 @@ const rank = { critical: 0, warning: 1 } as const;
 export async function labInbox(tx: TenantTx, req: FastifyRequest) {
   const me = staff(req).sub;
   const { criticalEscalateMinutes: limit } = await getLabSettings(tx, staff(req).tid);
-  const rows = await findAlerts(tx, { status: "OPEN", ...alertScope(req) }, 200);
+  const rows = await findAlerts(tx, { status: "OPEN", ...alertScope(req) }, ALL_OPEN);
   const out: { key: string; severity: "critical" | "warning"; title: string; detail: string; href: string; count?: number }[] = [];
   const mine = rows.filter((a) => isMine(a, me));
   const words = (f: string | null) => (f ? ` (${f.toLowerCase().replace("_", " ")})` : "");

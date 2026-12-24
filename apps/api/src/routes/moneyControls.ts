@@ -4,7 +4,8 @@ import { advanceRefundInput, chequeInput, discountApprovalInput, moneySettingsIn
 import { withTenant, type PrismaClient } from "@hms/db";
 import { ceilingFor, DEFAULT_CEILING, getMoneySettings, saveMoneySettings } from "@hms/db/money";
 import { authorize, hasPermission, inScope, need } from "../authz";
-import { createPatientAdvance, dueOn, istDay, recordPayment } from "../billing";
+import { createPatientAdvance, istDay, recordPayment } from "../billing";
+import { whoPays, withPatientDue } from "../credits";
 import { companyRef, decideCheque, refundAdvance } from "../deposits";
 import { percentOff } from "../discounts";
 import { staff, staffGuard, todayIst } from "../guards";
@@ -158,8 +159,8 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
     const { status } = z.object({ status: z.enum(["OPEN", "RESOLVED"]).default("OPEN") }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       const list = await tx.unmatchedPayment.findMany({ where: { ...inScope(req), status }, include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, invoice: { select: { id: true, invoiceNo: true, status: true } }, advance: { select: { receiptNo: true } } }, orderBy: { receivedAt: status === "OPEN" ? "asc" : "desc" }, take: 100 });
-      const open = status === "OPEN" ? await tx.invoice.findMany({ where: { ...inScope(req), patientId: { in: list.map((u) => u.patientId).filter(Boolean) as string[] }, status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, invoiceNo: true, patientId: true, totalPaise: true, paidPaise: true, creditedPaise: true }, orderBy: { createdAt: "asc" } }) : [];
-      return list.map((u) => ({ ...u, openBills: open.filter((i) => i.patientId === u.patientId).map((i) => ({ id: i.id, invoiceNo: i.invoiceNo, duePaise: dueOn(i) })) }));
+      const open = status === "OPEN" ? (await withPatientDue(tx, await tx.invoice.findMany({ where: { ...inScope(req), patientId: { in: list.map((u) => u.patientId).filter(Boolean) as string[] }, status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, invoiceNo: true, patientId: true, totalPaise: true, paidPaise: true, creditedPaise: true }, orderBy: { createdAt: "asc" } }))).filter((i) => i.duePaise > 0) : [];
+      return list.map((u) => ({ ...u, openBills: open.filter((i) => i.patientId === u.patientId).map((i) => ({ id: i.id, invoiceNo: i.invoiceNo, duePaise: i.duePaise })) }));
     });
     const who = await names(rows.map((r) => r.resolvedBy));
     return rows.map((r) => ({ ...r, resolvedByName: r.resolvedBy ? who.get(r.resolvedBy) ?? null : null }));
@@ -186,7 +187,7 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
       let appliedPaise = 0, paymentId: string | undefined, advanceId: string | undefined;
       if (target) {
         const now = await tx.invoice.findUniqueOrThrow({ where: { id: target.id } });
-        appliedPaise = ["VOID", "REFUNDED"].includes(now.status) ? 0 : Math.min(u.amountPaise, dueOn(now));
+        appliedPaise = ["VOID", "REFUNDED"].includes(now.status) ? 0 : Math.min(u.amountPaise, (await whoPays(tx, now)).patientDuePaise);
         if (appliedPaise <= 0) throw httpError(409, `Nothing is due on ${now.invoiceNo}`);
         if (appliedPaise < u.amountPaise && !patientId) throw httpError(409, `${now.invoiceNo} needs only ${rs(appliedPaise)}, and there is no patient record to keep the rest for`);
         paymentId = (await recordPayment(tx, tenantId, target.id, { amountPaise: appliedPaise, method, reference: u.gatewayPaymentId, externalId: u.gatewayPaymentId, receivedBy: sub })).id;

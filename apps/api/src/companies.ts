@@ -6,7 +6,7 @@ import { CLAIM_OVER, lockInvoice, receiveFromPayer, rupees } from "./credits";
 import { dueOn } from "./billing";
 import { today } from "./claims";
 import { companyRef } from "./deposits";
-import { getMoneySettings } from "./money";
+import { getMoneySettings, lockPatientMoney } from "./money";
 import { paperNumber } from "./tax";
 import { httpError } from "./util";
 
@@ -49,6 +49,8 @@ export async function contractLines(tx: TenantTx, accountId: string, lines: Comp
 /** Puts a company's part of a bill on its account. The bill keeps its total and stays the only record of revenue. */
 export async function billToCompany(tx: TenantTx, req: FastifyRequest, o: { accountId: string; invoiceId: string; memberId?: string; sharePaise?: number; sharePercent?: number; letterNo?: string; letterDocumentId?: string; overrideReason?: string }) {
   const tenantId = (req.user as { tid: string }).tid, by = (req.user as { sub: string }).sub;
+  // The patient's money first, as everywhere: a payment being taken at the desk must not use up the part the company is about to take.
+  await lockPatientMoney(tx, tenantId, (await tx.invoice.findFirst({ where: { id: o.invoiceId }, select: { patientId: true } }))?.patientId);
   await lockInvoice(tx, o.invoiceId);
   const a = await lockAccount(tx, o.accountId);
   if (!a.payer.active) throw httpError(409, `${a.payer.name} is switched off in your payer list`);

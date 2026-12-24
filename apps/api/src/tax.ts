@@ -192,7 +192,8 @@ export async function issueCreditNote(tx: TenantTx, o: {
   // Two refunds at the same moment take turns, so together they cannot credit more than the bill.
   await tx.$executeRaw`SELECT 1 FROM hms.invoices WHERE id = ${o.invoiceId}::uuid FOR UPDATE`;
   const inv = await tx.invoice.findUniqueOrThrow({ where: { id: o.invoiceId }, include: { lines: { orderBy: { id: "asc" }, include: { creditLines: true } }, branch: { select: { id: true, code: true } }, tenant: { select: { slug: true } } } });
-  if (o.kind === "VOID" && inv.taxPaise === 0) return null;
+  // A bill without tax simply drops out of the figures when it is cancelled, unless part of it was credited before: then the rest is credited too.
+  if (o.kind === "VOID" && inv.taxPaise === 0 && !inv.lines.some((l) => l.creditLines.length)) return null;
   const issuer = await issuerOf(tx, o.tenantId, inv.branchId);
   const seller = (inv.seller as Seller | null) ?? issuer.seller;
   if (inv.docType === "RECEIPT" || !["REGISTERED", "COMPOSITION"].includes(seller.status) || (inv.docType === "INVOICE" && inv.taxPaise === 0)) return null;

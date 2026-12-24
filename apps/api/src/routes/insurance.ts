@@ -450,12 +450,11 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
   app.post("/insurance/claims/:id/deductions/:deductionId/decide", { ...write, config: { care: "continue" } }, async (req, reply) => {
     const p = z.object({ id: z.string().uuid(), deductionId: z.string().uuid() }).parse(req.params);
     const i = z.object({ bearer: z.enum(["PATIENT", "WRITE_OFF"]), amountPaise: paise.min(1).optional(), reason: text(200).min(3, "Say why") }).parse(req.body);
-    if (i.bearer === "WRITE_OFF") {
-      await need(req, "insurance:writeoff", { amountPaise: i.amountPaise ?? 0 });
-    }
+    const allowed = i.bearer === "WRITE_OFF" ? (amountPaise: number) => need(req, "insurance:writeoff", { amountPaise }) : undefined;
+    await allowed?.(i.amountPaise ?? 0);
     return once(db, req, reply, 200, async (tx) => {
       const c = await lockClaim(tx, p.id, req.access!.branchIds);
-      await decideDeduction(tx, c, { deductionId: p.deductionId, ...i, by: staff(req).sub });
+      await decideDeduction(tx, c, { deductionId: p.deductionId, ...i, by: staff(req).sub, allowed });
       if (i.bearer === "WRITE_OFF") await audit(tx, req, "claim.write_off", "claim", c.id, { claimNo: c.claimNo, amountPaise: i.amountPaise ?? null, reason: i.reason });
       return { decided: true };
     });

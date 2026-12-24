@@ -78,8 +78,9 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       const supplier = await tx.supplier.findUnique({ where: { id } });
       if (!supplier) throw httpError(404, "Supplier not found");
       const grns = await tx.goodsReceipt.findMany({ where: { supplierId: id }, orderBy: { createdAt: "desc" }, take: 50 });
+      const all = await tx.goodsReceipt.aggregate({ where: { supplierId: id }, _sum: { totalPaise: true, paidPaise: true } }); // what is owed counts every bill, not only the ones listed
       const payments = await tx.supplierPayment.findMany({ where: { supplierId: id }, orderBy: { paidAt: "desc" }, take: 50 });
-      return { supplier, grns, payments, duePaise: grns.reduce((a, g) => a + g.totalPaise - g.paidPaise, 0) };
+      return { supplier, grns, payments, duePaise: (all._sum.totalPaise ?? 0) - (all._sum.paidPaise ?? 0) };
     });
   });
 

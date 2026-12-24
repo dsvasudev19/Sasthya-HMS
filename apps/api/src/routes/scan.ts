@@ -102,7 +102,6 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     if (!may(req, "appointments:write")) return { kind: "PATIENT", outcome: "DENIED", tone: "error", title: patient.fullName, message: "You do not have permission to check patients in.", patient: who };
     const { from, to } = dayRange(todayIst());
     const today = await tx.appointment.findMany({ where: { patientId, ...inScope(req), scheduledAt: { gte: from, lt: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } }, include: { doctor: { select: { fullName: true } } }, orderBy: { scheduledAt: "asc" } });
-    const branch = req.access!.allowed.find((b) => b.id === req.access!.branchId)!;
     const prefix = await prefixOf(tenantId);
 
     let target = o.appointmentId ? today.find((a) => a.id === o.appointmentId) : undefined;
@@ -110,6 +109,15 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
       const open = today.filter((a) => a.status === "SCHEDULED");
       if (open.length > 1) return { kind: "PATIENT", outcome: "CHOOSE", tone: "info", title: patient.fullName, message: "More than one appointment today. Tap the right one.", patient: who, choices: open.map((a) => ({ id: a.id, label: `${hm(a.scheduledAt)} · token #${a.tokenNo}`, sub: a.doctor?.fullName ? `Dr ${a.doctor.fullName.replace(/^Dr\.?\s+/i, "")}` : "Any doctor" })) };
       target = open[0] ?? today[0];
+    }
+    // Someone looking at every branch at once may scan a visit of any of them: the bill belongs to the branch of the visit.
+    const branch = req.access!.allowed.find((b) => b.id === (target?.branchId ?? req.access!.branchId))!;
+    if (target) {
+      // Held and read again: the desk may be cancelling this visit at the same moment.
+      await tx.$queryRaw`SELECT id FROM hms.appointments WHERE id = ${target.id}::uuid FOR UPDATE`;
+      const now = await tx.appointment.findUniqueOrThrow({ where: { id: target.id }, select: { status: true } });
+      if (!["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"].includes(now.status)) throw httpError(409, "This visit was just closed at another desk. Scan again.");
+      target = { ...target, status: now.status };
     }
 
     if (target?.status === "CHECKED_IN" || target?.status === "IN_PROGRESS") {

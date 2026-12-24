@@ -192,6 +192,9 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     const tenantId = staff(req).tid;
     const o = await db.userAccessOverride.findFirst({ where: { id: oid, identityId: id, tenantId } });
     if (!o) throw httpError(404, "Exception not found");
+    if (id === staff(req).sub) throw httpError(409, "You cannot change your own access");
+    // Taking a "not allowed" away gives the permission back, so the same rule holds as for giving it.
+    if (o.effect === "REVOKE") for (const p of expandPermissions([o.permission])) if (!can(req.access!.permissions, p)) throw httpError(403, `You cannot give back ${p} because you do not have it`);
     await db.userAccessOverride.delete({ where: { id: oid } });
     clearAuthzCache(tenantId);
     await logAccess(db, tenantId, staff(req).sub, "access.override.remove", oid, { person: id, permission: o.permission, effect: o.effect });

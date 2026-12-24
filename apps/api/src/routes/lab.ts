@@ -15,7 +15,7 @@ import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { inUse, noteView } from "../patients";
 import { reportReady } from "../notify";
-import { releaseForVoid } from "../credits";
+import { releaseForVoid, whoPays } from "../credits";
 import { once } from "../idempotency";
 import { releaseUses } from "../packages";
 import { issueCreditNote } from "../tax";
@@ -215,7 +215,8 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
         const who = await others(o.branchId);
         throw httpError(409, `You entered a result on this order, so someone else has to verify it. ${who.length ? `Ask ${who.slice(0, 4).join(", ")}.` : "Nobody else here can: the owner can give someone the Pathologist role, or allow one person to do both in the laboratory settings."}`, { code: "SAME_PERSON" });
       }
-      if (o.invoice && o.invoice.status !== "PAID") {
+      // What a company pays later is not the patient's to pay, and their report does not wait for it.
+      if (o.invoice && o.invoice.status !== "PAID" && (["VOID", "REFUNDED"].includes(o.invoice.status) || (await whoPays(tx, o.invoice)).patientDuePaise > 0)) {
         if (force) await need(req, "lab:release_override");
         if (!(force && may(req, "lab:release_override"))) throw httpError(409, "The bill is not paid yet. Collect payment before releasing the report.");
         await audit(tx, req, "lab.release_unpaid", "lab_order", o.id);

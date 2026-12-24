@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import { enqueueManual } from "@hms/notifications";
+import { enqueue } from "@hms/notifications";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { ymdSchema } from "@hms/contracts";
@@ -8,7 +8,7 @@ import { hasPermission, inScope, may, need } from "../authz";
 import { withPatientDue } from "../credits";
 import { admissionCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
-import { featureGate } from "../gates";
+import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { interimBillPdf } from "../interimBillPdf";
@@ -113,7 +113,9 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       const b = await tx.bed.findFirst({ where: { id, ward: { ...inScope(req) } } });
       if (!b) throw httpError(404, "Bed not found");
       if (b.status === "OCCUPIED") throw httpError(409, "A patient is in this bed");
-      return tx.bed.update({ where: { id }, data: input });
+      // Asked again in the change itself: a patient may have been given this bed since it was read.
+      if ((await tx.bed.updateMany({ where: { id, status: { not: "OCCUPIED" } }, data: input })).count === 0) throw httpError(409, "A patient is in this bed");
+      return tx.bed.findUniqueOrThrow({ where: { id } });
     });
   });
 
@@ -204,8 +206,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const input = z.object({ bedId: z.string().uuid(), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const a = await tx.admission.findFirst({ where: { id, ...inScope(req) } });
-      if (!a) throw httpError(404, "Admission not found");
+      const a = await lockAdmission(tx, id, req.access!.branchIds); // a discharge at the same moment goes first or waits
       if (a.status !== "ADMITTED") throw httpError(409, "This admission is closed");
       if (a.bedId === input.bedId) throw httpError(400, "The patient is already in that bed");
       const bed = await tx.bed.findFirst({ where: { id: input.bedId, active: true, ward: { ...inScope(req), active: true } }, include: { ward: true } });
@@ -232,6 +233,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     if (!mayBill && (input.extraCharges.length || input.discountPaise || input.payment || input.company)) throw httpError(403, "Charges, discounts and payments are added by the billing desk. Discharge the patient without them; the desk will prepare the final bill.");
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true, name: true } });
+    const asksFeedback = featuresOf(await tenantInfo(db, tenantId)).includes("feedback");
     return once(db, req, reply, 200, async (tx) => {
       const a = await lockAdmission(tx, id, req.access!.branchIds);
       if (a.status !== "ADMITTED") throw httpError(409, "This patient has already been discharged");
@@ -247,11 +249,11 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       }
       await audit(tx, tenantId, staff(req).sub, "ipd.discharge", id, { type: input.type, billedPaise: bill?.invoice?.totalPaise ?? 0 });
       // Ask how it went, a day later in spirit: the link is sent now and works whenever they open it.
-      if (input.type !== "DEATH") {
+      if (input.type !== "DEATH" && asksFeedback) {
         const token = randomBytes(12).toString("base64url");
-        await tx.feedback.create({ data: { tenantId, branchId: a.branchId, patientId: a.patientId, token, context: "ADMISSION", doctorId: a.doctorId } });
+        const f = await tx.feedback.create({ data: { tenantId, branchId: a.branchId, patientId: a.patientId, token, context: "ADMISSION", doctorId: a.doctorId } });
         const base = (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173").replace(/\/$/, "");
-        await enqueueManual(tx, { tenantId, patientId: a.patientId, text: `We hope you are recovering well. Please tell us how your stay at ${tenant.name} was: ${base}/f/${tenantId}/${token}` });
+        await enqueue(tx, { tenantId, patientId: a.patientId, template: "FEEDBACK", dedupeKey: `feedback:${f.id}`, vars: () => ({ hospital: tenant.name, link: `${base}/f/${tenantId}/${token}` }) });
       }
       return { admission: await tx.admission.findUniqueOrThrow({ where: { id } }), invoice: bill?.invoice ?? null, settled: bill?.settled ?? [], outstandingPaise: await owed(tx, a.patientId) };
     });

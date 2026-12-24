@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { enqueueManual } from "@hms/notifications";
+import { enqueue } from "@hms/notifications";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
@@ -26,7 +26,7 @@ export default async function feedbackRoutes(app: FastifyInstance, { db }: { db:
       const token = randomBytes(12).toString("base64url");
       const f = await tx.feedback.create({ data: { tenantId, branchId: req.access!.branchId, patientId: i.patientId, token, context: i.context, doctorId: i.doctorId } });
       const url = `${publicUrl()}/f/${tenantId}/${token}`;
-      const sent = i.send ? await enqueueManual(tx, { tenantId, patientId: i.patientId, text: `Thank you for visiting ${tenant.name}. Tell us how we did, it takes 10 seconds: ${url}` }) : false;
+      const sent = i.send ? await enqueue(tx, { tenantId, patientId: i.patientId, template: "FEEDBACK", dedupeKey: `feedback:${f.id}`, vars: () => ({ hospital: tenant.name, link: url }) }) : false;
       return { id: f.id, url, sent };
     }));
   });

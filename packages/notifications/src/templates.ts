@@ -1,7 +1,7 @@
 export type Language = "en" | "hi";
 export const LANGUAGES: { code: Language; label: string }[] = [{ code: "en", label: "English" }, { code: "hi", label: "हिन्दी" }];
 
-export type TemplateName = "APPOINTMENT_CONFIRMED" | "APPOINTMENT_REMINDER" | "FOLLOWUP_REMINDER" | "CARD_EXPIRY" | "REPORT_READY" | "TELE_READY" | "MANUAL" | AccountTemplate;
+export type TemplateName = "APPOINTMENT_CONFIRMED" | "APPOINTMENT_REMINDER" | "FOLLOWUP_REMINDER" | "CARD_EXPIRY" | "REPORT_READY" | "TELE_READY" | "PAYMENT_LINK" | "FEEDBACK" | "MANUAL" | AccountTemplate;
 
 /** About a person's own sign-in. Sent at once and never put in a hospital's message log, because most of them carry a code or a link. */
 export type AccountTemplate = "OTP" | "INVITE" | "RESET_CODE" | "RESET_LINK" | "CONTACT_CODE" | "PASSWORD_CHANGED" | "CONTACT_CHANGED";
@@ -37,6 +37,14 @@ export const TEMPLATES: Record<Exclude<TemplateName, "MANUAL">, Record<Language,
     en: "{hospital}: Hi {name}, Dr {doctor} is ready for your video consultation. Open the Swasthya app, go to Appointments and tap Join.",
     hi: "{hospital}: नमस्ते {name}, डॉ. {doctor} आपके वीडियो परामर्श के लिए तैयार हैं। स्वास्थ्य ऐप खोलें, अपॉइंटमेंट में जाकर Join दबाएँ।",
   },
+  PAYMENT_LINK: {
+    en: "{hospital}: Hi {name}, your bill {billNo} of Rs {amount} can be paid online at {link}",
+    hi: "{hospital}: नमस्ते {name}, आपके बिल {billNo} के Rs {amount} यहाँ ऑनलाइन जमा करें: {link}",
+  },
+  FEEDBACK: {
+    en: "{hospital}: Hi {name}, thank you for coming to us. Tell us how it went, it takes 10 seconds: {link}",
+    hi: "{hospital}: नमस्ते {name}, हमारे यहाँ आने के लिए धन्यवाद। आपका अनुभव कैसा रहा, 10 सेकंड में बताएँ: {link}",
+  },
   OTP: {
     en: "Your Swasthya code is {code}. It is valid for 5 minutes. Do not share it with anyone.",
     hi: "आपका स्वास्थ्य कोड {code} है। यह 5 मिनट तक मान्य है। इसे किसी से साझा न करें।",
@@ -68,7 +76,7 @@ export const TEMPLATES: Record<Exclude<TemplateName, "MANUAL">, Record<Language,
 };
 
 /** Reminder-type messages respect a patient's opt-out; confirmations, report alerts and OTPs do not. */
-export const OPT_OUT_APPLIES: TemplateName[] = ["APPOINTMENT_REMINDER", "FOLLOWUP_REMINDER", "CARD_EXPIRY"];
+export const OPT_OUT_APPLIES: TemplateName[] = ["APPOINTMENT_REMINDER", "FOLLOWUP_REMINDER", "CARD_EXPIRY", "FEEDBACK"];
 
 export function render(template: Exclude<TemplateName, "MANUAL">, language: string, vars: Record<string, string | number>): string {
   const lang: Language = language === "hi" ? "hi" : "en";
