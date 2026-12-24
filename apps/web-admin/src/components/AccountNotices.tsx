@@ -77,6 +77,7 @@ function AccountState() {
 }
 
 const HOW: Record<string, string> = {
+  icu: 'The charts of patients who are in intensive care can still be written and finished. New beds, checklists and devices need the module.',
   ipd: 'Patients already admitted can be nursed, moved and discharged, and a patient in the emergency department can always be admitted. Planned admissions and new wards need the module.',
   emergency: 'Emergencies can still be registered, treated, admitted and discharged.',
   ot: 'Booked surgeries can be moved, started and completed, and a patient already in a bed can be booked. Other bookings need the module.',

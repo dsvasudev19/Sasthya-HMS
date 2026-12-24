@@ -10,7 +10,7 @@ import { fmtDate } from '../../lib/format'
 import { localInput, post, refreshStay, when, type Adm } from './care'
 
 interface Entry { id: string; direction: 'IN' | 'OUT'; kind: string; ml: number; at: string; note: string | null; by: string | null; corrected: { reason: string; was: number } | null }
-interface Day { day: string; from: string; to: string; startsAt: number; entries: Entry[]; inMl: number; outMl: number; balanceMl: number; days: { day: string; inMl: number; outMl: number }[] }
+interface Day { day: string; from: string; to: string; startsAt: number; entries: Entry[]; inMl: number; outMl: number; balanceMl: number; infusedMl?: number; days: { day: string; inMl: number; outMl: number }[] }
 const KIND: Record<string, string> = { ORAL: 'By mouth', IV: 'IV fluid', BLOOD: 'Blood or plasma', TUBE_FEED: 'Tube feed', URINE: 'Urine', VOMIT: 'Vomit', DRAIN: 'Drain', STOOL: 'Loose stool', ASPIRATE: 'Aspirate', OTHER: 'Other' }
 const KINDS = { IN: ['ORAL', 'IV', 'BLOOD', 'TUBE_FEED', 'OTHER'], OUT: ['URINE', 'VOMIT', 'DRAIN', 'STOOL', 'ASPIRATE', 'OTHER'] } as const
 const ml = (n: number) => `${n.toLocaleString('en-IN')} ml`
@@ -31,6 +31,7 @@ export default function Fluids({ a }: { a: Adm }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-1"><button aria-label="The day before" className="rounded-lg p-2.5 text-muted hover:bg-surface hover:text-ink" onClick={() => setDay(shift(d.day, -1))}><ChevronLeft size={18} /></button><span className="min-w-28 text-center text-sm font-semibold">{now ? 'Today' : fmtDate(d.day)}</span><button aria-label="The day after" disabled={now} className="rounded-lg p-2.5 text-muted hover:bg-surface hover:text-ink disabled:opacity-30" onClick={() => setDay(shift(d.day, 1))}><ChevronRight size={18} /></button><span className="ml-2 text-xs text-muted">From {hour(d.startsAt)} to {hour(d.startsAt)} the next day</span></div>
       <dl className="grid grid-cols-3 gap-3 text-center">{([['In', ml(d.inMl)], ['Out', ml(d.outMl)], ['Balance', signed(d.balanceMl)]] as const).map(([l, v]) => <div key={l} className="rounded-2xl p-4 ring-1 ring-line"><dt className="text-xs text-muted">{l}</dt><dd className="mt-1 text-xl font-semibold tabular-nums">{v}</dd></div>)}</dl>
+      {!!d.infusedMl && <p className="text-sm text-muted">{ml(d.infusedMl)} of what went in came from infusions, worked out from their rates on the intensive care chart. Do not write it down again here.</p>}
       {record && now && (
         <form className="space-y-3 rounded-2xl bg-surface p-4 text-sm" onSubmit={(e) => { e.preventDefault(); if (n >= 1 && n <= 10_000 && !save.isPending) save.mutate() }}>
           <div className="flex flex-wrap gap-2" role="group" aria-label="In or out">{([['IN', 'In'], ['OUT', 'Out']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={dir === k} className={clsx(chip(dir === k), 'min-w-20')} onClick={() => { setDir(k); setKind(KINDS[k][0]) }}>{l}</button>)}<span className="mx-1 w-px self-stretch bg-line" />{KINDS[dir].map((k) => <button key={k} type="button" aria-pressed={kind === k} className={chip(kind === k)} onClick={() => setKind(k)}>{KIND[k]}</button>)}</div>

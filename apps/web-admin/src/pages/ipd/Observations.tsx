@@ -1,3 +1,4 @@
+import { FIELD } from '@hms/clinical-safety/icu'
 import { news2, NO_SCORE, PARAMETERS, RESPONSE, whyNoScore, type Level, type Parameter, type Points } from '@hms/clinical-safety/news2'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
@@ -108,18 +109,26 @@ export function ReadingsModal({ a, plan, fix, onClose }: { a: Adm; plan: PlanInf
   )
 }
 
+/** "MAP 58 mmHg, below 65". */
+export const crossedText = (c: { field: string; side: 'LOW' | 'HIGH'; value: number; limit: number }) => { const f = FIELD.get(c.field); return `${f?.label ?? c.field} ${c.value}${f?.unit ? ` ${f.unit}` : ''}, ${c.side === 'LOW' ? 'below' : 'above'} ${c.limit}` }
+
 /** Someone has to come. It stays here until a person writes what they did. */
-export function AlertBar({ a, alert, points }: { a: Adm; alert: AlertInfo; points?: Score['points'] }) {
+export function AlertBar({ a, alert, points }: { a: { may: Pick<Adm['may'], 'nursingNotes' | 'doctorNotes'> }; alert: AlertInfo; points?: Score['points'] }) {
   const qc = useQueryClient(), [open, setOpen] = useState(false), [text, setText] = useState('')
   const go = useMutation({ mutationFn: () => post(`/ipd/alerts/${alert.id}/acknowledge`, { action: text }), onSuccess: () => { refreshStay(qc); toast('Written down with your name and the time') }, onError: () => refreshStay(qc) })
   const red = PARAMETERS.filter((p) => points?.[p.key] === 3).map((p) => inside(p.label)), hot = alert.level === 4 || alert.overdue
   const may = a.may.nursingNotes || a.may.doctorNotes
   return (
-    <section aria-label="Early-warning alert" className={clsx('rounded-2xl p-4 text-sm ring-1', hot ? 'bg-red-50 text-red-900 ring-red-300' : 'bg-amber-50 text-amber-900 ring-amber-300')}>
+    <section aria-label={alert.kind === 'LIMIT' ? 'Limit alert' : 'Early-warning alert'} className={clsx('rounded-2xl p-4 text-sm ring-1', hot ? 'bg-red-50 text-red-900 ring-red-300' : 'bg-amber-50 text-amber-900 ring-amber-300')}>
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1 basis-72">
-          <p className="text-base font-semibold">Early-warning score {alert.complete ? '' : 'at least '}{alert.score}: this patient needs to be seen{alert.level === 4 ? ' now' : ''}</p>
-          <p className="mt-0.5">{RESPONSE[alert.level].who}{red.length ? ` Scoring 3: ${red.join(', ')}.` : ''}</p>
+          {alert.kind === 'LIMIT' ? <>
+            <p className="text-base font-semibold">{(alert.crossed ?? []).map(crossedText).join('. ')}</p>
+            <p className="mt-0.5">Outside the limit set for this patient. See the patient, then say what you did.</p>
+          </> : <>
+            <p className="text-base font-semibold">Early-warning score {alert.complete ? '' : 'at least '}{alert.score}: this patient needs to be seen{alert.level === 4 ? ' now' : ''}</p>
+            <p className="mt-0.5">{RESPONSE[alert.level].who}{red.length ? ` Scoring 3: ${red.join(', ')}.` : ''}</p>
+          </>}
           <p className="mt-1 text-xs">Raised {inWords(minutesFrom(alert.since))} ago.{alert.reminders ? ` Nobody has answered. Everyone on the ward has been told ${alert.reminders === 1 ? 'again' : `${alert.reminders} more times`}.` : ''}</p>
         </div>
         {may && !open && <Button variant={hot ? 'danger' : 'primary'} onClick={() => setOpen(true)}>Say what you did</Button>}

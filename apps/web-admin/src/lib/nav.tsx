@@ -1,10 +1,10 @@
-import { BarChart3, BedDouble, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, FileText, FlaskConical, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ScanLine, Scissors, Settings as SettingsIcon, Shield, Siren, Star, Tv, UserCog, Users, Video } from 'lucide-react'
+import { BarChart3, BedDouble, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, FileText, FlaskConical, Gauge, HeartPulse, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ScanLine, Scissors, Settings as SettingsIcon, Shield, Siren, Star, Tv, UserCog, Users, Video } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
 import { viewsFor } from './workspace'
 
-export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean }
+export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** In no plan: switched on per hospital, and not mentioned where it is off. */ optional?: boolean; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean }
 /** What a pharmacy on its own uses outside its own workspace. */
 export const PHARMACY_PAGES = ['/staff', '/settings', '/security']
 /** Every page of the app, once. The menu and the search box are both made from this list, so a page cannot be in one and missing from the other. */
@@ -21,6 +21,7 @@ const GROUPS: { title: string; items: Page[] }[] = [
   { title: 'Care', items: [
     { to: '/emergency', label: 'Emergency', icon: <Siren size={18} />, feature: 'emergency', words: 'er casualty triage' },
     { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd', words: 'ipd wards beds admission discharge' },
+    { to: '/icu', label: 'Intensive care', icon: <HeartPulse size={18} />, feature: 'icu', optional: true, words: 'icu ccu critical ventilator monitor flowsheet sofa infusion' },
     { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot', words: 'ot surgery operation' },
     { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab', words: 'tests samples results reports' },
     { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy', words: 'medicines stock counter' },
