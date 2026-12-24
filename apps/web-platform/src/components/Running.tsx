@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { DatabaseBackup, FileArchive, RotateCw, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Button, Load, Notice, Pill, Problem } from '@hms/ui-web'
+import { Button, Empty, Load, Notice, Pill, Problem, Table, toast } from '@hms/ui-web'
 import { api } from '../lib/api'
 
 interface Backup { at: string; ok: boolean; seconds: number; sizeBytes: number | null; artifact: string | null; details: { error?: string; problems?: string[]; backupMade?: string; tables?: number; rows?: number } | null }
@@ -22,17 +22,16 @@ const JOB: Record<string, string> = {
   'lab-escalation': 'Critical lab results nobody has answered', push: 'Phone notifications', 'push-receipts': 'Phone notification receipts', reminders: 'Finding reminders to send', messages: 'Sending messages',
   reports: 'Scheduled reports', subscription: 'Trials and overdue subscriptions', 'platform-invoices': 'Monthly subscription invoices', 'kept-answers': 'Clearing kept answers to repeated requests', housekeeping: 'Clearing old records',
 }
-const STATE = { alive: ['Working', 'bg-brand-100 text-brand-700'], lost: ['Not answering', 'bg-red-100 text-red-700'], stopped: ['Stopped', 'bg-stone-200 text-stone-700'] } as const
+const STATE = { alive: ['Working', 'bg-brand-100 text-brand-700'], lost: ['Not answering', 'bg-red-100 text-red-700'], stopped: ['Stopped', 'bg-surface text-muted ring-1 ring-line'] } as const
 const ago = (iso: string | null) => {
   if (!iso) return 'never'
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000)
-  return s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172_800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86_400)} days ago`
+  return s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 172_800 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86_400)} days ago`
 }
 const size = (b: number | null) => (b === null ? '' : b < 1e6 ? `${Math.max(1, Math.round(b / 1e3))} KB` : b < 1e9 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1e9).toFixed(2)} GB`)
 const days = (iso: string | undefined) => (iso ? (Date.now() - new Date(iso).getTime()) / 86_400_000 : Infinity)
 
-const Box = ({ title, note, children }: { title: string; note?: string; children: ReactNode }) => <section className="space-y-3"><div><h2 className="text-lg font-semibold">{title}</h2>{note && <p className="text-sm text-muted">{note}</p>}</div>{children}</section>
-const Table = ({ heads, children }: { heads: string[]; children: ReactNode }) => <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{heads.map((h, i) => <th key={i} className="px-4 py-3">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{children}</tbody></table></div>
+const Box = ({ title, note, children }: { title: string; note?: string; children: ReactNode }) => <section className="space-y-3"><div><h2 className="font-semibold">{title}</h2>{note && <p className="text-sm text-muted">{note}</p>}</div>{children}</section>
 
 function BackupCard({ icon, title, limit, b, never }: { icon: ReactNode; title: string; /** Older than this many days is late. */ limit: number; b: { last: Backup | null; lastGood: Backup | null }; never: string }) {
   const good = b.lastGood, failed = b.last && !b.last.ok, late = days(good?.at) > limit
@@ -61,8 +60,8 @@ export default function RunningPanel() {
   const q = useRunning()
   const f = useQuery({ queryKey: ['system-failures'], queryFn: () => api<Failures>('/platform/system/failures'), refetchInterval: 60_000 })
   const done = () => { void qc.invalidateQueries({ queryKey: ['system'] }); void qc.invalidateQueries({ queryKey: ['system-failures'] }) }
-  const job = useMutation({ mutationFn: (b: { job: string; scope: string }) => api('/platform/system/jobs/retry', { method: 'POST', body: JSON.stringify(b) }), onSuccess: done })
-  const send = useMutation({ mutationFn: (tenantId: string) => api<{ queued: number }>('/platform/system/messages/retry', { method: 'POST', body: JSON.stringify({ tenantId }) }), onSuccess: done })
+  const job = useMutation({ mutationFn: (b: { job: string; scope: string }) => api('/platform/system/jobs/retry', { method: 'POST', body: JSON.stringify(b) }), onSuccess: () => { toast('It runs again within a minute'); done() } })
+  const send = useMutation({ mutationFn: (tenantId: string) => api<{ queued: number }>('/platform/system/messages/retry', { method: 'POST', body: JSON.stringify({ tenantId }) }), onSuccess: (r) => { toast(`${r.queued} message${r.queued === 1 ? '' : 's'} will be sent again`); done() } })
   return (
     <Load q={q} what="The background work">{(d) => {
       const alive = d.workers.filter((w) => w.state === 'alive').length, sick = d.jobs.filter((j) => j.failing > 0 || j.overdueSeconds > 1800)
@@ -78,28 +77,27 @@ export default function RunningPanel() {
             </div>
           </Box>
           <Box title="Background workers" note={`${d.queue.due} message${d.queue.due === 1 ? '' : 's'} due now${d.queue.due ? `, the oldest for ${Math.ceil(d.queue.oldestSeconds / 60)} min` : ''} · ${d.queue.waiting} waiting for their time · ${d.queue.pushDue} phone notification${d.queue.pushDue === 1 ? '' : 's'} due`}>
-            {d.workers.length === 0 ? <p className="rounded-2xl bg-surface py-8 text-center text-sm text-muted">No worker has run in the last day.</p> : (
-              <Table heads={['Worker', 'State', 'Last seen', 'Sends with', 'Running now']}>{d.workers.map((w) => (
-                <tr key={w.id}><td className="px-4 py-3 font-medium">{w.host}<div className="text-xs font-normal text-muted">since {new Date(w.startedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{w.version ? ` · ${w.version}` : ''}</div></td>
-                  <td className="px-4 py-3"><Pill className={STATE[w.state][1]}>{STATE[w.state][0]}</Pill></td><td className="whitespace-nowrap px-4 py-3 text-muted">{ago(w.lastSeenAt)}</td><td className="px-4 py-3 text-muted">{w.provider ?? '-'}</td><td className="px-4 py-3 text-muted">{w.running}</td></tr>
+            {d.workers.length === 0 ? <Empty>No worker has run in the last day.</Empty> : (
+              <Table label="Background workers" head={['Worker', 'State', 'Last seen', 'Sends messages with', { label: 'Running now', right: true }]}>{d.workers.map((w) => (
+                <tr key={w.id}><td className="font-medium">{w.host}<div className="text-xs font-normal text-muted">since {new Date(w.startedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{w.version ? ` · ${w.version}` : ''}</div></td>
+                  <td><Pill className={STATE[w.state][1]}>{STATE[w.state][0]}</Pill></td><td className="whitespace-nowrap text-muted">{ago(w.lastSeenAt)}</td><td className="text-muted">{w.provider ?? '-'}</td><td className="text-muted">{w.running}</td></tr>
               ))}</Table>
             )}
           </Box>
-          <Box title="Work done in the background" note={sick.length ? undefined : 'Everything is on time.'}>
-            {d.jobs.length === 0 ? <p className="rounded-2xl bg-surface py-8 text-center text-sm text-muted">Nothing has run yet.</p> : (
-              <Table heads={['Work', 'Last success', 'State']}>{d.jobs.map((j) => (
-                <tr key={j.job}><td className="px-4 py-3 font-medium">{JOB[j.job] ?? j.job}</td><td className="whitespace-nowrap px-4 py-3 text-muted">{ago(j.lastSuccessAt)}</td>
-                  <td className="px-4 py-3">{j.failing > 0 ? <Pill className="bg-red-100 text-red-700">Failing{j.scopes > 1 ? ` for ${j.failing} of ${j.scopes} hospitals` : ''}</Pill> : j.overdueSeconds > 1800 ? <Pill className="bg-amber-100 text-amber-800">{Math.round(j.overdueSeconds / 60)} min late</Pill> : <Pill className="bg-brand-100 text-brand-700">On time</Pill>}{j.lastError && <p className="mt-1 max-w-xl break-words text-xs text-muted">{j.lastError}</p>}</td></tr>
+          <Box title="Work done in the background" note={sick.length || !d.jobs.length ? undefined : 'Everything is on time.'}>
+            {d.jobs.length === 0 ? <Empty>Nothing has run yet.</Empty> : (
+              <Table label="Work done in the background" dense head={['Work', 'Last done', 'State']}>{d.jobs.map((j) => (
+                <tr key={j.job}><td className="font-medium">{JOB[j.job] ?? j.job}</td><td className="whitespace-nowrap text-muted">{ago(j.lastSuccessAt)}</td>
+                  <td>{j.failing > 0 ? <Pill className="bg-red-100 text-red-700">Failing{j.scopes > 1 ? ` for ${j.failing} of ${j.scopes} hospitals` : ''}</Pill> : j.overdueSeconds > 1800 ? <Pill className="bg-amber-100 text-amber-800">{Math.round(j.overdueSeconds / 60)} min late</Pill> : <Pill className="bg-brand-100 text-brand-700">On time</Pill>}{j.lastError && <p className="mt-1 max-w-xl break-words text-xs text-muted">{j.lastError}</p>}</td></tr>
               ))}</Table>
             )}
           </Box>
           <Load q={f} what="The list of what failed">{(x) => (x.jobs.length || hospitals.length) ? (
             <Box title="Needs a push" note="Fix the cause first, for example the SMS account. Work that failed is tried again by itself, later each time. Messages that were given up stay so until someone sends them again.">
               <Problem error={job.error ?? send.error} />
-              {send.data && <p role="status" className="text-sm text-brand-700">{send.data.queued} message{send.data.queued === 1 ? '' : 's'} will be sent again.</p>}
-              <Table heads={['Hospital', 'What', 'Why', '']}>
-                {x.jobs.map((j) => <tr key={j.job + j.scope}><td className="px-4 py-3 font-medium">{j.hospital ?? 'All hospitals'}</td><td className="px-4 py-3">{JOB[j.job] ?? j.job}<div className="text-xs text-muted">failed {j.failures} times, last {ago(j.lastErrorAt)}</div></td><td className="max-w-md break-words px-4 py-3 text-xs text-muted">{j.lastError}</td><td className="px-4 py-3 text-right"><Button variant="ghost" className="!px-3 !py-1.5 !text-xs" disabled={job.isPending} onClick={() => job.mutate({ job: j.job, scope: j.scope })}><RotateCw size={14} /> Try now</Button></td></tr>)}
-                {hospitals.map((m) => <tr key={m.tenantId}><td className="px-4 py-3 font-medium">{m.hospital}</td><td className="px-4 py-3">{m.failed24h} message{m.failed24h === 1 ? '' : 's'} given up in the last day</td><td className="max-w-md break-words px-4 py-3 text-xs text-muted">{m.error}</td><td className="px-4 py-3 text-right"><Button variant="ghost" className="!px-3 !py-1.5 !text-xs" disabled={send.isPending} onClick={() => send.mutate(m.tenantId)}><RotateCw size={14} /> Send again</Button></td></tr>)}
+              <Table label="Needs a push" head={['Hospital', 'What', 'Why', { label: '', sr: 'Actions' }]}>
+                {x.jobs.map((j) => <tr key={j.job + j.scope}><td className="font-medium">{j.hospital ?? 'All hospitals'}</td><td>{JOB[j.job] ?? j.job}<div className="text-xs text-muted">failed {j.failures} times, last {ago(j.lastErrorAt)}</div></td><td className="max-w-md break-words text-xs text-muted">{j.lastError}</td><td className="text-right"><Button variant="ghost" className="!px-3 !py-1.5 !text-xs" disabled={job.isPending} onClick={() => job.mutate({ job: j.job, scope: j.scope })}><RotateCw size={14} /> Try now</Button></td></tr>)}
+                {hospitals.map((m) => <tr key={m.tenantId}><td className="font-medium">{m.hospital}</td><td>{m.failed24h} message{m.failed24h === 1 ? '' : 's'} given up in the last day</td><td className="max-w-md break-words text-xs text-muted">{m.error}</td><td className="text-right"><Button variant="ghost" className="!px-3 !py-1.5 !text-xs" disabled={send.isPending} onClick={() => send.mutate(m.tenantId)}><RotateCw size={14} /> Send again</Button></td></tr>)}
               </Table>
             </Box>
           ) : null}</Load>

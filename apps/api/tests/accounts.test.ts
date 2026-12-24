@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { hashPassword, hashToken } from "@hms/auth";
 import { generateInvoices, enforceBilling } from "@hms/db/platform-billing";
 import { monthOf } from "@hms/billing-core";
+import { withTenant } from "@hms/db";
 import { acceptInvite, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, PASSWORD, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
@@ -281,6 +282,9 @@ describe("platform admin and SaaS billing", () => {
     assert.match(blocked.body.error, /overdue/);
     assert.equal((await call(tok, "GET", "/patients")).status, 200, "data stays readable");
 
+    const owing = (await call(platform, "GET", "/platform/overview")).body.overdueHospitals.find((x: { id: string }) => x.id === inv.tenantId);
+    assert.deepEqual([owing.paise, owing.bills, owing.status, owing.locksOn], [inv.totalPaise, 1, "SUSPENDED", null], "the overview lists who owes and how much");
+    assert.equal((await call(platform, "POST", `/platform/invoices/${inv.id}/void`)).status, 400, "cancelling an invoice needs a reason");
     const pay = await call(platform, "POST", `/platform/invoices/${inv.id}/pay`, { paymentRef: "UPI-REF-12345" });
     assert.equal(pay.status, 200);
     assert.equal(pay.body.reactivated, 1);
@@ -296,6 +300,15 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(t.planCode, "UNLIMITED");
     assert.equal(t.status, "TRIAL");
     assert.ok(new Date(t.trialEndsAt).getTime() > Date.now() + 13 * 86_400_000);
+    // Suspending and closing always come with a reason, and the hospital finds every change to its account in its own audit trail.
+    const change = (body: object) => call(platform, "PATCH", `/platform/tenants/${T.tenantId}`, body);
+    assert.equal((await change({ status: "SUSPENDED" })).status, 400);
+    assert.equal((await change({ status: "SUSPENDED", reason: "Asked for by the hospital" })).body.suspendedReason, "Asked for by the hospital");
+    assert.equal((await change({ status: "CLOSED" })).status, 400);
+    assert.equal((await change({ status: "TRIAL" })).status, 200, "nothing is owed, so it can be switched on without one");
+    const told = (await withTenant(appDb, T.tenantId, (tx) => tx.auditLog.findMany({ where: { action: "support.account" }, orderBy: { createdAt: "asc" } }))).map((r) => (r.meta as { name: string }).name);
+    assert.match(told[0]!, /to Unlimited\. Trial longer by 14 days$/);
+    assert.deepEqual(told.slice(1), ["Account read-only", "Account on trial"]);
     const list = (await call(platform, "GET", "/platform/tenants?q=Test")).body as { id: string; staff: number }[];
     assert.ok(list.find((x) => x.id === T.tenantId)!.staff >= 2);
     const detail = (await call(platform, "GET", `/platform/tenants/${T.tenantId}`)).body;

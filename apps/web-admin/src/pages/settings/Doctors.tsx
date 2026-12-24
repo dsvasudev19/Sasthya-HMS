@@ -99,12 +99,12 @@ function ScheduleModal({ d, branches, onClose }: { d: Doc; branches: Branch[]; o
                     </div>
                   ))}
                 </div>
-                <Button size="sm" variant="ghost" aria-label={`Add hours on ${DAYS[wd]}`} onClick={() => setRows([...rows, { weekday: wd, start: mine.length ? '17:00' : first?.start ?? '09:00', end: mine.length ? '20:00' : first?.end ?? '13:00' }])}><Plus size={14} /> Add</Button>
+                <Button type="button" size="sm" variant="ghost" aria-label={`Add hours on ${DAYS[wd]}`} onClick={() => setRows([...rows, { weekday: wd, start: mine.length ? '17:00' : first?.start ?? '09:00', end: mine.length ? '20:00' : first?.end ?? '13:00' }])}><Plus size={14} /> Add</Button>
               </div>
             )
           })}
         </div>
-        {first && [1, 2, 3, 4, 5, 6].some((wd) => !rows.some((r) => r.weekday === wd)) && <Button size="sm" variant="ghost" onClick={copy}>Use the hours of {DAYS[first.weekday]} on the empty days, Monday to Saturday</Button>}
+        {first && [1, 2, 3, 4, 5, 6].some((wd) => !rows.some((r) => r.weekday === wd)) && <Button type="button" size="sm" variant="ghost" onClick={copy}>Use the hours of {DAYS[first.weekday]} on the empty days, Monday to Saturday</Button>}
         <p className="text-xs text-muted">Patients can book only inside these hours. With no hours at all, the desk can book any time. Visits already booked stay where they are.</p>
         <Problem error={save.error} />
         <Button type="submit" className="w-full" disabled={save.isPending || !branchId || rows.some(wrong)}>{save.isPending ? 'Saving…' : 'Save hours'}</Button>
@@ -124,7 +124,7 @@ function LeaveModal({ d, onClose }: { d: Doc; onClose: () => void }) {
     <Modal title={`Leave of ${d.name}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(ev: FormEvent) => { ev.preventDefault(); if (!add.isPending) add.mutate() }}>
         {d.leaves.length > 0 && <ul className="divide-y divide-line rounded-xl ring-1 ring-line">{d.leaves.map((l) => (
-          <li key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-sm"><span className="min-w-0 flex-1"><b>{fmtDate(l.fromDate)}{l.toDate !== l.fromDate && ` to ${fmtDate(l.toDate)}`}</b>{l.reason && <span className="block break-words text-xs text-muted">{l.reason}</span>}</span><Button size="sm" variant="ghost" disabled={del.isPending} aria-label={`Remove the leave from ${fmtDate(l.fromDate)}`} onClick={() => del.mutate(l.id)}>Remove</Button></li>
+          <li key={l.id} className="flex items-center gap-3 px-4 py-2.5 text-sm"><span className="min-w-0 flex-1"><b>{fmtDate(l.fromDate)}{l.toDate !== l.fromDate && ` to ${fmtDate(l.toDate)}`}</b>{l.reason && <span className="block break-words text-xs text-muted">{l.reason}</span>}</span><Button type="button" size="sm" variant="ghost" disabled={del.isPending} aria-label={`Remove the leave from ${fmtDate(l.fromDate)}`} onClick={() => del.mutate(l.id)}>Remove</Button></li>
         ))}</ul>}
         <Problem error={del.error} />
         {add.data && add.data.booked > 0 && <Notice title={`${add.data.booked} ${add.data.booked === 1 ? 'patient is' : 'patients are'} already booked on those days`}>Leave only stops new bookings. Open Appointments, choose the day, and move or cancel {add.data.booked === 1 ? 'that visit' : 'those visits'}.</Notice>}
@@ -149,7 +149,7 @@ export default function Doctors() {
   const fee = (p: number | null) => (p === null ? 'Hospital’s fee' : p === 0 ? 'Free' : rupees(p))
   return (
     <div>
-      <p className="mb-4 max-w-2xl text-sm text-muted">Everyone whose role can write consultations is listed here. The hours decide which times patients can book. To add a doctor, invite them under Staff.</p>
+      <p className="mb-4 max-w-2xl text-sm text-muted">Everyone whose role can write consultations is listed here. To add a doctor, invite them under Staff.</p>
       <Load q={q} what="The doctors">{(list) => list.length === 0 ? <Empty>Nobody has a role that can see patients yet. Invite a doctor under Staff.</Empty> : (
         <Table label="Doctors" minWidth={760} head={['Doctor', 'Fee', 'Weekly hours', 'Leave', { label: '', sr: 'Actions' }]}>
           {list.map((d) => { const set = (kind: 'profile' | 'schedule' | 'leave') => setModal({ kind, id: d.id }), hours = hoursText(branches.length > 1 ? d.schedules.filter((s, i, a) => a.findIndex((x) => x.weekday === s.weekday && x.startMinute === s.startMinute && x.endMinute === s.endMinute) === i) : d.schedules), next = d.leaves[0]; return (

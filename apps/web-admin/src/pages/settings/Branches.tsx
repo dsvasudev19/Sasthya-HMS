@@ -54,7 +54,7 @@ export default function Branches() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <p className="mr-auto max-w-2xl text-sm text-muted">Each branch keeps its own appointments, bills, stock and daily closing. Staff work in the branches you give them. Owners and administrators can see all of them together.</p>
+        <p className="mr-auto max-w-2xl text-sm text-muted">Staff work in the branches you give them. Owners and administrators can see all of them together.</p>
         <Button onClick={() => setEdit('new')}><Plus size={16} /> Add a branch</Button>
       </div>
       {!closing && <Problem error={toggle.error} />}

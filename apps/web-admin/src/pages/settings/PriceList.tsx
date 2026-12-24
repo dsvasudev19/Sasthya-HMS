@@ -96,7 +96,7 @@ export default function PriceList() {
   return (
     <div className="max-w-5xl space-y-5">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="mr-auto max-w-2xl text-sm text-muted">What doctors and nurses pick from when they note what was done, and the desk when it makes a bill. The GST you choose here goes with each item. Lab tests have their prices in Laboratory, beds in Inpatients, medicines in Pharmacy.</p>
+        <p className="mr-auto max-w-2xl text-sm text-muted">Lab tests have their prices in Laboratory, beds in Inpatients, medicines in Pharmacy.</p>
         {edits && <Button onClick={() => setOpen('new')}><Plus size={16} /> Add an item</Button>}
       </div>
       {unpriced > 0 && <Notice title={`${unpriced} ${unpriced === 1 ? 'item has' : 'items have'} no price yet`}>{unpriced === 1 ? 'It is' : 'They are'} not charged.{edits ? ' Set a price, or switch off what your hospital does not charge for.' : ' An administrator can set it.'}</Notice>}

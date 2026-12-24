@@ -153,12 +153,25 @@ describe("people and activity", () => {
     assert.equal(found[0].hospitals[0].id, T.tenantId);
   });
 
-  it("shows a hospital's own audit trail to the operator", async () => {
+  it("shows a hospital's activity to an operator who says why, and tells the hospital", async () => {
     const owner = await staffToken(app, (await addStaff(T, "ADMIN", "Dr Trail")).phone);
     const p = (await call(owner, "POST", "/patients", { fullName: "Trail Patient", phone: newPhone() })).body;
     await call(owner, "PUT", `/patients/${p.id}/clinical-profile`, { allergies: ["Dust"] });
-    const act = (await call(op, "GET", `/platform/tenants/${T.tenantId}/activity?action=clinical_profile`)).body;
+    const url = `/platform/tenants/${T.tenantId}`, read = () => call(op, "GET", `${url}/activity?action=clinical_profile`);
+    const shut = await read();
+    assert.deepEqual([shut.status, shut.body.code], [403, "SUPPORT_REASON"]);
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: " " })).status, 400, "a reason is required");
+    assert.equal((await call(owner, "POST", `${url}/support`, { reason: "Called support" })).status, 403, "operators only");
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: "Owner asked who changed a profile" })).status, 201);
+    const act = (await read()).body;
     assert.ok(act.rows.some((r: { action: string; actorName: string }) => r.action === "clinical_profile.update" && r.actorName === "Dr Trail"));
+    assert.ok(act.rows.every((r: object) => !("meta" in r) && !("entityId" in r)), "the notes on a line stay with the hospital");
+    const told = (await call(owner, "GET", "/audit?action=support.open")).body.rows[0];
+    assert.equal(told.meta.reason, "Owner asked who changed a profile");
+    assert.match(told.meta.by, /^Ops Person, Swasthya support$/);
+    const ours = (await call(op, "GET", `/platform/audit?tenantId=${T.tenantId}&action=user.,support.`)).body.rows as { action: string }[];
+    assert.ok(ours.some((r) => r.action === "support.open") && ours.some((r) => r.action === "user.reset_password"), "several kinds at once");
+    assert.ok((await call(owner, "GET", "/audit?action=support.reset_password")).body.rows.length >= 1, "a reset link is in the hospital's own trail too");
   });
 });
 

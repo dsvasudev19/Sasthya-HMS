@@ -542,7 +542,9 @@ const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const platformTenantPatch = z.object({
   planCode: planCodeSchema.optional(),
   status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional(),
+  /** Kept in both audit trails. Suspending and closing cannot be done without one. */
   suspendedReason: z.string().trim().max(200).optional(),
+  reason: z.string().trim().max(200).optional(),
   extendTrialDays: z.number().int().min(1).max(365).optional(),
   // More time for an overdue invoice: required when a hospital that still owes is switched back on. The day is included.
   graceUntil: ymd.optional(),

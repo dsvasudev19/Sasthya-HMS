@@ -1,4 +1,6 @@
-import { fmtDate, rupees } from './format'
+
+const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
+const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 
 /** What was done, in words. An action that is not listed still reads as words, never as its code. */
 const WORDS: Record<string, string> = {
@@ -24,6 +26,7 @@ const WORDS: Record<string, string> = {
   'lab.view': 'Opened a lab order', 'lab.report_view': 'Opened a lab report', 'lab.collect': 'Collected a sample', 'lab.release': 'Released a lab report', 'lab.release_unpaid': 'Released a report with money due', 'lab.amend': 'Corrected a released report', 'lab.cancel': 'Cancelled a lab test', 'lab.sample_reject': 'Rejected a sample', 'lab.alert_escalated': 'A critical result was escalated', 'lab.alert_phoned': 'Told a doctor of a critical result', 'lab.alert_acknowledged': 'Saw a critical result', 'lab.settings': 'Changed the laboratory settings', 'lab.test_create': 'Added a lab test', 'lab.test_update': 'Changed a lab test', 'lab.test_ranges': 'Changed the normal ranges of a test',
   'po.place': 'Placed a purchase order', 'po.cancel': 'Cancelled a purchase order', 'po.close_short': 'Closed a purchase order with goods missing', 'pharmacy.dues.collect': 'Collected a pharmacy due', 'pharmacy.import': 'Brought in a stock list', 'pharmacy.register': 'Opened a pharmacy register',
   'settings.profile': 'Changed the hospital’s details', 'settings.logo': 'Changed the logo', 'settings.charging': 'Changed what is charged', 'settings.messaging': 'Changed the message settings', 'plan.change': 'Changed the plan',
+  'support.open': 'Swasthya support looked at the activity of the staff', 'support.reset_password': 'Swasthya support made a password reset link', 'support.reset_mfa': 'Swasthya support reset someone’s two-step sign-in', 'support.sign_out': 'Swasthya support signed someone out', 'support.invite_owner': 'Swasthya support invited an organization admin', 'support.features': 'Swasthya support switched modules on or off', 'support.account': 'Swasthya support changed the account',
   'abha.record': 'Recorded an ABHA number (not verified)', 'abha.remove': 'Removed an ABHA number', 'abdm.abha_link': 'Recorded an ABHA number (not verified)', 'abdm.abha_unlink': 'Removed an ABHA number', 'abdm.settings': 'Changed the ABDM settings', 'abdm.discovery': 'Answered an ABDM request',
 }
 export const auditWords = (action: string) => WORDS[action] ?? (() => { const [area, ...rest] = action.split('.'), w = `${area}: ${rest.join(' ')}`.replace(/_/g, ' '); return w[0]!.toUpperCase() + w.slice(1) })()
@@ -35,10 +38,11 @@ export const AUDIT_GROUPS: { value: string; label: string }[] = [
   { value: 'history.,document,patient.,patients.,patient_request.,family.,consultation.,clinical_profile.,allergies.', label: 'Patient records' },
   { value: 'prescription.,safety', label: 'Prescriptions and safety' },
   { value: 'lab.', label: 'Laboratory' }, { value: 'ipd.,er.,ot.', label: 'Inpatient, emergency and theatre' }, { value: 'po.,pharmacy.,medicine.', label: 'Pharmacy' },
-  { value: 'export.', label: 'Downloads' }, { value: 'settings.,plan.,abdm.', label: 'Settings and plan' },
+  { value: 'export.', label: 'Downloads' }, { value: 'settings.,plan.,abdm.', label: 'Settings and plan' }, { value: 'support.', label: 'Swasthya support' },
 ]
 
 const words = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').map((x) => String(x).replace(/_/g, ' ').toLowerCase()).join(', ') : '')
+const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(', ') : '')
 const text = (v: unknown) => (typeof v === 'string' && v.trim() && !/^[0-9a-f-]{36}$/.test(v) ? v.trim() : '')
 /** The part of the note that helps someone reading: who, how much, from what to what, and why. Internal ids are left out. */
 export function auditDetail(meta: Record<string, unknown> | null, label: (permission: string) => string): string {
@@ -47,9 +51,9 @@ export function auditDetail(meta: Record<string, unknown> | null, label: (permis
   const p0 = price(before), p1 = price(after)
   return [
     text(m['name']) || text(m['company']), text(m['claimNo']) || text(m['returnNo']), text(m['retiredNo']) && text(m['keptNo']) && `${m['retiredNo']} into ${m['keptNo']}`,
-    text(m['permission']) && `${m['effect'] === 'DENY' ? 'took away' : 'gave'} “${label(String(m['permission']))}”`, words(m['roles']),
+    text(m['permission']) && `${m['effect'] === 'DENY' ? 'took away' : 'gave'} “${label(String(m['permission']))}”`, words(m['roles']), list(m['on']) && `on: ${list(m['on'])}`, list(m['off']) && `off: ${list(m['off'])}`, list(m['plan']) && `as in the plan: ${list(m['plan'])}`,
     typeof amount === 'number' && rupees(amount),
-    Array.isArray(before) && Array.isArray(after) && `${words(before) || 'none'} → ${words(after) || 'none'}`, p0 !== null && p1 !== null && p0 !== p1 && `${rupees(p0)} → ${rupees(p1)}`,
+    Array.isArray(before) && Array.isArray(after) && words(before) !== words(after) && `${words(before) || 'none'} → ${words(after) || 'none'}`, p0 !== null && p1 !== null && p0 !== p1 && `${rupees(p0)} → ${rupees(p1)}`,
     text(m['date']) && fmtDate(String(m['date'])), text(m['from']) && text(m['to']) && `${fmtDate(String(m['from']))} to ${fmtDate(String(m['to']))}`, typeof m['rows'] === 'number' && `${m['rows']} rows`,
     text(m['expiresAt']) && `until ${fmtDate(String(m['expiresAt']))}`, (text(m['reason']) || text(m['note'])) && `“${text(m['reason']) || text(m['note'])}”`,
   ].filter(Boolean).join(' · ')
