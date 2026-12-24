@@ -141,8 +141,10 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {
     const input = stayInput.extend({ patientId: z.string().uuid() }).parse(req.body);
     const tenantId = staff(req).tid;
-    if (!(await isDoctorHere(db, tenantId, input.doctorId))) throw httpError(400, "Choose a doctor from this hospital");
-    return reply.code(201).send(await withTenant(db, tenantId, (tx) => admit(tx, req, input)));
+    return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
+      if (!(await isDoctorHere(tx, tenantId, input.doctorId))) throw httpError(400, "Choose a doctor from this hospital");
+      return admit(tx, req, input);
+    }));
   });
 
   const load = async (tx: TenantTx, id: string, req: Parameters<typeof inScope>[0]) => {

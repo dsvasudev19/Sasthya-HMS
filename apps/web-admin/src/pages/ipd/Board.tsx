@@ -6,7 +6,7 @@ import { useAuth } from '../../auth'
 import { Button, RowMenu } from '../../components/ui'
 import { rupees } from '../../lib/format'
 import { KINDS, risk, useBed, type Bed, type InBed, type Ward } from './wards'
-import { dayNo, dr, dueText, inWords, minutesFrom, ScoreBox, when } from './care'
+import { dayNo, dr, dueText, ScoreBox, unansweredFor, when } from './care'
 
 /** The patients to look at first, whatever ward they are in. Nothing is drawn when nobody stands out. */
 export function Watchlist({ wards }: { wards: Ward[] }) {
@@ -21,8 +21,8 @@ export function Watchlist({ wards }: { wards: Ward[] }) {
         return (
           <li key={a.id}><Link to={`/ipd/${a.id}?tab=observations`} className={clsx('flex h-full items-center gap-3.5 rounded-2xl p-3.5 text-sm outline-none ring-1 transition hover:shadow-md focus-visible:ring-4', hot ? 'bg-red-50 ring-red-300' : c.alert ? 'bg-amber-50 ring-amber-300' : 'bg-white ring-line')}>
             <ScoreBox score={c.latest?.score} size="lg" />
-            <span className="min-w-0 flex-1"><span className="block truncate text-base font-semibold">{a.patientName}</span><span className="block truncate text-muted">{w.name}, bed {b.code} · {dr(a.doctorName)}</span>
-              <span className={clsx('block font-medium', hot ? 'text-red-700' : c.alert ? 'text-amber-900' : 'text-muted')}>{c.alert ? `Not answered for ${inWords(minutesFrom(c.alert.since))}` : c.latest ? `Being looked after. Last set ${when(c.latest.at)}` : ''}</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-base font-semibold">{a.patientName}</span><span className="block truncate text-muted">{w.name}, {b.code} · {dr(a.doctorName)}</span>
+              <span className={clsx('block font-medium', hot ? 'text-red-700' : c.alert ? 'text-amber-900' : 'text-muted')}>{c.alert ? unansweredFor(c.alert.since) : c.latest ? `Being looked after. Last set ${when(c.latest.at)}` : ''}</span></span>
           </Link></li>
         )
       })}</ul>

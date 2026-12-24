@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CHECKLIST, CHECKLIST_CREDIT, unanswered, type Phase } from "@hms/clinical-safety/surgery";
 import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { isDoctorHere } from "../admissions";
 import { inScope } from "../authz";
 import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
@@ -68,10 +69,10 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     if (i.start.getTime() < Date.now() - 12 * HOUR) throw httpError(400, "That start time has already passed");
     if (i.start > startOfDay(addDaysTo(todayIst(), 366))) throw httpError(400, "A theatre can be booked up to a year ahead");
   };
-  const checkDoctors = async (tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
+  const checkDoctors = async (tx: TenantTx, tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
     if (i.anaesthetistId === i.surgeonId) throw httpError(400, "The surgeon and the anaesthetist must be two people");
     const doctors = [i.surgeonId, ...(i.anaesthetistId ? [i.anaesthetistId] : [])];
-    if ((await db.tenantMembership.count({ where: { tenantId, identityId: { in: doctors }, role: "DOCTOR" } })) < new Set(doctors).size) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
+    for (const id of doctors) if (!(await isDoctorHere(tx, tenantId, id))) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
   };
 
   app.get("/ot/schedule", read, async (req) => {
@@ -90,8 +91,8 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     const i = input.parse(req.body);
     const tenantId = staff(req).tid;
     checkTimes(i);
-    await checkDoctors(tenantId, i);
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
+      await checkDoctors(tx, tenantId, i);
       const theatre = await tx.theatre.findFirst({ where: { id: i.theatreId, active: true, ...inScope(req) } });
       if (!theatre) throw httpError(404, "Theatre not found");
       if (!(await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
@@ -113,7 +114,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       if (!["SCHEDULED", "POSTPONED"].includes(s.status)) throw httpError(409, "Only a surgery that has not started can be changed");
       const merged = { theatreId: i.theatreId ?? s.theatreId, surgeonId: i.surgeonId ?? s.surgeonId, anaesthetistId: i.anaesthetistId ?? s.anaesthetistId, start: i.start ?? s.scheduledStart, end: i.end ?? s.scheduledEnd };
       if (i.start || i.end) checkTimes(merged);
-      if (merged.surgeonId !== s.surgeonId || merged.anaesthetistId !== s.anaesthetistId) await checkDoctors(tenantId, merged);
+      if (merged.surgeonId !== s.surgeonId || merged.anaesthetistId !== s.anaesthetistId) await checkDoctors(tx, tenantId, merged);
       if (merged.theatreId !== s.theatreId && !(await tx.theatre.findFirst({ where: { id: merged.theatreId, active: true, branchId: s.branchId } }))) throw httpError(404, "Theatre not found");
       await checkClash(tx, tenantId, { ...merged, except: id });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.change", entity: "surgery", entityId: id, meta: { fields: Object.keys(i) } } });

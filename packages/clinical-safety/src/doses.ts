@@ -37,7 +37,7 @@ export function sayWhen(o: { kind: string; times: string[]; everyDays: number; p
   if (o.kind === "ONCE") return "One dose only";
   if (o.kind === "PRN") {
     const gap = o.prnGapMinutes ? `, at least ${o.prnGapMinutes % 60 ? `${o.prnGapMinutes} minutes` : `${o.prnGapMinutes / 60} hour${o.prnGapMinutes === 60 ? "" : "s"}`} apart` : "";
-    return `When needed for ${o.prnReason}, at most ${o.prnMaxPerDay} in 24 hours${gap}`;
+    return `When needed for ${/^[A-Z][a-z]/.test(o.prnReason ?? "") ? o.prnReason![0]!.toLowerCase() + o.prnReason!.slice(1) : o.prnReason}, at most ${o.prnMaxPerDay} in 24 hours${gap}`;
   }
   const times = [...o.times].sort(), f = FREQUENCIES.find((x) => x.times.join() === times.join());
   return `${f ? `${f.label} (${times.map(h12).join(", ")})` : times.map(h12).join(", ")}${o.everyDays > 1 ? `, every ${o.everyDays} days` : f ? "" : " daily"}`;

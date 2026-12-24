@@ -12,7 +12,7 @@ import { api } from '../../lib/api'
 import { fmtTime } from '../../lib/format'
 import type { AllergyStatus } from '../../lib/safety'
 import type { Ward } from './wards'
-import { dueText, DUE_TONE, inWords, minutesFrom, ScoreBox, type Adm, type Watch } from './care'
+import { dueText, DUE_TONE, how, inWords, minutesFrom, ScoreBox, unansweredFor, type Adm, type Watch } from './care'
 import { GiveModal, type ToGive } from './Medicines'
 import { ReadingsModal } from './Observations'
 
@@ -45,12 +45,12 @@ export default function Round({ wards }: { wards: Ward[] }) {
         <section key={name} aria-label={name} className="mb-5"><h2 className="mb-2 font-semibold">{name}</h2>
           <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">{shown.filter((r) => (r.ward?.name ?? 'No bed') === name).map((r) => (
             <li key={r.id} className="grid gap-x-6 gap-y-3 px-4 py-4 text-sm md:grid-cols-[16rem_1fr]">
-              <div className="flex items-start gap-3"><ScoreBox score={r.watch.latest?.score} /><div className="min-w-0"><p className="text-xs font-semibold text-muted">{r.bed}</p><Link to={`/ipd/${r.id}`} className="text-base font-semibold hover:text-brand-700 hover:underline">{r.patient.fullName}</Link><AllergyLine className="mt-0.5 text-xs" status={r.patient.allergyStatus} allergies={r.patient.allergies} />{r.watch.alert && <Link to={`/ipd/${r.id}?tab=observations`} className="mt-1 block text-xs font-semibold text-red-700 underline underline-offset-2">Alert not answered for {inWords(minutesFrom(r.watch.alert.since))}</Link>}</div></div>
+              <div className="flex items-start gap-3"><ScoreBox score={r.watch.latest?.score} /><div className="min-w-0"><p className="text-xs font-semibold text-muted">{r.bed}</p><Link to={`/ipd/${r.id}`} className="text-base font-semibold hover:text-brand-700 hover:underline">{r.patient.fullName}</Link><AllergyLine className="mt-0.5 text-xs" status={r.patient.allergyStatus} allergies={r.patient.allergies} />{r.watch.alert && <Link to={`/ipd/${r.id}?tab=observations`} className="mt-1 block text-xs font-semibold text-red-700 underline underline-offset-2">{unansweredFor(r.watch.alert.since)}</Link>}</div></div>
               <ul className="space-y-2">
                 <li className="flex min-h-11 flex-wrap items-center gap-3"><span className={clsx('min-w-0 flex-1', DUE_TONE[r.watch.due.state])}>{dueText(r.watch.due)}</span>{can('vitals:write') && <Button size="sm" className="min-h-10" variant={soon(r) ? 'primary' : 'ghost'} onClick={() => setReading(r.id)}><HeartPulse size={14} /> Record</Button>}</li>
                 {r.doses.map((d) => (
                   <li key={`${d.orderId}-${d.dueAt}`} className="flex min-h-11 flex-wrap items-center gap-3 border-t border-line pt-2"><span className={clsx('w-20 shrink-0 font-semibold tabular-nums', d.state === 'LATE' ? 'text-red-700' : d.state === 'DUE' ? 'text-amber-800' : 'text-muted')}>{fmtTime(d.dueAt)}</span>
-                    <span className="min-w-0 flex-1 basis-48"><b>{d.name}</b> {d.dose}, {d.route.toLowerCase()}{d.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(d.dueAt))} late</span>}{d.instructions && <span className="block text-xs text-muted">{d.instructions}</span>}</span>
+                    <span className="min-w-0 flex-1 basis-48"><b>{d.name}</b> {d.dose}, {how(d.route)}{d.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(d.dueAt))} late</span>}{d.instructions && <span className="block text-xs text-muted">{d.instructions}</span>}</span>
                     {can('ipd:medicines') && <Button size="sm" className="min-h-10" variant={d.state === 'NEXT' ? 'ghost' : 'primary'} onClick={() => setGiving({ r, t: d })}>Give</Button>}</li>
                 ))}
               </ul>

@@ -1,13 +1,13 @@
 import { news2, NO_SCORE, PARAMETERS, RESPONSE, whyNoScore, type Level, type Parameter, type Points } from '@hms/clinical-safety/news2'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { HeartPulse, Settings2 } from 'lucide-react'
+import { Settings2 } from 'lucide-react'
 import { useMemo, useState, type FormEvent } from 'react'
 import { Load, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, Table, toast } from '../../components/ui'
 import { useAsk } from '../../components/Ask'
 import { api } from '../../lib/api'
-import { ACVPU, acvpuLabel, dueText, DUE_TONE, every, inWords, LEVEL, localInput, minutesFrom, post, READING, refreshStay, ScoreBox, vitalsLine, when, type Adm, type AlertInfo, type PlanInfo, type Score, type Vitals, type Watch } from './care'
+import { ACVPU, acvpuLabel, dueText, DUE_TONE, every, inside, inWords, LEVEL, localInput, minutesFrom, post, READING, refreshStay, ScoreBox, vitalsLine, when, type Adm, type AlertInfo, type PlanInfo, type Score, type Vitals, type Watch } from './care'
 import Trend from './Trend'
 
 interface Set { id: string; at: string; vitals: Vitals; score: Score | null; by: string | null; corrected: { reason: string; was: Vitals; wasBy: string | null } | null }
@@ -79,8 +79,7 @@ export function ReadingsModal({ a, plan, fix, onClose }: { a: Adm; plan: PlanInf
       <form onSubmit={submit} className="space-y-5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {box('respRate', true)}{box('spo2')}
-          <Field label="Breathing" group className="col-span-2"><div className="flex flex-wrap gap-2">{([[false, 'Room air'], [true, 'Extra oxygen']] as const).map(([v, l]) => <button key={l} type="button" aria-pressed={oxygen === v} className={choice(oxygen === v)} onClick={() => setOxygen(v)}>{l}</button>)}</div></Field>
-          {oxygen && box('oxygenLitres')}
+          <Field label="Breathing" group className="col-span-2"><div className="flex flex-wrap gap-2">{([[false, 'Room air'], [true, 'Extra oxygen']] as const).map(([v, l]) => <button key={l} type="button" aria-pressed={oxygen === v} className={choice(oxygen === v)} onClick={() => setOxygen(v)}>{l}</button>)}{oxygen && <input aria-label="Litres of oxygen a minute" aria-invalid={!!r.errors.oxygenLitres} title={r.errors.oxygenLitres} className={clsx(inputCls, '!w-24 text-center font-semibold', r.errors.oxygenLitres && 'border-red-600')} inputMode="decimal" placeholder="litres" value={t.oxygenLitres ?? ''} onChange={(e) => setT({ ...t, oxygenLitres: e.target.value.replace(/[^\d.,]/g, '') })} />}</div>{r.errors.oxygenLitres && <p role="alert" className="mt-1 text-xs font-normal text-red-600">{r.errors.oxygenLitres} litres a minute</p>}</Field>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{box('systolic')}{box('diastolic')}{box('pulse')}{box('temperatureC')}</div>
         {r.celsius !== null && <button type="button" className="text-sm font-semibold text-brand-700 underline underline-offset-2" onClick={() => setT({ ...t, temperatureC: String(r.celsius) })}>Use {r.celsius} °C</button>}
@@ -94,7 +93,7 @@ export function ReadingsModal({ a, plan, fix, onClose }: { a: Adm; plan: PlanInf
           <div className="min-w-0 text-sm">
             {none ? <p className="font-medium">{NO_SCORE[why]}</p> : s.missing.length === 7 ? <p className="text-muted">The early-warning score appears as you enter the readings.</p> : <>
               <p className="font-semibold">{s.missing.length || why ? (s.atLeast ? `At least ${s.atLeast}: not complete` : 'Not complete yet') : `${s.level === 0 ? 'Score 0, routine' : `Score ${s.total}: ${LEVEL[s.level].toLowerCase()}`}`}</p>
-              {s.missing.length > 0 && <p className="text-muted">Still to measure: {s.missing.map((m) => PARAMETERS.find((p) => p.key === m)!.label.toLowerCase()).join(', ')}.</p>}
+              {s.missing.length > 0 && <p className="text-muted">Still to measure: {s.missing.map((m) => inside(PARAMETERS.find((p) => p.key === m)!.label)).join(', ')}.</p>}
               {why && <p className="text-muted">{NO_SCORE[why]}</p>}
               {(s.level >= 2 || (!s.missing.length && !why)) && <p className="text-muted">{RESPONSE[s.level].who}</p>}
             </>}
@@ -113,7 +112,7 @@ export function ReadingsModal({ a, plan, fix, onClose }: { a: Adm; plan: PlanInf
 export function AlertBar({ a, alert, points }: { a: Adm; alert: AlertInfo; points?: Score['points'] }) {
   const qc = useQueryClient(), [open, setOpen] = useState(false), [text, setText] = useState('')
   const go = useMutation({ mutationFn: () => post(`/ipd/alerts/${alert.id}/acknowledge`, { action: text }), onSuccess: () => { refreshStay(qc); toast('Written down with your name and the time') }, onError: () => refreshStay(qc) })
-  const red = PARAMETERS.filter((p) => points?.[p.key] === 3).map((p) => p.label.toLowerCase()), hot = alert.level === 4 || alert.overdue
+  const red = PARAMETERS.filter((p) => points?.[p.key] === 3).map((p) => inside(p.label)), hot = alert.level === 4 || alert.overdue
   const may = a.may.nursingNotes || a.may.doctorNotes
   return (
     <section aria-label="Early-warning alert" className={clsx('rounded-2xl p-4 text-sm ring-1', hot ? 'bg-red-50 text-red-900 ring-red-300' : 'bg-amber-50 text-amber-900 ring-amber-300')}>
@@ -164,7 +163,7 @@ function PlanModal({ a, w, may, onClose }: { a: Adm; w: Watch; may: boolean; onC
 }
 
 const CELL: Record<Points, string> = { 0: '', 1: 'bg-yellow-100 text-yellow-950', 2: 'bg-orange-300 text-orange-950', 3: 'bg-red-600 text-white font-bold' }
-export default function Observations({ a, record }: { a: Adm; record: () => void }) {
+export default function Observations({ a }: { a: Adm }) {
   const [days, setDays] = useState(3), [planning, setPlanning] = useState(false), [fix, setFix] = useState<Set | null>(null)
   const q = useObservations(a.id, days), qc = useQueryClient(), ask = useAsk()
   const newest = useMemo(() => [...(q.data?.sets ?? [])].reverse(), [q.data])
@@ -178,13 +177,13 @@ export default function Observations({ a, record }: { a: Adm; record: () => void
       <section className="flex flex-wrap items-center gap-4 rounded-2xl p-4 ring-1 ring-line">
         <ScoreBox score={s} size="lg" />
         <div className="min-w-0 flex-1 basis-64 text-sm">
-          {!latest ? <p className="font-semibold">No observations yet</p> : none ? <p className="font-semibold">{NO_SCORE[s!.why!]}</p> : <p className="font-semibold">{!s ? 'Last readings' : s.total !== null ? LEVEL[s.level] : s.why ? NO_SCORE[s.why] : `Not complete: ${s.missing.map((m) => PARAMETERS.find((p) => p.key === m)!.label.toLowerCase()).join(', ')} missing`}</p>}
+          {!latest ? <p className="font-semibold">No observations yet</p> : none ? <p className="font-semibold">{NO_SCORE[s!.why!]}</p> : <p className="font-semibold">{!s ? 'Last readings' : s.total !== null ? LEVEL[s.level] : s.why ? NO_SCORE[s.why] : `Not complete: ${s.missing.map((m) => inside(PARAMETERS.find((p) => p.key === m)!.label)).join(', ')} missing`}</p>}
           {latest && <p className="text-muted">{when(latest.at)}: {vitalsLine(latest.vitals)}</p>}
-          {none && s!.outside.length > 0 && <p className="font-medium text-amber-800">Outside your hospital's range: {s!.outside.map((o) => `${READING[o.reading].toLowerCase()} ${o.side === 'LOW' ? 'low' : 'high'}`).join(', ')}</p>}
+          {none && s!.outside.length > 0 && <p className="font-medium text-amber-800">Outside your hospital's range: {s!.outside.map((o) => `${inside(READING[o.reading])} ${o.side === 'LOW' ? 'low' : 'high'}`).join(', ')}</p>}
           {open && w.due && <p className={clsx('mt-0.5', DUE_TONE[w.due.state])}>{dueText(w.due)}{w.due.everyMinutes ? <span className="font-normal text-muted">{w.due.continuous ? '. Continuous monitoring; chart ' : ', '}{every(w.due.everyMinutes)}{w.due.planned ? `, set by ${d.plans[0]?.by ?? 'a doctor'}` : ''}</span> : null}</p>}
           {w.plan?.spo2Scale === 2 && <p className="font-medium text-ink">SpO₂ scale 2, target 88 to 92%{d.plans.find((p) => p.spo2Scale === 2)?.by ? `, set by ${d.plans.find((p) => p.spo2Scale === 2)!.by}` : ''}</p>}
         </div>
-        {open && (d.may.record || d.may.plan) && <div className="flex flex-wrap gap-2"><Button variant="ghost" onClick={() => setPlanning(true)}><Settings2 size={15} /> Scale and interval</Button>{d.may.record && <Button onClick={record}><HeartPulse size={15} /> Record observations</Button>}</div>}
+        {open && (d.may.record || d.may.plan) && <Button variant="ghost" onClick={() => setPlanning(true)}><Settings2 size={15} /> Scale and interval</Button>}
       </section>
       {d.sets.length > 0 && <Trend sets={d.sets} noScore={none} days={days} onDays={setDays} />}
       <section>

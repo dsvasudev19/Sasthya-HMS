@@ -81,13 +81,14 @@ function Part({ n, title, done, note, children }: { n: number; title: string; do
 }
 
 const WARD = [['medicines', 'Medicines handed over and explained'], ['lines', 'IV lines, tubes and catheters taken out'], ['papers', 'Reports, X-rays and papers returned'], ['belongings', 'Belongings checked with the family']] as const
-function WardPart({ a, plan }: { a: Adm; plan: Plan }) {
-  const qc = useQueryClient(), key = ['ipd', 'discharge-plan', a.id]
-  const save = useMutation({ mutationFn: (checks: Record<string, boolean>) => put(`/ipd/admissions/${a.id}/ward-checks`, { checks }), onMutate: (checks) => { const was = qc.getQueryData<Plan>(key); qc.setQueryData<Plan>(key, (p) => p && { ...p, wardChecks: checks }); return was }, onError: (_e, _v, was) => qc.setQueryData(key, was), onSettled: () => refreshStay(qc) })
-  const left = WARD.filter(([k]) => !plan.wardChecks[k]).length
+function WardPart({ a, plan, n }: { a: Adm; plan: Plan; n: number }) {
+  const qc = useQueryClient(), key = ['ipd', 'discharge-plan', a.id], [mine, setMine] = useState<Record<string, boolean>>({}), checks = { ...plan.wardChecks, ...mine }
+  const drop = (k: string) => setMine((x) => { const n = { ...x }; delete n[k]; return n })
+  const save = useMutation({ mutationFn: ({ k, on }: { k: string; on: boolean }) => put(`/ipd/admissions/${a.id}/ward-checks`, { checks: { [k]: on } }), scope: { id: `ward-checks:${a.id}` }, onSettled: async (_r, _e, { k }) => { await qc.invalidateQueries({ queryKey: key }); drop(k); refreshStay(qc) } })
+  const left = WARD.filter(([k]) => !checks[k]).length
   return (
-    <Part n={4} title="Ward clearance" done={!left} note={left ? `${left} still to do` : `Cleared${plan.wardBy ? ` by ${plan.wardBy}` : ''}`}>
-      <ul className="grid gap-x-6 sm:grid-cols-2">{WARD.map(([k, l]) => <li key={k}><label className={clsx('flex min-h-11 items-center gap-3', !plan.may.ward && 'cursor-default')}><input type="checkbox" className="size-5 accent-brand-700" disabled={!plan.may.ward} checked={!!plan.wardChecks[k]} onChange={(e) => save.mutate({ ...plan.wardChecks, [k]: e.target.checked })} />{l}</label></li>)}</ul>
+    <Part n={n} title="Ward clearance" done={!left} note={left ? `${left} still to do` : `Cleared${plan.wardBy ? ` by ${plan.wardBy}` : ''}`}>
+      <ul className="grid gap-x-6 sm:grid-cols-2">{WARD.map(([k, l]) => <li key={k}><label className={clsx('flex min-h-11 items-center gap-3', !plan.may.ward && 'cursor-default')}><input type="checkbox" className="size-5 accent-brand-700" disabled={!plan.may.ward} checked={!!checks[k]} onChange={(e) => { setMine({ ...mine, [k]: e.target.checked }); save.mutate({ k, on: e.target.checked }) }} />{l}</label></li>)}</ul>
       {plan.wardAt && <p className="text-xs text-muted">Last changed{plan.wardBy ? ` by ${plan.wardBy}` : ''}, {when(plan.wardAt)}</p>}
       <Problem error={save.error} />
     </Part>
@@ -95,12 +96,12 @@ function WardPart({ a, plan }: { a: Adm; plan: Plan }) {
 }
 
 /** What is left to pay, for whoever may see bills; the rest are told who settles it. It never stops a patient from leaving. */
-function DuesPart({ a, openAccount }: { a: Adm; openAccount: () => void }) {
+function DuesPart({ a, openAccount, n }: { a: Adm; openAccount: () => void; n: number }) {
   const q = useAccount(a.id), x = q.data
-  if (!x) return <Part n={3} title="Dues" done={false} note=""><Load q={q} what="The account" /></Part>
+  if (!x) return <Part n={n} title="Dues" done={false} note=""><Load q={q} what="The account" /></Part>
   const open = x.theatreUnpriced.length
   return (
-    <Part n={3} title="Dues" done={!open && x.toPayPaise === 0} note={open ? `${open} ${open === 1 ? 'operation' : 'operations'} without a charge` : x.toPayPaise ? `${rupees(x.toPayPaise)} to pay` : 'Covered'}>
+    <Part n={n} title="Dues" done={!open && x.toPayPaise === 0} note={open ? `${open} ${open === 1 ? 'operation' : 'operations'} without a charge` : x.toPayPaise ? `${rupees(x.toPayPaise)} to pay` : 'Covered'}>
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">{([['This stay so far', rupees(x.stayPaise)], ['Other bills', rupees(x.otherPaise)], ['Deposits', rupees(x.depositPaise)], x.toReturnPaise ? ['To give back', rupees(x.toReturnPaise)] : ['To pay', rupees(x.toPayPaise)]] as const).map(([l, v]) => <div key={l}><dt className="text-xs text-muted">{l}</dt><dd className="mt-0.5 font-semibold tabular-nums">{v}</dd></div>)}</dl>
       <p className="text-muted">The final bill is raised after the discharge, so nothing done today is missed. <button type="button" className="font-semibold text-brand-700 underline underline-offset-2" onClick={openAccount}>Open the account</button></p>
     </Part>
@@ -178,8 +179,8 @@ function Writing({ a, plan, openAccount, onDone }: { a: Adm; plan: Plan; openAcc
         </Part>
         {!dead && <Part n={2} title="Medicines to take home" done={homeDone} note={home ? `${f.takeHome.length} ${f.takeHome.length === 1 ? 'medicine' : 'medicines'}${safety.stops ? ', safety alert to answer' : ''}` : f.noMedicines ? 'None' : 'Not listed yet'}><HomeMedicines a={a} f={f} set={set} safety={safety} /></Part>}
       </Hold>
-      {can('billing:read') ? <DuesPart a={a} openAccount={openAccount} /> : <Part n={3} title="Dues" done={false} note="With the billing desk"><p className="text-muted">The billing desk raises the final bill after the discharge. It is told as soon as you press Discharge.</p></Part>}
-      <WardPart a={a} plan={plan} />
+      {can('billing:read') ? <DuesPart a={a} openAccount={openAccount} n={dead ? 2 : 3} /> : <Part n={dead ? 2 : 3} title="Dues" done={false} note="With the billing desk"><p className="text-muted">The billing desk raises the final bill after the discharge. It is told as soon as you press Discharge.</p></Part>}
+      <WardPart a={a} plan={plan} n={dead ? 3 : 4} />
       <div className="rounded-2xl bg-surface p-4 text-sm">
         {sure ? (
           <div role="alertdialog" aria-label="Discharge now?" className="space-y-3">
@@ -234,8 +235,8 @@ export default function Discharge({ a, openAccount, onBill }: { a: Adm; openAcco
       <Part n={1} title="Summary and medicines" done={false} note={p.draftAt ? `Being written by ${p.draftBy ?? 'the doctor'}` : 'The doctor has not started'}>
         {p.draftAt ? <ul className="space-y-1.5">{([[!!f.diagnosis && !!f.course, 'Summary'], [f.takeHome.length > 0 || f.noMedicines, f.takeHome.length ? `Medicines to take home: ${f.takeHome.map((m) => m.name).join(', ')}` : 'Medicines to take home']] as const).map(([ok, l]) => <li key={l} className="flex items-start gap-2">{ok ? <Check size={16} className="mt-0.5 shrink-0 text-brand-700" /> : <Circle size={16} className="mt-0.5 shrink-0 text-muted" />}{l}</li>)}</ul> : <p className="text-muted">A doctor writes the summary and discharges the patient. You can already clear the ward's part below.</p>}
       </Part>
-      {can('billing:read') && <DuesPart a={a} openAccount={openAccount} />}
-      <WardPart a={a} plan={p} />
+      {can('billing:read') && <DuesPart a={a} openAccount={openAccount} n={2} />}
+      <WardPart a={a} plan={p} n={can('billing:read') ? 3 : 2} />
     </div>
   )
 }

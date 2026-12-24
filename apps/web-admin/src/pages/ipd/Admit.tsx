@@ -1,5 +1,5 @@
 import { whyNoScore } from '@hms/clinical-safety/news2'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -7,11 +7,10 @@ import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
 import { Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
-import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
 import type { Ward } from './wards'
-import { dr, post, refreshStay } from './care'
+import { post, refreshStay, useDoctors } from './care'
 
 export interface StayForm { bedId: string; doctorId: string; provisionalDiagnosis: string; expectedDischargeOn: string; pregnant: boolean | null }
 export const newStay = (p: Partial<StayForm> = {}): StayForm => ({ bedId: '', doctorId: '', provisionalDiagnosis: '', expectedDischargeOn: '', pregnant: null, ...p })
@@ -20,14 +19,14 @@ type Person = Pick<PatientRow, 'gender' | 'dateOfBirth'> | null
 
 /** Bed, doctor and plan of a new stay. Used from the bed board and from emergency, so both ask the same things. */
 export function StayFields({ f, set, person, wards }: { f: StayForm; set: (p: Partial<StayForm>) => void; person: Person; wards: Ward[] | undefined }) {
-  const doctors = useQuery({ queryKey: ['doctors'], queryFn: () => api<{ id: string; name: string | null }[]>('/doctors') })
+  const doctors = useDoctors()
   const free = (wards ?? []).filter((w) => w.active).flatMap((w) => w.beds.filter((b) => b.active && b.status === 'AVAILABLE').map((b) => ({ value: b.id, label: `${w.name}, bed ${b.code}`, hint: `${rupees(w.dailyRatePaise)} a day` })))
   const ask = !!person && whyNoScore({ dateOfBirth: person.dateOfBirth ? new Date(person.dateOfBirth) : null, gender: person.gender, pregnant: null }) === 'ASK_PREGNANCY'
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Bed" group error={wards && !free.length ? 'No bed is free. Free one on the bed board first.' : null}><Select value={f.bedId} onChange={(bedId) => set({ bedId })} ariaLabel="Bed" placeholder="Choose a free bed" options={free} /></Field>
-        <Field label="Doctor in charge" group><Select value={f.doctorId} onChange={(doctorId) => set({ doctorId })} ariaLabel="Doctor in charge" placeholder="Choose a doctor" options={(doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ? dr(d.name) : 'Doctor' }))} /></Field>
+        <Field label="Doctor in charge" group><Select value={f.doctorId} onChange={(doctorId) => set({ doctorId })} ariaLabel="Doctor in charge" placeholder="Choose a doctor" options={doctors.options} /></Field>
         <Field label="Provisional diagnosis"><input className={inputCls} maxLength={300} value={f.provisionalDiagnosis} onChange={(e) => set({ provisionalDiagnosis: e.target.value })} /></Field>
         <Field label="Expected to leave"><input type="date" className={inputCls} min={new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)} value={f.expectedDischargeOn} onChange={(e) => set({ expectedDischargeOn: e.target.value })} /></Field>
       </div>

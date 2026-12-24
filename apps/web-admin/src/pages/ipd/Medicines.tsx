@@ -12,7 +12,7 @@ import { useAsk } from '../../components/Ask'
 import { api, ApiError, openFile } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
 import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyAlert, type SafetyResult } from '../../lib/safety'
-import { dr, inWords, localInput, minutesFrom, post, refreshStay, when, type Adm } from './care'
+import { dr, how, inWords, localInput, minutesFrom, post, refreshStay, when, type Adm } from './care'
 
 export interface DoseRow { id: string; dueAt: string | null; outcome: 'GIVEN' | 'WITHHELD' | 'REFUSED' | 'NOT_DONE'; at: string; dose: string | null; reason: string | null; by: string | null; second: string | null; corrected: { why: string; was: string | null; wasAt: string | null; wasBy: string | null } | null }
 export interface OrderRow {
@@ -116,7 +116,7 @@ export function SecondPerson({ forWhat, onDone }: { forWhat: { orderId: string }
   return (
     <div className="space-y-3 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900 ring-1 ring-amber-200">
       <p className="flex items-center gap-2 font-semibold"><UsersRound size={16} /> A second person checks this dose</p><p className="text-xs">They read the medicine, the dose and the patient's name with you, then sign with their own password.</p>
-      <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><Select value={who} onChange={setWho} ariaLabel="Second person" placeholder="Who is checking?" options={(people.data ?? []).map((p) => ({ value: p.id, label: p.name ?? 'Colleague' }))} /><input type="password" autoComplete="off" aria-label="Their password" placeholder="Their password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (who && password) go.mutate() } }} /><Button type="button" disabled={!who || !password || go.isPending} onClick={() => go.mutate()}>{go.isPending ? 'Checking…' : 'Sign'}</Button></div>
+      <div className="grid gap-2 sm:grid-cols-2"><Select value={who} onChange={setWho} ariaLabel="Second person" placeholder="Who is checking?" options={(people.data ?? []).map((p) => ({ value: p.id, label: p.name ?? 'Colleague' }))} /><input type="password" autoComplete="off" aria-label="Their password" placeholder="Their password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (who && password) go.mutate() } }} /></div><Button type="button" className="w-full" disabled={!who || !password || go.isPending} onClick={() => go.mutate()}>{go.isPending ? 'Checking…' : 'Sign as the second person'}</Button>
       <Problem error={go.error ?? people.error} />
     </div>
   )
@@ -137,7 +137,7 @@ export function GiveModal({ who, bed, allergies, t, onClose }: { who: string; be
   return (
     <Modal title={`${who}${bed ? `, bed ${bed}` : ''}`} onClose={onClose} dirty={outcome !== 'GIVEN' || !!reason}>
       <form className="space-y-4 text-sm" onSubmit={(e) => { e.preventDefault(); if (ready && !save.isPending) save.mutate() }}>
-        <div className="rounded-xl bg-surface p-4"><p className="text-lg font-semibold">{t.name}</p><p className="text-base">{t.dose}, {t.route.toLowerCase()}{t.dueAt ? `, due ${when(t.dueAt)}` : ''}</p>{t.instructions && <p className="mt-1 font-medium text-amber-800">{t.instructions}</p>}</div>
+        <div className="rounded-xl bg-surface p-4"><p className="text-lg font-semibold">{t.name}</p><p className="text-base">{t.dose}, {how(t.route)}{t.dueAt ? `, due ${when(t.dueAt)}` : ''}</p>{t.instructions && <p className="mt-1 font-medium text-amber-800">{t.instructions}</p>}</div>
         <AllergyLine status={allergies.status} allergies={allergies.list} />
         <div className="grid grid-cols-3 gap-2" role="group" aria-label="What happened">{([['GIVEN', 'Given'], ['WITHHELD', 'Held back'], ['REFUSED', 'Refused']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={outcome === k} onClick={() => setOutcome(k)} className={clsx('min-h-12 rounded-xl font-semibold ring-1', outcome === k ? (k === 'GIVEN' ? 'bg-brand-700 text-white ring-brand-700' : 'bg-amber-400 text-amber-950 ring-amber-500 dark:text-black') : 'bg-white ring-line hover:bg-surface')}>{l}</button>)}</div>
         {outcome === 'GIVEN' && <div className="grid gap-3 sm:grid-cols-2"><Field label="Dose given"><input className={inputCls} maxLength={60} value={dose} onChange={(e) => setDose(e.target.value)} /></Field><Field label="Time">{at === null ? <button type="button" className="min-h-11 font-semibold text-brand-700" onClick={() => setAt(localInput())}>Now. Change it</button> : <input type="datetime-local" className={inputCls} value={at} max={localInput()} onChange={(e) => setAt(e.target.value)} />}</Field></div>}
@@ -162,7 +162,7 @@ function OrderCard({ a, o, c, today, onGive, onChange }: { a: Adm; o: OrderRow; 
     <li className={clsx('px-4 py-3.5', !o.active && 'bg-surface/60')}>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-60 text-sm">
-          <p className="text-base font-semibold">{o.name} <span className="font-normal">{o.dose}, {o.route.toLowerCase()}</span></p>
+          <p className="text-base font-semibold">{o.name} <span className="font-normal">{o.dose}, {how(o.route)}</span></p>
           <p className="text-muted">{o.when}{o.stopAt && !o.stopped ? `, until ${fmtDate(o.stopAt)}` : ''}</p>
           {o.instructions && <p className="font-medium text-amber-800">{o.instructions}</p>}
           <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted"><span>{dr(o.orderedBy)}, {when(o.createdAt)}</span>{o.secondCheck && <Pill className="!py-0.5 bg-amber-100 text-amber-900">Second person checks</Pill>}{issued && <span>Pharmacy gave {issued.qty}, last {fmtDate(issued.lastAt)}</span>}</p>

@@ -14,7 +14,7 @@ import { fmtDate, fmtTime } from '../../lib/format'
 import { ER_ACTION_PRESETS } from '../../lib/ipdTemplates'
 import { alertsIn, type SafetyResult } from '../../lib/safety'
 import { useTyped } from '../../lib/typed'
-import { dr, localInput, post, when } from '../ipd/care'
+import { dr, how, localInput, post, useDoctors, when } from '../ipd/care'
 import { MedicineField, ROUTES, SecondPerson, useSafety } from '../ipd/Medicines'
 import { cameHow, isOpen, LevelTile, readingsLine, readTyped, ReadingBoxes, refreshEr, STATUS, type ErVitals, type Typed, type Visit } from './er'
 import type { Doing } from './Emergency'
@@ -50,7 +50,7 @@ function ReadingsForm({ v, onDone }: { v: Visit; onDone: () => void }) {
 function MedicineForm({ v, onDone }: { v: Visit; onDone: () => void }) {
   const { can, me } = useAuth(), qc = useQueryClient(), doctor = can('clinical:write') && !!me?.user.roles.includes('DOCTOR')
   const [med, setMed] = useState<{ medicineId?: string; name: string } | null>(null), [f, setF] = useState({ dose: '', route: 'IV', by: doctor ? '' : (v.doctorId ?? ''), instructions: '' }), [w, setW] = useState<string | null>(null), [second, setSecond] = useState<{ token: string; name: string } | null>(null), [key] = useState(() => crypto.randomUUID())
-  const doctors = useQuery({ queryKey: ['doctors'], queryFn: () => api<{ id: string; name: string | null }[]>('/doctors'), enabled: !doctor })
+  const doctors = useDoctors(!doctor)
   const safety = useSafety(med ? () => post<SafetyResult & { secondCheck: string }>(`/er/visits/${v.id}/medicines/check`, med) : null, `er:${v.id}:${med?.medicineId ?? ''}:${med?.name ?? ''}`)
   const save = useMutation({ mutationFn: () => post(`/er/visits/${v.id}/medicines`, { ...med, dose: f.dose.trim(), route: f.route, ...(doctor ? {} : { orderedBy: f.by }), ...(f.instructions.trim() ? { instructions: f.instructions.trim() } : {}), ...at(w), overrides: safety.body, ...(second ? { second: second.token } : {}) }, key), onSuccess: () => { refreshEr(qc); toast(`${med!.name} recorded as given`); onDone() }, onError: (e) => { safety.take(e); if (e instanceof ApiError && e.code === 'SECOND_CHECK') setSecond(null) } })
   const wants = (save.error instanceof ApiError && save.error.code === 'SECOND_CHECK') || (safety.result as { secondCheck?: string } | null)?.secondCheck === 'ALL'
@@ -62,7 +62,7 @@ function MedicineForm({ v, onDone }: { v: Visit; onDone: () => void }) {
       <Problem error={safety.error} retry={safety.retry} />
       {safety.panel}
       <div className="grid gap-3 sm:grid-cols-2"><Field label="Dose given"><input className={inputCls} maxLength={60} value={f.dose} onChange={(e) => setF({ ...f, dose: e.target.value })} placeholder="1 g in 100 ml" /></Field><Field label="How" group><Select value={f.route} onChange={(route) => setF({ ...f, route })} ariaLabel="How it was given" options={ROUTES.map((r) => ({ value: r, label: r }))} /></Field>
-        {!doctor && <Field label="Ordered by" group><Select value={f.by} onChange={(by) => setF({ ...f, by })} ariaLabel="Ordered by" placeholder="Choose the doctor" options={(doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ? dr(d.name) : 'Doctor' }))} /></Field>}<Field label="Note"><input className={inputCls} maxLength={300} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Over 30 minutes" /></Field></div>
+        {!doctor && <Field label="Ordered by" group><Select value={f.by} onChange={(by) => setF({ ...f, by })} ariaLabel="Ordered by" placeholder="Choose the doctor" options={doctors.options} /></Field>}<Field label="Note"><input className={inputCls} maxLength={300} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder="Over 30 minutes" /></Field></div>
       {wants && med && (second ? <p className="text-sm font-semibold text-brand-700">Checked by {second.name}</p> : <SecondPerson forWhat={{ erVisitId: v.id }} onDone={(token, name) => { setSecond({ token, name }); save.reset() }} />)}
       {safety.result && <SafetyScope rules={safety.result.rules} />}
       {!alertsIn(save.error) && !(save.error instanceof ApiError && ['SECOND_CHECK', 'DOCTOR_NEEDED'].includes(save.error.code ?? '')) && <Problem error={save.error} />}
@@ -84,7 +84,7 @@ function Log({ d }: { d: Detail }) {
         <li key={id} className="flex gap-3 px-4 py-3">
           <span className="w-16 shrink-0 pt-0.5 text-xs font-semibold tabular-nums text-muted">{fmtTime(t)}</span><I size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
           <div className="min-w-0 flex-1">
-            {m ? <p><b>{m.name}</b> {m.dose}, {m.route.toLowerCase()}{m.outcome === 'NOT_DONE' ? ' (marked as not given)' : ''}{m.instructions ? `. ${m.instructions}` : ''}</p> : <div className={clsx(gone && 'text-muted line-through')}>{e!.text && <p className="whitespace-pre-wrap">{e!.text}</p>}{e!.vitals && <p className="font-medium tabular-nums">{readingsLine(e!.vitals)}</p>}</div>}
+            {m ? <p><b>{m.name}</b> {m.dose}, {how(m.route)}{m.outcome === 'NOT_DONE' ? ' (marked as not given)' : ''}{m.instructions ? `. ${m.instructions}` : ''}</p> : <div className={clsx(gone && 'text-muted line-through')}>{e!.text && <p className="whitespace-pre-wrap">{e!.text}</p>}{e!.vitals && <p className="font-medium tabular-nums">{readingsLine(e!.vitals)}</p>}</div>}
             <p className="mt-0.5 text-xs text-muted">{m ? <>{m.by}{m.second ? `, checked by ${m.second}` : ''}{m.orderedBy && m.orderedBy !== m.by ? `, ordered by ${dr(m.orderedBy)}` : ''}</> : e!.by}</p>
             {e?.kind === 'IDENTITY' && e.wentAhead ? <p className="mt-1 rounded-lg bg-red-50 px-3 py-2 font-medium text-red-800 ring-1 ring-red-200">Given before the record was found: {e.wentAhead}</p> : [...(m?.wentAhead ?? []), ...(e?.wentAhead ? [e.wentAhead] : [])].map((x) => <p key={x} className="mt-1 text-xs text-amber-800">Went ahead. {x}</p>)}
             {gone && <p className="mt-0.5 text-xs text-amber-800">Taken out by {gone.by}: {gone.reason}</p>}
@@ -106,7 +106,7 @@ export default function VisitPage({ id, doing }: { id: string; doing: (v: Visit)
     <div className="pb-6">
       <PageHeader back={back} title={<><LevelTile level={d.triage} /><span>{d.patientLabel}</span></>} sub={`${d.complaint} · ${d.arrivalNo}`}>{act.main && <Button onClick={act.main.run}>{act.main.label}</Button>}{act.second && <Button variant="ghost" onClick={act.second.run}>{act.second.label}</Button>}<RowMenu label={`More actions for ${d.patientLabel}`} items={act.more} /></PageHeader>
       <div className="space-y-4">
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Now">{STATUS[d.status]}{d.closedAt ? `, ${when(d.closedAt)}` : ''}</Fact><Fact label="Arrived">{when(d.arrivedAt)}, {cameHow(d.arrivalMode).toLowerCase()}</Fact><Fact label="Doctor">{d.doctorName ? dr(d.doctorName) : 'Nobody yet'}</Fact><Fact label="Triage">{d.triagedAt ? `${fmtTime(d.triagedAt)}${d.triagedByName ? `, ${d.triagedByName}` : ''}` : 'Not confirmed yet'}</Fact></dl>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Now">{STATUS[d.status]}{d.closedAt ? `, ${when(d.closedAt)}` : ''}</Fact><Fact label="Arrived">{when(d.arrivedAt)}{cameHow(d.arrivalMode)}</Fact><Fact label="Doctor">{d.doctorName ? dr(d.doctorName) : 'Nobody yet'}</Fact><Fact label="Triage">{d.triagedAt ? `${fmtTime(d.triagedAt)}${d.triagedByName ? `, ${d.triagedByName}` : ''}` : 'Not confirmed yet'}</Fact></dl>
         {d.patient ? <div className="flex flex-wrap items-center gap-x-4 text-sm"><AllergyLine status={d.patient.allergyStatus} allergies={d.patient.allergies} />{can('patients:read') && <Link to={`/patients/${d.patient.id}`} className="font-semibold text-brand-700 hover:underline">Patient record {d.patient.patientNo}</Link>}</div> : <p className="flex items-center gap-1.5 text-sm font-semibold text-amber-800"><AlertTriangle size={14} /> Allergies not known: this patient has no record yet</p>}
         {d.admission && <p className="text-sm">Admitted as <Link className="font-semibold text-brand-700 hover:underline" to={`/ipd/${d.admission.id}`}>{d.admission.admissionNo}</Link></p>}
         {!sees ? <p className="rounded-2xl bg-surface p-8 text-center text-sm text-muted">What is done for the patient is part of the medical record, which your role does not include.</p> : (

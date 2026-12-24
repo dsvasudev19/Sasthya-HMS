@@ -248,5 +248,8 @@ describe("fluids, handover and getting ready to go home", () => {
     assert.equal((await call(nurse, "PUT", `/ipd/admissions/${id}/ward-checks`, { checks: { lines: true } })).status, 200);
     const p = (await call(doc2, "GET", `/ipd/admissions/${id}/discharge-plan`)).body;
     assert.equal(p.draft.course, "Mine"); assert.equal(p.wardChecks.lines, true); assert.ok(p.wardBy);
+    const tick = (t: string, checks: object) => call(t, "PUT", `/ipd/admissions/${id}/ward-checks`, { checks });
+    assert.deepEqual((await Promise.all([tick(nurse, { papers: true }), tick(nurse2, { belongings: true }), tick(nurse, { lines: false })])).map((x) => x.status), [200, 200, 200]);
+    assert.deepEqual((await call(doc, "GET", `/ipd/admissions/${id}/discharge-plan`)).body.wardChecks, { papers: true, belongings: true, lines: false }, "nobody undoes a colleague's tick");
   });
 });

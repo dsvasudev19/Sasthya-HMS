@@ -1,7 +1,7 @@
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ymdSchema } from "@hms/contracts";
-import { nextSeq, type Admission, type PrismaClient, type TenantTx } from "@hms/db";
+import { nextSeq, type Admission, type TenantTx } from "@hms/db";
 import { inScope } from "./authz";
 import { istYear, staff, todayIst } from "./guards";
 import { inUse } from "./patients";
@@ -13,7 +13,9 @@ export const stayInput = z.object({
   /** Asked when it matters for the early-warning score, which is not used in pregnancy. */
   pregnant: z.boolean().optional(),
 });
-export const isDoctorHere = async (db: PrismaClient, tenantId: string, identityId: string) => (await db.tenantMembership.count({ where: { tenantId, identityId, role: "DOCTOR" } })) > 0;
+/** Someone patients may be put under: holds the Doctor role, or is an owner or administrator with a doctor's profile of their own. */
+export const isDoctorHere = async (tx: TenantTx, tenantId: string, identityId: string) =>
+  (await tx.tenantMembership.count({ where: { tenantId, identityId, role: "DOCTOR" } })) > 0 || ((await tx.doctorProfile.count({ where: { identityId, active: true } })) > 0 && (await tx.tenantMembership.count({ where: { tenantId, identityId } })) > 0);
 
 /** Puts a patient into a free bed: the bed is claimed, the stay opened at the ward's rate and the number given, all or nothing. */
 export async function admit(tx: TenantTx, req: FastifyRequest, i: z.infer<typeof stayInput> & { patientId: string }): Promise<Admission> {

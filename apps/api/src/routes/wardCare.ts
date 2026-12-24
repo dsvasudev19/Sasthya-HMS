@@ -250,16 +250,21 @@ export default async function wardCareRoutes(app: FastifyInstance, { db }: { db:
       return { version: i.version + 1, draftAt: new Date() };
     });
   });
+  // Only what was ticked or unticked is sent, so that two nurses going through the list together never undo each other.
   app.put("/ipd/admissions/:id/ward-checks", nurse, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ checks: z.object(Object.fromEntries(WARD_CHECKS.map((k) => [k, z.boolean().default(false)])) as Record<(typeof WARD_CHECKS)[number], z.ZodDefault<z.ZodBoolean>>) }).parse(req.body);
+    const i = z.object({ checks: z.object(Object.fromEntries(WARD_CHECKS.map((k) => [k, z.boolean().optional()])) as Record<(typeof WARD_CHECKS)[number], z.ZodOptional<z.ZodBoolean>>) }).parse(req.body);
     const { tid: tenantId, sub } = staff(req);
     return withTenant(db, tenantId, async (tx) => {
       const a = await stay(tx, req, id);
       openFor(a);
-      await tx.dischargePlan.upsert({ where: { tenantId_admissionId: { tenantId, admissionId: id } }, create: { tenantId, admissionId: id, wardChecks: i.checks, wardBy: sub, wardAt: new Date() }, update: { wardChecks: i.checks, wardBy: sub, wardAt: new Date() } });
+      await tx.dischargePlan.createMany({ data: [{ tenantId, admissionId: id }], skipDuplicates: true });
+      await tx.$queryRaw`SELECT id FROM hms.discharge_plans WHERE admission_id = ${id}::uuid FOR UPDATE`;
+      const was = await tx.dischargePlan.findFirstOrThrow({ where: { admissionId: id } });
+      const wardChecks = { ...(was.wardChecks as Record<string, boolean> | null), ...JSON.parse(JSON.stringify(i.checks)) as Record<string, boolean> };
+      await tx.dischargePlan.update({ where: { id: was.id }, data: { wardChecks, wardBy: sub, wardAt: new Date() } });
       await audit(tx, req, "ipd.ward_checks", id, i.checks);
-      return { ok: true };
+      return { ok: true, wardChecks };
     });
   });
 }

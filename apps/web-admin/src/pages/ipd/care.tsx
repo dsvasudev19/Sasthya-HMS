@@ -1,5 +1,5 @@
 import { NO_SCORE, RESPONSE, type Level, type News2, type NoScore } from '@hms/clinical-safety/news2'
-import type { QueryClient } from '@tanstack/react-query'
+import { useQuery, type QueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { api } from '../../lib/api'
 import type { AllergyStatus } from '../../lib/safety'
@@ -58,12 +58,19 @@ export function ScoreBox({ score, size = 'md' }: { score: Score | null | undefin
 export const LEVEL: Record<Level, string> = { 0: 'Score 0, routine', 1: 'Low score', 2: 'One reading scores 3', 3: 'Medium score', 4: 'High score' }
 export const respond = (l: Level) => RESPONSE[l].who
 
+/** The name of a reading inside a sentence: "breathing rate", "upper BP", but "SpO₂". */
+export const inside = (label: string) => (label.startsWith('SpO') ? label : label[0]!.toLowerCase() + label.slice(1))
+/** How a medicine is given, inside a sentence. */
+export const how = (route: string) => (/^I[VM]$/.test(route) ? route : route.toLowerCase())
+/** How long an alert has been waiting for someone. */
+export const unansweredFor = (since: string) => (minutesFrom(since) < 1 ? 'Raised just now, not answered yet' : `Not answered for ${inWords(minutesFrom(since))}`)
+
 /** When the next set is due, in one short phrase, and whether it is late. */
 export function dueText(d: Due): string {
   const m = minutesFrom(d.dueAt)
   if (d.why === 'NEVER') return m > 1 ? `No observations for ${inWords(m)}` : 'First observations due now'
   if (d.why === 'INCOMPLETE' && d.state !== 'OK') return 'Last set is not complete'
-  return d.state === 'OK' ? `Next in ${inWords(m)}` : m < 1 ? 'Observations due now' : `Observations ${inWords(m)} late`
+  return d.state === 'OK' ? `Observations in ${inWords(m)}` : d.state === 'DUE' ? 'Observations due now' : `Observations ${inWords(m)} late`
 }
 export const DUE_TONE = { OK: 'text-muted', DUE: 'text-amber-800', LATE: 'font-semibold text-red-700' } as const
 
@@ -79,4 +86,10 @@ export function vitalsLine(v: Vitals | null | undefined): string {
     v.spo2 !== undefined ? `SpO₂ ${v.spo2}%${v.oxygen === undefined ? '' : v.oxygen ? ` on oxygen${v.oxygenLitres ? ` ${v.oxygenLitres} L` : ''}` : ' on air'}` : v.oxygen ? 'On oxygen' : '',
     v.temperatureC !== undefined ? `${v.temperatureC} °C` : '', v.acvpu ? acvpuLabel(v.acvpu) : '', v.painScore !== undefined ? `Pain ${v.painScore}/10` : '', v.glucose !== undefined ? `Sugar ${v.glucose} mg/dl` : '',
   ].filter(Boolean).join(' · ')
+}
+
+/** The doctors a patient can be put under. An owner or administrator is one only when they have a doctor's profile. */
+export const useDoctors = (enabled = true) => {
+  const q = useQuery({ queryKey: ['doctors'], queryFn: () => api<{ id: string; name: string | null; isDoctor: boolean; hasProfile: boolean }[]>('/doctors'), enabled })
+  return { error: q.error, options: (q.data ?? []).filter((d) => d.isDoctor || d.hasProfile).map((d) => ({ value: d.id, label: d.name ? dr(d.name) : 'Doctor' })) }
 }

@@ -12,18 +12,18 @@ import { api } from '../../lib/api'
 import type { PatientRow } from '../../lib/types'
 import { newStay, StayFields, stayBody } from '../ipd/Admit'
 import { useOverview } from '../ipd/wards'
-import { dr, post } from '../ipd/care'
+import { post, useDoctors } from '../ipd/care'
 import { refreshEr, type Visit } from './er'
 
 /** Whoever is at the screen records which doctor is taking the patient. A doctor's own name is already chosen. */
 export function StartModal({ v, onClose }: { v: Visit; onClose: () => void }) {
-  const { me } = useAuth(), qc = useQueryClient(), doctors = useQuery({ queryKey: ['doctors'], queryFn: () => api<{ id: string; name: string | null }[]>('/doctors') })
+  const { me } = useAuth(), qc = useQueryClient(), doctors = useDoctors()
   const [doctorId, setDoctorId] = useState(me?.user.roles.includes('DOCTOR') ? me.user.id : '')
   const go = useMutation({ mutationFn: () => post(`/er/visits/${v.id}/act`, { action: 'see', doctorId }), onSuccess: () => { refreshEr(qc); toast(`Treatment of ${v.patientLabel} has started`); onClose() } })
   return (
     <Modal title={`Start treating ${v.patientLabel}`} onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (doctorId && !go.isPending) go.mutate() }}>
-        <Field label="Doctor seeing the patient" group><Select value={doctorId} onChange={setDoctorId} placeholder="Choose the doctor" ariaLabel="Doctor seeing the patient" options={(doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ? dr(d.name) : 'Doctor' }))} /></Field>
+        <Field label="Doctor seeing the patient" group><Select value={doctorId} onChange={setDoctorId} placeholder="Choose the doctor" ariaLabel="Doctor seeing the patient" options={doctors.options} /></Field>
         <Problem error={go.error ?? doctors.error} />
         <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!doctorId || go.isPending}>{go.isPending ? 'Saving…' : 'Start treatment'}</Button></div>
       </form>

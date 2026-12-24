@@ -7,7 +7,7 @@ import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
 import { api, ApiError } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
-import { dr, localInput, post } from '../ipd/care'
+import { localInput, post, useDoctors } from '../ipd/care'
 import { refreshOt, type Day, type Room, type Surgery } from './ot'
 
 /** Books an operation, or changes one that has not started. The day's list for the theatre is beside the form, so a clash is seen before it is refused. */
@@ -15,7 +15,7 @@ export default function Booking({ date, rooms, change, onClose }: { date: string
   const qc = useQueryClient(), from = change ? localInput(new Date(change.scheduledStart)) : null, to = change ? localInput(new Date(change.scheduledEnd)) : null
   const [patient, setPatient] = useState<PatientRow | null>(null)
   const [f, setF] = useState({ theatreId: change?.theatreId ?? rooms[0]?.id ?? '', procedure: change?.procedure ?? '', surgeonId: change?.surgeonId ?? '', anaesthetistId: change?.anaesthetistId ?? '', date: from?.slice(0, 10) ?? date, start: from?.slice(11) ?? '09:00', end: to?.slice(11) ?? '10:00', notes: '' })
-  const doctors = useQuery({ queryKey: ['doctors'], queryFn: () => api<{ id: string; name: string | null }[]>('/doctors') }), day = useQuery({ queryKey: ['ot', 'day', f.date], queryFn: () => api<Day>(`/ot/schedule?date=${f.date}`), enabled: !!f.date })
+  const doctors = useDoctors(), day = useQuery({ queryKey: ['ot', 'day', f.date], queryFn: () => api<Day>(`/ot/schedule?date=${f.date}`), enabled: !!f.date })
   const set = (p: Partial<typeof f>) => setF((x) => ({ ...x, ...p })), start = new Date(`${f.date}T${f.start}:00`), end = new Date(`${f.date}T${f.end}:00`)
   if (end <= start) end.setDate(end.getDate() + 1)
   const list = (day.data?.surgeries ?? []).filter((s) => s.id !== change?.id && (s.status === 'SCHEDULED' || s.status === 'IN_PROGRESS')), hits = list.filter((s) => new Date(s.scheduledStart) < end && new Date(s.scheduledEnd) > start)
@@ -23,7 +23,7 @@ export default function Booking({ date, rooms, change, onClose }: { date: string
   const clash = hits.filter((s) => s.theatreId === f.theatreId).map((s) => `${rooms.find((r) => r.id === f.theatreId)?.name} has ${s.procedure} from ${fmtTime(s.scheduledStart)} to ${fmtTime(s.scheduledEnd)}`)
   if (busy(f.surgeonId)) clash.push('The surgeon has another operation at that time')
   if (busy(f.anaesthetistId)) clash.push('The anaesthetist has another operation at that time')
-  const hours = (end.getTime() - start.getTime()) / 3_600_000, opts = (doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ? dr(d.name) : 'Doctor' }))
+  const hours = (end.getTime() - start.getTime()) / 3_600_000, opts = doctors.options
   const ready = (!!patient || !!change) && !!f.theatreId && !!f.surgeonId && f.procedure.trim().length >= 3 && !!f.date && hours <= 16 && !clash.length
   const save = useMutation({
     mutationFn: () => { const body = { theatreId: f.theatreId, procedure: f.procedure.trim(), surgeonId: f.surgeonId, anaesthetistId: f.anaesthetistId || undefined, start: start.toISOString(), end: end.toISOString() }; return change ? api(`/ot/surgeries/${change.id}`, { method: 'PATCH', body: JSON.stringify(body) }) : post('/ot/surgeries', { ...body, patientId: patient!.id, notes: f.notes.trim() || undefined }) },

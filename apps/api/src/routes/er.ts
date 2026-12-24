@@ -126,8 +126,8 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     // Saying who the patient is belongs to registration; everything else on this form is treatment.
     if (i.patientId || i.patientLabel) await need(req, "er:write");
     if (i.triage !== undefined || i.vitals || i.notes !== undefined || i.doctorId) await need(req, "er:treat");
-    if (i.doctorId && (await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
     return withTenant(db, tenantId, async (tx) => {
+      if (i.doctorId && !(await isDoctorHere(tx, tenantId, i.doctorId))) throw httpError(400, "Choose a doctor from this hospital");
       const v = await locked(tx, req, id);
       OPEN(v);
       let label = v.patientLabel, warnings: string[] = [];
@@ -166,7 +166,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
         case "see": {
           if (v.status !== "WAITING") throw httpError(409, "This patient has already been seen");
           const doc = i.doctorId ?? staff(req).sub;
-          if ((await db.tenantMembership.count({ where: { tenantId, identityId: doc, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose the doctor who is seeing the patient");
+          if (!(await isDoctorHere(tx, tenantId, doc))) throw httpError(400, "Choose the doctor who is seeing the patient");
           data = { status: "IN_TREATMENT", seenAt: now, doctorId: doc, notes: note }; break;
         }
         case "observe": data = { status: "OBSERVATION", seenAt: v.seenAt ?? now, notes: note }; break;
@@ -261,8 +261,8 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
   app.post("/er/visits/:id/medicines", treat, async (req, reply) => {
     const { id } = idParam.parse(req.params), i = giveNowInput.parse(req.body), tenantId = staff(req).tid;
     const mine = hasPermission(req, "clinical:write") && !i.orderedBy;
-    if (!mine && (!i.orderedBy || !(await isDoctorHere(db, tenantId, i.orderedBy)))) throw httpError(400, "Choose the doctor who ordered it");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => onceFromPhone(tx, req, "ER_MEDICINE", { recordedAt: i.at }, async () => {
+      if (!mine && (!i.orderedBy || !(await isDoctorHere(tx, tenantId, i.orderedBy)))) throw httpError(400, "Choose the doctor who ordered it");
       const v = await locked(tx, req, id);
       OPEN(v);
       const at = recordedAt(i.at) ?? new Date();
@@ -278,7 +278,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       const v = await locked(tx, req, id);
       OPEN(v);
-      if (!(await isDoctorHere(db, tenantId, i.doctorId))) throw httpError(400, "Choose a doctor from this hospital");
+      if (!(await isDoctorHere(tx, tenantId, i.doctorId))) throw httpError(400, "Choose a doctor from this hospital");
       const patientId = v.patientId ?? i.patientId;
       if (!patientId) throw httpError(409, "Find or register the patient first, so that the visit and the stay are about the same person", { code: "NEEDS_PATIENT" });
       if (v.patientId && i.patientId && i.patientId !== v.patientId) throw httpError(409, "This visit already has a patient record");

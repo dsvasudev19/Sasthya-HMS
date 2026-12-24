@@ -21,7 +21,8 @@ export const LEVEL: Record<number, { name: string; cls: string }> = {
 }
 export const STATUS: Record<Visit['status'], string> = { WAITING: 'Waiting', IN_TREATMENT: 'Being treated', OBSERVATION: 'Kept for observation', DISCHARGED: 'Sent home', REFERRED: 'Referred to another hospital', ADMITTED: 'Admitted', LWBS: 'Left without being seen', DEATH: 'Died' }
 export const MODES = [['WALK_IN', 'Walked in'], ['AMBULANCE', 'By ambulance'], ['POLICE', 'Brought by police'], ['REFERRED', 'Referred by another hospital']] as const
-export const cameHow = (m: string) => MODES.find(([k]) => k === m)?.[1] ?? ''
+/** Said only when they did not simply walk in, which is also what an arrival nobody asked about is saved as. */
+export const cameHow = (m: string) => (m === 'WALK_IN' ? '' : `, ${(MODES.find(([k]) => k === m)?.[1] ?? '').toLowerCase()}`)
 export const isOpen = (v: Pick<Visit, 'status'>) => ['WAITING', 'IN_TREATMENT', 'OBSERVATION'].includes(v.status)
 export const refreshEr = (qc: QueryClient) => { for (const k of ['er', 'ipd', 'unbilled', 'invoices', 'care-charges']) void qc.invalidateQueries({ queryKey: [k] }) }
 

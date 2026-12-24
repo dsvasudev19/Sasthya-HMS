@@ -17,7 +17,7 @@ import { ageText, fmtDate, fmtTime, rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
 import NewClaim from '../insurance/NewClaim'
 import AccountPanel, { FinalBillModal } from './Account'
-import { dayNo, dr, dueText, DUE_TONE, inWords, LEVEL, minutesFrom, post, refreshStay, ScoreBox, vitalsLine, when, type Adm } from './care'
+import { dayNo, dr, dueText, DUE_TONE, how, inWords, LEVEL, minutesFrom, post, refreshStay, ScoreBox, vitalsLine, when, type Adm } from './care'
 import Discharge, { outcomeName } from './Discharge'
 import Fluids from './Fluids'
 import Handover from './Handover'
@@ -88,7 +88,7 @@ function Stay({ a }: { a: Adm }) {
         {clinical && obs.error && !obs.data && <Problem error={obs.error} retry={() => void obs.refetch()} />}
         {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
         {clinical && <Tabs value={tab} onChange={setTab} tabs={tabs} />}
-        {tab === 'observations' && <Observations a={a} record={() => setMode('readings')} />}
+        {tab === 'observations' && <Observations a={a} />}
         {tab === 'medicines' && <Medicines a={a} />}
         {tab === 'fluids' && <Fluids a={a} />}
         {tab === 'notes' && <Notes a={a} />}
@@ -104,7 +104,7 @@ function Stay({ a }: { a: Adm }) {
               </Card>}
               {clinical && open && <Card title="Medicines due now" go={{ label: 'Whole chart', open: () => setTab('medicines') }}>
                 {!chart.data ? <Load q={chart} what="The medicine chart" /> : !due.length ? <p className="text-muted">{chart.data.orders.some((o) => o.active) ? 'Nothing is due at this moment.' : 'No medicines are ordered.'}</p> : (
-                  <ul className="divide-y divide-line">{due.map(({ o, s }) => <li key={`${o.id}-${s.dueAt}`} className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"><span className={clsx('w-20 shrink-0 font-semibold tabular-nums', s.state === 'LATE' ? 'text-red-700' : 'text-amber-800')}>{fmtTime(s.dueAt)}</span><span className="min-w-0 flex-1"><b>{o.name}</b> {o.dose}, {o.route.toLowerCase()}{s.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(s.dueAt))} late</span>}</span>{chart.data.may.give && <Button size="sm" variant="ghost" onClick={() => setGiving({ orderId: o.id, name: o.name, dose: o.dose, route: o.route, instructions: o.instructions, secondCheck: o.secondCheck, dueAt: s.dueAt })}>Give</Button>}</li>)}</ul>)}
+                  <ul className="divide-y divide-line">{due.map(({ o, s }) => <li key={`${o.id}-${s.dueAt}`} className="flex flex-wrap items-center gap-3 py-2 first:pt-0 last:pb-0"><span className={clsx('w-20 shrink-0 font-semibold tabular-nums', s.state === 'LATE' ? 'text-red-700' : 'text-amber-800')}>{fmtTime(s.dueAt)}</span><span className="min-w-0 flex-1"><b>{o.name}</b> {o.dose}, {how(o.route)}{s.state === 'LATE' && <span className="text-red-700"> · {inWords(minutesFrom(s.dueAt))} late</span>}</span>{chart.data.may.give && <Button size="sm" variant="ghost" onClick={() => setGiving({ orderId: o.id, name: o.name, dose: o.dose, route: o.route, instructions: o.instructions, secondCheck: o.secondCheck, dueAt: s.dueAt })}>Give</Button>}</li>)}</ul>)}
               </Card>}
               {clinical && <Card title="Latest note" go={{ label: 'All notes', open: () => setTab('notes') }}>{lastNote ? <><p className="line-clamp-6 whitespace-pre-wrap">{lastNote.text}</p><p className="mt-1 text-xs text-muted">{lastNote.author}, {when(lastNote.recordedAt)}</p></> : <p className="text-muted">Nothing written yet.</p>}</Card>}
             </div>

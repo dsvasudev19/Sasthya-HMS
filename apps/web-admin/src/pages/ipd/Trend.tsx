@@ -25,14 +25,14 @@ export default function Trend({ sets, noScore, days, onDays }: { sets: Point[]; 
   if (!lanes.length) return null
   const t0 = new Date(pts[0]!.at).getTime(), t1 = Math.max(new Date(pts.at(-1)!.at).getTime(), t0 + 3 * 3_600_000)
   const x = (iso: string) => L + ((new Date(iso).getTime() - t0) / (t1 - t0)) * (W - L - R)
-  const H = lanes.reduce((n, l) => n + l.h + GAP, 0) + FOOT
+  const H = lanes.reduce((n, l) => n + l.h + GAP, 6) + FOOT
   // A tick on a round hour, few enough to read.
   const step = [1, 2, 3, 6, 12, 24, 48, 96, 168].find((h) => (t1 - t0) / 3_600_000 / h <= Math.max(3, W / 130))! * 3_600_000, first = Math.ceil((t0 + 19_800_000) / step) * step - 19_800_000
   const ticks: number[] = []; for (let t = first; t <= t1; t += step) ticks.push(t)
   const label = (t: number) => { const d = new Date(t); return d.getHours() === 0 || step >= 86_400_000 ? d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : d.toLocaleTimeString('en-IN', { hour: 'numeric' }) }
   const hover = (clientX: number) => { const r = box.current!.getBoundingClientRect(), px = clientX - r.left; let best = 0; pts.forEach((p, i) => { if (Math.abs(x(p.at) - px) < Math.abs(x(pts[best]!.at) - px)) best = i }); setOn(best) }
   const p = on !== null ? pts[on] : undefined
-  const tops = lanes.map((_, i) => lanes.slice(0, i).reduce((n, l) => n + l.h + GAP, 4))
+  const tops = lanes.map((_, i) => lanes.slice(0, i).reduce((n, l) => n + l.h + GAP, 10))
   return (
     <section className="rounded-2xl p-4 ring-1 ring-line">
       <div className="mb-2 flex flex-wrap items-center gap-2"><h2 className="mr-auto text-sm font-semibold">Trend</h2>
