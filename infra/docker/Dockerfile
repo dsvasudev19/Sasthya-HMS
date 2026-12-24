@@ -77,7 +77,8 @@ COPY --from=ops-files --chown=999:999 /src/node_modules ./node_modules
 COPY --from=ops-files --chown=999:999 /src/packages ./packages
 COPY --from=ops-files --chown=999:999 /src/infra ./infra
 ENV NODE_ENV=production PRISMA_HIDE_UPDATE_MESSAGE=1 CHECKPOINT_DISABLE=1
-RUN mkdir -p /backups && chown 999:999 /backups
+# /documents belongs to the API's user here too, because the first container to use an empty volume decides whose it is.
+RUN mkdir -p /backups /documents && chown 999:999 /backups && chown 1000:1000 /documents
 USER 999:999
 ENTRYPOINT ["/bin/sh", "/src/infra/docker/ops.sh"]
 CMD ["migrate"]
