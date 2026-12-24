@@ -3,10 +3,12 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { moneyBetween } from "../money";
 
 const DAY = 86_400_000;
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
+const istDate = (d: Date) => new Date(d.getTime() + 19_800_000).toISOString().slice(0, 10);
 const pct = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : null);
 
 const rupeesText = (p: number) => `Rs ${(p / 100).toLocaleString("en-IN")}`;
@@ -29,12 +31,13 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
         const [b] = await tx.$queryRaw<{ billed: bigint; discount: bigint; bills: bigint; voids: bigint }[]>`
           SELECT COALESCE(sum(total_paise) FILTER (WHERE status <> 'VOID'), 0) AS billed, COALESCE(sum(discount_paise) FILTER (WHERE status <> 'VOID'), 0) AS discount, count(*) FILTER (WHERE status <> 'VOID') AS bills, count(*) FILTER (WHERE status = 'VOID') AS voids
           FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND created_at >= ${a} AND created_at < ${z}`;
-        const [c] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(p.amount_paise), 0) AS v FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${a} AND p.received_at < ${z}`;
-        const [f] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(r.amount_paise), 0) AS v FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND r.created_at >= ${a} AND r.created_at < ${z}`;
+        const { receivedPaise, refundedPaise } = await moneyBetween(tx, ids, istDate(a), istDate(new Date(z.getTime() - 1)));
+        // How much of the bills is settled: deposits count once they are used, not when they are taken.
+        const settled = (await tx.payment.aggregate({ where: { branchId: { in: ids }, businessDate: { gte: new Date(istDate(a)), lte: new Date(istDate(new Date(z.getTime() - 1))) } }, _sum: { amountPaise: true } }))._sum.amountPaise ?? 0;
         const visits = await tx.appointment.count({ where: { branchId: { in: ids }, scheduledAt: { gte: a, lt: z }, status: { not: "CANCELLED" } } });
         const noShow = await tx.appointment.count({ where: { branchId: { in: ids }, scheduledAt: { gte: a, lt: z }, status: "NO_SHOW" } });
         const patients = await tx.patient.count({ where: { createdAt: { gte: a, lt: z } } });
-        return { billed: num(b?.billed), discount: num(b?.discount), bills: num(b?.bills), voids: num(b?.voids), collected: num(c?.v), refunded: num(f?.v), visits, noShow, patients };
+        return { billed: num(b?.billed), discount: num(b?.discount), bills: num(b?.bills), voids: num(b?.voids), collected: receivedPaise, refunded: refundedPaise, settled, visits, noShow, patients };
       };
       const now = await money(A, Z), prev = await money(PA, PZ);
       const bySource = await tx.$queryRaw<{ source: string; v: bigint }[]>`SELECT source::text AS source, sum(total_paise) AS v FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1 ORDER BY v DESC`;
@@ -46,9 +49,9 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
         SELECT b.code, b.name, COALESCE(sum(i.total_paise), 0) AS v, count(i.id) AS bills FROM hms.branches b LEFT JOIN hms.invoices i ON i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${A} AND i.created_at < ${Z}
         WHERE b.id = ANY(${ids}::uuid[]) GROUP BY 1, 2 ORDER BY v DESC`;
       const trend = await tx.$queryRaw<{ day: string; v: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS v FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${d30} AND created_at < ${Z} GROUP BY 1`;
-      const variance = await tx.dailyClosing.findMany({ where: { branchId: { in: ids }, date: { gte: new Date(`${addDays(today, -29)}T00:00:00Z`) } }, include: { branch: { select: { code: true } } }, orderBy: { date: "desc" } });
+      const variance = await tx.dailyClosing.findMany({ where: { branchId: { in: ids }, reopenedAt: null, date: { gte: new Date(`${addDays(today, -29)}T00:00:00Z`) } }, include: { branch: { select: { code: true } } }, orderBy: { date: "desc" } });
       const aging = await tx.$queryRaw<{ d7: bigint; d30: bigint; over: bigint }[]>`
-        SELECT COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d7, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d30, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS over
+        SELECT COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d7, COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d30, COALESCE(sum(total_paise - credited_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS over
         FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
       // inpatient: how full the beds are, how long people stay
       const bedCount = await tx.bed.count({ where: { active: true, status: { not: "MAINTENANCE" }, ward: { branchId: { in: ids }, active: true } } });
@@ -87,7 +90,7 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
     const names = new Map((await db.identity.findMany({ where: { id: { in: r.doctors.map((d) => d.doctor_id) } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
     const days30 = Array.from({ length: 30 }, (_, i) => addDays(today, i - 29));
     const occ30 = r.bedCount ? Math.min(100, Math.round((r.bedDays / (r.bedCount * 30)) * 1000) / 10) : null;
-    const eff = r.now.billed ? Math.round((r.now.collected / r.now.billed) * 1000) / 10 : null;
+    const eff = r.now.billed ? Math.round((r.now.settled / r.now.billed) * 1000) / 10 : null;
     const leak = r.now.billed + r.now.discount ? Math.round((r.now.discount / (r.now.billed + r.now.discount)) * 1000) / 10 : 0;
     const off = r.variance.filter((v) => v.countedCashPaise !== v.expectedCashPaise);
     const aging = r.aging ?? { d7: 0n, d30: 0n, over: 0n };

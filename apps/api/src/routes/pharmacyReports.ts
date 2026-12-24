@@ -26,22 +26,23 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
         SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS total, count(*) AS bills FROM hms.invoices
         WHERE source = 'PHARMACY' AND status <> 'VOID' AND branch_id = ANY(${ids}::uuid[]) AND created_at >= ${from} AND created_at < ${to} GROUP BY 1 ORDER BY 1`;
       const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`
-        SELECT p.method::text AS method, sum(p.amount_paise) AS total FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id
+        SELECT CASE WHEN p.kind = 'ADVANCE' THEN 'ADVANCE' ELSE p.method::text END AS method, sum(p.amount_paise) AS total FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id
         WHERE i.source = 'PHARMACY' AND i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${from} AND p.received_at < ${to} GROUP BY 1`;
       const top = await tx.$queryRaw<{ medicine_id: string; name: string; strength: string | null; qty: bigint; revenue: bigint; cost: bigint | null }[]>`
         SELECT m.id AS medicine_id, m.name, m.strength, sum(dl.qty) AS qty, sum(dl.amount_paise) AS revenue,
                sum(CASE WHEN sb.cost_paise IS NOT NULL THEN dl.qty * sb.cost_paise END) AS cost
         FROM hms.dispense_lines dl JOIN hms.dispenses d ON d.id = dl.dispense_id JOIN hms.medicines m ON m.id = dl.medicine_id JOIN hms.stock_batches sb ON sb.id = dl.batch_id
-        WHERE d.branch_id = ANY(${ids}::uuid[]) AND d.created_at >= ${from} AND d.created_at < ${to} GROUP BY m.id, m.name, m.strength ORDER BY revenue DESC LIMIT 15`;
-      const returns = await tx.saleReturn.aggregate({ where: { branchId: { in: ids }, createdAt: { gte: from, lt: to } }, _sum: { amountPaise: true }, _count: { _all: true } });
+        WHERE d.voided_at IS NULL AND d.branch_id = ANY(${ids}::uuid[]) AND d.created_at >= ${from} AND d.created_at < ${to} GROUP BY m.id, m.name, m.strength ORDER BY revenue DESC LIMIT 15`;
+      const returns = await tx.saleReturn.aggregate({ where: { branchId: { in: ids }, createdAt: { gte: from, lt: to } }, _sum: { amountPaise: true, creditPaise: true }, _count: { _all: true } });
+      const returnsPaise = (returns._sum.amountPaise ?? 0) + (returns._sum.creditPaise ?? 0); // handed back, and taken off what was owed
       const revenue = top.reduce((a, t) => a + Number(t.revenue), 0);
       const known = top.filter((t) => t.cost !== null);
       const margin = known.reduce((a, t) => a + Number(t.revenue) - Number(t.cost), 0);
       return {
         from: from.toISOString(), to: to.toISOString(),
         bills: Number(totals?.bills ?? 0), totalPaise: Number(totals?.total ?? 0), taxPaise: Number(totals?.tax ?? 0),
-        returnsPaise: returns._sum.amountPaise ?? 0, returnsCount: returns._count._all,
-        netPaise: Number(totals?.total ?? 0) - (returns._sum.amountPaise ?? 0),
+        returnsPaise, returnsCount: returns._count._all,
+        netPaise: Number(totals?.total ?? 0) - returnsPaise,
         byDay: byDay.map((d) => ({ day: d.day, totalPaise: Number(d.total), bills: Number(d.bills) })),
         byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: Number(m.total) })),
         topItems: top.map((t) => ({ medicineId: t.medicine_id, name: `${t.name}${t.strength ? ` ${t.strength}` : ""}`, qty: Number(t.qty), revenuePaise: Number(t.revenue), marginPaise: t.cost === null ? null : Number(t.revenue) - Number(t.cost) })),
