@@ -47,7 +47,8 @@ import Tasks from './pages/Tasks'
 import VerifyRx from './pages/VerifyRx'
 import Tele from './pages/Tele'
 import Workspace from './pages/Workspace'
-import QueueDisplay from './pages/QueueDisplay'
+import Display from './pages/Display'
+import WaitingScreens from './pages/WaitingScreens'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
 
@@ -65,6 +66,8 @@ function DeskPage() {
 }
 
 export default function App() {
+  // The TV in the waiting room is not part of the staff app: no sign-in is looked for, and nothing here leads to one.
+  if (window.location.pathname.replace(/\/$/, '') === '/display') return <Display />
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
@@ -79,7 +82,6 @@ export default function App() {
             <Route path="/verify/:tenantId/:code" element={<VerifyRx />} />
             <Route path="/f/:tenantId/:token" element={<GiveFeedback />} />
             <Route element={<Protected />}>
-              <Route path="queue-display" element={<QueueDisplay />} />
               <Route path="pharmacy/*" element={<PharmacyApp />} />
               <Route element={<Layout />}>
               <Route index element={<Workspace />} />
@@ -92,6 +94,7 @@ export default function App() {
               <Route path="consult/:appointmentId" element={<Consultation />} />
               <Route path="lab" element={<Lab />} />
               <Route path="documents" element={<Documents />} />
+              <Route path="queue-display" element={<WaitingScreens />} />
               <Route path="checkin" element={<DeskPage />} />
               <Route path="reports" element={<Reports />} />
               <Route path="insurance" element={<Insurance />} />
