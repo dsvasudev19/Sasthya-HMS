@@ -169,4 +169,21 @@ describe("a phone that lost the answer to its renewal", () => {
     await longAgo(s.refreshToken); // the session's last use, at sign-in just now, is after that
     assert.equal((await renew(s.refreshToken)).statusCode, 401);
   });
+
+  it("a visit is not closed over a doctor's unsigned note, which would lock it", async () => {
+    const { a } = await book("Unsigned Note");
+    const move = (status: string) => call(desk, "PATCH", `/appointments/${a}`, { status });
+    assert.equal((await move("CHECKED_IN")).status, 200);
+    assert.equal((await call(nurse, "PUT", `/appointments/${a}/vitals`, { pulse: 80 })).status, 200);
+    assert.equal((await call(doctor, "PUT", `/appointments/${a}/consultation`, { complaints: "Cough", diagnosis: "Viral fever" })).status, 200);
+    const r = await move("COMPLETED");
+    assert.deepEqual([r.status, r.body.code], [409, "NOTE_OPEN"]);
+    assert.equal((await call(doctor, "POST", `/appointments/${a}/consultation/complete`, {})).status, 200, "the doctor can still sign it");
+    // Readings alone are not a doctor's note: a visit nobody wrote about can be closed at the desk.
+    const { a: plain } = await book("No Note");
+    await call(desk, "PATCH", `/appointments/${plain}`, { status: "CHECKED_IN" });
+    await call(nurse, "PUT", `/appointments/${plain}/vitals`, { pulse: 80 });
+    await call(desk, "PATCH", `/appointments/${plain}`, { status: "IN_PROGRESS" });
+    assert.equal((await call(desk, "PATCH", `/appointments/${plain}`, { status: "COMPLETED" })).status, 200);
+  });
 });

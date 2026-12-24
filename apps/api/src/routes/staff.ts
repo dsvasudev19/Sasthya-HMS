@@ -204,6 +204,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (at && istDateOf(at) !== todayIst()) throw httpError(409, "This was entered on another day, so it was not saved. Check the visit and enter it at the desk.", { code: "TOO_OLD" });
       if (appt.status === status) throw httpError(409, status === "CHECKED_IN" ? "This patient is already checked in" : `This visit is already ${status.toLowerCase().replace("_", " ")}`, { code: "ALREADY" });
       if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
+      // Closing the visit locks the doctor's note. One that has been started must be signed first, or the prescription in it never reaches the patient.
+      if (status === "COMPLETED" && (await tx.consultation.count({ where: { appointmentId: id, completedAt: null, OR: [{ items: { some: {} } }, ...(["complaints", "diagnosis", "advice"] as const).map((k) => ({ [k]: { not: null, notIn: [""] } }))] } }))) throw httpError(409, "The doctor's note for this visit is not signed yet. The doctor completes the visit from the consultation screen.", { code: "NOTE_OPEN" });
       let feeWaived = appt.feeWaived;
       if (status === "CHECKED_IN") return checkIn(tx, appt, { tenantPrefix: prefix, branch: req.access!.allowed.find((b) => b.id === appt.branchId)!, createdBy: staff(req).sub }).then(async (r) => tx.appointment.findUniqueOrThrow({ where: { id: r.id }, include: appointmentInclude }));
       if (status === "CANCELLED" || status === "NO_SHOW") {
