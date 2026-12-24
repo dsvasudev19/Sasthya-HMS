@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Linking, View } from 'react-native'
 import { ago, istToday, readVitals, stamp, useWaiting, uuid, type Entry, type Loaded, type VitalField } from '@hms/mobile-core'
-import { Busy, Button, Confirm, Empty, Field, Muted, Note, Row, T, Tag, useNav, type Icon } from '@hms/ui-native'
+import { Busy, Button, Chips, Confirm, Empty, Field, Muted, Note, Row, T, Tag, useNav, type Icon } from '@hms/ui-native'
 import { core } from './core'
-import type { Doctor, Page, Person, Readings, Tab } from './types'
+import type { Bedside, Doctor, Page, Person, Readings, Tab } from './types'
 
 export type Nav = ReturnType<typeof useNav<Tab, Page>>
 export const NavCtx = createContext<Nav | null>(null)
@@ -73,18 +73,21 @@ export function useKey() { const k = useRef(uuid()); return { get: () => k.curre
 
 // ── readings ──
 const pair = (fields: VitalField[], v: Readings) => { const hi = v['bpSystolic'] ?? v['systolic'], lo = v['bpDiastolic'] ?? v['diastolic']; return [...(hi !== undefined || lo !== undefined ? [{ label: 'BP', value: `${hi ?? '?'}/${lo ?? '?'}`, unit: 'mmHg' }] : []), ...fields.filter((f) => !/ystolic|iastolic/.test(f.key) && v[f.key] !== undefined).map((f) => ({ label: f.label, value: String(v[f.key]), unit: f.unit }))] }
+export const ACVPU = [{ value: 'A', label: 'Alert' }, { value: 'C', label: 'New confusion' }, { value: 'V', label: 'Responds to voice' }, { value: 'P', label: 'Responds to pain' }, { value: 'U', label: 'Unresponsive' }] as const
+const bedsideWords = (v: Readings & Bedside) => [v.oxygen === undefined ? '' : v.oxygen ? 'On oxygen' : 'Room air', ACVPU.find((x) => x.value === v.acvpu)?.label ?? ''].filter(Boolean).join(', ')
 export function ReadingsRow({ fields, values }: { fields: VitalField[]; values: Readings }) {
-  return <Row style={{ gap: 16 }}>{pair(fields, values).map((r) => <View key={r.label} accessible accessibilityLabel={`${r.label} ${r.value} ${r.unit}`}><T size="tiny" color="muted">{r.label}</T><T bold>{r.value}<T size="tiny" color="muted">{` ${r.unit}`}</T></T></View>)}</Row>
+  return <Row style={{ gap: 16 }}>{pair(fields, values).map((r) => <View key={r.label} accessible accessibilityLabel={`${r.label} ${r.value} ${r.unit}`}><T size="tiny" color="muted">{r.label}</T><T bold>{r.value}<T size="tiny" color="muted">{` ${r.unit}`}</T></T></View>)}{bedsideWords(values) ? <T bold style={{ flexBasis: '100%' }}>{bedsideWords(values)}</T> : null}</Row>
 }
-export const readingsText = (fields: VitalField[], v: Readings) => pair(fields, v).map((r) => `${r.label} ${r.value}${r.unit ? ` ${r.unit}` : ''}`).join(', ')
+export const readingsText = (fields: VitalField[], v: Readings) => [...pair(fields, v).map((r) => `${r.label} ${r.value}${r.unit ? ` ${r.unit}` : ''}`), bedsideWords(v)].filter(Boolean).join(', ')
 
 /** Typing readings: big number boxes, mistakes caught as soon as the box is left, and Fahrenheit offered as Celsius, never changed behind one's back. */
-export function VitalsForm({ fields, busy, error, saveLabel = 'Save readings', onSave, onCancel }: { fields: VitalField[]; busy: boolean; error?: string | null; saveLabel?: string; onSave: (v: Readings) => void; onCancel?: () => void }) {
+export function VitalsForm({ fields, bedside, busy, error, saveLabel = 'Save readings', onSave, onCancel }: { fields: VitalField[]; /** Also asks for oxygen and consciousness, which the early-warning score needs. */ bedside?: boolean; busy: boolean; error?: string | null; saveLabel?: string; onSave: (v: Readings & Bedside) => void; onCancel?: () => void }) {
   const [typed, setTyped] = useState<Record<string, string>>({}), [left, setLeft] = useState<Record<string, boolean>>({}), [tried, setTried] = useState(false)
   const { values, errors, celsius } = readVitals(fields, typed)
-  const any = Object.values(typed).some((s) => s.trim())
+  const [seen, setSeen] = useState<Bedside>({})
+  const any = Object.values(typed).some((s) => s.trim()) || Object.keys(seen).length > 0
   const guard = useGuard(any && !busy)
-  const save = () => { setTried(true); if (Object.keys(values).length && !Object.keys(errors).length) onSave(values) }
+  const save = () => { setTried(true); const all = { ...values, ...seen } as Readings & Bedside; if (Object.keys(all).length && !Object.keys(errors).length) onSave(all) }
   return (
     <View style={{ gap: 12 }}>
       <Row style={{ alignItems: 'flex-start' }}>
@@ -96,6 +99,10 @@ export function VitalsForm({ fields, busy, error, saveLabel = 'Save readings', o
         ))}
       </Row>
       {celsius ? <Button small kind="ghost" title={`Use ${celsius.value} °C`} onPress={() => setTyped((x) => ({ ...x, [celsius.key]: String(celsius.value) }))} /> : null}
+      {bedside ? <>
+        <Chips label="Breathing" value={seen.oxygen === undefined ? null : seen.oxygen ? 'O2' : 'AIR'} onChange={(x) => setSeen((s) => ({ ...s, oxygen: x === 'O2' }))} options={[{ value: 'AIR', label: 'Room air' }, { value: 'O2', label: 'Extra oxygen' }]} />
+        <Chips label="Consciousness" value={seen.acvpu ?? null} onChange={(acvpu) => setSeen((s) => ({ ...s, acvpu }))} options={[...ACVPU]} />
+      </> : null}
       {error ? <Note tone="bad">{error}</Note> : null}
       <Button title={saveLabel} loading={busy} disabled={!any} onPress={save} />
       {onCancel ? <Button title="Cancel" kind="quiet" onPress={onCancel} /> : null}
