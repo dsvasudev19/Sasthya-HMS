@@ -5,7 +5,7 @@ import { render, toE164India } from "@hms/notifications";
 import type { z } from "zod";
 import { confirmAbha } from "../abha";
 import { todayIst } from "../guards";
-import { seal } from "../sealed";
+import { seal, unseal } from "../sealed";
 import { accessToken, call, safeText, type Abdm, type Hospital } from "./client";
 import { FIRST_PAGE, PATH, SHARE_TOKEN_EXPIRY, TIMING } from "./config";
 import { documentFor, facilityOf, grouped, masked, syncContexts } from "./contexts";
@@ -228,8 +228,13 @@ export async function sendRecords(x: Abdm, h: Live, transferId: string) {
 export async function onShare(x: Abdm, h: Live, requestId: string, input: z.infer<typeof share>) {
   const p = input.profile.patient, counter = (input.metaData.context ?? input.metaData.counterId ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 20) || null;
   const tokenNo = input.metaData.hipId !== h.hipId ? null : await withTenant(x.db, h.tenantId, async (tx) => {
+    const address = p.abhaAddress.toLowerCase(), profileEnc = seal(x.secret, "abdm-profile", JSON.stringify({ ...p, abhaAddress: address }));
+    // Someone who scans again while they wait keeps their place and their number.
+    const today = await tx.abdmProfileShare.findMany({ where: { status: "WAITING", profileEnc: { not: null }, createdAt: { gte: new Date(`${todayIst()}T00:00:00+05:30`) } }, select: { id: true, tokenNo: true, profileEnc: true } });
+    const same = today.find((s) => JSON.parse(unseal(x.secret, "abdm-profile", s.profileEnc!)).abhaAddress === address);
+    if (same) { await tx.abdmProfileShare.update({ where: { id: same.id }, data: { counter, profileEnc } }); return same.tokenNo; }
     const n = await nextSeq(tx, h.tenantId, `abdm-share:${todayIst()}`);
-    await tx.abdmProfileShare.create({ data: { tenantId: h.tenantId, requestId, tokenNo: n, counter, profileEnc: seal(x.secret, "abdm-profile", JSON.stringify({ ...p, abhaAddress: p.abhaAddress.toLowerCase() })) } });
+    await tx.abdmProfileShare.create({ data: { tenantId: h.tenantId, requestId, tokenNo: n, counter, profileEnc } });
     return n;
   });
   await back(x, h, "answer to a shared profile", PATH.onShare, tokenNo === null ? { error: { code: "ABDM-1035", message: "This QR code belongs to another facility" }, ...reply(requestId) } : { acknowledgement: { status: "SUCCESS", abhaAddress: p.abhaAddress, profile: { context: input.metaData.context ?? "", tokenNumber: String(tokenNo), expiry: SHARE_TOKEN_EXPIRY } }, ...reply(requestId) });

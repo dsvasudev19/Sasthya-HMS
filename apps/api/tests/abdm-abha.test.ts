@@ -169,7 +169,8 @@ describe("scan and share", () => {
     assert.equal(kept.profileEnc, null); assert.equal(kept.patientId, here.id);
   });
   it("counts tokens day by day, ignores a repeat, and clears what nobody took", async () => {
-    const p = w.person("Second Person"), a = await share(p); await share(p, { requestId: a.requestId }); await share(p); await w.settle();
+    const p = w.person("Second Person"), a = await share(p); await w.settle(); await share(p, { requestId: a.requestId }); const again = await share(p); await w.settle();
+    assert.equal(w.gw.answerTo(PATH.onShare, again.requestId)!.acknowledgement.profile.tokenNumber, "2", "scanning again keeps the number"); await share(w.person("Third Person")); await w.settle();
     const list = (await w.call(h.desk, "GET", "/abdm/shares")).body;
     assert.deepEqual(list.map((s: any) => s.tokenNo), [2, 3]);
     assert.equal((await w.call(h.desk, "POST", `/abdm/shares/${list[0].id}/dismiss`)).status, 200); assert.equal((await w.call(h.desk, "POST", `/abdm/shares/${list[0].id}/dismiss`)).status, 409); assert.equal((await w.call(h.desk, "POST", `/abdm/shares/${randomUUID()}/dismiss`)).status, 404);
