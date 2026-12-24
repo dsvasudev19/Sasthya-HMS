@@ -40,6 +40,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
         if (stock !== 0 && stock !== 3) { fail("Opening stock needs batch number, expiry date and quantity together"); continue; }
         if (r.expiryDate && new Date(`${r.expiryDate}T00:00:00Z`) <= today) { fail("The batch is already expired"); continue; }
         const { batchNo, expiryDate, qty, costPaise, ...sent } = r;
+        const counted = { ...result };
         try {
           // A savepoint per row: one failing insert must not abort the whole transaction.
           await tx.$executeRaw`SAVEPOINT row_import`;
@@ -58,8 +59,10 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
           await tx.$executeRaw`RELEASE SAVEPOINT row_import`;
         } catch (e) {
           await tx.$executeRaw`ROLLBACK TO SAVEPOINT row_import`;
-          const code = (e as { code?: string }).code;
-          fail(code === "P2002" ? "Another medicine already uses that barcode or name and strength" : (e as Error).message.split("\n").pop()!.slice(0, 160));
+          Object.assign(result, counted); // nothing of this row was kept
+          const { code, statusCode, message } = e as Error & { code?: string; statusCode?: number };
+          if (code !== "P2002" && !statusCode) req.log.warn({ err: e }, "import row");
+          fail(code === "P2002" ? "Another medicine already uses that barcode or name and strength" : statusCode ? message : "This row could not be saved. Check its values");
         }
       }
       if (!dryRun) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "pharmacy.import", entity: "medicine", meta: { rows: rows.length, created: result.created, updated: result.updated, errors: result.errors.length } } });

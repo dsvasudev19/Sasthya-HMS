@@ -42,6 +42,43 @@ describe("exceptions to a role", () => {
   });
 });
 
+describe("where somebody works", () => {
+  it("when their only branch closes they work nowhere, until an admin gives them another", async () => {
+    const far = await h.ok(h.call(h.owner, "POST", "/branches", { code: "SHUT", name: "Closing branch" })), n = await as("NURSE", "Far Nurse");
+    await h.ok(h.call(h.owner, "PUT", `/team/${n.id}/branches`, { branchIds: [far.id] }), 200);
+    assert.equal((await h.call(n.token, "GET", "/branches")).body.active, far.id);
+    await h.ok(h.call(h.owner, "PATCH", `/branches/${far.id}`, { active: false }), 200);
+    assert.equal((await h.call(n.token, "GET", "/appointments")).status, 403);
+    await h.ok(h.call(h.owner, "PUT", `/team/${n.id}/branches`, { branchIds: [] }), 200);
+    assert.equal((await h.call(n.token, "GET", "/appointments")).status, 200);
+  });
+  it("taking the last branch away is giving the main one, so it needs someone who works there", async () => {
+    await admin.tenantRole.create({ data: { tenantId: h.T.tenantId, key: "FAR_LEAD", name: "Far lead", permissions: ["team:manage", "patients:read"] } });
+    const far = await h.ok(h.call(h.owner, "POST", "/branches", { code: "FARL", name: "Lead branch" })), lead = await as("FAR_LEAD", "Far Lead"), n = await as("NURSE", "Their Nurse");
+    for (const x of [lead, n]) await h.ok(h.call(h.owner, "PUT", `/team/${x.id}/branches`, { branchIds: [far.id] }), 200);
+    assert.equal((await h.call(lead.token, "PUT", `/team/${lead.id}/branches`, { branchIds: [] })).status, 403);
+    assert.equal((await h.call(lead.token, "PUT", `/team/${n.id}/branches`, { branchIds: [] })).status, 403);
+  });
+  it("two owners taking each other off at once leave one", async () => {
+    const other = await as("OWNER", "Second Owner"), third = h.users.owner;
+    const r = await Promise.all([h.call(h.owner, "PUT", `/team/${other.id}/roles`, { roles: ["NURSE"] }), h.call(other.token, "PUT", `/team/${third}/roles`, { roles: ["NURSE"] })]);
+    assert.ok(r.every((x) => x.status < 500), JSON.stringify(r.map((x) => x.body)));
+    assert.ok((await admin.tenantMembership.count({ where: { tenantId: h.T.tenantId, role: "OWNER" } })) >= 1);
+    // As it was, for whatever runs next.
+    await admin.tenantMembership.deleteMany({ where: { tenantId: h.T.tenantId, identityId: { in: [other.id, third] } } });
+    await admin.tenantMembership.create({ data: { tenantId: h.T.tenantId, identityId: third, role: "OWNER" } });
+  });
+});
+
+describe("a list of medicines", () => {
+  it("counts only what was kept, and says what is wrong in plain words", async () => {
+    const row = (name: string, days: number) => ({ name, pricePaise: 100, batchNo: "IMP1", expiryDate: inDays(days), qty: 5, costPaise: 50 });
+    const r = await h.ok(h.call(h.owner, "POST", "/medicines/import", { dryRun: false, rows: [row("Listed Once", 300), row("Listed Once", 200), { name: "Plain One", pricePaise: 100 }] }), 200);
+    assert.deepEqual([r.created, r.updated, r.stockAdded, r.errors.length], [2, 0, 1, 1]);
+    assert.match(r.errors[0].message, /different expiry date/);
+  });
+});
+
 describe("the theatre", () => {
   it("an operation completed twice at once is charged once", async () => {
     const p = await h.patient("Day Care"), at = (n: number) => new Date(Date.now() + n * 3_600_000).toISOString();
