@@ -411,7 +411,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
 
 /** Staff side: the banners that apply to the signed-in hospital right now. */
 export async function announcementRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/announcements/active", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/announcements/active", { preHandler: staffGuard() }, async (req) => {
     const now = new Date(), tid = staff(req).tid;
     const rows = await db.announcement.findMany({ where: { startsAt: { lte: now }, OR: [{ endsAt: null }, { endsAt: { gt: now } }], AND: [{ OR: [{ allTenants: true }, { tenantIds: { has: tid } }] }] }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, title: true, body: true, severity: true, endsAt: true } });
     const maint = (await platformFlags(db)).get("maintenance_mode");

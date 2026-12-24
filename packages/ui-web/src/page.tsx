@@ -34,8 +34,11 @@ export function SearchBox({ value, onChange, placeholder, label, className, auto
 export interface Column { label: ReactNode; /** Numbers and money line up on the right. */ right?: boolean; className?: string; /** For a column with no words, such as actions. */ sr?: string }
 /** A list. Head and rows share one look; it scrolls sideways inside itself rather than pushing the page. `empty` is drawn when there are no rows. */
 export function Table({ head, children, minWidth = 640, empty, label, dense }: { head: (string | Column)[]; children?: ReactNode; minWidth?: number; empty?: ReactNode; label: string; dense?: boolean }) {
+  // A wide list without a link or a button in it can only be moved sideways with the keyboard when it takes the focus itself.
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => { const b = box.current; if (b) b.tabIndex = b.scrollWidth > b.clientWidth && !b.querySelector('a, button, input') ? 0 : -1 })
   return (
-    <div className="relative overflow-x-auto rounded-2xl ring-1 ring-line" tabIndex={-1}>
+    <div ref={box} className="relative overflow-x-auto rounded-2xl ring-1 ring-line outline-none focus-visible:ring-4 focus-visible:ring-brand-200" tabIndex={-1}>
       <table aria-label={label} className={clsx('w-full text-left text-sm [&_td]:align-middle', dense ? '[&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2.5' : '[&_td]:px-4 [&_td]:py-3 [&_th]:px-4 [&_th]:py-3')} style={{ minWidth }}>
         <thead className="bg-surface text-xs font-semibold text-muted"><tr>{head.map((h, i) => { const c = typeof h === 'string' ? { label: h } : h; return <th key={i} scope="col" className={clsx('whitespace-nowrap', c.right && 'text-right', c.className)}>{c.label}{c.sr && <span className="sr-only">{c.sr}</span>}</th> })}</tr></thead>
         <tbody className="divide-y divide-line">{children}</tbody>

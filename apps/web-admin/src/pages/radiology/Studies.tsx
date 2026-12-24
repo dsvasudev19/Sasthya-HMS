@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { useAuth } from '../../auth'
 import Select from '../../components/Select'
 import { Empty, LoadError, Loading, Problem } from '../../components/States'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { Button, Field, inputCls, Modal, numCls, Table } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import type { Study } from '../../lib/imaging'
@@ -50,8 +50,7 @@ export default function Studies() {
   return (
     <div className="space-y-4">
       {edit && <Button onClick={() => setOpen(null)}><Plus size={16} /> Add a scan</Button>}
-      {data.length === 0 ? <Empty>No scans yet. Add what this hospital offers, with its price.</Empty> : <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{['Scan', 'Kind', 'Price', 'Time', 'Report within', ''].map((h) => <th key={h} className="px-4 py-3">{h || <span className="sr-only">Change</span>}</th>)}</tr></thead>
-        <tbody className="divide-y divide-line">{data.map((s) => <tr key={s.id} className={s.active ? undefined : 'text-muted'}><td className="px-4 py-3"><b className="font-semibold">{s.name}</b><div className="text-xs text-muted">{[s.code, s.contrast && 'contrast', s.obstetric && 'Form F', !s.active && 'not offered now'].filter(Boolean).join(' · ')}</div></td><td className="px-4 py-3">{MODALITIES[s.modality]}</td><td className="px-4 py-3">{s.pricePaise ? rupees(s.pricePaise) : <span className="font-semibold text-amber-700">No price</span>}</td><td className="px-4 py-3">{s.durationMinutes} min</td><td className="px-4 py-3">{s.turnaroundHours} h</td><td className="px-4 py-3 text-right">{edit && <button type="button" className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label={`Change ${s.name}`} onClick={() => setOpen(s)}><Pencil size={15} /></button>}</td></tr>)}</tbody></table></div>}
+      {data.length === 0 ? <Empty>No scans yet. Add what this hospital offers, with its price.</Empty> : <Table label="Scans and prices" minWidth={640} head={['Scan', 'Kind', { label: 'Price', right: true }, { label: 'Time', right: true }, { label: 'Report within', right: true }, { label: '', sr: 'Change' }]}>{data.map((s) => <tr key={s.id} className={s.active ? undefined : 'text-muted'}><td><b className="font-semibold">{s.name}</b><div className="text-xs text-muted">{[s.code, s.contrast && 'contrast', s.obstetric && 'Form F', !s.active && 'not offered now'].filter(Boolean).join(' · ')}</div></td><td>{MODALITIES[s.modality]}</td><td className={numCls}>{s.pricePaise ? rupees(s.pricePaise) : <span className="font-semibold text-amber-700">No price</span>}</td><td className={numCls}>{s.durationMinutes} min</td><td className={numCls}>{s.turnaroundHours} h</td><td className="text-right">{edit && <button type="button" className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label={`Change ${s.name}`} onClick={() => setOpen(s)}><Pencil size={15} /></button>}</td></tr>)}</Table>}
       {open !== undefined && <Form s={open} onClose={() => setOpen(undefined)} />}
     </div>
   )

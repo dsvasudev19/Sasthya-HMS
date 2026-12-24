@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MLC_NATURE } from '@hms/contracts'
-import clsx from 'clsx'
 import { Plus, Printer } from 'lucide-react'
 import { useState } from 'react'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
 import { Empty, LoadError, Loading, Problem } from '../../components/States'
-import { Button, Field, inputCls, Modal } from '../../components/ui'
+import { Button, Field, inputCls, Modal, rowCls, SearchBox, Table, Toolbar } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
 import { localInput } from '../../lib/imaging'
@@ -71,8 +70,8 @@ export default function Mlc() {
   const { data, error, refetch } = useQuery({ queryKey: ['records', 'mlc-list', pending], queryFn: () => api<Case[]>(`/records/mlc?${pending ? 'pending=true' : 'from=2000-01-01'}`) })
   const q = find.trim().toLowerCase(), rows = (data ?? []).filter((c) => !q || `${c.mlcNo} ${c.patient?.fullName ?? c.patientLabel} ${c.policeRef ?? ''}`.toLowerCase().includes(q))
   return (
-    <div className="space-y-4"><div className="flex flex-wrap items-center gap-2"><input aria-label="Search" className={`${inputCls} max-w-xs`} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, MLC number, police reference" />{([[false, 'All'], [true, 'Police not told']] as const).map(([v, l]) => <button key={l} type="button" aria-pressed={pending === v} onClick={() => setPending(v)} className={clsx('rounded-full px-4 py-2 text-sm font-medium ring-1', pending === v ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line')}>{l}</button>)}<Button className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Enter a case</Button></div>
-      {error ? <LoadError error={error} retry={() => void refetch()} what="The register" /> : !data ? <Loading /> : rows.length === 0 ? <Empty>{pending ? 'The police have been told in every case.' : 'No medico-legal cases.'}</Empty> : <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full min-w-[640px] text-left text-sm"><thead className="bg-surface text-xs font-semibold"><tr>{['Number', 'Person', 'Nature', 'Examined', 'Police'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map((c) => <tr key={c.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(c.id)}><td className="px-4 py-3"><button type="button" className="font-semibold outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(c.id) }}>{c.mlcNo}</button></td><td className="px-4 py-3">{c.patient?.fullName ?? c.patientLabel}</td><td className="px-4 py-3">{MLC_NATURE[c.nature]}</td><td className="px-4 py-3">{fmtDate(c.examinedAt)}<div className="text-xs text-muted">{c.examinedByName}</div></td><td className="px-4 py-3">{c.intimatedAt ? <>{c.policeStation}<div className="text-xs text-muted">{fmtDate(c.intimatedAt)}</div></> : <span className="font-semibold text-red-600">Not told yet</span>}</td></tr>)}</tbody></table></div>}
+    <div className="space-y-4"><Toolbar><SearchBox label="Search the register" value={find} onChange={setFind} placeholder="Name, MLC number, police reference" className="w-80" /><Select className="!w-48" ariaLabel="Which cases" value={pending ? 'pending' : 'all'} onChange={(v) => setPending(v === 'pending')} options={[{ value: 'all', label: 'All cases' }, { value: 'pending', label: 'Police not told' }]} /><Button className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Enter a case</Button></Toolbar>
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The register" /> : !data ? <Loading /> : rows.length === 0 ? <Empty>{pending ? 'The police have been told in every case.' : 'No medico-legal cases.'}</Empty> : <Table label="Medico-legal register" minWidth={640} head={['Number', 'Person', 'Nature', 'Examined', 'Police']}>{rows.map((c) => <tr key={c.id} className={rowCls} onClick={() => setOpen(c.id)}><td><button type="button" className="font-semibold outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(c.id) }}>{c.mlcNo}</button></td><td>{c.patient?.fullName ?? c.patientLabel}</td><td>{MLC_NATURE[c.nature]}</td><td>{fmtDate(c.examinedAt)}<div className="text-xs text-muted">{c.examinedByName}</div></td><td>{c.intimatedAt ? <>{c.policeStation}<div className="text-xs text-muted">{fmtDate(c.intimatedAt)}</div></> : <span className="font-semibold text-red-600">Not told yet</span>}</td></tr>)}</Table>}
       {open && <View id={open} onClose={() => setOpen(null)} />}{adding && <MlcForm onClose={() => setAdding(false)} />}
     </div>
   )
