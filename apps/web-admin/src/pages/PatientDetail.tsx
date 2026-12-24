@@ -73,7 +73,7 @@ export default function PatientDetail() {
 
       <div className="flex flex-wrap items-center gap-5 rounded-2xl border border-line bg-white p-5 shadow-sm">
         <Avatar name={p.fullName} className="size-16 text-xl" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-72 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight">{p.fullName}</h1>
           <p className="mt-1 text-sm text-muted">{p.patientNo}{p.phone ? ` · ${p.phone}` : ''}{age ? ` · ${age}` : ''}{p.gender ? ` · ${p.gender.toLowerCase()}` : ''}{p.dateOfBirth && !p.dobEstimated ? ` · born ${fmtDob(p.dateOfBirth)}` : p.dobEstimated ? ' · age is an estimate' : ' · age not recorded'}{p.bloodGroup ? ` · ${p.bloodGroup}` : ''}</p>
           {!!p.formerNos?.length && <p className="mt-0.5 text-xs text-muted">Earlier {p.formerNos.length === 1 ? 'number' : 'numbers'}: {p.formerNos.join(', ')}</p>}
@@ -142,7 +142,7 @@ export default function PatientDetail() {
         </div>}
         {tab === 'record' ? (
           <PatientRecord patientId={p.id} />
-        ) : tab === 'visits' ? <AppointmentsTable rows={p.appointments} /> : tab === 'bills' && (
+        ) : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
           <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
             <table className="w-full min-w-[560px] text-left text-sm">
               <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>

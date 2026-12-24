@@ -29,14 +29,14 @@ export default function NewPatientModal({ initialName = '', erVisitId, onClose, 
 
   if (similar) {
     return (
-      <Modal title="Possible duplicate" onClose={onClose}>
+      <Modal title="Possible duplicate" onClose={onClose} size="lg">
         <div className="space-y-4">
           <p className="text-sm text-muted">{(create.error as Error).message}</p>
           <ul className="space-y-2">
             {similar.map((p) => (
-              <li key={p.id} className="flex items-center gap-3 rounded-xl p-3 ring-1 ring-line">
+              <li key={p.id} className="flex flex-wrap items-center gap-3 rounded-xl p-3 ring-1 ring-line">
                 <Avatar name={p.fullName} className="size-9 text-xs" />
-                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{p.fullName}</span><span className="block truncate text-xs text-muted">{describe(p)}</span></span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{p.fullName}</span><span className="block text-xs text-muted">{describe(p)}</span></span>
                 <Button type="button" className="!px-3 !py-2 text-xs" disabled={link.isPending} onClick={() => (onCreated || erVisitId ? link.mutate(p) : window.location.assign(`/patients/${p.id}`))}><UserCheck size={14} /> {onCreated || erVisitId ? 'Use this record' : 'Open this record'}</Button>
               </li>
             ))}

@@ -164,7 +164,7 @@ function Today() {
                 </td>
                 <td className="px-4 py-3">{t(r.checkOutAt)}</td>
                 <td className="px-4 py-3">
-                  <span className={clsx('rounded-full px-2.5 py-1 text-[11px] font-bold', ST[r.state])}>
+                  <span className={clsx('rounded-full px-2.5 py-1 text-xs font-bold', ST[r.state])}>
                     {r.state.toLowerCase()}
                   </span>
                 </td>
@@ -230,14 +230,14 @@ function RosterTab() {
               <tr key={p.id}>
                 <td className="px-3 py-2.5 text-sm font-semibold">
                   {p.name}
-                  <div className="text-[10px] font-normal capitalize text-muted">{p.roles.join(', ').toLowerCase()}</div>
+                  <div className="text-xs font-normal capitalize text-muted">{p.roles.join(', ').toLowerCase()}</div>
                 </td>
                 {days.map((d) => {
                   const sh = data.shifts.filter((s) => s.identityId === p.id && s.date === d)
                   const lv = data.leave.some((l) => l.identityId === p.id && l.from <= d && l.to >= d)
                   return (
                     <td key={d} className={clsx('px-2 py-2 align-top', lv && 'bg-sky-50')}>
-                      {lv && <span className="text-[10px] font-semibold text-sky-700">LEAVE</span>}
+                      {lv && <span className="text-xs font-semibold text-sky-700">LEAVE</span>}
                       {sh.map((s) => (
                         <div key={s.id} className="mb-1 flex items-center justify-between gap-1 rounded-lg bg-brand-50 px-2 py-1 text-brand-800">
                           <span>{s.startTime}-{s.endTime}</span>
@@ -254,7 +254,7 @@ function RosterTab() {
                       ))}
                       {can('roster:manage') && !lv && (
                         <button
-                          className="w-full rounded-lg py-1 text-[11px] text-muted hover:bg-surface"
+                          className="w-full rounded-lg py-1 text-xs text-muted hover:bg-surface"
                           onClick={() => setAdding({ identityId: p.id, date: d })}
                         >
                           +
@@ -377,7 +377,7 @@ function LeaveTab() {
             ) : (
               <span
                 className={clsx(
-                  'rounded-full px-2.5 py-1 text-[11px] font-bold uppercase',
+                  'rounded-full px-2.5 py-1 text-xs font-bold uppercase',
                   l.status === 'APPROVED'
                     ? 'bg-brand-100 text-brand-700'
                     : l.status === 'PENDING'

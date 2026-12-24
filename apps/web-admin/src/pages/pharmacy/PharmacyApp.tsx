@@ -97,7 +97,7 @@ export default function PharmacyApp() {
           </div>
         </main>
       </div>
-      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(false) }}>{side(true)}</div>}
+      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setMenu(false) }} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(false) }}>{side(true)}</div>}
       {closing && shift.data?.shift && <ShiftModal mode="close" state={shift.data} onClose={() => setClosing(false)} />}
     </div>
   )

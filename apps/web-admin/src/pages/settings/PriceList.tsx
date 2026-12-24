@@ -79,9 +79,9 @@ export default function PriceList() {
         <h2 className="font-semibold">Video visits</h2>
         <p className="mb-3 mt-1 text-muted">When the bill for a video consultation is made. A free visit on the health card is used first either way.</p>
         {charging.isLoading ? <Loading /> : charging.error || !charging.data ? <LoadError error={charging.error} retry={() => void charging.refetch()} what="This setting" /> : (
-          <fieldset disabled={!can('settings:write') || tele.isPending} className="space-y-2"><legend className="sr-only">When a video visit is billed</legend>
+          <fieldset disabled={!can('settings:write')} className="space-y-2"><legend className="sr-only">When a video visit is billed</legend>
             {([['START', 'When the doctor starts the call', 'Nothing is owed for a call that does not take place.'], ['BOOKING', 'When it is booked', 'The patient can pay beforehand. Cancelling voids an unpaid bill.']] as const).map(([k, l, hint]) => (
-              <label key={k} className="flex items-start gap-2.5"><input type="radio" name="tele-bill" className="mt-1" checked={charging.data!.teleBillAt === k} onChange={() => tele.mutate(k)} /><span><span className="font-medium">{l}</span><span className="block text-xs text-muted">{hint}</span></span></label>
+              <label key={k} className="flex items-start gap-2.5"><input type="radio" name="tele-bill" className="mt-1" checked={(tele.isPending ? tele.variables : charging.data!.teleBillAt) === k} onChange={() => tele.mutate(k)} /><span><span className="font-medium">{l}</span><span className="block text-xs text-muted">{hint}</span></span></label>
             ))}</fieldset>
         )}
         <Problem error={tele.error} />

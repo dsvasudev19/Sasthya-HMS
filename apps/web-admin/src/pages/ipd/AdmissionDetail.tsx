@@ -154,7 +154,7 @@ export default function AdmissionDetail() {
       <div className="flex flex-wrap items-start gap-3">
         <div className="mr-auto">
           <h1 className="text-2xl font-bold tracking-tight">{a.patient.fullName} <span className={clsx('ml-2 rounded-full px-3 py-1 align-middle text-xs font-semibold', open ? 'bg-sky-100 text-sky-700' : 'bg-stone-200 text-stone-600')}>{open ? `Day ${day}` : 'Discharged'}</span></h1>
-          <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName ?? '-'} · admitted {when(a.admittedAt)}</p>
+          <p className="text-sm text-muted">{a.admissionNo} · {a.patient.patientNo} · {a.bed ? `${a.bed.ward}, bed ${a.bed.code}` : 'No bed'} · Dr {a.doctorName?.replace(/^Dr\.?\s+/i, '') ?? '-'} · admitted {when(a.admittedAt)}</p>
           <AllergyLine className="mt-1 text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
         </div>
         {open && can('ipd:write') && <><Button variant="ghost" onClick={() => setMode('transfer')}><Repeat2 size={15} /> Move bed</Button><Button onClick={() => setMode('discharge')}><LogOut size={15} /> Discharge</Button></>}
@@ -162,7 +162,7 @@ export default function AdmissionDetail() {
       </div>
       <Problem error={pdf.error ?? markAdministered.error} />
       {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
-      <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ...(can('clinical:read') ? [['record', 'Full medical record']] : [])] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>
+      {can('clinical:read') && <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>}
       {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (
         <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
           <div className="space-y-5">

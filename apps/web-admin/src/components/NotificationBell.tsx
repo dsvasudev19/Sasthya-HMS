@@ -21,7 +21,7 @@ export default function NotificationBell() {
     <>
       <button ref={btn} onClick={() => setOpen((o) => !o)} className="relative rounded-xl p-2.5 text-slate-600 hover:bg-surface hover:text-ink" aria-label={`Notifications${data?.count ? `, ${data.count} need attention` : ''}`} aria-expanded={open}>
         <Bell size={20} />
-        {!!data?.count && <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-4 text-white">{data.count}</span>}
+        {!!data?.count && <span className="absolute right-1 top-1 grid min-w-4 place-items-center rounded-full bg-red-500 px-1 text-xs font-bold leading-4 text-white">{data.count}</span>}
       </button>
       <Floating anchor={btn} open={open} onClose={() => setOpen(false)} minWidth={360}>
         <div className="max-h-[70vh] overflow-y-auto">

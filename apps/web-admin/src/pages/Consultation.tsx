@@ -219,7 +219,7 @@ export default function Consultation() {
                             const snippet = `${c.code} - ${c.description}`
                             setDiagnosis((d) => (d.trim() ? `${d.trim()}; ${snippet}` : snippet))
                           }}
-                          className="rounded-lg border border-line bg-white px-2 py-1 text-[11px] text-ink hover:border-brand-500 hover:bg-brand-50 transition text-left"
+                          className="rounded-lg border border-line bg-white px-2 py-1 text-xs text-ink hover:border-brand-500 hover:bg-brand-50 transition text-left"
                           title={`Add ${c.code} (${c.category})`}
                         >
                           <span className="font-mono font-bold text-brand-700">{c.code}</span> {c.description}
@@ -275,26 +275,26 @@ export default function Consultation() {
                   {!locked && (
                     <div className="mt-2 space-y-1.5 pt-1 border-t border-slate-100 print:hidden">
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[10px] text-muted font-medium">Quick Dose:</span>
+                        <span className="text-xs text-muted font-medium">Quick Dose:</span>
                         {QUICK_DOSES.map((qd) => (
                           <button
                             key={qd}
                             type="button"
                             onClick={() => setItem(i, { dose: qd })}
-                            className={clsx('rounded px-1.5 py-0.5 text-[10px] transition', it.dose === qd ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
+                            className={clsx('rounded px-1.5 py-0.5 text-xs transition', it.dose === qd ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
                           >
                             {qd}
                           </button>
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-1">
-                        <span className="text-[10px] text-muted font-medium">Instructions:</span>
+                        <span className="text-xs text-muted font-medium">Instructions:</span>
                         {QUICK_INSTRUCTIONS.map((qi) => (
                           <button
                             key={qi}
                             type="button"
                             onClick={() => setItem(i, { instructions: qi })}
-                            className={clsx('rounded px-1.5 py-0.5 text-[10px] transition', it.instructions === qi ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
+                            className={clsx('rounded px-1.5 py-0.5 text-xs transition', it.instructions === qi ? 'bg-brand-700 text-white font-bold' : 'bg-white border border-line text-slate-600 hover:bg-slate-100')}
                           >
                             {qi}
                           </button>

@@ -153,7 +153,7 @@ export default function Lab() {
                 {data.map((o) => (
                   <tr key={o.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(o)}>
                     <td className="px-4 py-3.5 font-semibold">
-                      <button className="outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(o) }}>{o.orderNo}</button>
+                      <button className="whitespace-nowrap text-left outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(o) }}>{o.orderNo}</button>
                       <div className="text-xs font-normal text-muted">{fmtDate(o.createdAt)}</div>
                     </td>
                     <td className="px-4 py-3.5">
@@ -174,7 +174,7 @@ export default function Lab() {
                       )}
                     </td>
                     <td className="px-4 py-3.5">
-                      <span className={`rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS[o.status]}`}>{STATUS_WORD[o.status]}</span>
+                      <span className={`whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${ORDER_STATUS[o.status]}`}>{STATUS_WORD[o.status]}</span>
                       {o.reportVersion > 1 && <span className="ml-2 text-xs font-semibold text-red-700">Amended</span>}
                     </td>
                   </tr>

@@ -26,10 +26,10 @@ export default function TeleCall({ appointmentId, locked }: { appointmentId: str
       <div className="flex flex-wrap items-center gap-3 bg-sky-50 px-5 py-3">
         <Video size={18} className="text-sky-700" />
         <p className="text-sm font-semibold text-sky-900">Video consultation</p>
-        {s?.status === 'LIVE' && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-600">● Live</span>}
-        {waiting && <span className="animate-pulse rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">Patient is waiting</span>}
-        {s?.status === 'LIVE' && s.patientJoinedAt && <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-[11px] font-semibold text-brand-800">Patient connected</span>}
-        {s?.status === 'ENDED' && <span className="rounded-full bg-stone-200 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">Call ended</span>}
+        {s?.status === 'LIVE' && <span className="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-bold text-red-600">● Live</span>}
+        {waiting && <span className="animate-pulse rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">Patient is waiting</span>}
+        {s?.status === 'LIVE' && s.patientJoinedAt && <span className="rounded-full bg-brand-100 px-2.5 py-0.5 text-xs font-semibold text-brand-800">Patient connected</span>}
+        {s?.status === 'ENDED' && <span className="rounded-full bg-stone-200 px-2.5 py-0.5 text-xs font-semibold text-stone-600">Call ended</span>}
         <span className="ml-auto flex gap-2">
           {url && <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"><ExternalLink size={13} />Pop out</a>}
           {doctor && !locked && !url && <Button className="!py-2" disabled={start.isPending || early} onClick={() => start.mutate()}><Video size={16} /> {s?.status === 'LIVE' ? 'Rejoin call' : 'Start video visit'}</Button>}

@@ -85,7 +85,7 @@ export function ChargePicker({ lines, onChange, taken = [], first = [] }: { line
 export interface Decision { lines: Line[]; none: boolean; reason: string }
 export const undecided: Decision = { lines: [], none: false, reason: '' }
 export const decisionBody = (d: Decision) => (d.none ? { noChargeReason: d.reason.trim() } : d.lines.length ? { charges: d.lines } : {})
-export function ChargeDecision({ value: d, onChange, already, first, optional }: { value: Decision; onChange: (d: Decision) => void; already?: CareCharges; first?: string[]; /** Leaving it open is allowed: the visit then waits on the billing desk's list. */ optional?: string }) {
+export function ChargeDecision({ value: d, onChange, already, first, hint, optional }: { value: Decision; onChange: (d: Decision) => void; already?: CareCharges; first?: string[]; hint?: string; /** Leaving it open is allowed: the visit then waits on the billing desk's list. */ optional?: string }) {
   const pending = already?.charges.filter((c) => c.status === 'PENDING') ?? []
   const pill = (on: boolean) => clsx('rounded-full border px-3 py-1.5 text-xs font-semibold outline-none focus-visible:ring-4 focus-visible:ring-brand-200', on ? 'border-brand-700 bg-brand-700 text-white' : 'border-line bg-white hover:bg-surface')
   return (
@@ -100,6 +100,7 @@ export function ChargeDecision({ value: d, onChange, already, first, optional }:
         <>
           {pending.length > 0 && <ul className="space-y-1">{pending.map((c) => <li key={c.id} className="flex justify-between"><span>{c.description}{c.quantity > 1 ? ` × ${c.quantity}` : ''}</span><span>{rupees(c.quantity * c.unitPaise)}</span></li>)}</ul>}
           <ChargePicker lines={d.lines} onChange={(lines) => onChange({ ...d, lines })} taken={pending.map((c) => c.feeItemId).filter((x): x is string => !!x)} first={first} />
+          {hint && <p className="text-xs text-muted">{hint}</p>}
           {optional && d.lines.length === 0 && pending.length === 0 && <p className="text-xs text-muted">{optional}</p>}
         </>
       )}

@@ -129,7 +129,7 @@ function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
       <button onClick={onMenu} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
       <button onClick={onSearch} className="flex min-w-48 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-4 py-2.5 text-left text-sm text-muted transition hover:border-brand-300 hover:bg-white" aria-label="Search or scan (Ctrl K)">
-        <Search size={16} /><span className="flex-1 truncate">Search patients, bills, lab… or scan a code</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-line sm:block">Ctrl K</kbd>
+        <Search size={16} /><span className="flex-1 truncate">Search patients, bills, lab… or scan a code</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold ring-1 ring-line sm:block">Ctrl K</kbd>
       </button>
       <BranchSwitcher />
       <div className="hidden items-center gap-2 text-sm text-muted xl:flex">
@@ -217,7 +217,7 @@ export default function Layout() {
           </div>
         </main>
       </div>
-      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }}><Sidebar drawer /></div>}
+      {menu && <div className="fixed inset-0 z-40 flex bg-slate-950/50 lg:hidden" onMouseDown={(e) => { if (e.target === e.currentTarget) setMenu(false) }} onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setMenu(false) }}><Sidebar drawer /></div>}
       <CommandPalette open={palette} onClose={() => setPalette(false)} onNew={setCreating} />
       {creating === 'appointment' && <NewAppointmentModal onClose={() => setCreating(null)} />}
       {creating === 'patient' && <NewPatientModal onClose={() => setCreating(null)} />}

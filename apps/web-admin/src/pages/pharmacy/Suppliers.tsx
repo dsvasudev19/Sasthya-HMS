@@ -75,7 +75,7 @@ export default function Suppliers() {
       <PageHead title="Suppliers" sub={`Total payable ${rupees(owed)}`}><Button onClick={() => setEdit('new')}><Plus size={18} /> Add supplier</Button></PageHead>
       <Table head={['Supplier', 'Contact', 'Billed', 'Owed', '']} empty={data?.length === 0 ? 'No suppliers yet. Add the distributors you buy from.' : undefined}>
         {data?.map((s) => (
-          <tr key={s.id} className="hover:bg-surface/60"><td className="px-4 py-3 font-semibold">{s.name}{!s.active && <span className="ml-2 rounded-full bg-stone-200 px-2 py-0.5 text-[10px] text-stone-600">Inactive</span>}</td><td className="px-4 py-3 text-muted">{[s.phone, s.gstin].filter(Boolean).join(' · ') || '-'}</td><td className="px-4 py-3">{rupees(s.billedPaise)}</td>
+          <tr key={s.id} className="hover:bg-surface/60"><td className="px-4 py-3 font-semibold">{s.name}{!s.active && <span className="ml-2 rounded-full bg-stone-200 px-2 py-0.5 text-xs text-stone-600">Inactive</span>}</td><td className="px-4 py-3 text-muted">{[s.phone, s.gstin].filter(Boolean).join(' · ') || '-'}</td><td className="px-4 py-3">{rupees(s.billedPaise)}</td>
             <td className="px-4 py-3"><b className={s.duePaise > 0 ? 'text-amber-700' : ''}>{rupees(s.duePaise)}</b></td>
             <td className="px-3 py-3 text-right"><span className="inline-flex gap-1"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setLedger(s.id)}>Ledger</Button><button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Edit supplier" onClick={() => setEdit(s)}><Pencil size={15} /></button></span></td></tr>
         ))}

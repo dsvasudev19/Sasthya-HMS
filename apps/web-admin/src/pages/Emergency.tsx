@@ -66,7 +66,7 @@ interface Doctor {
 }
 
 const LEVEL = {
-  1: ['Resuscitation', 'bg-red-600 text-white border-red-700 animate-pulse'],
+  1: ['Resuscitation', 'bg-red-600 text-white border-red-700'],
   2: ['Emergent', 'bg-orange-500 text-white border-orange-600'],
   3: ['Urgent', 'bg-amber-400 text-amber-950 border-amber-500'],
   4: ['Less urgent', 'bg-sky-500 text-white border-sky-600'],
@@ -486,7 +486,7 @@ function LeaveModal({ v, how, onClose }: { v: Visit; how: Leaving; onClose: () =
     <Modal title={`${t.title}: ${v.patientLabel}`} onClose={onClose} size={how === 'death' ? 'md' : 'lg'}>
       <div className="space-y-4">
         <Field label={t.note}><textarea className={inputCls} rows={2} autoFocus value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={t.first} maxLength={1000} /></Field>
-        {how !== 'death' && (already.isLoading ? <Loading>Loading the charges…</Loading> : <ChargeDecision value={decision} onChange={setDecision} already={already.data} first={['EMERGENCY', 'PROCEDURE']} optional="Registration and the doctor's fee are added by themselves once they have a price." />)}
+        {how !== 'death' && (already.isLoading ? <Loading>Loading the charges…</Loading> : <ChargeDecision value={decision} onChange={setDecision} already={already.data} first={['EMERGENCY', 'PROCEDURE']} hint="Registration and the doctor's fee are added by themselves, once they have a price." />)}
         {how !== 'death' && <p className="text-xs text-muted">One bill is made for the visit. It can be paid at the desk afterwards.</p>}
         <Problem error={go.error} />
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Go back</Button><Button disabled={!ready || go.isPending} className={how === 'death' ? '!bg-red-600 hover:!bg-red-700' : undefined} onClick={() => go.mutate()}>{go.isPending ? 'Saving…' : t.yes}</Button></div>
@@ -552,7 +552,7 @@ export default function Emergency() {
           <p className="text-xs text-muted mt-0.5">New arrivals appear here, sickest first.</p>
         </div>
       ) : (
-        <ul className="space-y-3">
+        <ul className="space-y-3 px-1 py-0.5">
           {b.visits.map((v) => {
             const isCrit = v.triage === 1
             return (
@@ -587,7 +587,7 @@ export default function Emergency() {
                       {v.arrivalMode.toLowerCase().replace('_', ' ')}
                     </span>
                     {isCrit && (
-                      <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white uppercase tracking-wider animate-pulse">
+                      <span className="rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-bold text-white">
                         Resuscitation
                       </span>
                     )}
@@ -630,7 +630,7 @@ export default function Emergency() {
                 </div>
 
                 {(treats || admits || can('billing:write')) && (
-                  <div className="flex max-w-full flex-wrap items-center gap-2 self-start pt-1 lg:max-w-md lg:justify-end">
+                  <div className="flex w-full flex-wrap items-center gap-2 self-start pt-1 lg:w-auto lg:max-w-md lg:justify-end">
                     {v.status === 'WAITING' && treats && (
                       <>
                         <Button onClick={() => setStarting(v)}>Start treatment</Button>

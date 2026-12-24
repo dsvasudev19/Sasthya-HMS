@@ -33,7 +33,7 @@ export default function PatientFields({ f, set, autoFocus }: { f: PatientForm; s
     <>
       <Field label="Full name"><input className={inputCls} required minLength={2} maxLength={120} value={f.fullName} onChange={(e) => set({ ...f, fullName: e.target.value })} autoFocus={autoFocus} /></Field>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Mobile number (if they have one)"><input className={inputCls} inputMode="numeric" value={f.phone} onChange={(e) => set({ ...f, phone: digits(e.target.value, 10) })} /></Field>
+        <Field label="Mobile (optional)"><input className={inputCls} inputMode="numeric" value={f.phone} onChange={(e) => set({ ...f, phone: digits(e.target.value, 10) })} /></Field>
         <Field label="Gender"><Select value={f.gender} onChange={(v) => set({ ...f, gender: v })} placeholder="Not set" ariaLabel="Gender" options={[{ value: 'FEMALE', label: 'Female' }, { value: 'MALE', label: 'Male' }, { value: 'OTHER', label: 'Other' }]} /></Field>
       </div>
       <fieldset>

@@ -27,6 +27,7 @@ function BillModal({ item, onClose, onBilled }: { item: Item; onClose: () => voi
       <div className="space-y-4 text-sm">
         <p><span className="font-semibold">{item.what}</span>, {fmtDate(item.at)}{item.pendingPaise > 0 ? `. Already noted: ${rupees(item.pendingPaise)}.` : ''}</p>
         {item.type === 'CONSULTATION' && <p className="text-muted">The consultation fee on the price list is used. A free visit on the health card is used first, if there is one.</p>}
+        {item.type === 'ER' && <p className="text-muted">Registration and the doctor's fee are added by themselves, once they have a price.</p>}
         {adds && <ChargePicker lines={lines} onChange={setLines} first={item.type === 'ER' ? ['EMERGENCY', 'PROCEDURE'] : ['THEATRE', 'CONSUMABLE']} />}
         <Problem error={bill.error} />
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Go back</Button><Button disabled={bill.isPending} onClick={() => bill.mutate()}>{bill.isPending ? 'Making the bill…' : 'Make the bill'}</Button></div>
@@ -67,7 +68,7 @@ export default function Unbilled() {
                 <tr key={`${i.type}${i.id}`}>
                   <td className="whitespace-nowrap px-4 py-3 text-muted">{fmtDate(i.at)}</td>
                   <td className="px-4 py-3">{i.patient.id ? <Link to={`/patients/${i.patient.id}`} className="font-medium hover:underline">{i.patient.name}</Link> : <span className="font-medium">{i.patient.name}</span>}<span className="block text-xs text-muted">{i.patient.patientNo ?? 'No patient record'}{i.branch ? ` · ${i.branch}` : ''}</span></td>
-                  <td className="px-4 py-3"><span className="mr-2 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{TYPE[i.type]}</span>{i.what}{i.doctor && <span className="block text-xs text-muted">Dr {i.doctor.replace(/^Dr\.?\s+/i, '')}</span>}</td>
+                  <td className="px-4 py-3"><span className="mr-2 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{TYPE[i.type]}</span>{i.what.replace(/^Emergency /, '')}{i.doctor && <span className="block text-xs text-muted">Dr {i.doctor.replace(/^Dr\.?\s+/i, '')}</span>}</td>
                   <td className="px-4 py-3">{i.pendingPaise > 0 ? rupees(i.pendingPaise) : <span className="text-muted">Nothing</span>}</td>
                   <td className="px-3 py-3"><span className="flex justify-end gap-1.5">
                     {data.may.bill && (i.pendingPaise === 0 || data.may.waive) && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={none.isPending} onClick={() => void settle(i)}>{i.type === 'PHARMACY' ? 'Settled' : 'No charge'}</Button>}

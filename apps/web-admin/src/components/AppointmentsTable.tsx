@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api, printPdf } from '../lib/api'
-import { fmtTime } from '../lib/format'
+import { fmtDate, fmtTime } from '../lib/format'
 import type { AppointmentRow, Status } from '../lib/types'
 import { rupees } from '../lib/format'
 import { useAsk } from './Ask'
@@ -58,7 +58,7 @@ function RowMenu({ a }: { a: AppointmentRow }) {
   )
 }
 
-export default function AppointmentsTable({ rows }: { rows: AppointmentRow[] }) {
+export default function AppointmentsTable({ rows, dates }: { rows: AppointmentRow[]; /** For a list that covers more than one day. */ dates?: boolean }) {
   const { can } = useAuth()
   const [bill, setBill] = useState<string | null>(null)
   if (rows.length === 0) return <p className="py-10 text-center text-sm text-muted">No appointments here.</p>
@@ -76,7 +76,7 @@ export default function AppointmentsTable({ rows }: { rows: AppointmentRow[] }) 
               <td className="px-4 py-3.5 font-medium">{a.patient.fullName}<div className="text-xs font-normal text-muted">{a.patient.patientNo}</div></td>
               <td className="px-4 py-3.5 text-muted">{a.reason ?? '-'}{a.feeWaived && <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">Card covered</span>}</td>
               <td className="px-4 py-3.5 text-muted">
-                <span className="inline-flex items-center gap-1.5">{a.channel === 'TELE' && <Video size={14} />}{fmtTime(a.scheduledAt)}</span>
+                <span className="inline-flex items-center gap-1.5">{a.channel === 'TELE' && <Video size={14} />}{dates ? `${fmtDate(a.scheduledAt)}, ` : ''}{fmtTime(a.scheduledAt)}</span>
               </td>
               <td className="px-4 py-3.5 font-semibold">{a.tokenNo ?? '-'}</td>
               <td className="px-4 py-3.5 text-muted">{a.doctor?.fullName ?? 'Unassigned'}</td>
