@@ -1,5 +1,5 @@
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
-export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback";
+export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "equipment" | "cssd" | "waste";
 
 /** Every switchable feature, for the operator's console. `group` only organises the list. */
 export const FEATURE_CATALOG: { key: Feature; label: string; description: string; group: "Clinical" | "Operations" | "Growth" }[] = [
@@ -20,6 +20,9 @@ export const FEATURE_CATALOG: { key: Feature; label: string; description: string
   { key: "emergency", label: "Emergency", description: "Triage board, arrival modes, door-to-doctor times and admission from the ER", group: "Clinical" },
   { key: "workforce", label: "Staff rosters and payouts", description: "Shifts, attendance, leave, and doctor revenue-share statements", group: "Operations" },
   { key: "feedback", label: "Patient feedback", description: "Satisfaction scores and comments after visits and discharge", group: "Growth" },
+  { key: "equipment", label: "Equipment", description: "Asset register, maintenance and calibration, breakdowns, downtime and device incidents. In no plan: switched on per hospital", group: "Operations" },
+  { key: "cssd", label: "Sterile supply", description: "Instrument sets, sterilising cycles, recalls, and implants traced to patients. In no plan: switched on per hospital", group: "Clinical" },
+  { key: "waste", label: "Biomedical waste", description: "Daily register, hand-over, accidents and annual report figures. In no plan: switched on per hospital", group: "Operations" },
   { key: "imports", label: "Spreadsheet import", description: "Bulk import of patients and medicines", group: "Operations" },
 ];
 const COMMON: Feature[] = ["documents", "tele", "tasks", "reports", "scan", "imports", "feedback"];

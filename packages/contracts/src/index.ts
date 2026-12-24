@@ -1,15 +1,12 @@
 import { z } from "zod";
+import { addDaysTo, istDate, ymdSchema } from "./dates";
 import { GST_STATES, gstinProblem, isHsn } from "@hms/billing-core/gst";
 
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);
 
 // ── dates ──
 const DAY_MS = 86_400_000;
-/** The calendar date in India, where every hospital here works, whatever zone the machine is in. */
-export const istDate = (at: Date | number = Date.now()): string => new Date(Number(at) + 5.5 * 3_600_000).toISOString().slice(0, 10);
-export const addDaysTo = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-/** A day on the calendar that exists: 2026-02-30 is refused, not moved to March. */
-export const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-04-30").refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d, "That date does not exist");
+export * from "./dates";
 /** Two dates a person typed, in order. */
 export const datesInOrder = <T extends { fromDate: string; toDate: string }>(v: T) => v.toDate >= v.fromDate;
 
@@ -804,3 +801,4 @@ export const operatorProfileInput = z.object({
   if (!!v.gstin !== !!v.gstPercent) ctx.addIssue({ code: "custom", path: ["gstPercent"], message: v.gstin ? "Enter the GST rate" : "Without a GSTIN no GST can be charged" });
   if (v.gstin && !v.sacCode) ctx.addIssue({ code: "custom", path: ["sacCode"], message: "Enter the service code (SAC)" });
 });
+export * from "./plant";
