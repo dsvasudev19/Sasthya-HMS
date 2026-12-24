@@ -59,7 +59,7 @@ function Form({ s, onClose }: { s: WardSettings; onClose: () => void }) {
   const range = (i: number, p: Partial<Range>) => set({ ranges: f.ranges.map((r, j) => (j === i ? { ...r, ...p } : r)) })
   return (
     <form className="space-y-6 text-sm" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate() }}>
-      <section className="space-y-3"><h3 className="font-semibold">Minutes between observations</h3><p className="text-muted">You may ask for them more often than the national standard, never less.</p>
+      <section className="space-y-3"><h3 className="font-semibold">Minutes between observations</h3><p className="text-muted">You may ask for them more often than the score's own standard, never less often.</p>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{gap('none', 'Score 0', 720)}{gap('low', 'Low, 1 to 4', 360)}{gap('urgent', 'Medium, or one reading at 3', 60)}{gap('high', 'High, 7 or more', 60)}{gap('unscored', 'No score: children, pregnancy', 720)}</div></section>
       <section className="space-y-3"><h3 className="font-semibold">When something counts as late</h3>
         <div className="grid gap-3 sm:grid-cols-3">{one('lateAfterMinutes', 'Observations', 'Minutes after they were due')}{one('doseLateMinutes', 'Medicines', 'Minutes after the time')}{one('remindMinutes', 'Unanswered alert', 'Everyone is told again after this many minutes')}</div></section>
