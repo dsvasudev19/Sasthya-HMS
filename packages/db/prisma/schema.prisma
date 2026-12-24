@@ -165,14 +165,16 @@ model Tenant {
 
 // A person known to the platform (verified by email or phone OTP). One identity can belong to many tenants.
 model Identity {
-  id                 String   @id @default(uuid(7)) @db.Uuid
-  email              String?  @unique
-  phone              String?  @unique
-  fullName           String?  @map("full_name")
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  email              String?   @unique
+  phone              String?   @unique
+  fullName           String?   @map("full_name")
   // Staff sign in with email + password; patients use phone OTP or email.
-  passwordHash       String?  @map("password_hash")
-  mustChangePassword Boolean  @default(false) @map("must_change_password")
-  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  passwordHash       String?   @map("password_hash")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // The person closed their app account at their last hospital. Name, phone and email are then empty.
+  closedAt           DateTime? @map("closed_at") @db.Timestamptz(3)
 
   memberships         TenantMembership[]
   appointments        Appointment[]

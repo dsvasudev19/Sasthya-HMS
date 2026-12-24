@@ -87,6 +87,11 @@ CREATE INDEX "patient_requests_tenant_id_identity_id_idx" ON "hms"."patient_requ
 ALTER TABLE "hms"."patient_requests" ADD CONSTRAINT "patient_requests_tenant_id_patient_id_fkey" FOREIGN KEY ("tenant_id", "patient_id") REFERENCES "hms"."patients"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "hms"."patient_requests" ADD CONSTRAINT "patient_requests_tenant_id_linked_patient_id_fkey" FOREIGN KEY ("tenant_id", "linked_patient_id") REFERENCES "hms"."patients"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+-- Someone who closed their app account at their last hospital: the row stays, because entries they made point to it, but nothing in it says who it was.
+ALTER TABLE "platform"."identities" ADD COLUMN "closed_at" TIMESTAMPTZ(3);
+ALTER TABLE "platform"."identities" DROP CONSTRAINT IF EXISTS "identities_contact_chk";
+ALTER TABLE "platform"."identities" ADD CONSTRAINT "identities_contact_chk" CHECK ("email" IS NOT NULL OR "phone" IS NOT NULL OR "closed_at" IS NOT NULL) NOT VALID;
+
 -- Sent by the patient from the app, not by the hospital's staff.
 ALTER TABLE "hms"."documents" ADD COLUMN "from_patient" BOOLEAN NOT NULL DEFAULT false;
 

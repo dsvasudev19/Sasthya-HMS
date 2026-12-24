@@ -60,7 +60,10 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
       if (!id) {
         if (identity.phone) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`patient:${tenantId}:${identity.phone}`}, 0))`;
         const birth = readBirth(input);
-        const same = await possibleDuplicates(tx, { fullName: input.fullName!, phone: identity.phone, gender: input.gender, ...birth });
+        const plain = (n: string) => n.toLowerCase().replace(/\s+/g, " ").trim();
+        if (people.some((p) => plain(p.name) === plain(input.fullName!))) throw httpError(409, "Someone with this name is already in your family here", { code: "ALREADY" });
+        // The people already in the family are known to be somebody else: a newborn is often registered as "Baby" and the family name.
+        const same = (await possibleDuplicates(tx, { fullName: input.fullName!, phone: identity.phone, gender: input.gender, ...birth })).filter((d) => !people.some((p) => p.patientId === d.id));
         if (same.length) throw httpError(409, "Someone with this name is already registered under your number. Choose them from the list.", { code: "CHOOSE_PERSON", people: (await registeredUnder(tx, identity.phone)).map(listed) });
         const n = await nextSeq(tx, tenantId, "patient");
         const p = await tx.patient.create({ data: { tenantId, patientNo: `${self.tenant.slug.slice(0, 3).toUpperCase()}-${String(n).padStart(6, "0")}`, phone: identity.phone, fullName: input.fullName!, gender: input.gender, ...birth } });
@@ -237,7 +240,7 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db }: 
     for (const s of open) await endSessions(db, { id: s.id }, "account_closed");
     const who = await db.identity.findUniqueOrThrow({ where: { id: identityId }, include: { memberships: { take: 1 }, platformAdmins: { take: 1 } } });
     // Someone who also works at a hospital keeps their name and number for that.
-    if (!who.passwordHash && !who.memberships.length && !who.platformAdmins.length) await db.identity.update({ where: { id: identityId }, data: { phone: null, email: null, fullName: null } });
+    if (!who.passwordHash && !who.memberships.length && !who.platformAdmins.length) await db.identity.update({ where: { id: identityId }, data: { phone: null, email: null, fullName: null, closedAt: new Date() } });
   };
 
   // Who can open this patient's records from the app, for the front desk to check and to end.
