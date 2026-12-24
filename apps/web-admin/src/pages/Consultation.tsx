@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertTriangle, ArrowLeft, BookOpen, Camera, FileDown, Plus, Shield, Sparkles, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, Camera, FileDown, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -10,7 +10,7 @@ import ScanModal from '../components/ScanModal'
 import TeleCall from '../components/TeleCall'
 import Select from '../components/Select'
 import { Avatar, Button, Field, inputCls, StatusBadge } from '../components/ui'
-import { api, openFile } from '../lib/api'
+import { api, downloadFile, openFile } from '../lib/api'
 import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
 import { ageOf, fmtDate, rupees } from '../lib/format'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
@@ -92,6 +92,7 @@ export default function Consultation() {
   const printRx = useMutation({
     mutationFn: async () => { const c = await save.mutateAsync() as { id: string }; await openFile(`/consultations/${c.id}/prescription.pdf`) },
   })
+  const exportFhir = useMutation({ mutationFn: () => downloadFile(`/consultations/${data!.consultation!.id}/fhir`, `${data!.consultation!.rxNo ?? 'draft-visit'}.fhir.json`) })
   const order = useMutation({
     mutationFn: () => api(`/appointments/${appointmentId}/lab-orders`, { method: 'POST', body: JSON.stringify({ testIds: picked }) }),
     onSuccess: () => { setPicked([]); refresh() },
@@ -101,7 +102,7 @@ export default function Consultation() {
   const { appointment: a, consultation: c } = data
   const p = a.patient
   const age = ageOf(p.dateOfBirth)
-  const err = (save.error || complete.error || saveVitals.error || order.error || printRx.error) as Error | null
+  const err = (save.error || complete.error || saveVitals.error || order.error || printRx.error || exportFhir.error) as Error | null
   const setItem = (i: number, patch: Partial<RxItem>) => setItems((xs) => xs.map((x, j) => {
     if (j !== i) return x
     const next = { ...x, ...patch }
@@ -240,14 +241,9 @@ export default function Consultation() {
                     <FileDown size={14} /> {c?.completedAt ? `Print Rx ${c.rxNo ?? ''}` : 'Save and preview Rx'}
                   </button>
                 )}
-                {c?.id && (
-                  <button
-                    type="button"
-                    onClick={() => void openFile(`/consultations/${c.id}/fhir`)}
-                    className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 ring-1 ring-sky-200 hover:bg-sky-100 print:hidden"
-                    title="Export NRCeS FHIR R4 Bundle"
-                  >
-                    <Shield size={13} /> Export FHIR R4
+                {c?.id && can('abdm:write') && (
+                  <button type="button" disabled={exportFhir.isPending} onClick={() => exportFhir.mutate()} title="This visit's notes, vital signs, diagnosis and medicines as an HL7 FHIR R4 file" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:text-brand-800 print:hidden">
+                    <FileDown size={14} /> {c.completedAt ? 'Export FHIR file' : 'Export draft FHIR file'}
                   </button>
                 )}
               </div>
@@ -349,18 +345,9 @@ export default function Consultation() {
         </div>
       )}
       {c?.completedAt && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-brand-50/70 p-4 ring-1 ring-brand-200 print:hidden">
-          <p className="text-sm text-brand-800">
-            Visit completed on {fmtDate(c.completedAt)}. Notes are locked.{c.items.length > 0 && ' The prescription is waiting at the pharmacy counter.'}
-          </p>
-          <button
-            type="button"
-            onClick={() => void openFile(`/consultations/${c.id}/fhir`)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-300 shadow-xs hover:bg-sky-50"
-          >
-            <Shield size={14} className="text-sky-600" /> Download NRCeS FHIR R4 Bundle
-          </button>
-        </div>
+        <p className="rounded-2xl bg-brand-50/70 p-4 text-sm text-brand-800 ring-1 ring-brand-200 print:hidden">
+          Visit completed on {fmtDate(c.completedAt)}. Notes are locked.{c.items.length > 0 && ' The prescription is waiting at the pharmacy counter.'}
+        </p>
       )}
     </div>
   )
