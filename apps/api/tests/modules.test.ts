@@ -36,6 +36,9 @@ const MODULES: Record<Feature, { page: string | null; starts: [Method, string, o
   blood_bank: { page: "/blood", starts: [["PUT", "/blood/setup", {}], ["POST", "/blood/units", {}], ["POST", "/blood/donors", {}], ["POST", "/blood/requests", {}]] },
   diet: { page: "/diet", starts: [["POST", "/diet/types", {}], ["PUT", "/diet/meals", {}], ["POST", `/diet/admissions/${NONE}/orders`, {}]] },
   ambulance: { page: "/ambulance", starts: [["POST", "/ambulance/vehicles", {}], ["POST", "/ambulance/drivers", {}], ["PUT", "/ambulance/charges", {}], ["POST", "/ambulance/trips", {}]] },
+  equipment: { page: "/equipment", starts: [["POST", "/equipment/assets", {}], ["POST", "/equipment/faults", {}], ["POST", "/equipment/incidents", {}]] },
+  cssd: { page: "/sterile-supply", starts: [["POST", "/cssd/sets", {}], ["POST", "/cssd/sterilisers", {}], ["POST", "/cssd/cycles", {}], ["POST", "/cssd/issues", {}], ["POST", `/cssd/surgeries/${NONE}/items`, {}]] },
+  waste: { page: "/waste", starts: [["POST", "/waste/bags", {}], ["POST", "/waste/handovers", {}], ["POST", "/waste/accidents", {}], ["PUT", "/waste/needle-sticks", {}], ["PUT", "/waste/settings", {}]] },
   payroll: { page: "/payroll", starts: [["POST", "/payroll/rules", {}], ["PUT", `/payroll/people/${NONE}`, {}], ["POST", "/payroll/runs", {}]] },
   feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
 };
@@ -88,7 +91,7 @@ describe("what a plan names", () => {
 });
 
 describe("the modules in no plan", () => {
-  const OWN: Partial<Record<Feature, string>> = { blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people" };
+  const OWN: Partial<Record<Feature, string>> = { blood_bank: "/blood/units", diet: "/diet/nbm", ambulance: "/ambulance/trips", payroll: "/payroll/people", equipment: "/equipment/assets", cssd: "/cssd/sets", waste: "/waste/bags" };
   it("are marked so in the menu, which then never offers them, and nothing else is", () => {
     const marked = [...web("lib/nav.tsx").matchAll(/feature: '(\w+)', optional: true/g)].map((m) => m[1]!);
     for (const f of OPTIONAL_FEATURES) if (MODULES[f].page) assert.ok(marked.includes(f), f);
@@ -97,7 +100,7 @@ describe("the modules in no plan", () => {
 
   it("do not exist for a hospital that never had them: no list, no permission, no role, no question to answer", async () => {
     const roles = (await ask("GET", "/roles")).body as { key: string }[], permissions = (await ask("GET", "/permissions")).body.permissions as { key: string; feature?: string }[];
-    assert.deepEqual(permissions.filter((p) => p.feature), []); assert.ok(!roles.some((r) => ["ACCOUNTANT", "DIETITIAN", "KITCHEN"].includes(r.key)));
+    assert.deepEqual(permissions.filter((p) => p.feature), []); assert.ok(!roles.some((r) => ["ACCOUNTANT", "DIETITIAN", "KITCHEN", "BIOMEDICAL", "CSSD"].includes(r.key)));
     for (const f of OPTIONAL_FEATURES) if (OWN[f]) { const r = await ask("GET", OWN[f]!); assert.deepEqual([r.status, r.body.code, r.body.feature], [403, "DISABLED", f], OWN[f]); }
   });
 });

@@ -26,7 +26,7 @@ export const verifyNobody = async (password: string): Promise<false> => { await 
 /** A role key. Built-in keys (OWNER, ADMIN, ...) exist in every hospital; hospitals can define more. */
 export type Role = string;
 
-export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST", "INSURANCE_DESK", "ACCOUNTANT", "DIETITIAN", "KITCHEN"];
+export const ROLE_ORDER: string[] = ["OWNER", "ADMIN", "DOCTOR", "NURSE", "PHARMACIST", "PATHOLOGIST", "LAB_TECH", "RECEPTIONIST", "INSURANCE_DESK", "ACCOUNTANT", "DIETITIAN", "KITCHEN", "BIOMEDICAL", "CSSD"];
 export const primaryRole = (roles: Role[]): Role => ROLE_ORDER.find((r) => roles.includes(r)) ?? roles[0]!;
 
 /** Hospital staff token: tied to one hospital. A person can hold several roles there (for example owner and doctor). */
@@ -183,6 +183,15 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "reports:read", group: "Administration", label: "View hospital reports and analytics" },
   { key: "tasks:manage", group: "Administration", label: "Create and assign tasks" },
   { key: "subscription:manage", group: "Administration", label: "Plan and Swasthya billing" },
+  { key: "equipment:read", group: "Equipment", feature: "equipment", label: "View the equipment register, service history and costs" },
+  { key: "equipment:write", group: "Equipment", feature: "equipment", label: "Register equipment, plan maintenance and do repairs" },
+  { key: "equipment:approve", group: "Equipment", feature: "equipment", label: "Approve taking equipment out of use for good" },
+  { key: "equipment:incidents", group: "Equipment", feature: "equipment", label: "Record harm or faults caused by a device" },
+  { key: "cssd:read", group: "Sterile supply", feature: "cssd", label: "View instrument sets and sterilising cycles" },
+  { key: "cssd:write", group: "Sterile supply", feature: "cssd", label: "Run sterilising cycles, issue and take back sets, recall a load" },
+  { key: "cssd:use", group: "Sterile supply", feature: "cssd", label: "Record sets, consumables and implants used in an operation" },
+  { key: "waste:read", group: "Biomedical waste", feature: "waste", label: "View the waste register and reports" },
+  { key: "waste:write", group: "Biomedical waste", feature: "waste", label: "Weigh and hand over waste, record accidents" },
 ];
 
 export type Permission = string;
@@ -198,8 +207,8 @@ export interface RoleDef { key: string; name: string; description: string; permi
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
   { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p) && !CONFIDENTIAL.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:medicines", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write", "blood:read", "blood:request", "blood:transfuse", "diet:read", "diet:write", "ambulance:read"] },
-  { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "ipd:medicines", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write", "blood:read", "blood:transfuse", "diet:read", "diet:write", "diet:serve", "ambulance:read"] },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ot:write", "ipd:read", "ipd:write", "ipd:medicines", "ipd:discharge", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write", "blood:read", "blood:request", "blood:transfuse", "diet:read", "diet:write", "ambulance:read", "cssd:use", "equipment:incidents"] },
+  { key: "NURSE", name: "Nurse", description: "Vitals, nursing notes, triage and the clinical record", permissions: ["er:read", "er:write", "er:treat", "ot:read", "ipd:read", "ipd:write", "ipd:medicines", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write", "blood:read", "blood:transfuse", "diet:read", "diet:write", "diet:serve", "ambulance:read", "cssd:use", "equipment:incidents", "waste:read", "waste:write"] },
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write", "ambulance:read", "ambulance:write"] },
   { key: "INSURANCE_DESK", name: "Insurance desk", description: "Policies, claims, company bills and what payers owe", permissions: ["insurance:read", "insurance:write", "patients:read", "appointments:read", "ipd:read", "billing:read", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },
@@ -209,6 +218,8 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "ACCOUNTANT", name: "Accountant", description: "Salaries, rates and the monthly payroll, which somebody else approves", permissions: ["payroll:read", "payroll:write"], feature: "payroll" },
   { key: "DIETITIAN", name: "Dietitian", description: "Diet orders, notes and the kitchen list", permissions: ["patients:read", "ipd:read", "diet:read", "diet:write", "diet:serve"], feature: "diet" },
   { key: "KITCHEN", name: "Kitchen", description: "What to cook and what was eaten, nothing else", permissions: ["diet:serve"], feature: "diet" },
+  { key: "BIOMEDICAL", name: "Biomedical engineer", description: "Looks after the hospital's equipment: register, maintenance, calibration and repairs", permissions: ["equipment:read", "equipment:write", "equipment:incidents"], feature: "equipment" },
+  { key: "CSSD", name: "Sterile supply", description: "Sterilises, issues and takes back instrument sets", permissions: ["cssd:read", "cssd:write", "ot:read"], feature: "cssd" },
 ];
 
 const LABELS = new Map(PERMISSION_CATALOG.map((p) => [p.key, p.label]));

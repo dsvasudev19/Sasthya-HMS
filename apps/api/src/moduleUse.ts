@@ -4,11 +4,29 @@ import { featuresOf, tenantInfo } from "./gates";
 
 export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
 
-const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "cards", "blood_bank", "diet", "ambulance", "payroll"];
+const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "cards"];
+/** Modules that are in no plan and keep records. Most hospitals never have them, so they are looked at by themselves and cost the others next to nothing. */
+const ADD_ONS: Feature[] = ["blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste"];
+type Row = Record<string, boolean | number>;
+const uses = (list: Feature[], r: Row): ModuleUse[] => list.map((feature) => ({ feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r[feature], activePatients: Number(r[`${feature}_n`] ?? 0) }));
+async function addOnUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
+  const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Row[]>`SELECT
+    EXISTS (SELECT 1 FROM hms.blood_units) OR EXISTS (SELECT 1 FROM hms.blood_donors) OR EXISTS (SELECT 1 FROM hms.blood_requests) AS blood_bank,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.blood_requests r WHERE status = 'OPEN' OR EXISTS (SELECT 1 FROM hms.blood_issues i WHERE i.request_id = r.id AND i.status IN ('ISSUED', 'RUNNING'))) AS blood_bank_n,
+    EXISTS (SELECT 1 FROM hms.diet_orders) AS diet,
+    (SELECT count(DISTINCT o.patient_id)::int FROM hms.diet_orders o JOIN hms.admissions a ON a.id = o.admission_id AND a.status = 'ADMITTED' WHERE o.stopped_at IS NULL OR o.stopped_at > now()) AS diet_n,
+    EXISTS (SELECT 1 FROM hms.ambulance_trips) AS ambulance,
+    (SELECT count(*)::int FROM hms.ambulance_trips WHERE status NOT IN ('CLOSED', 'CANCELLED')) AS ambulance_n,
+    EXISTS (SELECT 1 FROM hms.payroll_runs) AS payroll,
+    EXISTS (SELECT 1 FROM hms.assets) OR EXISTS (SELECT 1 FROM hms.device_events) AS equipment,
+    EXISTS (SELECT 1 FROM hms.instrument_sets) OR EXISTS (SELECT 1 FROM hms.surgery_items) AS cssd,
+    EXISTS (SELECT 1 FROM hms.waste_bags) OR EXISTS (SELECT 1 FROM hms.waste_accidents) AS waste`);
+  return uses(ADD_ONS, r!);
+}
 
 /** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
 export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
-  const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Record<string, boolean | number>[]>`SELECT
+  const [r] = await withTenant(db, tenantId, (tx) => tx.$queryRaw<Row[]>`SELECT
     EXISTS (SELECT 1 FROM hms.admissions) OR EXISTS (SELECT 1 FROM hms.wards) AS ipd,
     (SELECT count(*)::int FROM hms.admissions WHERE status = 'ADMITTED') AS ipd_n,
     EXISTS (SELECT 1 FROM hms.er_visits) AS emergency,
@@ -28,29 +46,22 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
     EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
     EXISTS (SELECT 1 FROM hms.messages) AS messaging,
-    EXISTS (SELECT 1 FROM hms.blood_units) OR EXISTS (SELECT 1 FROM hms.blood_donors) OR EXISTS (SELECT 1 FROM hms.blood_requests) AS blood_bank,
-    (SELECT count(DISTINCT patient_id)::int FROM hms.blood_requests r WHERE status = 'OPEN' OR EXISTS (SELECT 1 FROM hms.blood_issues i WHERE i.request_id = r.id AND i.status IN ('ISSUED', 'RUNNING'))) AS blood_bank_n,
-    EXISTS (SELECT 1 FROM hms.diet_orders) AS diet,
-    (SELECT count(DISTINCT o.patient_id)::int FROM hms.diet_orders o JOIN hms.admissions a ON a.id = o.admission_id AND a.status = 'ADMITTED' WHERE o.stopped_at IS NULL OR o.stopped_at > now()) AS diet_n,
-    EXISTS (SELECT 1 FROM hms.ambulance_trips) AS ambulance,
-    (SELECT count(*)::int FROM hms.ambulance_trips WHERE status NOT IN ('CLOSED', 'CANCELLED')) AS ambulance_n,
-    EXISTS (SELECT 1 FROM hms.payroll_runs) AS payroll,
     EXISTS (SELECT 1 FROM hms.health_cards) AS cards`);
-  return RECORD_MODULES.map((feature) => ({
-    feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
-  }));
+  return [...uses(RECORD_MODULES, r!), ...(await addOnUse(db, tenantId))];
 }
 
 /** Whether a module holds anything of this hospital's. One that keeps no records of its own always counts as used. */
 export async function everUsed(db: PrismaClient, tenantId: string, feature: Feature): Promise<boolean> {
   if (feature === "workforce") return withTenant(db, tenantId, async (tx) => (await tx.attendance.count({ take: 1 })) + (await tx.leaveRequest.count({ take: 1 })) + (await tx.doctorPayout.count({ take: 1 })) > 0);
+  if (ADD_ONS.includes(feature)) return (await addOnUse(db, tenantId)).some((u) => u.feature === feature && u.holdsRecords);
   return !RECORD_MODULES.includes(feature) || (await moduleUse(db, tenantId)).some((u) => u.feature === feature && u.holdsRecords);
 }
 
 /** What this hospital can use now, and what it can no longer add to but must still be able to open. */
 export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[]; demo: boolean }> {
   const t = await tenantInfo(db, tenantId), features = featuresOf(t);
-  const use = RECORD_MODULES.every((f) => features.includes(f)) ? [] : await moduleUse(db, tenantId);
+  const have = (list: Feature[]) => list.every((f) => features.includes(f));
+  const use = !have(RECORD_MODULES) ? await moduleUse(db, tenantId) : have(ADD_ONS) ? [] : await addOnUse(db, tenantId);
   return { demo: t.demo, features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
 }
 

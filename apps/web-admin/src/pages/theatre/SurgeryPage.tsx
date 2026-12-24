@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { useAsk } from '../../components/Ask'
 import { CareChargesModal, ChargeDecision, decisionBody, undecided, type CareCharges, type Decision } from '../../components/Charges'
+import SurgerySupplies from '../../components/SurgerySupplies'
 import { AllergyLine } from '../../components/Safety'
 import { Load, Problem } from '../../components/States'
 import { Button, Fact, Field, inputCls, Modal, PageHeader, RowMenu, toast, useLeaveWarning } from '../../components/ui'
@@ -73,14 +74,21 @@ function Step({ title, state, detail, children }: { title: string; state: 'done'
   )
 }
 
+const BLOCKED: Record<string, { key: 'checklistReason' | 'equipmentReason'; title: string; yes: string; label: string; placeholder: string }> = {
+  CHECKLIST_OPEN: { key: 'checklistReason', title: 'The safety checklist is not finished', yes: 'Go on without it', label: 'Why?', placeholder: 'Bleeding, no time to wait' },
+  EQUIPMENT_DOWN: { key: 'equipmentReason', title: 'Equipment is out of order', yes: 'Start all the same', label: 'Why can it go ahead?', placeholder: 'Emergency, using the spare from OT 2' },
+}
+
 /** One operation from the door to the recovery room: the three stops of the checklist, the four times, what was done and what it cost. */
 export default function SurgeryPage({ id, rooms }: { id: string; rooms: Room[] }) {
-  const { can } = useAuth(), qc = useQueryClient(), ask = useAsk(), q = useQuery({ queryKey: ['ot', 'surgery', id], queryFn: () => api<Detail>(`/ot/surgeries/${id}`), refetchInterval: 20_000 })
+  const { can, hasFeature, isReadOnly } = useAuth(), supplies = hasFeature('cssd') || isReadOnly('cssd'), qc = useQueryClient(), ask = useAsk(), q = useQuery({ queryKey: ['ot', 'surgery', id], queryFn: () => api<Detail>(`/ot/surgeries/${id}`), refetchInterval: 20_000 })
   const [open, setOpen] = useState<{ phase: Phase; fix?: Done } | 'complete' | 'charges' | 'change' | null>(null), [at, setAt] = useState<string | null>(null), [note, setNote] = useTyped(`ot-note:${id}`, '')
-  const act = useMutation({ mutationFn: (b: { action: string; checklistReason?: string; notes?: string }) => post(`/ot/surgeries/${id}/act`, { ...b, ...(at && b.action !== 'note' ? { at: new Date(at).toISOString() } : {}) }), onSuccess: () => { setAt(null); refreshOt(qc) } })
-  const go = (action: string, said: string) => act.mutate({ action }, { onSuccess: () => toast(said), onError: (e) => {
+  const act = useMutation({ mutationFn: (b: { action: string; checklistReason?: string; equipmentReason?: string; notes?: string }) => post(`/ot/surgeries/${id}/act`, { ...b, ...(at && b.action !== 'note' ? { at: new Date(at).toISOString() } : {}) }), onSuccess: () => { setAt(null); refreshOt(qc) } })
+  // Two things can stand in the way, and both can: each is asked about once, and the reasons stay on record.
+  const go = (action: string, said: string, reasons: { checklistReason?: string; equipmentReason?: string } = {}) => act.mutate({ action, ...reasons }, { onSuccess: () => toast(said), onError: (e) => {
     refreshOt(qc)
-    if (e instanceof ApiError && e.code === 'CHECKLIST_OPEN') { act.reset(); void ask({ title: 'The safety checklist is not finished', body: e.message, yes: 'Go on without it', danger: true, input: { label: 'Why?', placeholder: 'Bleeding, no time to wait' }, run: (checklistReason) => post(`/ot/surgeries/${id}/act`, { action, checklistReason, ...(at ? { at: new Date(at).toISOString() } : {}) }) }).then((x) => { if (x !== null) { setAt(null); refreshOt(qc); toast(said) } }) }
+    const way = e instanceof ApiError ? BLOCKED[e.code ?? ''] : undefined
+    if (way && !reasons[way.key]) { act.reset(); void ask({ title: way.title, body: e.message, yes: way.yes, danger: true, input: { label: way.label, placeholder: way.placeholder } }).then((why) => { if (why) go(action, said, { ...reasons, [way.key]: why }) }) }
   } })
   const back = <Link to="/theatre" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Theatre list</Link>
   if (!q.data) return <div><div className="mb-3 text-sm text-muted">{back}</div><Load q={q} what="This operation" /></div>
@@ -122,6 +130,7 @@ export default function SurgeryPage({ id, rooms }: { id: string; rooms: Room[] }
             <p className="border-t border-line px-4 py-3 text-xs text-muted">{CHECKLIST_CREDIT}</p>
           </section>
           <div className="space-y-5 text-sm">
+            {supplies && <SurgerySupplies surgeryId={s.id} status={s.status} />}
             {s.outcome && <section><h2 className="mb-1.5 font-semibold">What was done</h2><p className="whitespace-pre-wrap rounded-2xl p-4 ring-1 ring-line">{s.outcome}</p></section>}
             <section><h2 className="mb-1.5 font-semibold">Notes</h2><p className={clsx('whitespace-pre-wrap rounded-2xl p-4 ring-1 ring-line', !s.notes && 'text-muted')}>{s.notes ?? 'No notes yet.'}</p>
               {w && !closed && <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); if (note.trim()) act.mutate({ action: 'note', notes: note.trim() }, { onSuccess: () => { setNote(''); toast('Note added') } }) }}><textarea aria-label="Add a note" className={inputCls} rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Position, tourniquet times, blood given, anything the ward has to know" /><Button type="submit" size="sm" variant="ghost" className="min-h-10" disabled={!note.trim() || act.isPending}>Add the note</Button></form>}</section>

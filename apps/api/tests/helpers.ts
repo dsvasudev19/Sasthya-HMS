@@ -76,6 +76,9 @@ export async function makeTenant(name: string): Promise<Fixture> {
   return { tenantId: tenant.id, slug, receptionist, doctor, extra: [] };
 }
 
+/** Switches on modules that are in no plan, the way an operator does. */
+export const switchOn = (f: Fixture, ...features: string[]) => admin.tenantFeatureOverride.createMany({ data: features.map((feature) => ({ tenantId: f.tenantId, feature, enabled: true, setBy: f.receptionist.id })) });
+
 /** Someone asked and there are none: the everyday starting point for a test that is not about allergies. */
 export async function noKnownAllergies<P extends { id: string }>(f: Fixture, patient: P): Promise<P> {
   await admin.$transaction(async (tx) => {
@@ -131,6 +134,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.payrollRule.deleteMany();
     await tx.salaryStructure.deleteMany();
     await tx.payProfile.deleteMany();
+    for (const t of [tx.deviceEvent, tx.surgeryItem, tx.sterileIssue, tx.sterilePack, tx.sterileCycle, tx.instrumentSet, tx.steriliser, tx.assetCondemnation, tx.assetEvent, tx.assetDowntime, tx.assetWorkPart, tx.assetWorkOrder, tx.assetSchedule, tx.assetDocument, tx.asset, tx.wasteBag, tx.wasteHandover, tx.wasteAccident, tx.needleStickCount]) await (t as { deleteMany(): Promise<unknown> }).deleteMany();
     await tx.packageUse.deleteMany();
     await tx.patientPackageItem.deleteMany();
     await tx.patientPackage.deleteMany();

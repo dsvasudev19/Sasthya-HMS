@@ -8,7 +8,9 @@ export interface Surgery {
   anaesthesia: string | null; outcome: string | null; notes: string | null; admissionId: string | null; surgeonId: string; anaesthetistId: string | null; surgeon: string | null; anaesthetist: string | null; stops: Phase[]
   patient: { id: string; fullName: string; patientNo: string; gender?: string | null; dateOfBirth?: string | null; allergies: string[]; allergyStatus: AllergyStatus }
 }
-export interface Day { theatres: Room[]; surgeries: (Surgery & { bed: string | null })[] }
+/** A machine a theatre cannot do without that is out of order. */
+export interface Down { id: string; assetNo: string; name: string; theatreId: string; statusNote: string | null }
+export interface Day { theatres: Room[]; surgeries: (Surgery & { bed: string | null })[]; /** Filled where the hospital keeps its equipment here. */ equipmentDown?: Down[] }
 export const PHASES: Phase[] = ['SIGN_IN', 'TIME_OUT', 'SIGN_OUT']
 export const refreshOt = (qc: QueryClient) => { for (const k of ['ot', 'ipd', 'invoices', 'unbilled', 'care-charges']) void qc.invalidateQueries({ queryKey: [k] }) }
 

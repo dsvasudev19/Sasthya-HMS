@@ -62,6 +62,11 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const late = await tx.claimQuery.findMany({ where: { answeredAt: null, dueOn: { lt: today }, claim: { branchId: { in: branchIds } } }, include: { claim: { select: { id: true, claimNo: true, patientId: true, payer: { select: { name: true } }, patient: { select: { fullName: true } } } } }, orderBy: { dueOn: "asc" }, take: 20 });
     for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${dayWords(q.dueOn!)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
   }
+  if (can("equipment:write")) {
+    const today = new Date(new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10));
+    const late = await tx.assetSchedule.findMany({ where: { active: true, nextDue: { lt: today }, asset: { branchId: { in: branchIds }, status: { not: "CONDEMNED" } }, assetWorkOrders: { none: { status: { in: ["OPEN", "IN_PROGRESS", "WAITING_PART"] } } } }, include: { asset: { select: { assetNo: true, name: true } } }, orderBy: { nextDue: "asc" }, take: 20 });
+    for (const s of late) out.push({ key: `equipment:${s.id}`, kind: "EQUIPMENT", title: `${s.title}: ${s.asset.name}`, detail: `${s.asset.assetNo}. Was due ${s.nextDue.toISOString().slice(0, 10)}.`, href: "/equipment?tab=due", priority: "HIGH" });
+  }
   if (can("cards:read")) {
     const ending = await tx.cardSubscription.findMany({ where: { endsAt: { gt: now, lt: new Date(now.getTime() + 14 * DAY) } }, include: { card: { include: { owner: { select: { id: true, fullName: true, phone: true } } } } }, take: 20 });
     for (const s of ending) {

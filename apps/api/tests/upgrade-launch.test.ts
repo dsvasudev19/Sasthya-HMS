@@ -90,6 +90,6 @@ describe("a hospital of the launch version, after the upgrade", () => {
     for (const feature of OPTIONAL_FEATURES) await runSql(at(own), [{ name: feature, sql: `INSERT INTO platform.tenant_feature_overrides (id, tenant_id, feature, enabled, set_by) VALUES (gen_random_uuid(), '${tenant}', '${feature}', true, (SELECT id FROM platform.identities LIMIT 1))` }]);
     clearTenantCache(tenant);
     const me = await ok(call("owner", "GET", "/me")); for (const f of OPTIONAL_FEATURES) assert.ok(me.tenant.features.includes(f), f);
-    for (const url of ["/blood/units", "/blood/requests", "/diet/nbm", "/ambulance/trips", "/payroll/people"]) await ok(call("owner", "GET", url));
+    for (const url of ["/blood/units", "/blood/requests", "/diet/nbm", "/ambulance/trips", "/payroll/people", "/equipment/assets", "/cssd/sets", "/waste/bags"]) await ok(call("owner", "GET", url));
   });
 });

@@ -6,7 +6,7 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Kpi } from '../../components/charts'
-import { Load, LoadError, Pill, Problem } from '../../components/States'
+import { Load, LoadError, Notice, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, PageHeader, RowMenu, toast, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtTime } from '../../lib/format'
@@ -56,6 +56,7 @@ export default function Theatre() {
           const list = d.surgeries.filter((s) => s.theatreId === t.id)
           return (
             <section key={t.id} aria-label={t.name} className="rounded-2xl ring-1 ring-line"><h2 className="border-b border-line px-4 py-3 font-semibold">{t.name}</h2>
+              {!!d.equipmentDown?.some((x) => x.theatreId === t.id) && <div className="p-3"><Notice title="Out of order here" items={d.equipmentDown.filter((x) => x.theatreId === t.id).map((x) => `${x.name} (${x.assetNo})${x.statusNote ? `: ${x.statusNote}` : ''}`)} /></div>}
               {!list.length ? <p className="px-4 py-10 text-center text-sm text-muted">Free all day</p> : <ol className="divide-y divide-line">{list.map((s) => {
                 const off = s.status === 'CANCELLED' || s.status === 'POSTPONED', st = where(s), late = st === 'Late to start'
                 return (

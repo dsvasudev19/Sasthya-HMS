@@ -229,6 +229,25 @@ model Tenant {
   payrollRuns            PayrollRun[]
   payslips               Payslip[]
   payslipLines           PayslipLine[]
+  assets                 Asset[]
+  assetDocuments         AssetDocument[]
+  assetSchedules         AssetSchedule[]
+  assetWorkOrders        AssetWorkOrder[]
+  assetWorkParts         AssetWorkPart[]
+  assetDowntimes         AssetDowntime[]
+  assetEvents            AssetEvent[]
+  assetCondemnations     AssetCondemnation[]
+  deviceEvents           DeviceEvent[]
+  sterilisers            Steriliser[]
+  instrumentSets         InstrumentSet[]
+  sterileCycles          SterileCycle[]
+  sterilePacks           SterilePack[]
+  sterileIssues          SterileIssue[]
+  surgeryItems           SurgeryItem[]
+  wasteHandovers         WasteHandover[]
+  wasteBags              WasteBag[]
+  wasteAccidents         WasteAccident[]
+  needleStickCounts      NeedleStickCount[]
 
   @@map("tenants")
   @@schema("platform")
@@ -382,6 +401,8 @@ model Patient {
   dietServings   DietServing[]
   dietNotes      DietNote[]
   ambulanceTrips AmbulanceTrip[]
+  deviceEvents   DeviceEvent[]
+  surgeryItems   SurgeryItem[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -702,6 +723,7 @@ model FeeItem {
   soldPackageItems PatientPackageItem[]
   careCharges      CareCharge[]
   admissionCharges AdmissionCharge[]
+  surgeryItems     SurgeryItem[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2118,6 +2140,18 @@ model Branch {
   ambulanceDrivers    AmbulanceDriver[]
   ambulanceTrips      AmbulanceTrip[]
   payProfiles         PayProfile[]
+  assets              Asset[]
+  assetWorkOrders     AssetWorkOrder[]
+  deviceEvents        DeviceEvent[]
+  sterilisers         Steriliser[]
+  instrumentSets      InstrumentSet[]
+  sterileCycles       SterileCycle[]
+  sterileIssues       SterileIssue[]
+  surgeryItems        SurgeryItem[]
+  wasteHandovers      WasteHandover[]
+  wasteBags           WasteBag[]
+  wasteAccidents      WasteAccident[]
+  needleStickCounts   NeedleStickCount[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -3187,6 +3221,7 @@ model Theatre {
   tenant    Tenant    @relation(fields: [tenantId], references: [id])
   branch    Branch    @relation(fields: [tenantId, branchId], references: [tenantId, id])
   surgeries Surgery[]
+  assets    Asset[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, branchId, name])
@@ -3227,6 +3262,8 @@ model Surgery {
   checks        SurgeryCheck[]
   // optional modules
   bloodRequests BloodRequest[]
+  sterileIssues SterileIssue[]
+  surgeryItems  SurgeryItem[]
 
   @@unique([tenantId, id])
   @@index([tenantId, theatreId, scheduledStart])
@@ -5842,5 +5879,596 @@ model PayslipLine {
   @@unique([tenantId, id])
   @@index([tenantId, payslipId, sort])
   @@map("payslip_lines")
+  @@schema("hms")
+}
+
+// ───────────── Equipment ─────────────
+
+// ───────────── Sterile supply ─────────────
+
+// ───────────── Biomedical waste ─────────────
+/// One machine the hospital looks after, under the number printed on its label.
+model Asset {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  assetNo       String    @map("asset_no")
+  name          String
+  category      String    @default("OTHER")
+  make          String?
+  model         String?
+  serialNo      String?   @map("serial_no")
+  udi           String? // as printed or scanned from the maker's label
+  riskClass     String?   @map("risk_class") // A to D, Medical Devices Rules 2017
+  licenceNo     String?   @map("licence_no") // the maker's or importer's licence, from the label
+  department    String?
+  location      String? // room, ward or bay, in the hospital's own words
+  theatreId     String?   @map("theatre_id") @db.Uuid
+  stopsTheatre  Boolean   @default(false) @map("stops_theatre") // no operation starts in that theatre while this is out of order
+  status        String    @default("WORKING")
+  statusNote    String?   @map("status_note")
+  supplier      String?
+  supplierPhone String?   @map("supplier_phone")
+  purchasedOn   DateTime? @map("purchased_on") @db.Date
+  installedOn   DateTime? @map("installed_on") @db.Date
+  costPaise     BigInt?   @map("cost_paise") // a scanner can cost more than an integer holds in paise
+  warrantyUntil DateTime? @map("warranty_until") @db.Date
+  contractKind  String    @default("NONE") @map("contract_kind") // NONE, AMC (labour), CMC (labour and parts)
+  contractWith  String?   @map("contract_with")
+  contractPhone String?   @map("contract_phone")
+  contractFrom  DateTime? @map("contract_from") @db.Date
+  contractUntil DateTime? @map("contract_until") @db.Date
+  contractPaise Int?      @map("contract_paise")
+  notes         String?
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant             Tenant              @relation(fields: [tenantId], references: [id])
+  branch             Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  theatre            Theatre?            @relation(fields: [tenantId, theatreId], references: [tenantId, id])
+  assetDocuments     AssetDocument[]
+  assetSchedules     AssetSchedule[]
+  assetWorkOrders    AssetWorkOrder[]
+  assetDowntimes     AssetDowntime[]
+  assetEvents        AssetEvent[]
+  assetCondemnations AssetCondemnation[]
+  deviceEvents       DeviceEvent[]
+  sterilisers        Steriliser[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, assetNo])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, theatreId])
+  @@map("assets")
+  @@schema("hms")
+}
+
+/// Bills, contracts, manuals and calibration certificates. The bytes are in the document store, encrypted like every other file.
+model AssetDocument {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  assetId      String    @map("asset_id") @db.Uuid
+  kind         String
+  title        String
+  fileName     String    @map("file_name")
+  mimeType     String    @map("mime_type")
+  sizeBytes    Int       @map("size_bytes")
+  sha256       String
+  storageKey   String    @map("storage_key")
+  uploadedBy   String    @map("uploaded_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  removedAt    DateTime? @map("removed_at") @db.Timestamptz(3)
+  removedBy    String?   @map("removed_by") @db.Uuid
+  removeReason String?   @map("remove_reason")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  asset  Asset  @relation(fields: [tenantId, assetId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, assetId])
+  @@map("asset_documents")
+  @@schema("hms")
+}
+
+/// What has to be done to a machine again and again, and when it is next due.
+model AssetSchedule {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  assetId    String   @map("asset_id") @db.Uuid
+  kind       String
+  title      String
+  every      Int
+  unit       String
+  nextDue    DateTime @map("next_due") @db.Date
+  assignedTo String?  @map("assigned_to") @db.Uuid
+  vendor     String?
+  active     Boolean  @default(true)
+  createdBy  String   @map("created_by") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant           @relation(fields: [tenantId], references: [id])
+  asset           Asset            @relation(fields: [tenantId, assetId], references: [tenantId, id])
+  assetWorkOrders AssetWorkOrder[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, assetId])
+  @@index([tenantId, active, nextDue])
+  @@map("asset_schedules")
+  @@schema("hms")
+}
+
+/// One job on a machine: a breakdown anyone reported, or a planned visit.
+model AssetWorkOrder {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  workNo        String    @map("work_no")
+  assetId       String    @map("asset_id") @db.Uuid
+  scheduleId    String?   @map("schedule_id") @db.Uuid
+  kind          String
+  status        String    @default("OPEN")
+  urgent        Boolean   @default(false)
+  unusable      Boolean   @default(false) // the machine could not be used when this was reported
+  problem       String
+  reportedBy    String    @map("reported_by") @db.Uuid
+  reportedAt    DateTime  @default(now()) @map("reported_at") @db.Timestamptz(3)
+  dueOn         DateTime? @map("due_on") @db.Date
+  assignedTo    String?   @map("assigned_to") @db.Uuid
+  vendor        String?
+  taskId        String?   @map("task_id") @db.Uuid // the to-do it put on somebody's list
+  startedAt     DateTime? @map("started_at") @db.Timestamptz(3)
+  actionTaken   String?   @map("action_taken")
+  result        String? // PASSED or FAILED, for calibration, tests and planned maintenance
+  certificateNo String?   @map("certificate_no")
+  labourPaise   Int       @default(0) @map("labour_paise")
+  closedBy      String?   @map("closed_by") @db.Uuid
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  closeReason   String?   @map("close_reason")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  branch         Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  asset          Asset           @relation(fields: [tenantId, assetId], references: [tenantId, id])
+  schedule       AssetSchedule?  @relation(fields: [tenantId, scheduleId], references: [tenantId, id])
+  assetWorkParts AssetWorkPart[]
+  assetDowntimes AssetDowntime[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, workNo])
+  @@index([tenantId, assetId, createdAt])
+  @@index([tenantId, branchId, status])
+  @@map("asset_work_orders")
+  @@schema("hms")
+}
+
+/// Parts fitted, with what they cost. A wrong line is struck out, never changed.
+model AssetWorkPart {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  workOrderId String    @map("work_order_id") @db.Uuid
+  name        String
+  partNo      String?   @map("part_no")
+  quantity    Int       @default(1)
+  unitPaise   Int       @map("unit_paise")
+  addedBy     String    @map("added_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  removedAt   DateTime? @map("removed_at") @db.Timestamptz(3)
+  removedBy   String?   @map("removed_by") @db.Uuid
+
+  tenant    Tenant         @relation(fields: [tenantId], references: [id])
+  workOrder AssetWorkOrder @relation(fields: [tenantId, workOrderId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, workOrderId])
+  @@map("asset_work_parts")
+  @@schema("hms")
+}
+
+/// The downtime clock: one row from the moment a machine stops to the moment it works again. At most one is running.
+model AssetDowntime {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  assetId     String    @map("asset_id") @db.Uuid
+  workOrderId String?   @map("work_order_id") @db.Uuid
+  reason      String
+  fromAt      DateTime  @default(now()) @map("from_at") @db.Timestamptz(3)
+  toAt        DateTime? @map("to_at") @db.Timestamptz(3)
+  startedBy   String    @map("started_by") @db.Uuid
+  endedBy     String?   @map("ended_by") @db.Uuid
+
+  tenant    Tenant          @relation(fields: [tenantId], references: [id])
+  asset     Asset           @relation(fields: [tenantId, assetId], references: [tenantId, id])
+  workOrder AssetWorkOrder? @relation(fields: [tenantId, workOrderId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, assetId, fromAt])
+  @@index([tenantId, workOrderId])
+  @@map("asset_downtimes")
+  @@schema("hms")
+}
+
+/// What happened to a machine, in order. Rows are only ever added.
+model AssetEvent {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  tenantId String   @map("tenant_id") @db.Uuid
+  assetId  String   @map("asset_id") @db.Uuid
+  action   String
+  detail   String?
+  byId     String   @map("by_id") @db.Uuid
+  at       DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  asset  Asset  @relation(fields: [tenantId, assetId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, assetId, at])
+  @@map("asset_events")
+  @@schema("hms")
+}
+
+/// Taking a machine out of use for good: one person asks, another decides.
+model AssetCondemnation {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  assetId       String    @map("asset_id") @db.Uuid
+  reason        String
+  disposal      String
+  residualPaise Int?      @map("residual_paise")
+  askedBy       String    @map("asked_by") @db.Uuid
+  askedAt       DateTime  @default(now()) @map("asked_at") @db.Timestamptz(3)
+  decision      String    @default("PENDING")
+  decidedBy     String?   @map("decided_by") @db.Uuid
+  decidedAt     DateTime? @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?   @map("decision_note")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  asset  Asset  @relation(fields: [tenantId, assetId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, assetId])
+  @@map("asset_condemnations")
+  @@schema("hms")
+}
+
+/// Harm or a fault a device caused or could have caused, in the shape of the Medical Device Adverse Event Reporting Form.
+model DeviceEvent {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  eventNo       String    @map("event_no")
+  assetId       String?   @map("asset_id") @db.Uuid
+  surgeryItemId String?   @map("surgery_item_id") @db.Uuid
+  patientId     String?   @map("patient_id") @db.Uuid
+  eventOn       DateTime  @map("event_on") @db.Date
+  eventKind     String    @map("event_kind")
+  serious       Boolean   @default(false)
+  description   String
+  form          Json // the rest of the form, field by field (packages/contracts/src/plant.ts)
+  status        String    @default("OPEN")
+  sentOn        DateTime? @map("sent_on") @db.Date // the day the hospital sent it, and the number it was given
+  sentReference String?   @map("sent_reference")
+  sentBy        String?   @map("sent_by") @db.Uuid
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant      Tenant       @relation(fields: [tenantId], references: [id])
+  branch      Branch       @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  asset       Asset?       @relation(fields: [tenantId, assetId], references: [tenantId, id])
+  surgeryItem SurgeryItem? @relation(fields: [tenantId, surgeryItemId], references: [tenantId, id])
+  patient     Patient?     @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, eventNo])
+  @@index([tenantId, branchId, eventOn])
+  @@index([tenantId, patientId])
+  @@index([tenantId, assetId])
+  @@index([tenantId, surgeryItemId])
+  @@map("device_events")
+  @@schema("hms")
+}
+
+/// The machines that sterilise, linked to the equipment register when that is in use.
+model Steriliser {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  name      String
+  method    String
+  assetId   String?  @map("asset_id") @db.Uuid
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  branch        Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  asset         Asset?         @relation(fields: [tenantId, assetId], references: [tenantId, id])
+  sterileCycles SterileCycle[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, name])
+  @@index([tenantId, assetId])
+  @@map("sterilisers")
+  @@schema("hms")
+}
+
+/// One physical tray or pack, under the number on its label.
+model InstrumentSet {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  setNo         String   @map("set_no")
+  name          String
+  department    String?
+  contents      Json     @default("[]")
+  shelfLifeDays Int      @map("shelf_life_days")
+  status        String   @default("TO_PROCESS")
+  currentPackId String?  @map("current_pack_id") @db.Uuid
+  active        Boolean  @default(true)
+  createdBy     String   @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  branch        Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  sterilePacks  SterilePack[]
+  sterileIssues SterileIssue[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, setNo])
+  @@index([tenantId, branchId, status])
+  @@map("instrument_sets")
+  @@schema("hms")
+}
+
+/// One load through a steriliser. Nothing in it may be used until someone has read the indicators and released it.
+model SterileCycle {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  branchId        String    @map("branch_id") @db.Uuid
+  cycleNo         String    @map("cycle_no")
+  steriliserId    String    @map("steriliser_id") @db.Uuid
+  loadNo          String?   @map("load_no")
+  program         String?
+  temperatureC    Decimal?  @map("temperature_c") @db.Decimal(7, 2)
+  pressure        String? // as the machine shows it, with its unit
+  exposureMinutes Int?      @map("exposure_minutes")
+  startedAt       DateTime  @map("started_at") @db.Timestamptz(3)
+  endedAt         DateTime? @map("ended_at") @db.Timestamptz(3)
+  status          String    @default("RUNNING")
+  chemical        String    @default("PENDING")
+  biological      String    @default("NOT_USED")
+  biologicalLot   String?   @map("biological_lot")
+  earlyReason     String?   @map("early_reason") // why it was released before the biological indicator was read
+  notes           String?
+  operatorId      String    @map("operator_id") @db.Uuid
+  releasedBy      String?   @map("released_by") @db.Uuid
+  releasedAt      DateTime? @map("released_at") @db.Timestamptz(3)
+  failedBy        String?   @map("failed_by") @db.Uuid
+  failedAt        DateTime? @map("failed_at") @db.Timestamptz(3)
+  failReason      String?   @map("fail_reason")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  steriliser   Steriliser    @relation(fields: [tenantId, steriliserId], references: [tenantId, id])
+  sterilePacks SterilePack[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, cycleNo])
+  @@index([tenantId, branchId, startedAt])
+  @@index([tenantId, steriliserId])
+  @@map("sterile_cycles")
+  @@schema("hms")
+}
+
+/// A set in a load: what was in it then, and until when it counts as sterile.
+model SterilePack {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  cycleId      String   @map("cycle_id") @db.Uuid
+  setId        String   @map("set_id") @db.Uuid
+  contents     Json     @default("[]")
+  sterileUntil DateTime @map("sterile_until") @db.Date
+  status       String   @default("LOADED")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  cycle         SterileCycle   @relation(fields: [tenantId, cycleId], references: [tenantId, id])
+  set           InstrumentSet  @relation(fields: [tenantId, setId], references: [tenantId, id])
+  sterileIssues SterileIssue[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, cycleId, setId])
+  @@index([tenantId, setId, createdAt])
+  @@map("sterile_packs")
+  @@schema("hms")
+}
+
+/// A sterile set handed out, the operation it was opened for, and how it came back.
+model SterileIssue {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  packId        String    @map("pack_id") @db.Uuid
+  setId         String    @map("set_id") @db.Uuid
+  toKind        String    @map("to_kind")
+  toName        String    @map("to_name")
+  surgeryId     String?   @map("surgery_id") @db.Uuid
+  receivedBy    String?   @map("received_by")
+  warning       String? // why a set past its date, or released early, was used all the same
+  issuedBy      String    @map("issued_by") @db.Uuid
+  issuedAt      DateTime  @default(now()) @map("issued_at") @db.Timestamptz(3)
+  linkedBy      String?   @map("linked_by") @db.Uuid
+  linkedAt      DateTime? @map("linked_at") @db.Timestamptz(3)
+  returnedAt    DateTime? @map("returned_at") @db.Timestamptz(3)
+  returnedBy    String?   @map("returned_by") @db.Uuid
+  returnedState String?   @map("returned_state")
+  returnNote    String?   @map("return_note")
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  branch  Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  pack    SterilePack   @relation(fields: [tenantId, packId], references: [tenantId, id])
+  set     InstrumentSet @relation(fields: [tenantId, setId], references: [tenantId, id])
+  surgery Surgery?      @relation(fields: [tenantId, surgeryId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, packId])
+  @@index([tenantId, setId, issuedAt])
+  @@index([tenantId, surgeryId])
+  @@index([tenantId, branchId, returnedAt])
+  @@map("sterile_issues")
+  @@schema("hms")
+}
+
+/// Consumables and implants used in an operation, traceable from the lot to the patient. A wrong entry is struck out with a reason, never changed.
+model SurgeryItem {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  surgeryId   String    @map("surgery_id") @db.Uuid
+  patientId   String    @map("patient_id") @db.Uuid
+  kind        String
+  name        String
+  maker       String?
+  catalogueNo String?   @map("catalogue_no")
+  lotNo       String?   @map("lot_no")
+  serialNo    String?   @map("serial_no")
+  udi         String?
+  expiresOn   DateTime? @map("expires_on") @db.Date
+  quantity    Int       @default(1)
+  site        String? // where an implant went: side, level, tooth
+  feeItemId   String?   @map("fee_item_id") @db.Uuid // charged through the operation's charges when given
+  recordedBy  String    @map("recorded_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  voidedAt    DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedBy    String?   @map("voided_by") @db.Uuid
+  voidReason  String?   @map("void_reason")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id])
+  branch       Branch        @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  surgery      Surgery       @relation(fields: [tenantId, surgeryId], references: [tenantId, id])
+  patient      Patient       @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  feeItem      FeeItem?      @relation(fields: [tenantId, feeItemId], references: [tenantId, id])
+  deviceEvents DeviceEvent[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, surgeryId])
+  @@index([tenantId, patientId])
+  @@index([tenantId, lotNo])
+  @@index([tenantId, serialNo])
+  @@index([tenantId, feeItemId])
+  @@map("surgery_items")
+  @@schema("hms")
+}
+
+/// Bags that left the storeroom together: to the common treatment facility, or to the hospital's own treatment.
+model WasteHandover {
+  id            String   @id @default(uuid(7)) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  branchId      String   @map("branch_id") @db.Uuid
+  handoverNo    String   @map("handover_no")
+  kind          String   @default("FACILITY")
+  facility      String
+  vehicleNo     String?  @map("vehicle_no")
+  collectedBy   String?  @map("collected_by")
+  receiptNo     String?  @map("receipt_no")
+  facilityGrams Int?     @map("facility_grams") // what the facility's own scale said
+  note          String?
+  handedBy      String   @map("handed_by") @db.Uuid
+  handedAt      DateTime @default(now()) @map("handed_at") @db.Timestamptz(3)
+
+  tenant    Tenant     @relation(fields: [tenantId], references: [id])
+  branch    Branch     @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  wasteBags WasteBag[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, handoverNo])
+  @@index([tenantId, branchId, handedAt])
+  @@map("waste_handovers")
+  @@schema("hms")
+}
+
+/// One bag or box, weighed. The daily register is these rows. A wrong one is struck out with a reason.
+model WasteBag {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  branchId    String    @map("branch_id") @db.Uuid
+  bagNo       String    @map("bag_no") // the barcode on the bag: the hospital's own label or a pre-printed one
+  category    String
+  colour      String
+  area        String
+  grams       Int
+  collectedAt DateTime  @map("collected_at") @db.Timestamptz(3)
+  recordedBy  String    @map("recorded_by") @db.Uuid
+  handoverId  String?   @map("handover_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  voidedAt    DateTime? @map("voided_at") @db.Timestamptz(3)
+  voidedBy    String?   @map("voided_by") @db.Uuid
+  voidReason  String?   @map("void_reason")
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id])
+  branch   Branch         @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  handover WasteHandover? @relation(fields: [tenantId, handoverId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, bagNo])
+  @@index([tenantId, branchId, collectedAt])
+  @@index([tenantId, handoverId])
+  @@map("waste_bags")
+  @@schema("hms")
+}
+
+/// Accidents while waste was handled. People are only counted, never named.
+model WasteAccident {
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  tenantId           String    @map("tenant_id") @db.Uuid
+  branchId           String    @map("branch_id") @db.Uuid
+  accidentNo         String    @map("accident_no")
+  happenedAt         DateTime  @map("happened_at") @db.Timestamptz(3)
+  major              Boolean   @default(false)
+  kind               String
+  colour             String?
+  area               String
+  affected           Int       @default(0)
+  deaths             Int       @default(0)
+  sequence           String
+  effects            String?
+  emergencySteps     String?   @map("emergency_steps")
+  prevention         String?
+  authorityToldAt    DateTime? @map("authority_told_at") @db.Timestamptz(3)
+  authorityReference String?   @map("authority_reference")
+  recordedBy         String    @map("recorded_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, accidentNo])
+  @@index([tenantId, branchId, happenedAt])
+  @@map("waste_accidents")
+  @@schema("hms")
+}
+
+/// Needle-stick and sharps injuries in a month and an area, as a number only. Who was hurt is for the staff health file, not for here.
+model NeedleStickCount {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  month     DateTime @db.Date
+  area      String
+  count     Int
+  updatedBy String   @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, branchId, month, area])
+  @@map("needle_stick_counts")
   @@schema("hms")
 }

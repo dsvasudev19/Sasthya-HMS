@@ -1,5 +1,7 @@
 import type { FastifyRequest } from "fastify";
+import type { Feature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { featuresOf, tenantInfo } from "./gates";
 
 /**
  * What a route means for the patients, declared next to the route as `config: { care: ... }`. The gates read it to decide what a plan,
@@ -64,6 +66,12 @@ export const registrationCare: CareRule = async (req, db, tenantId) => {
   const id = idIn(req.body, "erVisitId");
   return id && (await withTenant(db, tenantId, (tx) => tx.erVisit.count({ where: { id, patientId: null, status: { in: OPEN_ER } } }))) ? "always" : "normal";
 };
+
+/**
+ * Work that must go on while an invoice is overdue (a broken ventilator, an implant's lot number, the waste register the law asks for), in a module that
+ * is in no plan. Where Swasthya has not switched the module on, it is something new and is refused.
+ */
+export const whileOn = (feature: Feature): CareRule => async (_req, db, tenantId) => (featuresOf(await tenantInfo(db, tenantId)).includes(feature) ? "always" : "normal");
 
 /** Moving on or closing a visit is always possible; checking someone in starts one. */
 export const visitStatusCare: CareRule = async (req) => ((req.body as { status?: unknown } | null)?.status === "CHECKED_IN" ? "normal" : "always");

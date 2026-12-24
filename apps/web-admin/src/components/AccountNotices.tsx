@@ -87,6 +87,9 @@ const HOW: Record<string, string> = {
   tele: 'Video visits already booked can go ahead.',
   cards: 'Cards already sold keep covering visits until they end. New cards and renewals need the module.',
   tasks: 'Open tasks can be finished. New ones need the module.',
+  equipment: 'Jobs already open can be finished. New equipment, plans and fault reports need the module.',
+  cssd: 'Loads and sets already out can be finished and taken back. New ones need the module.',
+  waste: 'The register can be read and exported. New entries need the module.',
 }
 
 /** Sits on top of a module the hospital can open but no longer add to. */

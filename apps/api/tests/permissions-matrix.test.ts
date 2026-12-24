@@ -10,10 +10,10 @@ import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp
  * the built-in roles have it. The test then calls every route as every role. A new route, or a role that gains or loses something, fails here until
  * the table says so.
  *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician,
- *   T accountant, I dietitian, K kitchen
+ *   T accountant, I dietitian, K kitchen, B biomedical engineer, S sterile supply
  */
-const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH", T: "ACCOUNTANT", I: "DIETITIAN", K: "KITCHEN" };
-const EVERYONE = "OADNRPCHLTIK";
+const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH", T: "ACCOUNTANT", I: "DIETITIAN", K: "KITCHEN", B: "BIOMEDICAL", S: "CSSD" };
+const EVERYONE = "OADNRPCHLTIKBS";
 const HAS: Record<string, string> = {
   "patients:read": "OADNRPCHLI", "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
   "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
@@ -23,17 +23,18 @@ const HAS: Record<string, string> = {
   "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
   "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
   "messages:read": "OAR", "messages:write": "OAR",
-  "ipd:read": "OADNRI", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "ipd:read": "OADNRI", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADNS", "ot:write": "OAD", "ot:manage": "OA",
   "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "insurance:writeoff": "OA", "packages:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
   "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
   "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
   "blood:read": "OADNHL", "blood:request": "OAD", "blood:bank": "OAHL", "blood:results": "OH", "blood:release": "OAH", "blood:transfuse": "OADN", "blood:manage": "OA",
   "diet:read": "OADNI", "diet:write": "OADNI", "diet:serve": "OANIK", "ambulance:read": "OADNR", "ambulance:write": "OAR", "ambulance:manage": "OA", "payroll:read": "OT", "payroll:write": "OT", "payroll:approve": "O",
+  "equipment:read": "OAB", "equipment:write": "OAB", "equipment:approve": "OA", "equipment:incidents": "OADNB", "cssd:read": "OAS", "cssd:write": "OAS", "cssd:use": "OADN", "waste:read": "OAN", "waste:write": "OAN",
 };
 
 const ROUTES: Record<string, string> = {
   // What everyone on the staff does for themselves, whatever their role.
-  "signed-in": "GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace",
+  "signed-in": "GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace, GET /equipment/lookup, POST /equipment/faults",
   "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf",
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, DELETE /patients/:id/app-access/own/:linkId, PATCH /patients/:id, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
@@ -70,6 +71,18 @@ const ROUTES: Record<string, string> = {
   "er:treat|billing:write": "POST /er/visits/:id/charges, PATCH /er/visits/:id/charges/:chargeId",
   "ot:read": "GET /ot/theatres, GET /ot/schedule, GET /ot/surgeries/:id, GET /ot/utilisation",
   "ot:write": "POST /ot/surgeries, PATCH /ot/surgeries/:id, POST /ot/surgeries/:id/act",
+  "equipment:read": "GET /equipment/assets, GET /equipment/assets/:id, GET /equipment/assets/:id/label.pdf, GET /equipment/documents/:id/file, GET /equipment/due, GET /equipment/work, GET /equipment/work/:id, GET /equipment/overview, GET /equipment/report, GET /equipment/export/:sheet",
+  "equipment:write": "POST /equipment/assets, PATCH /equipment/assets/:id, POST /equipment/assets/:id/documents, DELETE /equipment/documents/:id, POST /equipment/assets/:id/status, POST /equipment/assets/:id/condemn, POST /equipment/assets/:id/schedules, PATCH /equipment/schedules/:id, POST /equipment/schedules/:id/work, POST /equipment/work/:id/act, POST /equipment/work/:id/parts, DELETE /equipment/work/:id/parts/:partId",
+  "equipment:read|equipment:approve": "GET /equipment/condemnations",
+  "equipment:approve": "POST /equipment/condemnations/:id/decide",
+  "equipment:incidents": "GET /equipment/incidents, POST /equipment/incidents, GET /equipment/incidents/:id, PATCH /equipment/incidents/:id, POST /equipment/incidents/:id/sent, GET /equipment/incidents/:id/form.pdf, GET /equipment/incidents.csv",
+  "cssd:read": "GET /cssd/overview, GET /cssd/sets, GET /cssd/sets/:id, GET /cssd/sets/:id/label.pdf, GET /cssd/sterilisers, GET /cssd/cycles, GET /cssd/cycles/:id, GET /cssd/cycles.csv, GET /cssd/issues",
+  "cssd:write": "POST /cssd/sets, PATCH /cssd/sets/:id, POST /cssd/sterilisers, PATCH /cssd/sterilisers/:id, POST /cssd/cycles, POST /cssd/cycles/:id/results, POST /cssd/cycles/:id/release, POST /cssd/cycles/:id/recall, POST /cssd/issues, POST /cssd/issues/:id/return",
+  "cssd:read|cssd:use|ot:read": "GET /cssd/surgeries/:id",
+  "cssd:use": "POST /cssd/surgeries/:id/sets, POST /cssd/surgeries/:id/items, POST /cssd/items/:id/strike-out",
+  "cssd:read|cssd:use & patients:read": "GET /cssd/trace, GET /cssd/trace.csv",
+  "waste:read": "GET /waste/bags, GET /waste/waiting, GET /waste/bags/:id/label.pdf, GET /waste/handovers, GET /waste/handovers/:id, GET /waste/accidents, GET /waste/needle-sticks, GET /waste/settings, GET /waste/summary, GET /waste/annual, GET /waste/export/:sheet",
+  "waste:write": "POST /waste/bags, POST /waste/bags/:id/strike-out, POST /waste/handovers, POST /waste/accidents, PATCH /waste/accidents/:id, PUT /waste/needle-sticks, PUT /waste/settings",
   "ot:manage": "POST /ot/theatres, PATCH /ot/theatres/:id",
   "ot:write|billing:read": "GET /ot/surgeries/:id/charges",
   "ot:write|billing:write": "POST /ot/surgeries/:id/charges, PATCH /ot/surgeries/:id/charges/:chargeId",
@@ -171,7 +184,7 @@ before(async () => {
 });
 after(async () => { await cleanupTenant(T); await cleanupIdentities([phone]); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
-const url = (path: string) => path.replace(":type", "ER").replace(":kind", "payment").replace(":set", "patients").replace(":report", "COLLECTIONS").replace(/:\w+/g, () => randomUUID());
+const url = (path: string) => path.replace(":type", "ER").replace(":kind", "payment").replace(":set", "patients").replace(":report", "COLLECTIONS").replace(":sheet", "register").replace(/:\w+/g, () => randomUUID());
 /** A request that cannot succeed: an empty form about records that do not exist. Only the door is being tested. */
 const knock = async (route: string, token?: string) => {
   const [method, path] = route.split(" ") as ["GET" | "POST", string];

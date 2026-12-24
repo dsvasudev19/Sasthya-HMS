@@ -1,4 +1,4 @@
-import { Ambulance, BarChart3, BedDouble, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Biohazard, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, ShieldCheck, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards, Wrench } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
@@ -30,6 +30,9 @@ const GROUPS: { title: string; items: Page[] }[] = [
   { title: 'Hospital services', items: [
     { to: '/diet', label: 'Diet', icon: <UtensilsCrossed size={18} />, feature: 'diet', optional: true, words: 'kitchen meals food nil by mouth nbm' },
     { to: '/ambulance', label: 'Ambulance', icon: <Ambulance size={18} />, feature: 'ambulance', optional: true, words: 'vehicle driver trip call' },
+    { to: '/equipment', label: 'Equipment', icon: <Wrench size={18} />, feature: 'equipment', optional: true, words: 'machines assets maintenance calibration breakdown repair biomedical' },
+    { to: '/sterile-supply', label: 'Sterile supply', icon: <ShieldCheck size={18} />, feature: 'cssd', optional: true, words: 'cssd autoclave instrument sets recall implants' },
+    { to: '/waste', label: 'Biomedical waste', icon: <Biohazard size={18} />, feature: 'waste', optional: true, words: 'bmw bags hand-over accidents needle form iv' },
   ] },
   { title: 'Money', items: [
     { to: '/billing', label: 'Billing', icon: <Receipt size={18} />, words: 'bills invoices payments collections refund day close' },

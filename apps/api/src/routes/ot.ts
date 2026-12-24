@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { CHECKLIST, CHECKLIST_CREDIT, unanswered, type Phase } from "@hms/clinical-safety/surgery";
 import { addDaysTo, noChargeField, optionalCharges } from "@hms/contracts";
@@ -7,7 +7,8 @@ import { inScope } from "../authz";
 import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
 import { areDoctors } from "../doctorList";
-import { featureGate } from "../gates";
+import { theatreStops } from "../equipment";
+import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { holdCare } from "../locks";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { inUse, noteView } from "../patients";
@@ -59,6 +60,9 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
     throw httpError(409, `${why} from ${t(clash.scheduledStart)} to ${t(clash.scheduledEnd)}`);
   };
 
+  /** Whether this hospital keeps its equipment here, so that a machine marked out of order counts. */
+  const watched = async (req: FastifyRequest) => featuresOf(await tenantInfo(db, staff(req).tid)).includes("equipment");
+
   const input = z.object({
     theatreId: z.string().uuid(), patientId: z.string().uuid(), admissionId: z.string().uuid().optional(), procedure: z.string().trim().min(3).max(200), surgeonId: z.string().uuid(), anaesthetistId: z.string().uuid().optional(),
     start: when, end: when, notes: z.string().trim().max(1000).optional(),
@@ -84,7 +88,8 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
       rows: await tx.surgery.findMany({ where: { ...inScope(req), scheduledStart: { gte: from, lt: to } }, include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, allergies: true, allergyStatus: true } }, checks: { select: { id: true, phase: true, correctsId: true } }, admission: { select: { bed: { select: { code: true, ward: { select: { name: true } } } } } } }, orderBy: { scheduledStart: "asc" } }),
     }));
     const who = await names(rows.flatMap((r) => [r.surgeonId, r.anaesthetistId]));
-    return { from, to, theatres, surgeries: rows.map(({ checks, admission, ...r }) => ({ ...r, stops: done(checks), bed: admission?.bed ? `${admission.bed.ward.name}, ${admission.bed.code}` : null, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
+    const equipmentDown = (await watched(req)) ? await withTenant(db, staff(req).tid, (tx) => theatreStops(tx, theatres.map((t) => t.id))) : [];
+    return { from, to, theatres, equipmentDown, surgeries: rows.map(({ checks, admission, ...r }) => ({ ...r, stops: done(checks), bed: admission?.bed ? `${admission.bed.ward.name}, ${admission.bed.code}` : null, surgeon: who.get(r.surgeonId) ?? null, anaesthetist: r.anaesthetistId ? who.get(r.anaesthetistId) ?? null : null })) };
   });
 
   app.post("/ot/surgeries", { ...write, config: { care: inHouseCare } }, async (req, reply) => {
@@ -125,9 +130,10 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
 
   app.post("/ot/surgeries/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const i = z.object({ action: z.enum(["arrive", "start", "complete", "leave", "note", "cancel", "postpone"]), /** When it happened, if that was earlier than now. */ at: z.coerce.date().optional(), /** Why the operation goes on with a stop of the checklist left open. */ checklistReason: z.string().trim().min(3).max(300).optional(), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
+    const i = z.object({ action: z.enum(["arrive", "start", "complete", "leave", "note", "cancel", "postpone"]), /** When it happened, if that was earlier than now. */ at: z.coerce.date().optional(), /** Why the operation goes on with a stop of the checklist left open. */ checklistReason: z.string().trim().min(3).max(300).optional(), /** Why the operation starts although something the theatre needs is out of order. */ equipmentReason: z.string().trim().min(3).max(300).optional(), anaesthesia: z.string().trim().max(200).optional(), outcome: z.string().trim().max(2000).optional(), notes: z.string().trim().max(1000).optional(), charges: optionalCharges, noChargeReason: noChargeField }).parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { slug: true } });
+    const checksEquipment = i.action === "start" && (await watched(req));
     return withTenant(db, tenantId, async (tx) => {
       await holdCare(tx, { kind: "OT", id });
       const s = await tx.surgery.findFirst({ where: { id, ...inScope(req) }, include: { patient: { select: { fullName: true } }, checks: { select: { id: true, phase: true, correctsId: true } } } });
@@ -151,6 +157,12 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
         case "arrive": must(s.status === "SCHEDULED" && !s.arrivedAt, s.arrivedAt ? "The patient is already in the theatre" : "Only a patient on the list can be brought in"); out = await to(s.status, { arrivedAt: now }); break;
         case "start": {
           must(s.status === "SCHEDULED", "Only a scheduled surgery can be started"); after(s.arrivedAt, "the patient came in");
+          if (checksEquipment) {
+            const down = await theatreStops(tx, [s.theatreId]);
+            // An emergency cannot always wait for a repair, so a person can go on with a reason, which stays in the trail.
+            if (down.length && !i.equipmentReason) throw httpError(409, `Out of order in this theatre: ${down.map((d) => `${d.name} (${d.assetNo})`).join(", ")}. Move the operation, or say why it goes ahead.`, { code: "EQUIPMENT_DOWN" });
+            if (down.length) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "ot.start.equipment_down", entity: "surgery", entityId: id, meta: { reason: i.equipmentReason, equipment: down.map((d) => d.assetNo) } } });
+          }
           const skipped = stop(["SIGN_IN", "TIME_OUT"]);
           out = await to("IN_PROGRESS", { startedAt: now, arrivedAt: s.arrivedAt ?? now, ...(skipped ? { notes: line(skipped) } : {}), ...(i.anaesthesia ? { anaesthesia: i.anaesthesia } : {}) }); break;
         }

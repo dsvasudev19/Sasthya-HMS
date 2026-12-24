@@ -4,6 +4,7 @@ export const PAGE_NEEDS: Record<string, string[]> = {
   '/executive': ['executive:read'], '/reports': ['reports:read'], '/organization': ['team:manage'], '/tasks': [], '/queue-display': ['settings:write'],
   '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
   '/blood': ['blood:read'], '/diet': ['diet:read', 'diet:serve'], '/ambulance': ['ambulance:read'], '/payroll': ['payroll:read'], '/payslips': [],
+  '/equipment': [], '/sterile-supply': ['cssd:read', 'cssd:use'], '/waste': ['waste:read'],
   '/staff': [], '/feedback': ['feedback:read'], '/exports': ['exports:read'], '/security': [], '/audit': ['audit:read'],
   '/settings': ['team:manage', 'security:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety', 'billing:close', 'abdm:read', 'patients:export'],
   '/messages': ['messages:read'], '/consultations': ['appointments:read'], '/cards': ['cards:read'], '/consult': ['clinical:read', 'vitals:write'],

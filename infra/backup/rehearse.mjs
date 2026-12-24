@@ -27,9 +27,10 @@ try {
     for (const t of tables) await c.query(`ALTER TABLE hms."${t.relname}" NO FORCE ROW LEVEL SECURITY`);
     await timed("compare", async () => { problems.push(...compare(manifest, await measure(c))); });
     if (process.env.BACKUP_DIR && process.env.DOCUMENTS_STORE !== "s3") documents = await timed("documents", async () => {
-      const keys = (await c.query("SELECT storage_key FROM hms.documents")).rows.map((r) => r.storage_key), missing = [];
+      const from = ["documents", "asset_documents"].filter((t) => tables.some((x) => x.relname === t)); // a backup from before the equipment register has only the first
+      const keys = (await c.query(from.map((t) => `SELECT storage_key FROM hms.${t}`).join(" UNION ALL "))).rows.map((r) => r.storage_key), missing = [];
       for (const k of keys) if (!(await stat(path.join(process.env.BACKUP_DIR, "documents", k)).catch(() => null))) missing.push(k);
-      if (missing.length) problems.push(`${missing.length} of ${keys.length} patient files are not in the backup (the first: ${missing[0]})`);
+      if (missing.length) problems.push(`${missing.length} of ${keys.length} stored files are not in the backup (the first: ${missing[0]})`);
       return { files: keys.length, missing: missing.length };
     });
   } finally { await c.end(); }
