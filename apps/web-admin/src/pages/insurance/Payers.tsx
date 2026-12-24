@@ -1,3 +1,4 @@
+import { fieldError, numCls, restOf, Table, toast } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
@@ -12,23 +13,24 @@ function PayerModal({ payer, onClose }: { payer?: Payer; onClose: () => void }) 
   const qc = useQueryClient()
   const [f, setF] = useState({ name: payer?.name ?? '', kind: payer?.kind ?? 'INSURER', creditDays: String(payer?.creditDays ?? 30), queryDays: payer?.queryDays === null || payer === undefined ? '' : String(payer.queryDays), contactEmail: payer?.contactEmail ?? '', contactPhone: payer?.contactPhone ?? '', active: payer?.active ?? true })
   const [list, setList] = useState<ChecklistItem[]>(payer?.checklist ?? [])
+  const [start] = useState(() => JSON.stringify([f, list])), e = (k: string) => fieldError(save.error, k)
   const save = useMutation({
     mutationFn: () => payer
       ? api(`/insurance/payers/${payer.id}`, { method: 'PATCH', body: JSON.stringify({ name: f.name.trim(), creditDays: Number(f.creditDays), queryDays: f.queryDays === '' ? null : Number(f.queryDays), contactEmail: f.contactEmail.trim() || null, contactPhone: f.contactPhone.trim() || null, active: f.active, checklist: list.filter((c) => c.label.trim().length > 1) }) })
       : api('/insurance/payers', { method: 'POST', body: JSON.stringify({ name: f.name.trim(), kind: f.kind, creditDays: Number(f.creditDays), queryDays: f.queryDays === '' ? undefined : Number(f.queryDays), contactEmail: f.contactEmail.trim() || undefined, contactPhone: f.contactPhone.trim() || undefined }) }),
-    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['payers'] }); void qc.invalidateQueries({ queryKey: ['companies'] }); onClose() },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['payers'] }); void qc.invalidateQueries({ queryKey: ['companies'] }); toast(payer ? `${f.name.trim()} saved` : `${f.name.trim()} added`); onClose() },
   })
   const row = (i: number, p: Partial<ChecklistItem>) => setList(list.map((x, j) => (j === i ? { ...x, ...p } : x)))
   return (
-    <Modal title={payer ? payer.name : 'Add an insurer or TPA'} onClose={onClose} size="lg">
-      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
+    <Modal title={payer ? payer.name : 'Add an insurer or TPA'} onClose={onClose} size="lg" dirty={JSON.stringify([f, list]) !== start}>
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!save.isPending) save.mutate() }}>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Name"><input className={inputCls} autoFocus={!payer} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Name" required error={e('name')}><input className={inputCls} autoFocus={!payer} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Type">{payer ? <input className={inputCls} disabled value={PAYER_KIND[payer.kind]} /> : <Select ariaLabel="Type" value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={(['INSURER', 'TPA', 'GOVERNMENT'] as const).map((value) => ({ value, label: PAYER_KIND[value] }))} />}</Field>
-          <Field label="Pays within (days)"><input className={inputCls} inputMode="numeric" value={f.creditDays} onChange={(e) => setF({ ...f, creditDays: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
-          <Field label="Queries to be answered within (days)"><input className={inputCls} inputMode="numeric" value={f.queryDays} placeholder="If they have told you" onChange={(e) => setF({ ...f, queryDays: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
-          <Field label="Email"><input type="email" className={inputCls} value={f.contactEmail} onChange={(e) => setF({ ...f, contactEmail: e.target.value })} /></Field>
-          <Field label="Phone"><input className={inputCls} value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value })} /></Field>
+          <Field label="Pays within (days)" required error={e('creditDays')} hint="Claims older than this are shown as late"><input className={inputCls} inputMode="numeric" value={f.creditDays} onChange={(e) => setF({ ...f, creditDays: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
+          <Field label="Queries to be answered within (days)" error={e('queryDays')}><input className={inputCls} inputMode="numeric" value={f.queryDays} placeholder="If they have told you" onChange={(e) => setF({ ...f, queryDays: e.target.value.replace(/\D/g, '').slice(0, 2) })} /></Field>
+          <Field label="Email" error={e('contactEmail')}><input type="email" className={inputCls} value={f.contactEmail} onChange={(e) => setF({ ...f, contactEmail: e.target.value })} /></Field>
+          <Field label="Phone" error={e('contactPhone')}><input className={inputCls} value={f.contactPhone} onChange={(e) => setF({ ...f, contactPhone: e.target.value })} /></Field>
         </div>
         {f.kind === 'GOVERNMENT' && <p className="rounded-xl bg-surface px-3 py-2 text-xs text-muted ring-1 ring-line">Claims under a government scheme are tracked here, with their package code. They still have to be filed on the scheme's own site.</p>}
         {payer && (
@@ -47,7 +49,8 @@ function PayerModal({ payer, onClose }: { payer?: Payer; onClose: () => void }) 
           </fieldset>
         )}
         {payer && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} />We work with them now</label>}
-        <Problem error={save.error} />
+        {payer && !f.active && payer.active && <p className="text-xs text-muted">New claims and policies can no longer choose them. Claims already open go on as before.</p>}
+        <Problem error={restOf(save.error, 'name', 'creditDays', 'queryDays', 'contactEmail', 'contactPhone')} />
         <Button type="submit" className="w-full" disabled={f.name.trim().length < 2 || !f.creditDays || save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</Button>
       </form>
     </Modal>
@@ -67,13 +70,13 @@ export default function Payers() {
     <div className="space-y-3">
       {rows.length > 0 && <div className="flex justify-end">{add}</div>}
       {rows.length === 0 ? <Empty action={add}>Add the insurers, TPAs and government schemes you work with.</Empty> : (
-        <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">{rows.map((p) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">
-            <span className="font-semibold">{p.name}</span><span className="text-muted">{PAYER_KIND[p.kind]}</span>{!p.active && <Pill className="bg-stone-200 text-stone-700">Switched off</Pill>}
-            <span className="ml-auto text-muted">pays in {p.creditDays} days · {p.checklist.length ? `${p.checklist.length} paper${p.checklist.length > 1 ? 's' : ''} on the list` : 'no list of papers yet'}</span>
-            {manage && <Button variant="ghost" aria-label={`Edit ${p.name}`} onClick={() => setOpen(p)}>Edit</Button>}
-          </li>
-        ))}</ul>
+        <Table label="Insurers and TPAs" minWidth={600} head={['Name', 'Type', { label: 'Pays within', right: true }, 'Papers they ask for', ...(manage ? [{ label: '', sr: 'Actions' }] : [])]}>{rows.map((p) => (
+          <tr key={p.id} className={p.active ? '' : 'text-muted'}>
+            <td>{manage ? <button type="button" className="text-left font-semibold text-brand-700 hover:underline" onClick={() => setOpen(p)}>{p.name}</button> : <span className="font-semibold">{p.name}</span>}{!p.active && <Pill className="ml-2 bg-surface text-muted ring-1 ring-line">Switched off</Pill>}</td>
+            <td>{PAYER_KIND[p.kind]}</td><td className={numCls}>{p.creditDays} days</td><td>{p.checklist.length ? `${p.checklist.length} on the list` : <span className="text-muted">No list yet</span>}</td>
+            {manage && <td className="text-right"><Button size="sm" variant="ghost" aria-label={`Change ${p.name}`} onClick={() => setOpen(p)}>Change</Button></td>}
+          </tr>
+        ))}</Table>
       )}
       {open && <PayerModal payer={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
     </div>

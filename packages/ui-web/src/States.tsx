@@ -48,7 +48,7 @@ export function Notice({ title, items, children, tone = 'amber' }: { title?: str
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { key: T; label: string; count?: number; alert?: boolean }[] }) {
   const bar = useRef<HTMLDivElement>(null)
   // On a narrow screen the open tab can be past the edge.
-  useEffect(() => bar.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [value])
+  useEffect(() => { bar.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [value])
   return (
     <div ref={bar} role="tablist" className="flex gap-1 overflow-x-auto border-b border-line">
       {tabs.map((t) => (
