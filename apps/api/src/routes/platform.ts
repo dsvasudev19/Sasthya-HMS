@@ -1,12 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { GRACE_DAYS, HANDOVER_DAYS, MAX_GRACE_DAYS, MAX_HANDOVER_DAYS, PLANS, GST_STATES, indianDay, lockDate, monthOf, ratesFor } from "@hms/billing-core";
+import { GRACE_DAYS, HANDOVER_DAYS, MAX_GRACE_DAYS, MAX_HANDOVER_DAYS, PLANS, GST_STATES, indianDay, lockDate, monthlyFee, monthOf, ratesFor } from "@hms/billing-core";
 import { enforceInput, generateInvoicesInput, gstRuleEndInput, gstRuleInput, operatorProfileInput, payPlatformInvoiceInput, platformTenantPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { enforceBilling, generateInvoices, tenantUsage } from "@hms/db/platform-billing";
+import { enforceBilling, generateInvoices, startPrices, tenantUsage } from "@hms/db/platform-billing";
+import { asPrice, followAccount, livePrice, lockTenant, stateOf } from "@hms/db/plan-offers";
 import { clearTenantCache } from "../gates";
 import { platformGuard, platformUser, startOfDay } from "../guards";
 import { patientsInCare } from "../moduleUse";
+import { needsDecision, priceView, priceWords } from "../planPrices";
 import { platformInvoicePdf } from "../platformInvoice";
 import { gstRules } from "../tax";
 import { settlePlatformInvoice } from "../platformPay";
@@ -29,11 +31,13 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
   const patientCount = (tenantId: string) => withTenant(db, tenantId, (tx) => tx.patient.count());
 
   app.get("/platform/overview", async () => {
-    const tenants = await db.tenant.findMany();
+    const tenants = await db.tenant.findMany({ include: { planPrices: { include: { invoices: { where: { kind: "TERM" } } } } } });
     const month = monthOf(new Date()).label;
     const by = (s: string) => tenants.filter((t) => t.status === s).length;
     const paying = tenants.filter((t) => t.status === "ACTIVE");
-    const mrr = paying.reduce((s, t) => s + PLANS[t.planCode].monthlyPaise, 0);
+    // What they really pay: a hospital on a promised lower price counts with that price, and one that paid ahead with a part for each month.
+    const day = indianDay(new Date()), mrr = paying.reduce((s, t) => s + monthlyFee(t.planCode, t.planPrices.map(asPrice), day), 0);
+    const lower = paying.filter((t) => t.planPrices.some((p) => stateOf(p) === "RUNNING"));
     const [patients, usage] = await Promise.all([
       Promise.all(tenants.map((t) => patientCount(t.id))).then((a) => a.reduce((x, y) => x + y, 0)),
       Promise.all(tenants.map((t) => tenantUsage(db, t.id, month))),
@@ -47,6 +51,7 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
       tenants: { total: tenants.length, trial: by("TRIAL"), active: by("ACTIVE"), suspended: by("SUSPENDED"), closed: by("CLOSED") },
       byPlan: { PAY_PER_PATIENT: paying.filter((t) => t.planCode === "PAY_PER_PATIENT").length, STARTER: paying.filter((t) => t.planCode === "STARTER").length, UNLIMITED: paying.filter((t) => t.planCode === "UNLIMITED").length },
       mrrPaise: mrr,
+      offers: { hospitals: lower.length, listPaise: paying.reduce((s, t) => s + PLANS[t.planCode].monthlyPaise, 0), toDecide: tenants.flatMap((t) => t.planPrices).filter((p) => needsDecision(p, p.invoices)).length },
       patients,
       month,
       patientsAddedThisMonth: usage.reduce((s, u) => s + u.patientsAdded, 0),
@@ -60,23 +65,25 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     const { q, status } = z.object({ q: z.string().trim().max(60).optional(), status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional() }).parse(req.query);
     const tenants = await db.tenant.findMany({
       where: { ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}) },
-      include: { memberships: { select: { identityId: true } }, platformInvoices: { orderBy: { periodStart: "desc" }, take: 1 } },
+      include: { memberships: { select: { identityId: true } }, platformInvoices: { orderBy: { periodStart: "desc" }, take: 1 }, planPrices: true },
       orderBy: { createdAt: "desc" },
       take: 200,
     });
     return Promise.all(tenants.map(async (t) => ({
       id: t.id, name: t.name, slug: t.slug, kind: t.kind, status: t.status, planCode: t.planCode, trialEndsAt: t.trialEndsAt, createdAt: t.createdAt, suspendedReason: t.suspendedReason, billingGraceUntil: t.billingGraceUntil, handoverUntil: t.handoverUntil,
       staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(t.id), lastInvoice: t.platformInvoices[0] ? { status: t.platformInvoices[0].status, totalPaise: t.platformInvoices[0].totalPaise, dueDate: t.platformInvoices[0].dueDate } : null,
+      price: ((p) => (p ? priceView(p, t) : null))(livePrice(t.planPrices)),
     })));
   });
 
   app.get("/platform/tenants/:id", async (req) => {
     const { id } = idParam.parse(req.params);
-    const t = await db.tenant.findUnique({ where: { id }, include: { platformInvoices: { orderBy: { periodStart: "desc" }, take: 24 }, memberships: { include: { identity: true } } } });
+    const t = await db.tenant.findUnique({ where: { id }, include: { platformInvoices: { orderBy: { periodStart: "desc" }, take: 24 }, memberships: { include: { identity: true } }, planPrices: { orderBy: { grantedAt: "desc" }, include: { offer: { select: { name: true } }, invoices: { where: { kind: "TERM" } } } } } });
     if (!t) throw httpError(404, "Hospital not found");
+    const by = new Map((await db.identity.findMany({ where: { id: { in: t.planPrices.flatMap((p) => [p.grantedBy, p.endedBy]).filter((x): x is string => !!x) } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
     const month = monthOf(new Date()).label;
     const overdue = await overdueOf(id);
-    return { ...t, staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(id), inCare: await patientsInCare(db, id), overdue: overdue[0] ? { count: overdue.length, paise: overdue.reduce((a, i) => a + i.totalPaise, 0), since: overdue[0].dueDate, locksOn: lockDate(overdue[0].dueDate, t.billingGraceUntil) } : null, usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
+    return { ...t, planPrices: t.planPrices.map((p) => ({ ...priceView(p, t, p.invoices), offer: p.offer.name, givenBy: by.get(p.grantedBy ?? "") ?? null, endedBy: by.get(p.endedBy ?? "") ?? null })), staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(id), inCare: await patientsInCare(db, id), overdue: overdue[0] ? { count: overdue.length, paise: overdue.reduce((a, i) => a + i.totalPaise, 0), since: overdue[0].dueDate, locksOn: lockDate(overdue[0].dueDate, t.billingGraceUntil) } : null, usage: { month, ...(await tenantUsage(db, id, month)) }, memberships: t.memberships.map((m) => ({ id: m.id, role: m.role, name: m.identity.fullName, phone: m.identity.phone })) };
   });
 
   app.patch("/platform/tenants/:id", { config: { care: "open" } }, async (req) => {
@@ -124,11 +131,16 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     } else if (status === "CLOSED" && t.status !== "CLOSED") data["handoverUntil"] = new Date(Date.now() + HANDOVER_DAYS * DAY);
     else if (status !== "CLOSED") data["handoverUntil"] = null;
 
-    const updated = await db.tenant.update({ where: { id }, data });
+    const { updated, given: promised, stopped } = await db.$transaction(async (tx) => {
+      await lockTenant(tx, id);
+      const was = await tx.tenant.findUniqueOrThrow({ where: { id } }), updated = await tx.tenant.update({ where: { id }, data });
+      return { updated, ...(await followAccount(tx, was, updated, { by: platformUser(req).sub })) };
+    });
     clearTenantCache(id);
-    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}) } });
+    if (promised) await startPrices(db, new Date(), [id]);
+    await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}), ...(promised ? { price: priceWords(promised) } : {}), ...(stopped ? { priceStopped: priceWords(stopped) } : {}) } });
     // The hospital is told what changed on its account, in its own audit trail.
-    const said = [updated.planCode !== t.planCode && `Plan: ${PLANS[t.planCode].label} to ${PLANS[updated.planCode].label}`, updated.status !== t.status && ACCOUNT[updated.status], extendTrialDays && `Trial longer by ${plural(extendTrialDays, "day")}`, graceUntil && `More time to pay, until ${graceUntil}`, handoverUntil && `Records can be downloaded until ${handoverUntil}`].filter(Boolean).join(". ");
+    const said = [updated.planCode !== t.planCode && `Plan: ${PLANS[t.planCode].label} to ${PLANS[updated.planCode].label}`, updated.status !== t.status && ACCOUNT[updated.status], extendTrialDays && `Trial longer by ${plural(extendTrialDays, "day")}`, graceUntil && `More time to pay, until ${graceUntil}`, handoverUntil && `Records can be downloaded until ${handoverUntil}`, promised && `Price agreed: ${priceWords(promised)}`, stopped && `No longer applies: ${priceWords(stopped)}`].filter(Boolean).join(". ");
     if (said) await tellHospital(db, req, id, "support.account", { name: said, reason });
     return updated;
   });

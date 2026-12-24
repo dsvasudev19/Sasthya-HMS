@@ -217,6 +217,7 @@ export async function cleanupTenant(f: Fixture) {
   });
   await admin.tenantPolicy.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.platformInvoice.deleteMany({ where: { tenantId: f.tenantId } });
+  await admin.tenantPlanPrice.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.patientLink.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.tenantMembership.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.tenantRole.deleteMany({ where: { tenantId: f.tenantId } });
