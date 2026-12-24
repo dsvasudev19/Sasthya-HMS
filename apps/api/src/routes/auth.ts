@@ -5,7 +5,7 @@ import { loginInput, otpRequestInput, otpVerifyInput, signupInput } from "@hms/c
 import { TRIAL_DAYS } from "@hms/billing-core";
 import { featuresOf, tenantInfo } from "../gates";
 import { platformFlags } from "../flags";
-import { logEvent } from "../syslog";
+import { accountHint, logEvent } from "../syslog";
 import { provisionTenant } from "../provision";
 import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
 import { withTenant, type PrismaClient } from "@hms/db";
@@ -53,7 +53,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     // Same response for unknown account and wrong password.
     const ok = identity?.passwordHash ? await verifyPassword(input.password, identity.passwordHash) : false;
     if (!identity || !ok) {
-      logEvent({ level: "SECURITY", source: "auth", message: "Failed staff sign-in", ip: req.ip, meta: { account: input.email ?? input.phone, known: !!identity } });
+      logEvent({ level: "SECURITY", source: "auth", message: "Failed staff sign-in", ip: req.ip, meta: { ...accountHint(input), known: !!identity } });
       return reply.code(401).send({ error: "Invalid email or password" });
     }
 

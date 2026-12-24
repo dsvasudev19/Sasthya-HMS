@@ -31,6 +31,10 @@ export function configureSyslog(client: PrismaClient, opts: { flushMs?: number }
   timer.unref?.();
 }
 
+/** How an account shows up in the log: enough to help someone who calls support, not enough to identify or target them. */
+export const accountHint = (a: { email?: string | null; phone?: string | null }) =>
+  a.phone ? { phoneEnding: a.phone.slice(-4) } : a.email ? { emailHint: `${a.email.slice(0, 1)}***@${a.email.split("@")[1] ?? ""}` } : {};
+
 export const logEvent = (e: LogEntry) => { if (!db) return; if (buffer.length >= MAX) buffer.shift(); buffer.push(e); };
 
 export async function flushLogs() {
