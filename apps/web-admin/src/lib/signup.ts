@@ -1,6 +1,6 @@
 export type PlanCode = 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED'
 /** As the server gives it, from the same table the bill is made from. */
-export interface Plan { code: PlanCode; label: string; monthlyPaise: number; perPatientPaise: number; seats: number | null; features: string[] }
+export interface Plan { code: PlanCode; label: string; monthlyPaise: number; perPatientPaise: number; seats: number | null; features: string[]; /** A lower price for the first months, open to new hospitals today. */ offer?: { pricePaise: number; monthlyPaise: number; months: number; billing: 'MONTHLY' | 'UPFRONT'; openUntil: string | null } | null }
 export type Kind = 'HOSPITAL' | 'CLINIC' | 'PHARMACY'
 export interface SignupForm { hospitalName: string; kind: Kind; ownerName: string; email: string; phone: string; planCode: PlanCode; code: string; emailCode: string; password: string }
 type Problems = Partial<Record<keyof SignupForm, string>>
@@ -28,7 +28,7 @@ const MODULES: [string, string][] = [['pharmacy', 'pharmacy'], ['lab', 'laborato
 export function planLine(p: Plan): { price: string; holds: string } {
   const has = MODULES.filter(([k]) => p.features.includes(k)).map(([, l]) => l)
   return {
-    price: p.monthlyPaise ? `${inr(p.monthlyPaise)} a month` : `${inr(p.perPatientPaise)} for each new patient`,
+    price: p.offer ? `${p.offer.billing === 'UPFRONT' ? `${inr(p.offer.pricePaise)} for` : `${inr(p.offer.monthlyPaise)} a month for`} ${p.offer.months === 1 ? 'the first month' : `the first ${p.offer.months} months`}, then ${inr(p.monthlyPaise)} a month` : p.monthlyPaise ? `${inr(p.monthlyPaise)} a month` : `${inr(p.perPatientPaise)} for each new patient`,
     holds: `Appointments, prescriptions and billing${has.length ? `, ${has.slice(0, -1).join(', ')}${has.length > 1 ? ' and ' : ''}${has.at(-1)}` : ''}. ${p.seats === null ? 'No limit on staff.' : `Up to ${p.seats} staff.`}`,
   }
 }

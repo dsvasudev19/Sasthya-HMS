@@ -1,12 +1,12 @@
 import { Avatar, Button, navGroupCls, navLinkCls, SidebarBrand, sidebarCls, useTheme } from '@hms/ui-web'
-import { Activity, BarChart3, Building2, HeartPulse, KeyRound, Landmark, LayoutGrid, Lock, LogOut, Megaphone, Menu, Moon, Receipt, ScrollText, ShieldCheck, Sun } from 'lucide-react'
+import { Activity, BarChart3, Building2, HeartPulse, KeyRound, Landmark, LayoutGrid, Lock, LogOut, Megaphone, Menu, Moon, Receipt, ScrollText, Tag, ShieldCheck, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth'
 
 const GROUPS = [
   { title: 'Hospitals', items: [{ to: '/', label: 'Overview', icon: <LayoutGrid size={18} /> }, { to: '/hospitals', label: 'Hospitals', icon: <Building2 size={18} /> }, { to: '/analytics', label: 'Usage', icon: <BarChart3 size={18} /> }, { to: '/announcements', label: 'Announcements', icon: <Megaphone size={18} /> }] },
-  { title: 'Money', items: [{ to: '/invoices', label: 'Invoices', icon: <Receipt size={18} /> }, { to: '/tax', label: 'GST and our details', icon: <Landmark size={18} /> }] },
+  { title: 'Money', items: [{ to: '/invoices', label: 'Invoices', icon: <Receipt size={18} /> }, { to: '/offers', label: 'Offers', icon: <Tag size={18} /> }, { to: '/tax', label: 'GST and our details', icon: <Landmark size={18} /> }] },
   { title: 'Running the service', items: [{ to: '/system', label: 'System', icon: <Activity size={18} /> }, { to: '/logs', label: 'System logs', icon: <ScrollText size={18} /> }] },
   { title: 'Access', items: [{ to: '/audit', label: 'Operator audit', icon: <ShieldCheck size={18} /> }, { to: '/security', label: 'Your sign-in', icon: <KeyRound size={18} /> }] },
 ]

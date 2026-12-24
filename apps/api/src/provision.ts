@@ -1,6 +1,7 @@
 import { ensureMainBranch, ensureSystemRoles } from "@hms/db/access";
 import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
 import { withTenant, type PrismaClient } from "@hms/db";
+import { giveOpenOffer } from "@hms/db/plan-offers";
 import type { Role } from "@hms/auth";
 
 export interface ProvisionInput {
@@ -12,6 +13,8 @@ export interface ProvisionInput {
   /** Left out when the owner still has to accept an invitation. */
   ownerIdentityId?: string;
   branchName?: string;
+  /** The operator who sets it up. Without one, its owner signed up. */
+  operatorId?: string;
 }
 
 /** A solo doctor owns the clinic and sees its patients. */
@@ -32,5 +35,7 @@ export async function provisionTenant(db: PrismaClient, i: ProvisionInput) {
     await ensureDefaultFeeItems(tx, tenant.id);
     await ensureDefaultLabTests(tx, tenant.id);
   });
-  return tenant;
+  // The lower price of an offer that is open today is written down now, so a later change to the offer does not touch it.
+  const price = await db.$transaction((tx) => giveOpenOffer(tx, tenant, { source: i.operatorId ? "ONBOARD" : "SIGNUP", by: i.operatorId ?? i.ownerIdentityId ?? null }));
+  return { ...tenant, price };
 }

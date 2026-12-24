@@ -374,7 +374,7 @@ describe("a record is found only where it belongs", () => {
   });
 
   it("knows every id that a form can carry", () => {
-    const NOT_TRIED: Record<string, string> = { companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only",
+    const NOT_TRIED: Record<string, string> = { companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only", offerId: "operators only",
       actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above", noteId: "in the address, above",
       documentId: "lab-outside: see the tests of the laboratory", replacesId: "only leaves one order out of the check", staffId: "an unknown person is answered like a wrong password; ward-medicines.test.ts" };
     const src = new URL("../src/", import.meta.url), files = [...readdirSync(new URL("routes/", src)).map((n) => new URL(`routes/${n}`, src)), new URL("companies.ts", src), new URL("../../../packages/contracts/src/index.ts", import.meta.url)];

@@ -152,7 +152,7 @@ export function Kpi({ label, value, sub, delta, tone = 'plain', icon, trend, onC
 }
 
 /** A white panel with a title; the building block of every dashboard page. */
-export function Panel({ title, action, children, className }: { title?: string; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function Panel({ title, action, children, className }: { title?: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string }) {
   return (
     <section className={clsx('rounded-2xl border border-line bg-white p-5 shadow-sm', className)}>
       {(title || action) && <div className="mb-4 flex items-center justify-between gap-3">{title && <h2 className="text-sm font-semibold">{title}</h2>}{action}</div>}

@@ -5,14 +5,15 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import OrgAnalytics from '../components/OrgAnalytics'
 import { AddressFields, addressProblems, BLANK_ORG, orgBody, orgProblems, RegistrationFields, type Org } from '../components/OrgFields'
+import { HospitalPrice, type PriceView } from '../components/Price'
 import { ApiError, api } from '../lib/api'
 import { daysTo, fmtDate, fmtWhen, many, rupees, ymd } from '../lib/format'
 import { AGREEMENT, ENTITY, KIND, PLAN, roleWord, STATUS, whySuspended, type Status } from '../lib/words'
 import { OperatorTrail } from './Audit'
 import { InvoiceTable, type Inv } from './Invoices'
-import { planPrice, type Catalog } from './Onboard'
+import { offerText, planPrice, type Catalog } from './Onboard'
 
-interface Detail { id: string; name: string; kind: string; status: Status; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; billingGraceReason: string | null; handoverUntil: string | null; inCare: { admitted: number; emergency: number }; overdue: { count: number; paise: number; since: string; locksOn: string } | null; usage: { patientsAdded: number; messagesSent: number }; platformInvoices: Inv[] }
+interface Detail { id: string; name: string; kind: string; status: Status; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; billingGraceReason: string | null; handoverUntil: string | null; inCare: { admitted: number; emergency: number }; overdue: { count: number; paise: number; since: string; locksOn: string } | null; usage: { patientsAdded: number; messagesSent: number }; platformInvoices: Inv[]; planPrices: PriceView[] }
 interface Feat { key: string; label: string; description: string; group: string; plan: boolean; override: boolean | null; effective: boolean; reason: string | null; setBy: string | null; setAt: string | null }
 interface Feats { features: Feat[]; limits: { maxSeats: number | null; maxBranches: number | null; notes: string | null; planSeats: number | null } }
 interface User { identityId: string; name: string | null; phone: string | null; email: string | null; paused: boolean; roles: string[]; activeSessions: number; lastSignIn: string | null; mustChangePassword: boolean }
@@ -34,6 +35,7 @@ function AccountStep({ d, step, onClose }: { d: Detail; step: Step; onClose: () 
   const say = { plan: ['Change the plan', 'Change the plan'], trial: ['Make the trial longer', 'Make it longer'], on: ['Open the account again', 'Open the account'], grace: ['Give more time to pay', 'Give more time'], suspend: ['Make the account read-only', 'Make it read-only'], close: ['Close the account', 'Close the account'], handover: ['Change the date for the records', 'Save the date'] }[step]
   const ready = reason.trim().length >= 3 && (step !== 'plan' || plan !== d.planCode) && (step !== 'trial' || (Number(days) >= 1 && Number(days) <= 365)) && (step !== 'close' || here === 0 || moved)
   const was = cat.data?.plans.find((p) => p.code === d.planCode), will = cat.data?.plans.find((p) => p.code === plan), label = (k: string) => cat.data?.catalog.find((c) => c.key === k)?.label ?? k
+  const running = d.planPrices.find((p) => p.state === 'RUNNING'), ahead = running?.billing === 'UPFRONT' && ' What was paid ahead is not returned by itself. You are asked to record what was decided.'
   const lost = (was?.features ?? []).filter((k) => !will?.features.includes(k)), won = (will?.features ?? []).filter((k) => !was?.features.includes(k))
   return (
     <Modal title={say[0]!} onClose={onClose} dirty={!!reason}>
@@ -44,13 +46,15 @@ function AccountStep({ d, step, onClose }: { d: Detail; step: Step; onClose: () 
             {won.length > 0 && <p><b>They get:</b> {won.map(label).join(', ')}.</p>}
             {lost.length > 0 && <p><b>They can start nothing new in:</b> {lost.map(label).join(', ')}. What is on record there stays readable, and patients already in care can be finished.</p>}
             <p>{will.seats === null ? 'No limit on staff accounts.' : `Up to ${many(will.seats, 'staff account')}. They have ${d.staff} now${d.staff > will.seats ? ', so nobody can be added until some are removed' : ''}.`} Modules you switched on or off for them stay as they are.</p>
-            <p>The invoice for this month is made on the new plan.</p></div>}</>}</Load>}
+            <p>This month is charged on the new plan. An earlier month that has no invoice yet is charged on the plan they had then.</p>
+            {running && <p><b>Their {running.words} ends with this change</b>, and coming back does not start it again.{ahead}</p>}
+            {!running && will.offer && !d.planPrices.length && !d.platformInvoices.length && <p><b>The open offer applies to them as a new hospital:</b> {offerText(will)}, then {planPrice(will)}.</p>}</div>}</>}</Load>}
         {step === 'trial' && <><p>{d.trialEndsAt && daysTo(d.trialEndsAt) >= 0 ? `The trial ends on ${fmtDate(d.trialEndsAt)}.` : 'The account goes back to a trial, from today.'} Every module stays open until it ends.</p><Field label="More days" required><input className={`${inputCls} !w-28`} inputMode="numeric" maxLength={3} value={days} onChange={(e) => setDays(e.target.value.replace(/\D/g, ''))} /></Field></>}
         {step === 'on' && <p>{owes ? <>They still owe <b>{rupees(d.overdue!.paise)}</b>, overdue since {fmtDate(d.overdue!.since)}. The account opens now and stays open up to and including the date below. If it is still unpaid then, it becomes read-only again.</> : 'Staff can sign in and start new work again at once.'}</p>}
         {step === 'grace' && <p>The invoice stays due. The account works normally up to and including this date, then becomes read-only if it is still unpaid.</p>}
         {(owes || step === 'grace') && <Field label="Pay by" required><input type="date" required className={`${inputCls} !w-48`} min={ymd()} max={ymd(30)} value={date} onChange={(e) => setDate(e.target.value)} /></Field>}
         {step === 'suspend' && <p>New registrations, appointments and planned admissions stop at once. Staff can still read everything, take emergencies and finish care that is under way{here > 0 && `, now for ${many(here, 'patient')}`}.</p>}
-        {(step === 'close' || step === 'handover') && <><p>{step === 'close' && 'Staff can no longer sign in, and nothing more can be recorded, not even for a patient in a bed. '}Only their organization admin can sign in, to read and download the records, up to and including this date.</p>
+        {(step === 'close' || step === 'handover') && <><p>{step === 'close' && 'Staff can no longer sign in, and nothing more can be recorded, not even for a patient in a bed. '}Only their organization admin can sign in, to read and download the records, up to and including this date.{step === 'close' && running && ` Their ${running.words} ends.`}{step === 'close' && ahead}</p>
           <Field label="Records available until" required><input type="date" required className={`${inputCls} !w-48`} min={ymd()} max={ymd(365)} value={date} onChange={(e) => setDate(e.target.value)} /></Field></>}
         {step === 'close' && here > 0 && <Notice tone="red" title={`${d.inCare.admitted} admitted and ${d.inCare.emergency} in emergency right now`}><label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={moved} onChange={(e) => setMoved(e.target.checked)} /><span>The hospital has confirmed that their care is now recorded elsewhere. If it has not, make the account read-only instead.</span></label></Notice>}
         <Field label={REASON} required><input className={inputCls} required minLength={3} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={{ plan: 'Asked for by their director', trial: 'Staff training is still running', on: 'Payment promised by their accounts team', grace: 'Payment promised by their accounts team', suspend: 'Asked for by the hospital', close: 'Moved to other software', handover: 'Still downloading their records' }[step]} /></Field>
@@ -80,6 +84,7 @@ function AccountTab({ d, go }: { d: Detail; go: (t: Tab) => void }) {
             {d.status === 'CLOSED' && <Button variant="ghost" onClick={() => setStep('handover')}>Change the date</Button>}
           </Line>
           <Line title={`Plan: ${PLAN[d.planCode]}`} note="The plan decides which modules they have, how many staff, and the monthly fee."><Button variant="ghost" onClick={() => setStep('plan')}>Change the plan</Button></Line>
+          <HospitalPrice d={d} />
           {!off && (d.status === 'TRIAL' || !d.platformInvoices.length) && <Line title="Trial" note={d.trialEndsAt ? `${left !== null && left >= 0 ? 'Ends' : 'Ended'} ${fmtDate(d.trialEndsAt)}` : 'This account had no trial'}><Button variant="ghost" onClick={() => setStep('trial')}>Make the trial longer</Button></Line>}
           {!off && d.overdue && <Line title="Payment" note={d.billingGraceUntil ? `More time given until ${fmtDate(d.billingGraceUntil)}` : 'No extra time has been given'}><Button variant="ghost" onClick={() => setStep('grace')}>Give more time to pay</Button><Button variant="ghost" onClick={() => go('invoices')}>Record a payment</Button></Line>}
           {d.status !== 'CLOSED' && <Line title="Close the account" note="For a hospital that has left. Their records stay available to download for a while."><Button variant="ghost" className="text-red-600" onClick={() => setStep('close')}>Close the account</Button></Line>}

@@ -5,6 +5,7 @@ import { passwordRule } from "@hms/contracts";
 import { limitCodeRequests, mask, notice, reachable, sendCode, takeCode, type AuthDeps, type Channel } from "../authCodes";
 import { PLANS, TRIAL_DAYS, TRIAL_WARNING_DAYS } from "@hms/billing-core";
 import { platformFlags } from "../flags";
+import { offersOnPlans } from "../planPrices";
 import { accountGuard } from "../guards";
 import { acceptAsNew, acceptInvite, inviteCode, invitePage, isFor, openInvite } from "../invites";
 import { openReset, resetByCode, resetByLink } from "../resets";
@@ -46,9 +47,9 @@ export default async function identityRoutes(app: FastifyInstance, d: AuthDeps) 
 
   // What this installation can do, so the screens never promise a code that nobody will receive.
   app.get("/auth/options", async () => {
-    const flags = await platformFlags(db);
+    const flags = await platformFlags(db), open = await offersOnPlans(db);
     // `signUp`: open, closed for now, or impossible because no code would arrive.
-    return { codes: d.live, emailCodes: d.live && !!d.provider.email, signUp: !flags.get("signup_open")?.enabled ? "CLOSED" : d.live || d.devCodes ? "OPEN" : "NO_CODES", trialDays: Number(flags.get("trial_days")?.value?.["days"] ?? TRIAL_DAYS), warningDays: TRIAL_WARNING_DAYS, plans: Object.values(PLANS).map(({ messageQuota: _, ...p }) => p) };
+    return { codes: d.live, emailCodes: d.live && !!d.provider.email, signUp: !flags.get("signup_open")?.enabled ? "CLOSED" : d.live || d.devCodes ? "OPEN" : "NO_CODES", trialDays: Number(flags.get("trial_days")?.value?.["days"] ?? TRIAL_DAYS), warningDays: TRIAL_WARNING_DAYS, plans: Object.values(PLANS).map(({ messageQuota: _, ...p }) => ({ ...p, offer: open.get(p.code) ?? null })) };
   });
 
   // ── accepting an invitation ── (the link's secret travels in the body, never in an address that a log would keep)

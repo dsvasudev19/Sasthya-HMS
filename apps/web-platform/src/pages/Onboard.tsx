@@ -5,14 +5,16 @@ import { ArrowLeft, Check } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AddressFields, addressProblems, BLANK_ORG, EMAIL, orgBody, orgProblems, RegistrationFields, type Org } from '../components/OrgFields'
+import { firstMonths, type Terms } from '../components/Price'
 import { ApiError, api } from '../lib/api'
 import { draft } from '../lib/drafts'
 import { fmtDate, many, rupees, ymd } from '../lib/format'
 import { AGREEMENT, KIND } from '../lib/words'
 
-export interface PlanInfo { code: 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED'; label: string; features: string[]; monthlyPaise: number; perPatientPaise: number; seats: number | null }
+export interface PlanInfo { /** The offer that is open for new hospitals today. */ offer: (Terms & { openUntil: string | null }) | null; code: 'PAY_PER_PATIENT' | 'STARTER' | 'UNLIMITED'; label: string; features: string[]; monthlyPaise: number; perPatientPaise: number; seats: number | null }
 export interface Catalog { catalog: { key: string; label: string; description: string; group: string }[]; plans: PlanInfo[] }
 export const planPrice = (p: PlanInfo) => (p.monthlyPaise ? `${rupees(p.monthlyPaise)} a month` : `${rupees(p.perPatientPaise)} for each new patient, once`)
+export const offerText = (p: PlanInfo) => p.offer && (p.offer.billing === 'UPFRONT' ? `${rupees(p.offer.pricePaise)} for ${firstMonths(p.offer.months)}, in one invoice` : `${rupees(p.offer.monthlyPaise)} a month for ${firstMonths(p.offer.months)}`)
 interface Result { tenant: { id: string; name: string }; owner: { name: string; email?: string; phone?: string; inviteLink: string; expiresAt: string; delivery: { sent: boolean; to: string[] } } }
 type AgKind = 'MSA' | 'DPA' | 'ORDER_FORM'
 interface Ag { on: boolean; version: string; signedByName: string; signedByTitle: string; signedByEmail: string; signedAt: string; effectiveFrom: string; termMonths: string; autoRenew: boolean; documentRef: string }
@@ -135,13 +137,14 @@ export default function Onboard() {
           {step === 3 && (
             <div className="space-y-5">
               <Load q={cat} what="The plans">{(c) => <Field label="Plan" group><div className="grid gap-3 sm:grid-cols-3">{c.plans.map((p) => (
-                <button key={p.code} type="button" aria-pressed={f.planCode === p.code} onClick={() => set({ planCode: p.code })} className={clsx('rounded-xl p-4 text-left outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200', f.planCode === p.code ? 'bg-brand-50 ring-2 ring-brand-600' : 'ring-line hover:bg-surface')}><span className="block font-semibold">{p.label}</span><span className="block text-sm">{planPrice(p)}</span><span className="mt-1 block text-xs font-normal text-muted">{p.seats === null ? 'No limit on staff' : `Up to ${many(p.seats, 'staff account')}`}</span></button>))}</div></Field>}</Load>
+                <button key={p.code} type="button" aria-pressed={f.planCode === p.code} onClick={() => set({ planCode: p.code })} className={clsx('rounded-xl p-4 text-left outline-none ring-1 focus-visible:ring-4 focus-visible:ring-brand-200', f.planCode === p.code ? 'bg-brand-50 ring-2 ring-brand-600' : 'ring-line hover:bg-surface')}><span className="block font-semibold">{p.label}</span>{p.offer ? <><span className="block text-sm">{offerText(p)}</span><span className="block text-xs font-normal text-muted">then {planPrice(p)}</span></> : <span className="block text-sm">{planPrice(p)}</span>}<span className="mt-1 block text-xs font-normal text-muted">{p.seats === null ? 'No limit on staff' : `Up to ${many(p.seats, 'staff account')}`}</span></button>))}</div></Field>}</Load>
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field label="The account starts" hint={f.status === 'TRIAL' ? 'Every module is open during a trial. When it ends the account is billed on the plan above.' : 'Billed on the plan above from this month.'}><Select value={f.status} onChange={(status) => set({ status })} ariaLabel="The account starts" options={[{ value: 'TRIAL', label: 'With a free trial' }, { value: 'ACTIVE', label: 'As a paying account' }]} /></Field>
                 {f.status === 'TRIAL' && <Field label="Days of trial" required error={err.trialDays}>{txt('trialDays', { digits: true, max: 3 })}</Field>}
                 <Field label="Name of the first branch" hint="Empty means Main branch">{txt('branchName')}</Field>
                 <Field label="Note for ourselves" hint="The hospital does not see it">{txt('note', { max: 300 })}</Field>
               </div>
+              {cat.data?.plans.find((p) => p.code === f.planCode)?.offer && <p className="text-sm">The lower price is written down with the hospital when you create it{f.status === 'TRIAL' ? ', and starts when the trial ends' : ' and starts today'}.</p>}
               {operator.data && <p className="text-xs text-muted">{operator.data.profile?.gstPercent ? `Prices are before ${operator.data.profile.gstPercent}% GST.` : 'No GST is added to our invoices until our own GSTIN is entered.'}</p>}
             </div>
           )}
@@ -175,7 +178,7 @@ export default function Onboard() {
               {sum('The hospital', 0, [['Name', f.name], ['Registered name', f.org.legalName], ['What it is', KIND[f.kind]], [f.kind === 'PHARMACY' ? 'Drug licence' : 'Registration', f.kind === 'PHARMACY' ? f.org.drugLicenceNo : f.org.registrationNo], ['GSTIN', f.org.gstin || 'Not given'], ['PAN', f.org.pan]])}
               {sum('Address and contacts', 1, [['Address', [f.org.addressLine1, f.org.addressLine2, f.org.city, f.org.state, f.org.pincode].filter(Boolean).join(', ')], ['Email', f.org.contactEmail], ['Our invoices go to', f.org.billingEmail || f.adminEmail]])}
               {sum('Organization admin', 2, [['Name', f.adminName], ['Position', f.adminDesignation], ['Mobile', f.adminPhone], ['Email', f.adminEmail]])}
-              {sum('Plan', 3, [['Plan', cat.data?.plans.find((p) => p.code === f.planCode)?.label], ['Starts', f.status === 'TRIAL' ? `with ${many(Number(f.trialDays), 'day')} of trial` : 'as a paying account']])}
+              {sum('Plan', 3, [['Plan', cat.data?.plans.find((p) => p.code === f.planCode)?.label], ['Lower price', ((p) => p && offerText(p))(cat.data?.plans.find((p) => p.code === f.planCode)) || undefined], ['Starts', f.status === 'TRIAL' ? `with ${many(Number(f.trialDays), 'day')} of trial` : 'as a paying account']])}
               {sum('Modules and limits', 4, [['Modules on', String(cat.data?.catalog.filter((c) => on(c.key)).length ?? 0)], ['Different from the plan', (cat.data?.catalog ?? []).filter((c) => on(c.key) !== planOn(c.key)).map((c) => `${c.label} ${on(c.key) ? 'on' : 'off'}`).join(', ')], ['Staff accounts', f.maxSeats || 'As in the plan'], ['Branches', f.maxBranches || 'No limit']])}
               {sum('Agreements', 5, (Object.entries(f.ag) as [AgKind, Ag][]).filter(([, a]) => a.on).map(([k, a]) => [AGREEMENT[k]!, `${a.signedByName}, ${many(Number(a.termMonths), 'month')}`]))}
               <Problem error={create.error} />

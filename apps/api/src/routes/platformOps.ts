@@ -3,6 +3,7 @@ import { z } from "zod";
 import { gstinSchema } from "@hms/contracts";
 import { FEATURE_CATALOG, PLANS, TRIAL_DAYS, resolveFeatures, type Feature } from "@hms/billing-core";
 import { withTenant, type PrismaClient } from "@hms/db";
+import { startPrices } from "@hms/db/platform-billing";
 import { clearTenantCache } from "../gates";
 import { clearFlagCache, platformFlags } from "../flags";
 import { clearAuthzCache } from "../authz";
@@ -11,6 +12,7 @@ import { platformGuard, platformUser, staffGuard, staff } from "../guards";
 import type { AuthDeps } from "../authCodes";
 import { createInvite, inviteView, renewInvite } from "../invites";
 import { clearFails } from "../mfa";
+import { offersOnPlans, priceWords } from "../planPrices";
 import { ownerRoles, provisionTenant } from "../provision";
 import { startReset } from "../resets";
 import { endSessions } from "../session";
@@ -85,7 +87,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
     }).parse(req.body);
     needsLicences(input.kind, input.profile);
     if (!input.agreements.some((a) => a.kind === "MSA")) throw httpError(400, "A master services agreement is required");
-    const tenant = await provisionTenant(db, { name: input.name, kind: input.kind, planCode: input.planCode, status: input.status, trialDays: input.trialDays, branchName: input.branchName });
+    const tenant = await provisionTenant(db, { name: input.name, kind: input.kind, planCode: input.planCode, status: input.status, trialDays: input.trialDays, branchName: input.branchName, operatorId: platformUser(req).sub });
     const op = platformUser(req).sub;
     await db.tenantProfile.create({ data: { tenantId: tenant.id, ...input.profile, adminEmail: input.profile.adminEmail ?? undefined, updatedBy: op } });
     await db.tenantAgreement.createMany({ data: input.agreements.map((a) => ({ ...a, tenantId: tenant.id, recordedBy: op })) });
@@ -93,7 +95,9 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
     if (input.limits && (input.limits.maxSeats || input.limits.maxBranches)) await db.tenantLimits.create({ data: { tenantId: tenant.id, maxSeats: input.limits.maxSeats ?? null, maxBranches: input.limits.maxBranches ?? null, notes: input.note, updatedBy: op } });
     // The owner is asked, never enrolled: whoever they are, they join by accepting with their own password.
     const owner = await createInvite(d, { tenantId: tenant.id, fullName: input.owner.name, email: input.owner.email ?? input.profile.adminEmail, phone: input.owner.phone, roles: ownerRoles(input.kind), invitedBy: op, byOperator: true, withPassword: input.owner.oneTimePassword });
-    await operatorAudit(db, req, "tenant.onboard", { tenantId: tenant.id, type: "tenant", id: tenant.id, meta: { name: tenant.name, legalName: input.profile.legalName, agreements: input.agreements.map((a) => `${a.kind} v${a.version}`), kind: tenant.kind, plan: tenant.planCode, status: tenant.status, owner: input.owner.email ?? input.owner.phone, note: input.note } });
+    await operatorAudit(db, req, "tenant.onboard", { tenantId: tenant.id, type: "tenant", id: tenant.id, meta: { name: tenant.name, legalName: input.profile.legalName, agreements: input.agreements.map((a) => `${a.kind} v${a.version}`), kind: tenant.kind, plan: tenant.planCode, status: tenant.status, owner: input.owner.email ?? input.owner.phone, ...(tenant.price ? { price: priceWords(tenant.price) } : {}), note: input.note } });
+    // A paying account starts today, and a period paid ahead is invoiced at once: only now, because the invoice names the hospital as registered above.
+    if (tenant.price) await startPrices(db, new Date(), [tenant.id]);
     return reply.code(201).send({ tenant: { id: tenant.id, name: tenant.name, kind: tenant.kind, slug: tenant.slug, status: tenant.status, planCode: tenant.planCode, trialEndsAt: tenant.trialEndsAt }, owner: { name: input.owner.name, email: owner.invite.email, phone: owner.invite.phone, inviteLink: owner.link, expiresAt: owner.invite.expiresAt, temporaryPassword: owner.temporaryPassword, delivery: owner.delivery } });
   });
 
@@ -129,7 +133,10 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
   });
 
   // ── feature switches ──
-  app.get("/platform/features", async () => ({ catalog: FEATURE_CATALOG, plans: Object.values(PLANS).map((p) => ({ code: p.code, label: p.label, features: p.features, monthlyPaise: p.monthlyPaise, perPatientPaise: p.perPatientPaise, seats: p.seats })) }));
+  app.get("/platform/features", async () => {
+    const open = await offersOnPlans(db);
+    return { catalog: FEATURE_CATALOG, plans: Object.values(PLANS).map((p) => ({ code: p.code, label: p.label, features: p.features, monthlyPaise: p.monthlyPaise, perPatientPaise: p.perPatientPaise, seats: p.seats, offer: open.get(p.code) ?? null })) };
+  });
 
   app.get("/platform/tenants/:id/features", async (req) => {
     const { id } = idParam.parse(req.params);

@@ -35,6 +35,7 @@
     ".": "./src/index.ts",
     "./defaults": "./src/defaults.ts",
     "./platform-billing": "./src/platform-billing.ts",
+    "./plan-offers": "./src/plan-offers.ts",
     "./access": "./src/access.ts",
     "./lab": "./src/lab.ts",
     "./push": "./src/push.ts",

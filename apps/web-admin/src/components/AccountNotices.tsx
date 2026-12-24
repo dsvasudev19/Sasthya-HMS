@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { AlertTriangle, BookOpen, Clock } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { AlertTriangle, BookOpen, CalendarClock, Clock, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { api } from '../lib/api'
@@ -12,15 +12,31 @@ interface Notices {
   trial: { endsAt: string; daysLeft: number; plan: string; wouldLock: ModuleUse[] } | null
   overdue: { count: number; paise: number; since: string; locksOn: string | null } | null
   locked: ModuleUse[]
+  /** A lower price for the first months that ends soon. */
+  price: { id: string; stage: number; daysLeft: number; plan: string; words: string; endsOn: string; billing: 'MONTHLY' | 'UPFRONT'; month: Amount; whole: Amount; after: Amount } | null
 }
+interface Amount { paise: number; gstPaise: number; totalPaise: number }
 
 const TONE = { red: 'bg-red-50 text-red-800 ring-red-200', amber: 'bg-amber-50 text-amber-900 ring-amber-300', brand: 'bg-brand-50 text-brand-800 ring-brand-200' } as const
 const patients = (n: number) => `${n} patient${n === 1 ? '' : 's'}`
 /** "Inpatient care (2 patients in it now), Emergency" */
 export const listModules = (m: ModuleUse[]) => m.map((x) => (x.activePatients ? `${x.label} (${patients(x.activePatients)} in it now)` : x.label)).join(', ')
 
-function Notice({ tone, icon, children }: { tone: keyof typeof TONE; icon?: ReactNode; children: ReactNode }) {
-  return <div role="status" className={clsx('mb-3 flex shrink-0 items-start gap-3 rounded-2xl px-4 py-2.5 text-sm ring-1', TONE[tone])}>{icon && <span className="mt-0.5 shrink-0">{icon}</span>}<p className="min-w-0 flex-1">{children}</p></div>
+function Notice({ tone, icon, children, onClose }: { tone: keyof typeof TONE; icon?: ReactNode; children: ReactNode; onClose?: () => void }) {
+  return <div role="status" className={clsx('mb-3 flex shrink-0 items-start gap-3 rounded-2xl px-4 py-2.5 text-sm ring-1', TONE[tone])}>{icon && <span className="mt-0.5 shrink-0">{icon}</span>}<p className="min-w-0 flex-1">{children}</p>{onClose && <button type="button" onClick={onClose} aria-label="Close this notice" className="-my-1 rounded-md p-1.5 opacity-70 outline-none hover:opacity-100 focus-visible:ring-4 focus-visible:ring-brand-200"><X size={15} /></button>}</div>
+}
+
+const SEEN = 'hms.price.notice'
+/** Said 60 days before the end and again 15 days before. Each can be closed, and stays closed on this device. */
+function PriceEnds({ p, link }: { p: NonNullable<Notices['price']>; link: ReactNode }) {
+  const key = `${p.id}:${p.stage}`, [seen, setSeen] = useState(() => { try { return localStorage.getItem(SEEN) } catch { return null } })
+  if (seen === key) return null
+  const gst = (a: Amount) => (a.gstPaise ? ` (${rupees(a.totalPaise)} with GST)` : '')
+  return (
+    <Notice tone={p.stage <= 15 ? 'amber' : 'brand'} icon={<CalendarClock size={17} />} onClose={() => { setSeen(key); try { localStorage.setItem(SEEN, key) } catch { /* private mode */ } }}>
+      <b>Your {p.words} ends on {fmtDate(p.endsOn)}, {p.daysLeft === 0 ? 'today' : p.daysLeft === 1 ? 'tomorrow' : `in ${p.daysLeft} days`}.</b> After that the {p.plan} plan is {rupees(p.after.paise)} a month{gst(p.after)}. {p.billing === 'MONTHLY' ? <>You pay {rupees(p.month.paise)} a month{gst(p.month)} now.</> : 'You paid the first period in one invoice.'} {link}
+    </Notice>
+  )
 }
 
 const STILL_WORKS = 'Every record stays open. You can still take emergencies, treat and discharge the patients you have, give medicines already prescribed, and record payments. New registrations, appointments and planned admissions have to wait.'
@@ -54,6 +70,7 @@ function AccountState() {
           <b>Your free trial ends {n.trial.daysLeft <= 1 ? 'within a day' : `in ${n.trial.daysLeft} days`} ({fmtDate(n.trial.endsAt)}).</b> You will then be on the {n.trial.plan} plan          {n.trial.wouldLock.length > 0 ? <>, which does not include modules you use: <b>{listModules(n.trial.wouldLock)}</b>. Their records stay open and care already under way can be finished, but nothing new can be started there.</> : ', which covers everything you use.'} {link}
         </Notice>
       ) : t.status === 'TRIAL' && <Notice tone="brand">Free trial: <b>{days} day{days === 1 ? '' : 's'} left</b> with every module open. {link}</Notice>}
+      {n?.price && <PriceEnds key={`${n.price.id}:${n.price.stage}`} p={n.price} link={link} />}
       {stuck.length > 0 && <Notice tone="amber" icon={<BookOpen size={17} />}><b>Not in your plan, with patients still in them: {listModules(stuck)}.</b> Staff can read everything and finish their care, but cannot start anything new there. {link}</Notice>}
     </>
   )

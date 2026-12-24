@@ -7,6 +7,7 @@ import { useAuth, type Me } from '../auth'
 import AuthAside from '../components/AuthAside'
 import { Button, Field, inputCls } from '../components/ui'
 import { api } from '../lib/api'
+import { fmtDate } from '../lib/format'
 import { confirmProblems, detailProblems, planLine, type Kind, type Plan, type SignupForm } from '../lib/signup'
 
 const KINDS: { value: Kind; label: string; text: string; icon: typeof Pill }[] = [
@@ -83,6 +84,7 @@ export default function Signup() {
               {plans && <div role="radiogroup" aria-label="Plan after the trial" className="mt-3 space-y-2">{opt.data.plans.map((p) => { const l = planLine(p), on = p.code === f.planCode; return (
                 <button key={p.code} type="button" role="radio" aria-checked={on} onClick={() => set({ planCode: p.code })} className={clsx('block w-full rounded-xl border-2 bg-white p-3 text-left outline-none focus-visible:ring-4 focus-visible:ring-brand-200', on ? 'border-brand-600' : 'border-line hover:border-brand-300')}><span className="flex justify-between gap-3 font-semibold"><span>{p.label}</span><span>{l.price}</span></span><span className="mt-0.5 block text-xs text-muted">{l.holds}</span></button>
               ) })}</div>}
+              {chosen.offer && <p className="mt-1.5 text-xs text-muted">{chosen.offer.months === 1 ? 'That month begins' : `The ${chosen.offer.months} months begin`} when the free trial ends{chosen.offer.billing === 'UPFRONT' && ', with one invoice for all of it'}.{chosen.offer.openUntil && ` For hospitals that sign up or choose this plan by ${fmtDate(chosen.offer.openUntil)}.`}</p>}
               <p className="mt-1.5 text-xs text-muted">You can change it at any time. A reminder shows {opt.data.warningDays} days before the trial ends.</p>
             </div>
           </>
