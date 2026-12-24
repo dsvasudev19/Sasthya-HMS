@@ -42,5 +42,7 @@ export function readVitals(fields: VitalField[], typed: Record<string, string>):
   const [hi, lo] = 'bpSystolic' in typed || 'bpDiastolic' in typed ? ['bpSystolic', 'bpDiastolic'] : ['systolic', 'diastolic']
   // 0 over 0 is what is written for a patient without a recordable pressure, and an upper number alone is a pressure taken by touch.
   if (values[hi!] !== undefined && values[lo!] !== undefined && values[hi!]! <= values[lo!]! && values[hi!] !== 0) errors[hi!] = 'The upper number must be higher than the lower one'
+  // A visit has one set of readings that is added to: half a new pressure would stand beside half an old one and read as a pressure nobody measured.
+  if (fields === VISIT_VITALS) for (const [a, b] of [['bpSystolic', 'bpDiastolic'], ['bpDiastolic', 'bpSystolic']] as const) if (values[a] !== undefined && !typed[b]?.trim()) errors[b] = 'Enter both numbers'
   return { values, errors, celsius }
 }

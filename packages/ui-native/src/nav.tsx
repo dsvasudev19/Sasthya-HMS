@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BackHandler, Platform, Pressable, Text, View } from 'react-native'
 import { IconButton, T, type Icon } from './parts'
@@ -21,7 +21,7 @@ export function useNav<Tab extends string, Page extends { at: string }>(home: Ta
   }, [home, s.tab, stack.length])
   useEffect(() => { if (Platform.OS !== 'android') return; const b = BackHandler.addEventListener('hardwareBackPress', () => back()); return () => b.remove() }, [back])
   return {
-    tab: s.tab, page: stack[stack.length - 1] ?? null, depth: stack.length, back, guard,
+    tab: s.tab, page: stack[stack.length - 1] ?? null, stack, back, guard,
     open: (page: Page) => { if (guard.current && !guard.current()) return; set((p) => ({ ...p, stacks: { ...p.stacks, [p.tab]: [...(p.stacks[p.tab] ?? []), page] } })) },
     /** Pressing the tab one is on goes back to its first screen. */
     go: (tab: Tab, page?: Page) => { if (guard.current && !guard.current()) return; set((p) => ({ tab, stacks: { ...p.stacks, [tab]: page ? [page] : tab === p.tab ? [] : p.stacks[tab] ?? [] } })) },

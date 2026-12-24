@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import type { Core } from './core'
 import { ApiError } from './errors'
+import { lockAvailable, unlock } from './lock'
 import type { Entry } from './outbox'
 
 export interface Loaded<T> {
@@ -17,6 +18,9 @@ export interface Loaded<T> {
   reload: () => Promise<void>
 }
 
+/** False for a screen that lies under another one: it keeps its place and its filters but asks the server for nothing until it is seen again. */
+export const OnScreen = createContext(true)
+
 /**
  * Reads a list or a record. What was loaded last time shows at once, with its time; the server's answer replaces it. When the server cannot be reached it
  * stays, and says how old it is. A refusal (no permission, not found) clears it: what a person may no longer see must not linger.
@@ -25,6 +29,7 @@ export function useData<T>(core: Core, path: string | null, o: { every?: number;
   const [s, set] = useState<{ path: string | null; data: T | null; asOf: number | null; stale: boolean; error: ApiError | null; loading: boolean }>({ path, data: null, asOf: null, stale: false, error: null, loading: true })
   const alive = useRef(0)
   const save = o.save !== false
+  const seen = useContext(OnScreen), shown = useRef(seen)
 
   const load = useCallback(async () => {
     if (!path) return
@@ -51,9 +56,15 @@ export function useData<T>(core: Core, path: string | null, o: { every?: number;
     if (save) void core.cache.get<T>(core.cacheOwner(), path).then((c) => { if (c && run === alive.current) set((p) => (p.data !== null || (answered && !p.error?.temporary) ? p : { ...p, data: c.data, asOf: c.asOf, stale: true, loading: false })) }).catch(() => undefined)
     const offNet = core.onNet((v) => { if (v) void load() })
     const app = AppState.addEventListener('change', (x) => { if (x === 'active') void load() })
-    const t = o.every ? setInterval(() => { if (AppState.currentState === 'active' && core.isOnline()) void load() }, o.every) : null
-    return () => { alive.current++; offNet(); app.remove(); if (t) clearInterval(t) }
+    // Something that waited on the phone has arrived: the lists it belongs in are older than it.
+    let waiting = 0
+    const count = () => core.outbox.list(core.owner() ?? '').then((l) => l.filter((e) => e.state === 'waiting').length)
+    void count().then((n) => { waiting = n })
+    const offBox = core.outbox.watch(() => void count().then((n) => { if (n < waiting && run === alive.current && shown.current) void load(); waiting = n }))
+    const t = o.every ? setInterval(() => { if (shown.current && AppState.currentState === 'active' && core.isOnline()) void load() }, o.every) : null
+    return () => { alive.current++; offBox(); offNet(); app.remove(); if (t) clearInterval(t) }
   }, [core, path, load, save, o.every])
+  useEffect(() => { const back = seen && !shown.current; shown.current = seen; if (back) void load() }, [seen, load])
   // Between two paths the old answer must not show under the new heading, not even for one frame.
   return s.path === path ? { ...s, reload: load } : { data: null, asOf: null, stale: false, error: null, loading: true, reload: load }
 }
@@ -88,4 +99,24 @@ export function useAction() {
     try { return await fn() } catch (e) { setError(e instanceof ApiError ? e : new ApiError(0, (e as Error).message)); return undefined } finally { now.current = false; setBusy(null) }
   }, [])
   return { run, busy, error, clear: () => setError(null) }
+}
+
+/** How long the app may be out of sight before the phone's lock is asked for again. A glance at another app should not cost a fingerprint. */
+const LOCK_AFTER_MS = 60_000
+/** The optional lock in front of the app. `state` is null until it is known whether this person wants it: show nothing of theirs before then. */
+export function useAppLock(core: Core, words: { prompt: string; cancel: string }) {
+  const [state, set] = useState<{ on: boolean; locked: boolean; possible: boolean } | null>(null)
+  const left = useRef<number | null>(null)
+  useEffect(() => { void Promise.all([core.choice.get('lock'), lockAvailable()]).then(([v, possible]) => { const on = v === '1' && possible; set({ on, locked: on, possible }) }) }, [core])
+  useEffect(() => {
+    const s = AppState.addEventListener('change', (x) => {
+      if (x === 'background') left.current = Date.now()
+      if (x === 'active') { const away = left.current === null ? 0 : Math.abs(Date.now() - left.current); left.current = null; if (away > LOCK_AFTER_MS) set((p) => (p?.on ? { ...p, locked: true } : p)) }
+    })
+    return () => s.remove()
+  }, [])
+  const open = useCallback(async () => { if (await unlock(words.prompt, words.cancel)) set((p) => p && { ...p, locked: false }) }, [words.prompt, words.cancel])
+  /** Turning it on or off asks for the lock itself, so that a phone left open cannot be changed by whoever picks it up. */
+  const change = useCallback(async (on: boolean) => { if (!(await unlock(words.prompt, words.cancel))) return; await core.choice.set('lock', on ? '1' : null); set((p) => p && { ...p, on, locked: false }) }, [core, words.prompt, words.cancel])
+  return { state, open, change }
 }

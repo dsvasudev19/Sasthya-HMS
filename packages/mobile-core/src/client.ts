@@ -117,8 +117,23 @@ export function createClient(o: ClientOptions) {
     return body as T
   }
 
+  /** A picture or a PDF, which needs the same sign-in as everything else and so cannot be opened by its address. */
+  async function file(path: string): Promise<{ type: string; bytes: Uint8Array }> {
+    const get = async () => {
+      const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 60_000), token = (await tokens())?.token
+      try {
+        const res = await doFetch(`${o.baseUrl}${path}`, { signal: stop.signal, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...o.headers?.() } })
+        return { status: res.status, type: res.headers.get('content-type') ?? '', bytes: new Uint8Array(await res.arrayBuffer()) }
+      } catch { o.onReach?.(false); throw new ApiError(0, OFFLINE) } finally { clearTimeout(timer) }
+    }
+    let r = await get()
+    if (r.status === 401 && (await renew()) === 'renewed') r = await get()
+    if (r.status !== 200) { let said: any; try { said = JSON.parse(new TextDecoder().decode(r.bytes)) } catch { /* not ours */ } throw new ApiError(r.status, said?.error ?? 'This file cannot be opened right now.', said) }
+    return { type: r.type.split(';')[0]!.trim(), bytes: r.bytes }
+  }
+
   return {
-    api, keep, forget, tokens,
+    api, file, keep, forget, tokens,
     /** The time by the server's clock, for entries that must carry the right time from a phone whose clock is wrong. */
     now: () => deviceNow() + clockOffset,
     setClockOffset: (ms: number) => { clockOffset = ms }, clockOffset: () => clockOffset,
