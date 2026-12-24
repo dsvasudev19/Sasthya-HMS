@@ -178,6 +178,7 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 | Biomedical waste | Daily register by colour, hand-over, accidents, figures for the yearly report | Your authorisation and facility |
 | Radiology | Orders, slots, reports in versions, critical findings, Form F particulars, images and an archive (PACS) | Price list, rooms, and the ultrasound registration |
 | Medical records | Coded diagnoses, case files after discharge, medico-legal cases, births, deaths, copies, statistics | A code list, and who may see what |
+| Intensive care | Board of the beds, hourly chart, infusions, lines and breathing support, limits and alerts, checklists, daily goals, SOFA score, readings from monitors and ventilators | An intensivist confirms the limits and settings. **Never tried with a real monitor or ventilator** |
 | ABDM link | ABHA, sharing records with consent, records from other hospitals | Registration with the National Health Authority. **Never run against the real gateway** |
 
 **Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
@@ -247,9 +248,10 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 - **Safety checks** cover recorded allergies, the same ingredient twice, and pairs of medicines that your own clinicians enter. There is no interaction database and no check of doses, age, pregnancy or kidneys. Rules, ranges and critical limits need a clinician's review ([docs/COMPLIANCE.md](docs/COMPLIANCE.md)).
 - **ABDM:** the link is written from the published specification and tested against a stand-in. It has never spoken to the real gateway, sandbox included. It stays off until a hospital's own credentials have answered. Open points: `apps/api/src/abdm/SPEC.md`.
 - **Radiology:** the picture viewer is for a look, not for a diagnosis, and shows no JPEG 2000, JPEG-LS or lossless JPEG pictures. The worklist is JSON: a bridge has to turn it into what the machines ask for. No archive or machine of a real maker was connected.
+- **Intensive care:** readings from bedside devices (JSON or HL7 version 2, through a gateway) were tested with made-up messages, not with real equipment. The SOFA score is the one of 1996, for adults only. It replaces neither the monitor nor its alarms.
 - **Diagnosis codes:** a short list of common ICD-10-CM diagnoses comes with it. A full list has to be loaded by the hospital under its own licence.
 - **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
-- **Not in this version:** ICU charts, e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
+- **Not in this version:** e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. The web screens do not work.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.

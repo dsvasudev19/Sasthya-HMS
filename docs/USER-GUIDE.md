@@ -198,6 +198,24 @@ These are only there if your hospital has them.
 
 **Medico-legal** cases, **Births** and **Deaths** have their own registers. **Copies given out**: who asked, with what right, and what they got.
 
+### Intensive care
+
+**The board** shows every intensive care bed. A red or amber frame means an alert that nobody has answered. Open a patient to write in the chart.
+
+**The hourly chart.** Type the values of the hour and save. A wrong value is corrected with a reason; the first one stays readable.
+
+**Infusions.** A doctor orders, a nurse starts it (**It is running**) and writes down every change of the rate. The volume goes into the fluid balance by itself.
+
+**Lines and breathing support.** Write down the day each one went in and came out. The days are counted from that.
+
+**Limits and alerts.** A value outside the limits raises an alert, which stays until someone writes what was done. A doctor can change the limits for one patient, with a reason.
+
+**Device readings to check.** What a monitor or ventilator sent counts only after a nurse compared it with the bedside and accepted it. **Keep watching the monitor itself: this screen is not an alarm.**
+
+**SOFA score.** For adults only. It takes the worst readings of 24 hours, says what is missing, and decides nothing.
+
+**Set-up** (administrator): which beds are intensive care, the limits, checklists and devices. An intensivist confirms them before the first patient.
+
 ### Blood bank
 
 **Ask for blood** on the stay or under Requests. Label the sample at the bedside. The laboratory groups it, then **Cross-match**. Blood that has to go before that needs a doctor and a reason.

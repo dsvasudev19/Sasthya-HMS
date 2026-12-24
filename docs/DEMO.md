@@ -114,9 +114,9 @@ The walk that shows most in the least time registers **Sunita Pawar**, 42, mobil
 - That it checks interactions or doses, or helps with diagnosis.
 - That text messages, WhatsApp, online payment, video or phone notifications are included. Each needs an account or a server of the hospital's own, and is off until then. Without a video server (`TELE_BASE_URL`) a video visit is done by phone, and the screen says so.
 - That hospitals already use it, how many, or what they saved. The figures on the screen are invented.
-- That radiology, blood bank, diet, ambulance, payroll, equipment, sterile supply, waste or medical records are proven. They are optional, off in the made-up hospital, and no hospital has used them. Show one only after you have switched it on and gone through it yourself.
-- That it is connected to ABDM, or to any X-ray, CT or ultrasound machine or archive. None was tried.
-- Anything about intensive care charts. "Not yet" is the answer.
+- That radiology, blood bank, diet, ambulance, payroll, equipment, sterile supply, waste, medical records or intensive care are proven. They are optional, off in the made-up hospital, and no hospital has used them. Show one only after you have switched it on and gone through it yourself.
+- That it is connected to ABDM, or to any X-ray, CT or ultrasound machine or archive, bedside monitor or ventilator. None was tried.
+- That the intensive care module watches patients. The monitor and its alarms do that. It is a chart, with limits that the hospital's own intensivist has to confirm.
 - That it works without a network. The staff phone app keeps some entries; the web screens do not.
 
 Never type a real person's name or number into it while someone watches, not even your own.
