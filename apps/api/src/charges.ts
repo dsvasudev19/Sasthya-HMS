@@ -1,8 +1,9 @@
 import type { FastifyRequest } from "fastify";
 import type { ChargeLine, PaymentMethod } from "@hms/contracts";
-import type { CareCharge, ErVisit, TenantTx } from "@hms/db";
+import type { CareCharge, ErVisit, FeeItem, TenantTx } from "@hms/db";
 import { need } from "./authz";
-import { consultationInvoice, createInvoice, type BranchRef } from "./billing";
+import { SAC } from "@hms/billing-core";
+import { consultationInvoice, createInvoice, feeTax, type BranchRef } from "./billing";
 import { applyCoverage } from "./cards";
 import { staff } from "./guards";
 import { httpError } from "./util";
@@ -29,7 +30,7 @@ export async function bookTele(tx: TenantTx, a: { id: string; tenantId: string; 
 
 // ───────────── what was done, from the price list ─────────────
 
-export interface PricedLine { feeItemId: string | null; description: string; quantity: number; unitPaise: number; gstPercent: number }
+export interface PricedLine { feeItemId: string | null; description: string; quantity: number; unitPaise: number }
 /**
  * Reads the lines someone entered. The price comes from the price list; a price of one's own, or something not on the list, is a billing decision.
  * An item the hospital has not priced is refused rather than recorded at nothing.
@@ -45,7 +46,7 @@ export async function priceLines(tx: TenantTx, req: FastifyRequest, items: Charg
     if (own || !fee) await need(req, "billing:write", { amountPaise: (i.unitPaise ?? 0) * i.quantity });
     const unitPaise = own ? i.unitPaise! : fee!.pricePaise;
     if (fee && !own && unitPaise === 0) throw httpError(409, `“${fee.name}” has no price yet. Set it in Settings, under Price list.`, { code: "NO_PRICE", feeItemId: fee.id });
-    out.push({ feeItemId: fee?.id ?? null, description: i.description ?? fee!.name, quantity: i.quantity, unitPaise, gstPercent: 0 });
+    out.push({ feeItemId: fee?.id ?? null, description: i.description ?? fee!.name, quantity: i.quantity, unitPaise });
   }
   return out;
 }
@@ -64,9 +65,10 @@ export async function addCharges(tx: TenantTx, req: FastifyRequest, source: Care
 
 /** Holds the visit or operation, so that two people cannot add to it and bill it at the same time. */
 const hold = (tx: TenantTx, source: CareSource) => (source.kind === "ER" ? tx.$queryRaw`SELECT id FROM hms.er_visits WHERE id = ${source.id}::uuid FOR UPDATE` : tx.$queryRaw`SELECT id FROM hms.surgeries WHERE id = ${source.id}::uuid FOR UPDATE`);
-async function lockPending(tx: TenantTx, source: CareSource): Promise<CareCharge[]> {
+type PendingCharge = CareCharge & { feeItem: FeeItem | null };
+async function lockPending(tx: TenantTx, source: CareSource): Promise<PendingCharge[]> {
   await hold(tx, source);
-  return tx.careCharge.findMany({ where: { ...at(source), status: "PENDING" }, orderBy: { createdAt: "asc" } });
+  return tx.careCharge.findMany({ where: { ...at(source), status: "PENDING" }, include: { feeItem: true }, orderBy: { createdAt: "asc" } });
 }
 
 const by = (req: FastifyRequest) => ({ decidedBy: staff(req).sub, decidedAt: new Date() });
@@ -79,7 +81,7 @@ export async function billPending(tx: TenantTx, req: FastifyRequest, source: Car
   const invoice = await createInvoice(tx, {
     tenantId: staff(req).tid, tenantPrefix: to.tenantPrefix, branch: to.branch, source: source.kind, createdBy: staff(req).sub, note: to.note, payment,
     ...(to.patientId ? { patientId: to.patientId } : { customerName: to.label }),
-    lines: rows.map((r) => ({ kind: "SERVICE" as const, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, gstPercent: r.gstPercent })),
+    lines: rows.map((r) => ({ kind: "SERVICE" as const, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, ...careTax(r) })),
   });
   await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "BILLED", invoiceId: invoice.id, ...by(req) } });
   return invoice;
@@ -89,7 +91,7 @@ export async function billPending(tx: TenantTx, req: FastifyRequest, source: Car
 export async function moveToAdmission(tx: TenantTx, req: FastifyRequest, source: CareSource, admissionId: string): Promise<number> {
   const rows = await lockPending(tx, source);
   if (rows.length === 0) return 0;
-  await tx.admissionCharge.createMany({ data: rows.map((r) => ({ tenantId: r.tenantId, admissionId, sourceType: source.kind, sourceId: r.id, feeItemId: r.feeItemId, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, gstPercent: r.gstPercent, createdBy: r.createdBy })) });
+  await tx.admissionCharge.createMany({ data: rows.map((r) => ({ tenantId: r.tenantId, admissionId, sourceType: source.kind, sourceId: r.id, feeItemId: r.feeItemId, description: r.description, quantity: r.quantity, unitPaise: r.unitPaise, createdBy: r.createdBy })) });
   await tx.careCharge.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: "MOVED", ...by(req) } });
   return rows.length;
 }
@@ -108,12 +110,19 @@ export async function decideNoCharge(tx: TenantTx, req: FastifyRequest, type: "C
   await tx.auditLog.create({ data: { tenantId, actorIdentityId: sub, action: "charge.none", entity: "charge", entityId: id, meta: { type, reason } } });
 }
 
+/**
+ * How a noted charge is taxed: as the price list says today, since the tax is fixed when the bill is made and not when the care is given. Treatment typed
+ * in by hand is exempt with the rest of the treatment (serial 74 of Notification 12/2017-Central Tax (Rate), CBIC Circular 32/06/2018-GST). An item on the
+ * list whose tax nobody has decided stays undecided on the bill, except within an inpatient stay, where it is part of the exempt treatment.
+ */
+export const careTax = (c: { feeItem?: FeeItem | null }, stay = false) => (c.feeItem && (!stay || c.feeItem.taxCategory !== "UNSPECIFIED") ? feeTax(c.feeItem) : { taxCategory: "EXEMPT" as const, gstPercent: 0, hsnSac: stay ? SAC.INPATIENT : SAC.MEDICAL });
+
 /** The charges every emergency visit carries, once the hospital has priced them: registration, and the doctor if one saw the patient. */
 export async function addErDefaults(tx: TenantTx, req: FastifyRequest, v: Pick<ErVisit, "id" | "branchId" | "seenAt">): Promise<void> {
   await hold(tx, { kind: "ER", id: v.id });
   const fees = await tx.feeItem.findMany({ where: { code: { in: v.seenAt ? ["ER_REGISTRATION", "ER_CONSULT"] : ["ER_REGISTRATION"] }, active: true, pricePaise: { gt: 0 } } });
   const have = new Set((await tx.careCharge.findMany({ where: { erVisitId: v.id }, select: { feeItemId: true } })).map((c) => c.feeItemId));
-  await addCharges(tx, req, { kind: "ER", id: v.id }, v.branchId, fees.filter((f) => !have.has(f.id)).map((f) => ({ feeItemId: f.id, description: f.name, quantity: 1, unitPaise: f.pricePaise, gstPercent: 0 })));
+  await addCharges(tx, req, { kind: "ER", id: v.id }, v.branchId, fees.filter((f) => !have.has(f.id)).map((f) => ({ feeItemId: f.id, description: f.name, quantity: 1, unitPaise: f.pricePaise })));
 }
 
 /** Whether somebody has already dealt with the charges of a visit or an operation: billed, moved, waived, or decided there are none. */

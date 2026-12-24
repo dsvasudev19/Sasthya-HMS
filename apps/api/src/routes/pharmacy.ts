@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { adjustmentInput, dispenseInput, medicineInput, medicinePatch, receiptInput, transferInput } from "@hms/contracts";
-import { withTenant, type PrismaClient } from "@hms/db";
+import { adjustmentInput, dispenseInput, medicineInput, medicinePatch, medicineTaxInput, receiptInput, transferInput } from "@hms/contracts";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, hasPermission, inScope } from "../authz";
 import { createInvoice } from "../billing";
 import { dispensingCare } from "../care";
@@ -9,9 +9,18 @@ import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
 import { allergyView, checkSale, prescriberReasons } from "../safety";
+import { checkRate, gstRules, inpatientExempt, issuerOf, medicineLine } from "../tax";
+import { prescribedBy } from "../rule65";
+import { medicineTaxIssues, nilMedicine, ratesFor, inForce } from "@hms/billing-core";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
+/** Turns what was sent into the tax and schedule columns. Nothing sent, nothing changed. */
+export async function medicineTax(tx: TenantTx, i: { taxCategory?: "TAXABLE" | "NIL" | "EXEMPT" | "UNSPECIFIED"; gstPercent?: number; scheduleClass?: string; scheduleDrug?: boolean }, by: string) {
+  const rate = await checkRate(tx, "GOODS_RATE", i);
+  const cls = i.scheduleClass ?? (i.scheduleDrug === undefined ? undefined : i.scheduleDrug ? "UNCLASSIFIED" : "NONE");
+  return { ...(rate ? { ...rate, taxConfirmedBy: by, taxConfirmedAt: new Date() } : {}), ...(cls ? { scheduleClass: cls, scheduleDrug: cls !== "NONE" } : {}) };
+}
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 
 export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
@@ -31,21 +40,50 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
         take: 200,
       });
       const totals = await stockTotals(tx, req.access!.branchIds, meds.map((m) => m.id));
-      const rows = meds.map((m) => ({ ...m, onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
+      const rules = await gstRules(tx), now = new Date();
+      const rows = meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
       return low ? rows.filter((m) => m.onHand <= m.reorderLevel) : rows;
     });
   });
 
   app.post("/medicines", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
     const input = medicineInput.parse(req.body);
-    const created = await withTenant(db, staff(req).tid, (tx) => tx.medicine.create({ data: { tenantId: staff(req).tid, ...input } }));
+    const created = await withTenant(db, staff(req).tid, async (tx) => tx.medicine.create({ data: { tenantId: staff(req).tid, ...input, ...(await medicineTax(tx, input, staff(req).sub)) } }));
     return reply.code(201).send(created);
   });
 
   app.patch("/medicines/:id", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = medicinePatch.parse(req.body);
-    return withTenant(db, staff(req).tid, (tx) => tx.medicine.update({ where: { id }, data: input }));
+    return withTenant(db, staff(req).tid, async (tx) => tx.medicine.update({ where: { id }, data: { ...input, ...(await medicineTax(tx, input, staff(req).sub)) } }));
+  });
+
+  // ── tax check: what the choices are today, and which medicines still need one ──
+  app.get("/tax/options", { preHandler: staffGuard("pharmacy:read") }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+    const rules = await gstRules(tx), now = new Date();
+    return { gstStatus: (await issuerOf(tx, staff(req).tid, req.access!.branchId)).seller.status, goodsRates: ratesFor(rules, "GOODS_RATE", now), nilMedicines: inForce(rules, now).filter((r) => r.kind === "NIL_MEDICINE").map((r) => r.label), rules: rules.filter((r) => r.kind === "GOODS_RATE").map((r) => ({ ratePercent: r.ratePercent, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo, source: r.source, sourceUrl: r.sourceUrl })) };
+  }));
+
+  app.get("/pharmacy/tax-check", { preHandler: staffGuard("pharmacy:read") }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+    const rules = await gstRules(tx), now = new Date();
+    const { profile, seller } = await issuerOf(tx, staff(req).tid, req.access!.branchId);
+    const meds = await tx.medicine.findMany({ where: { active: true }, orderBy: { name: "asc" } });
+    const rows = meds.map((m) => ({ id: m.id, name: m.name, strength: m.strength, genericName: m.genericName, manufacturer: m.manufacturer, pricePaise: m.pricePaise, gstPercent: m.gstPercent, taxCategory: m.taxCategory, hsnCode: m.hsnCode, scheduleClass: m.scheduleClass, issues: medicineTaxIssues(m, rules, now, profile.hsnDigits ?? 4), nilEntry: nilMedicine(rules, now, m)?.label ?? null })).filter((r) => r.issues.length);
+    return { gstStatus: seller.status, total: meds.length, rows };
+  }));
+
+  // One choice for the medicines ticked in the worklist. Prices are never touched: they include the tax, and the pack's printed price rules.
+  app.post("/pharmacy/tax-check", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:write") }, async (req) => {
+    const { ids, ...input } = medicineTaxInput.parse(req.body);
+    const tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      const before = await tx.medicine.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, gstPercent: true, taxCategory: true, hsnCode: true, scheduleClass: true } });
+      if (before.length !== new Set(ids).size) throw httpError(404, "Medicine not found");
+      const data = { ...(input.hsnCode ? { hsnCode: input.hsnCode } : {}), ...(await medicineTax(tx, input, staff(req).sub)) };
+      await tx.medicine.updateMany({ where: { id: { in: ids } }, data });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "medicine.tax", entity: "medicine", meta: { to: input, before } } });
+      return { updated: before.length };
+    });
   });
 
   app.get("/medicines/:id/batches", { preHandler: staffGuard("pharmacy:read") }, async (req) => {
@@ -136,19 +174,22 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       for (const i of input.items) want.set(i.medicineId, (want.get(i.medicineId) ?? 0) + i.qty);
       const meds = await tx.medicine.findMany({ where: { id: { in: [...want.keys()] }, active: true } });
       if (meds.length !== want.size) throw httpError(404, "Medicine not found");
+      const { seller } = await issuerOf(tx, tenantId, branchId);
+      const rx = await prescribedBy(tx, { ...input, tenantId, seller, medicines: meds });
+      const exempt = await inpatientExempt(tx, tenantId, input.patientId);
       const safety = await checkSale(tx, { patientId: input.patientId, consultationId: input.consultationId, medicines: meds, acknowledgements: input.acknowledgements });
       const picks = [];
       for (const m of meds) picks.push(...(await allocateFefo(tx, { branchId, medicine: m, qty: want.get(m.id)! })));
 
       const invoice = await createInvoice(tx, {
         tenantId, tenantPrefix: prefix, branch: { id: branchId, code: branchCode }, patientId: input.patientId, source: "PHARMACY", createdBy: staff(req).sub, payment: input.payment,
-        lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, gstPercent: m.gstPercent })),
+        lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, ...medicineLine(m, exempt) })),
       });
-      const dispense = await tx.dispense.create({ data: { tenantId, branchId, patientId: input.patientId, consultationId: input.consultationId, invoiceId: invoice.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub } });
-      await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: dispense.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise })) });
+      const dispense = await tx.dispense.create({ data: { tenantId, branchId, patientId: input.patientId, ...rx.record, consultationId: input.consultationId, invoiceId: invoice.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub } });
+      await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: dispense.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise, scheduleClass: meds.find((m) => m.id === p.medicineId)!.scheduleClass })) });
       await tx.stockMovement.createMany({ data: picks.map((p) => ({ tenantId, branchId, medicineId: p.medicineId, batchId: p.batchId, type: "DISPENSE" as const, qty: -p.qty, refType: "dispense", refId: dispense.id, createdBy: staff(req).sub })) });
       await safety.keep({ tenantId, dispenseId: dispense.id, by: staff(req).sub });
-      return { dispenseId: dispense.id, invoice };
+      return { dispenseId: dispense.id, invoice, warnings: [...invoice.taxWarnings, ...rx.warnings] };
     });
     return reply.code(201).send(out);
   });

@@ -24,12 +24,14 @@ describe("go-live checklist", () => {
     const done = (k: string) => s.steps.find((x: { key: string }) => x.key === k).done;
     assert.equal(done("profile"), false);
     assert.equal(done("patients"), false);
+    assert.equal(done("gst"), false, "nobody has said whether the hospital is registered for GST");
     assert.equal(s.ready, false);
-    await call(app, owner, "PUT", "/settings/profile", { legalName: "Ready Hospital", address: "1 Road", phone: "9000011111" });
+    await call(app, owner, "PUT", "/settings/profile", { legalName: "Ready Hospital", address: "1 Road", phone: "9000011111", gstStatus: "UNREGISTERED" });
     await call(app, rec, "POST", "/patients", { fullName: "First Patient", phone: "9811122233" });
     const after = (await call(app, owner, "GET", "/setup/status")).body;
     assert.equal(after.steps.find((x: { key: string }) => x.key === "profile").done, true);
     assert.equal(after.steps.find((x: { key: string }) => x.key === "patients").done, true);
+    assert.equal(after.steps.find((x: { key: string }) => x.key === "gst").done, true);
     assert.ok(after.percent > s.percent);
     assert.equal(after.steps.find((x: { key: string }) => x.key === "messages").optional, true, "messaging is flagged but does not block going live");
   });
@@ -58,7 +60,7 @@ describe("rate limiting", () => {
   it("slows down password guessing on sign-in", async () => {
     const strict = await buildApp(appDb, { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, store: testStore, logger: false });
     let blocked = 0;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 45; i++) {
       const r = await strict.inject({ method: "POST", url: "/auth/login", payload: { phone: "9000000099", password: "wrong-password-1" } });
       if (r.statusCode === 429) blocked++;
     }

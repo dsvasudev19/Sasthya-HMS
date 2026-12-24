@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { buildReport, REPORTS, REPORT_LABEL, runDueSchedules, toCsv, windowFor, type ReportName } from "../exports";
+import { gstLedger, gstSummary } from "../gstReports";
 import { featureGate } from "../gates";
 import { PATIENT_TABLES, patientTableCounts, patientTableCsv, type PatientTable } from "../patientExport";
 import { staff, staffGuard, todayIst } from "../guards";
@@ -12,6 +13,11 @@ import { httpError } from "../util";
 const idParam = z.object({ id: z.string().uuid() });
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const report = z.enum(REPORTS);
+const dates = z.object({ from: ymd.optional(), to: ymd.optional() }).transform((q) => ({ from: q.from ?? addDays(todayIst(), -29), to: q.to ?? todayIst() }));
+function checkRange(q: { from: string; to: string }) {
+  if (q.from > q.to) throw httpError(400, "The start date must not be after the end date");
+  if (new Date(q.to).getTime() - new Date(q.from).getTime() > 400 * 86_400_000) throw httpError(400, "Choose a range of up to 13 months");
+}
 
 /** Spreadsheet-ready downloads, and reports that are produced on a schedule and waiting when someone signs in. */
 export default async function exportRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
@@ -19,7 +25,7 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
   const csv = (reply: import("fastify").FastifyReply, name: string, body: string) => reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="${name}.csv"`).send(body);
 
   /** A download shows what a page would, so it takes the same permission as that page. */
-  const NEEDS: Record<ReportName, string> = { COLLECTIONS: "billing:read", GST_REGISTER: "billing:read", RECEIVABLES: "billing:read", CLAIMS: "insurance:read", DOCTOR_SHARE: "payouts:read" };
+  const NEEDS: Record<ReportName, string> = { COLLECTIONS: "billing:read", GST_REGISTER: "billing:read", GST_B2B: "billing:read", GST_B2C: "billing:read", GST_HSN: "billing:read", GST_EXEMPT: "billing:read", GST_CREDIT_NOTES: "billing:read", GST_DOCUMENTS: "billing:read", GST_PURCHASES: "billing:read", RECEIVABLES: "billing:read", CLAIMS: "insurance:read", DOCTOR_SHARE: "payouts:read" };
   const readable = (req: FastifyRequest) => REPORTS.filter((r) => hasPermission(req, NEEDS[r]));
   /** Scheduled reports cover the whole hospital, so they are for people who work in every branch. */
   const everyBranch = { preHandler: [...pre.preHandler, staffGuard("branches:all")] };
@@ -37,12 +43,18 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
 
   app.get("/exports/reports", { ...pre, config: { care: "commercial" } }, async (req) => readable(req).map((r) => ({ key: r, label: REPORT_LABEL[r] })));
 
+  // The same figures on screen, for the period and the branches in view.
+  app.get("/exports/gst-summary", { preHandler: [featureGate(db, "reports"), staffGuard("exports:read"), staffGuard("billing:read")], config: { care: "commercial" } }, async (req) => {
+    const q = dates.parse(req.query);
+    checkRange(q);
+    return { ...q, ...gstSummary(await gstLedger(db, staff(req).tid, q.from, q.to, req.access!.branchIds)) };
+  });
+
   app.get("/exports/:report", { ...pre, config: { care: "commercial" } }, async (req, reply) => {
     const { report: name } = z.object({ report }).parse(req.params);
     await need(req, NEEDS[name]);
-    const q = z.object({ from: ymd.default(addDays(todayIst(), -29)), to: ymd.default(todayIst()) }).parse(req.query);
-    if (q.from > q.to) throw httpError(400, "The start date must not be after the end date");
-    if (new Date(q.to).getTime() - new Date(q.from).getTime() > 400 * 86_400_000) throw httpError(400, "Choose a range of up to 13 months");
+    const q = dates.parse(req.query);
+    checkRange(q);
     const r = await buildReport(db, staff(req).tid, name as ReportName, q.from, q.to, req.access!.branchIds);
     await withTenant(db, staff(req).tid, (tx) => tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "export.download", entity: "report", entityId: name, meta: { from: q.from, to: q.to, rows: r.rows.length } } }));
     return csv(reply, `${name.toLowerCase()}-${q.from}-to-${q.to}`, toCsv(r.header, r.rows));

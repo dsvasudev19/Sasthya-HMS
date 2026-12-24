@@ -5,9 +5,10 @@ import { withTenant, type FeeItem, type PrismaClient, type TenantTx } from "@hms
 import { authorize, hasPermission, inScope, need } from "../authz";
 import { consultationInvoice, createInvoice } from "../billing";
 import { applyCoverage } from "../cards";
-import { activeAdmission, addCharges, addErDefaults, billPending, chargesOf, decideNoCharge, getChargeSettings, moveToAdmission, priceLines, saveChargeSettings, type CareSource } from "../charges";
+import { activeAdmission, addCharges, addErDefaults, billPending, careTax, chargesOf, decideNoCharge, getChargeSettings, moveToAdmission, priceLines, saveChargeSettings, type CareSource } from "../charges";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { checkRate } from "../tax";
 import { stayDays } from "./ipd";
 import { httpError, prefixOf } from "../util";
 
@@ -23,6 +24,7 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   const branchOf = (req: FastifyRequest, id: string) => req.access!.allowed.find((b) => b.id === id)!;
 
   // ── price list ──
+  const pick = (f: FeeItem) => ({ name: f.name, category: f.category, pricePaise: f.pricePaise, active: f.active, taxCategory: f.taxCategory, gstPercent: f.gstPercent, sacCode: f.sacCode });
   /** What can be charged for, for the people who note what was done as well as those who bill it. */
   app.get("/charge-items", { preHandler: staffGuard("billing:read", "er:treat", "ot:write", "ipd:write") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => (await tx.feeItem.findMany({ where: { active: true, category: { not: "CONSULTATION" } }, orderBy: [{ category: "asc" }, { name: "asc" }] })).map((f) => ({ id: f.id, code: f.code, name: f.name, category: f.category, pricePaise: f.pricePaise }))),
@@ -30,8 +32,9 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   app.get("/price-list", { preHandler: staffGuard("billing:read") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => ({ categories: FEE_CATEGORIES, items: (await tx.feeItem.findMany({ orderBy: [{ active: "desc" }, { category: "asc" }, { name: "asc" }] })).map((f) => ({ ...f, builtIn: /^(CONSULT|ER|OT|IPD)_/.test(f.code), required: CONSULT_CODES.includes(f.code) })) })),
   );
+  // One list, with what each item costs, its place under GST and its service code.
   app.post("/price-list", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
-    const input = feeItemInput.parse(req.body);
+    const { taxCategory, gstPercent, ...input } = feeItemInput.parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`fees:${tenantId}`}, 0))`;
@@ -40,23 +43,22 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
       const taken = new Set((await tx.feeItem.findMany({ where: { code: { startsWith: `S_${stem}` } }, select: { code: true } })).map((f) => f.code));
       let code = `S_${stem}`;
       for (let n = 2; taken.has(code); n++) code = `S_${stem}_${n}`;
-      const item = await tx.feeItem.create({ data: { tenantId, code, name: input.name, category: input.category, kind: input.category === "CONSULTATION" ? "CONSULTATION" : "SERVICE", pricePaise: input.pricePaise } });
-      await audit(tx, req, "fee.create", "fee_item", item.id, { name: item.name, category: item.category, pricePaise: item.pricePaise });
+      const item = await tx.feeItem.create({ data: { tenantId, code, name: input.name, category: input.category, kind: input.category === "CONSULTATION" ? "CONSULTATION" : "SERVICE", pricePaise: input.pricePaise, sacCode: input.sacCode, ...(await checkRate(tx, "SERVICE_RATE", { taxCategory, gstPercent })) } });
+      await audit(tx, req, "fee.create", "fee_item", item.id, pick(item));
       return item;
     }));
   });
   // Bills already made keep the price they were made with. An item is switched off, never deleted, so old charges can still say what they were.
   app.patch("/price-list/:id", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const input = feeItemPatch.parse(req.body);
+    const { taxCategory, gstPercent, ...input } = feeItemPatch.parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
       const before = await tx.feeItem.findUnique({ where: { id } });
       if (!before) throw httpError(404, "That item is not on the price list");
       if (CONSULT_CODES.includes(before.code) && (input.active === false || (input.category && input.category !== "CONSULTATION"))) throw httpError(409, "Every visit is billed with this fee, so it cannot be switched off. Set the price to 0 if visits are free.");
       const name = input.name ?? before.name;
       if ((input.name || input.active) && (await tx.feeItem.findFirst({ where: { name: { equals: name, mode: "insensitive" }, active: true, NOT: { id } } }))) throw httpError(409, `“${name}” is already on the price list`);
-      const after = await tx.feeItem.update({ where: { id }, data: input });
-      const pick = (f: FeeItem) => ({ name: f.name, category: f.category, pricePaise: f.pricePaise, active: f.active });
+      const after = await tx.feeItem.update({ where: { id }, data: { ...input, ...(await checkRate(tx, "SERVICE_RATE", { taxCategory, gstPercent })) } });
       await audit(tx, req, "fee.update", "fee_item", id, { before: pick(before), after: pick(after) });
       return after;
     });
@@ -265,8 +267,8 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
         await tx.labOrder.update({ where: { id }, data: { invoiceId: invoice.id } });
       } else if (type === "IPD") {
         await tx.$queryRaw`SELECT id FROM hms.admissions WHERE id = ${id}::uuid FOR UPDATE`;
-        const a = await tx.admission.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { charges: { where: { status: "PENDING" } } } });
-        invoice = await createInvoice(tx, { tenantId, tenantPrefix, branch: branchOf(req, a.branchId), patientId: a.patientId, source: "IPD", createdBy: sub, payment: input.payment, note: `Further charges, stay ${a.admissionNo}`, lines: a.charges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: c.quantity, unitPaise: c.unitPaise, gstPercent: c.gstPercent })) });
+        const a = await tx.admission.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { charges: { where: { status: "PENDING" }, include: { feeItem: true } } } });
+        invoice = await createInvoice(tx, { tenantId, tenantPrefix, branch: branchOf(req, a.branchId), patientId: a.patientId, source: "IPD", createdBy: sub, payment: input.payment, note: `Further charges, stay ${a.admissionNo}`, lines: a.charges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: c.quantity, unitPaise: c.unitPaise, ...careTax(c, true) })) });
         await tx.admissionCharge.updateMany({ where: { id: { in: a.charges.map((c) => c.id) } }, data: { status: "BILLED", invoiceId: invoice.id, decidedBy: sub, decidedAt: new Date() } });
       } else throw httpError(409, "Bill medicines at the pharmacy counter, then say here that it was settled.");
       authorize(req, "billing:write", { amountPaise: invoice.totalPaise });

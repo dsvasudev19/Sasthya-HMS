@@ -9,26 +9,37 @@ import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
+import { Load, Notice } from '../../components/States'
+import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
+import { ISSUE, RATE_ISSUES, scheduleBadge, SCHEDULE_OPTIONS, taxText, treatmentInput, treatmentOf, treatmentOptions, type ScheduleClass, type Treatment } from '../../lib/tax'
 import type { Batch, Medicine } from '../../lib/types'
 import MedicineImport from './MedicineImport'
+import TaxCheck, { useGoodsTax } from './TaxCheck'
 import { csv, medName, PageHead, stockText, Table, Tabs } from './shared'
 
 const FORMS = ['TABLET', 'CAPSULE', 'SYRUP', 'INJECTION', 'OINTMENT', 'DROPS', 'OTHER'].map((f) => ({ value: f, label: f.charAt(0) + f.slice(1).toLowerCase() }))
-const GST = ['0', '5', '12', '18', '28'].map((g) => ({ value: g, label: `${g}%` }))
 const stockBadge = (m: Medicine) => (m.onHand === 0 ? 'bg-red-100 text-red-600' : m.onHand <= m.reorderLevel ? 'bg-amber-100 text-amber-700' : 'bg-brand-100 text-brand-700')
+
+const words = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => void }) {
   const qc = useQueryClient()
   const [f, setF] = useState({
     name: med?.name ?? '', genericName: med?.genericName ?? '', strength: med?.strength ?? '', form: med?.form ?? 'TABLET', unitLabel: med?.unitLabel ?? 'tablet',
-    price: med ? String(med.pricePaise / 100) : '', reorder: String(med?.reorderLevel ?? 20), gst: String(med?.gstPercent ?? 12),
-    packSize: String(med?.packSize ?? 1), packLabel: med?.packLabel ?? 'strip', barcode: med?.barcode ?? '', manufacturer: med?.manufacturer ?? '', hsn: med?.hsnCode ?? '', rack: med?.rack ?? '', schedule: med?.scheduleDrug ?? false, active: med?.active ?? true,
+    price: med ? String(med.pricePaise / 100) : '', reorder: String(med?.reorderLevel ?? 20),
+    packSize: String(med?.packSize ?? 1), packLabel: med?.packLabel ?? 'strip', barcode: med?.barcode ?? '', manufacturer: med?.manufacturer ?? '', hsn: med?.hsnCode ?? '', rack: med?.rack ?? '', active: med?.active ?? true,
   })
+  // New medicines start with nothing chosen: a guessed rate or schedule would go straight onto bills.
+  const saved = med ? treatmentOf(med) : ''
+  const [tax, setTax] = useState<Treatment>(saved)
+  const [schedule, setSchedule] = useState<ScheduleClass | ''>(med?.scheduleClass ?? '')
+  const goods = useGoodsTax()
+  const nil = goods.data?.nilMedicines.find((n) => ` ${words(`${f.name} ${f.genericName}`)} `.includes(` ${words(n)} `))
   const save = useMutation({
     mutationFn: () => {
       const body = {
         name: f.name, genericName: f.genericName || undefined, strength: f.strength || undefined, form: f.form, unitLabel: f.unitLabel, packSize: Math.max(1, Number(f.packSize) || 1), packLabel: f.packLabel || 'strip', pricePaise: Math.round(Number(f.price) * 100),
-        reorderLevel: Number(f.reorder), gstPercent: Number(f.gst), barcode: f.barcode || undefined, manufacturer: f.manufacturer || undefined, hsnCode: f.hsn || undefined, rack: f.rack || undefined, scheduleDrug: f.schedule,
+        reorderLevel: Number(f.reorder), ...(tax === saved ? {} : treatmentInput(tax)), barcode: f.barcode || undefined, manufacturer: f.manufacturer || undefined, hsnCode: f.hsn || undefined, rack: f.rack || undefined, scheduleClass: schedule === 'UNCLASSIFIED' || schedule === '' ? undefined : schedule,
       }
       return med ? api(`/medicines/${med.id}`, { method: 'PATCH', body: JSON.stringify({ ...body, active: f.active }) }) : api('/medicines', { method: 'POST', body: JSON.stringify(body) })
     },
@@ -47,17 +58,21 @@ function MedicineModal({ med, onClose }: { med: Medicine | null; onClose: () => 
           <Field label="Units in one pack"><input className={inputCls} inputMode="numeric" value={f.packSize} onChange={(e) => setF({ ...f, packSize: e.target.value.replace(/\D/g, '') })} placeholder="10 tablets to a strip" /></Field>
           <Field label="Pack is called"><input className={inputCls} value={f.packLabel} onChange={(e) => setF({ ...f, packLabel: e.target.value })} placeholder="strip" /></Field>
           <Field label="Price per unit (₹)"><input className={inputCls} inputMode="decimal" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value.replace(/[^\d.]/g, '') })} /></Field>
-          <Field label="GST included"><Select value={f.gst} onChange={(v) => setF({ ...f, gst: v })} options={GST} /></Field>
+          <Field label="GST included in the price"><Select value={tax} onChange={setTax} placeholder={goods.data ? 'Choose' : 'Loading rates…'} disabled={!goods.data} options={treatmentOptions(goods.data?.goodsRates ?? [], { goods: true, saved: saved || undefined, undecided: true })} /></Field>
           <Field label="Reorder at"><input className={inputCls} inputMode="numeric" value={f.reorder} onChange={(e) => setF({ ...f, reorder: e.target.value.replace(/\D/g, '') })} /></Field>
           <Field label="Barcode"><input className={inputCls} value={f.barcode} onChange={(e) => setF({ ...f, barcode: e.target.value.trim() })} placeholder="Scan or type" /></Field>
           <Field label="Manufacturer"><input className={inputCls} value={f.manufacturer} onChange={(e) => setF({ ...f, manufacturer: e.target.value })} /></Field>
-          <Field label="HSN code"><input className={inputCls} value={f.hsn} onChange={(e) => setF({ ...f, hsn: e.target.value })} /></Field>
+          <Field label="HSN code"><HsnInput value={f.hsn} onChange={(hsn) => setF({ ...f, hsn })} placeholder="30049099" /></Field>
           <Field label="Rack / shelf"><input className={inputCls} value={f.rack} onChange={(e) => setF({ ...f, rack: e.target.value })} /></Field>
         </div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.schedule} onChange={(e) => setF({ ...f, schedule: e.target.checked })} /> Schedule H drug (the counter must record the prescriber)</label>
+        {goods.error && <Load q={goods} what="The GST rates">{() => null}</Load>}
+        {!hsnReady(f.hsn) && <p className="text-xs text-red-600">{HSN_HINT}</p>}
+        {nil && tax !== 'NIL' && <Notice>{nil} is on the list of medicines with nil GST (Notification 10/2025-Central Tax (Rate)). If this is that medicine, choose “Nil rated”.</Notice>}
+        <Field label="Drug schedule, as printed on the label"><Select value={schedule} onChange={(v) => setSchedule(v)} placeholder="Choose from the label" options={schedule === 'UNCLASSIFIED' ? [{ value: 'UNCLASSIFIED', label: 'Scheduled, H or H1 not said' }, ...SCHEDULE_OPTIONS] : SCHEDULE_OPTIONS} /></Field>
+        <p className="text-xs text-muted">The counter asks for the prescriber on Schedule H, H1 and X. H1 sales go into their own register.</p>
         {med && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Active (sellable)</label>}
         {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!f.name || !f.price || save.isPending}>{med ? 'Save changes' : 'Add medicine'}</Button>
+        <Button type="submit" className="w-full" disabled={!f.name || !f.price || !tax || !schedule || !hsnReady(f.hsn) || save.isPending}>{med ? 'Save changes' : 'Add medicine'}</Button>
       </form>
     </Modal>
   )
@@ -136,35 +151,38 @@ function AlertsView() {
 export default function Inventory() {
   const { can } = useAuth()
   const [params, setParams] = useSearchParams()
-  const view = (params.get('view') ?? 'all') as 'all' | 'low' | 'alerts'
+  const view = (params.get('view') ?? 'all') as 'all' | 'low' | 'alerts' | 'tax'
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState<Medicine | 'new' | null>(null)
   const [stock, setStock] = useState<Medicine | null>(null)
   const [importing, setImporting] = useState(false)
-  const { data = [] } = useQuery({ queryKey: ['medicines', 'inventory', q, view], queryFn: () => api<Medicine[]>(`/medicines?all=1${q ? `&q=${encodeURIComponent(q)}` : ''}${view === 'low' ? '&low=1' : ''}`), enabled: view !== 'alerts' })
+  const list = useQuery({ queryKey: ['medicines', 'inventory', q, view], queryFn: () => api<Medicine[]>(`/medicines?all=1${q ? `&q=${encodeURIComponent(q)}` : ''}${view === 'low' ? '&low=1' : ''}`), enabled: view === 'all' || view === 'low' })
+  const data = list.data ?? []
+  const unsettled = data.filter((m) => m.active && m.taxIssues.some((i) => RATE_ISSUES.includes(i))).length
   return (
     <div>
       <PageHead title="Inventory" sub="Medicines, batches and expiry for the branch you are viewing">
-        <Tabs value={view} onChange={(v) => setParams(v === 'all' ? {} : { view: v })} tabs={[{ k: 'all', label: 'All medicines' }, { k: 'low', label: 'Low stock' }, { k: 'alerts', label: 'Expiry and alerts' }]} />
+        <Tabs value={view} onChange={(v) => setParams(v === 'all' ? {} : { view: v })} tabs={[{ k: 'all', label: 'All medicines' }, { k: 'low', label: 'Low stock' }, { k: 'alerts', label: 'Expiry and alerts' }, { k: 'tax', label: 'Tax check' }]} />
         {can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import</Button>}
         {can('pharmacy:write') && <Button onClick={() => setEditing('new')}><Plus size={18} /> Add medicine</Button>}
       </PageHead>
-      {view === 'alerts' ? <AlertsView /> : (
+      {view === 'alerts' ? <AlertsView /> : view === 'tax' ? <TaxCheck /> : (
         <>
+          {unsettled > 0 && <div className="mb-3"><Notice title={`${unsettled} ${unsettled === 1 ? 'medicine needs' : 'medicines need'} a GST rate`}>Bills carry the wrong GST, or none, until someone confirms it. <button className="font-semibold underline" onClick={() => setParams({ view: 'tax' })}>Open the tax check</button></Notice></div>}
           <div className="mb-3 flex items-center gap-3">
             <div className="flex flex-1 items-center gap-3 rounded-full border border-line bg-white px-5 py-3 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100"><Search size={17} className="text-muted" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, generic name or barcode" className="w-full bg-transparent text-sm outline-none" /></div>
-            <Button variant="ghost" onClick={() => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST %', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, m.gstPercent, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])}><Download size={16} /> CSV</Button>
+            <Button variant="ghost" onClick={() => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])}><Download size={16} /> CSV</Button>
           </div>
-          <Table head={['Medicine', 'Price', 'GST', 'Rack', 'Next expiry', 'In stock', '']} empty={data.length ? undefined : 'No medicines found.'}>
+          <Load q={list} what="The medicines">{() => <Table head={['Medicine', 'Price', 'GST', 'Rack', 'Next expiry', 'In stock', '']} empty={data.length ? undefined : 'No medicines found.'}>
             {data.map((m) => (
               <tr key={m.id} className={clsx('hover:bg-surface/60', !m.active && 'opacity-50')}>
-                <td className="px-4 py-3"><button className="text-left" onClick={() => setStock(m)}><span className="font-semibold">{medName(m)}</span>{m.scheduleDrug && <span className="ml-2 rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-600">Sch. H</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer, m.barcode].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></button></td>
-                <td className="px-4 py-3">{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} / {m.packLabel}</span>}</td><td className="px-4 py-3 text-muted">{m.gstPercent}%</td><td className="px-4 py-3 text-muted">{m.rack ?? '-'}</td><td className="px-4 py-3 text-muted">{m.nextExpiry ? fmtDate(m.nextExpiry) : '-'}</td>
-                <td className="px-4 py-3"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${stockBadge(m)}`}>{stockText(m)}</span></td>
+                <td className="px-4 py-3"><button className="text-left" onClick={() => setStock(m)}><span className="font-semibold">{medName(m)}</span>{scheduleBadge(m.scheduleClass) && <span className="ml-2 inline-block whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-600">{scheduleBadge(m.scheduleClass)}</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer, m.barcode].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></button></td>
+                <td className="px-4 py-3">{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} / {m.packLabel}</span>}</td><td className="px-4 py-3 text-muted">{taxText(m)}{m.taxIssues.filter((i) => RATE_ISSUES.includes(i)).map((i) => <span key={i} className="block text-xs font-semibold text-red-600">{ISSUE[i]}</span>)}</td><td className="px-4 py-3 text-muted">{m.rack ?? '-'}</td><td className="whitespace-nowrap px-4 py-3 text-muted">{m.nextExpiry ? fmtDate(m.nextExpiry) : '-'}</td>
+                <td className="px-4 py-3"><span className={`inline-block whitespace-nowrap rounded-full px-3 py-1 text-xs font-semibold ${stockBadge(m)}`}>{stockText(m)}</span></td>
                 <td className="px-3 py-3 text-right"><span className="inline-flex gap-1"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" onClick={() => setStock(m)}>Batches</Button>{can('pharmacy:write') && <button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Edit medicine" onClick={() => setEditing(m)}><Pencil size={15} /></button>}</span></td>
               </tr>
             ))}
-          </Table>
+          </Table>}</Load>
         </>
       )}
       {editing && <MedicineModal med={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}

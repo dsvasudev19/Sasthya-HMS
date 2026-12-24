@@ -18,6 +18,8 @@ import { httpError } from "../util";
 export { tenantView } from "../signIn";
 
 const perMinute = (max: number) => ({ max, timeWindow: "1 minute" });
+/** Signing in counts by address, and a whole hospital, or a mobile operator's customers, can share one. This is room for a change of shift; guessing is stopped by the counters per person and place in throttle.ts. */
+const shiftChange = perMinute(40);
 
 export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   const { db, secret, provider, devCodes } = d;
@@ -25,7 +27,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   const { staffSession, platformSession, afterPassword, checkPassword } = kit;
 
   // ── hospital staff: email (or phone) + password ──
-  app.post("/auth/login", { config: { care: "open", rateLimit: perMinute(12) } }, async (req, reply) => {
+  app.post("/auth/login", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const input = loginInput.parse(req.body);
     const contact = input.email ? { email: input.email } : { phone: input.phone! };
     const found = await checkPassword(req, contact, input.password);
@@ -52,7 +54,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   });
 
   // The second step, for hospital staff, for someone accepting an invitation, and for platform operators.
-  app.post("/auth/login/mfa", { config: { care: "open", rateLimit: perMinute(10) } }, async (req, reply) => {
+  app.post("/auth/login/mfa", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const { challenge, code } = z.object({ challenge: z.string().min(20).max(2000), code: z.string().trim().min(6).max(14) }).parse(req.body);
     const gone = () => reply.code(401).send({ error: "That sign-in has expired. Start again." });
     let t: Ticket;
@@ -172,7 +174,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   });
 
   // ── patients: phone OTP ──
-  app.post("/patient/otp/request", { config: { care: "open", rateLimit: { max: 8, timeWindow: "10 minutes" } } }, async (req, reply) => {
+  app.post("/patient/otp/request", { config: { care: "open", rateLimit: { max: 60, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const { phone } = otpRequestInput.parse(req.body);
     await limitCodeRequests(db, "otp", phone, req.ip);
     const code = generateOtp();
@@ -201,7 +203,7 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   app.decorate("consumeOtp", consumeOtp);
 
   // Shows the number is theirs, for the patient app only: this token never opens anything a hospital's staff can see, even on the same account.
-  app.post("/patient/otp/verify", { config: { care: "open", rateLimit: perMinute(12) } }, async (req, reply) => {
+  app.post("/patient/otp/verify", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const { phone, code } = otpVerifyInput.parse(req.body);
     if (!(await consumeOtp(phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
     const identity = await db.identity.upsert({ where: { phone }, update: {}, create: { phone } });
@@ -209,8 +211,9 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
     return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
   });
-  app.post("/patient/sign-out", { config: { care: "open" } }, async (req) => {
+  app.post("/patient/sign-out", { config: { care: "open" } }, async (req, reply) => {
     const user = await authenticate(req);
+    if (user && user.kind !== "patient") return reply.code(403).send({ error: "Forbidden" });
     if (user?.kind === "patient") await endSessions(db, { id: user.sid }, "signed_out");
     return { ok: true };
   });

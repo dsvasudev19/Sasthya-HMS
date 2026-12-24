@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { GST_STATES, gstinProblem, isHsn } from "@hms/billing-core/gst";
 
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);
 
@@ -135,6 +136,19 @@ export const patientBookingInput = z.object({
   reason: z.string().trim().max(300).optional(),
 });
 
+// ── GST ──
+export const taxCategorySchema = z.enum(["TAXABLE", "NIL", "EXEMPT", "UNSPECIFIED"]);
+/** Whether the rate is one in force is checked against the dated rules in the database; this is only the shape. */
+const gstRate = z.number().int().min(0).max(100);
+export const hsnSchema = z.string().trim().refine(isHsn, "An HSN or SAC code has 4, 6 or 8 digits");
+export const gstinSchema = z.string().trim().toUpperCase().superRefine((v, ctx) => { const problem = gstinProblem(v); if (problem) ctx.addIssue({ code: "custom", message: problem }); });
+const stateCode = z.string().refine((v) => v in GST_STATES, "Choose a State");
+/** An empty box clears the field. */
+const clearable = <T extends z.ZodType>(t: T) => t.or(z.literal("").transform(() => null)).nullable().optional();
+const taxChoice = { taxCategory: taxCategorySchema.optional(), gstPercent: gstRate.optional() };
+/** Who the bill is made out to, when it is a business, a large bill, or someone who asks for the details to be printed. */
+const billedTo = { customerGstin: gstinSchema.optional(), customerAddress: z.string().trim().max(300).optional(), customerState: stateCode.optional() };
+
 const paise = z.number().int().min(0).max(100_000_000);
 export const lineKindSchema = z.enum(["CONSULTATION", "CARD_ISSUE", "CARD_PLAN", "SERVICE", "MEDICINE", "LAB", "OTHER"]);
 
@@ -142,9 +156,12 @@ export const createInvoiceInput = z.object({
   patientId: z.string().uuid(),
   appointmentId: z.string().uuid().optional(),
   lines: z
-    .array(z.object({ kind: lineKindSchema.default("SERVICE"), description: z.string().trim().min(1).max(200), quantity: z.number().int().min(1).max(1000).default(1), unitPaise: paise }))
+    .array(z.object({ kind: lineKindSchema.default("SERVICE"), description: z.string().trim().min(1).max(200), quantity: z.number().int().min(1).max(1000).default(1), unitPaise: paise,
+      // From the price list: its tax treatment comes with it. Otherwise say it here, or leave it for the accountant.
+      feeItemId: z.string().uuid().optional(), ...taxChoice, hsnSac: hsnSchema.optional() }))
     .min(1)
     .max(30),
+  ...billedTo,
   discountPaise: paise.default(0),
   note: z.string().trim().max(300).optional(),
   // Optional immediate payment: omit amountPaise to pay the full total.
@@ -152,7 +169,6 @@ export const createInvoiceInput = z.object({
 });
 export const paymentInput = z.object({ amountPaise: paise.min(1), method: paymentMethodSchema, reference: z.string().trim().max(80).optional() });
 export const closingInput = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), countedCashPaise: paise, notes: z.string().trim().max(300).optional() });
-export const updateFeeInput = z.object({ pricePaise: paise });
 export const patientAdvanceInput = z.object({
   patientId: z.string().uuid(),
   amountPaise: paise.min(1),
@@ -219,22 +235,30 @@ export const interactionRulePatch = interactionRuleInput.partial().extend({ acti
 
 // ── pharmacy ──
 export const medicineFormSchema = z.enum(["TABLET", "CAPSULE", "SYRUP", "INJECTION", "OINTMENT", "DROPS", "OTHER"]);
-export const medicineInput = z.object({
+export const scheduleClassSchema = z.enum(["NONE", "H", "H1", "X"]);
+const medicineFields = z.object({
   name: z.string().trim().min(2).max(120),
   genericName: z.string().trim().max(120).optional(),
-  form: medicineFormSchema.default("TABLET"),
+  form: medicineFormSchema,
   strength: z.string().trim().max(40).optional(),
-  unitLabel: z.string().trim().min(1).max(20).default("tablet"),
-  packSize: z.number().int().min(1).max(10_000).default(1),
-  packLabel: z.string().trim().min(1).max(20).default("strip"),
+  unitLabel: z.string().trim().min(1).max(20),
+  packSize: z.number().int().min(1).max(10_000),
+  packLabel: z.string().trim().min(1).max(20),
   pricePaise: z.number().int().min(0).max(10_000_000),
-  reorderLevel: z.number().int().min(0).max(100_000).default(10),
-  gstPercent: z.union([z.literal(0), z.literal(5), z.literal(12), z.literal(18), z.literal(28)]).default(12),
+  reorderLevel: z.number().int().min(0).max(100_000),
+  // No default: a medicine without a rate is saved as "not chosen" and waits in the tax worklist.
+  ...taxChoice,
   barcode: z.string().trim().min(3).max(40).optional(),
   manufacturer: z.string().trim().max(80).optional(),
-  hsnCode: z.string().trim().max(12).optional(),
+  hsnCode: hsnSchema.optional(),
   rack: z.string().trim().max(30).optional(),
-  scheduleDrug: z.boolean().default(false),
+  scheduleClass: scheduleClassSchema.optional(),
+  /** Older screens and files only say yes or no. Yes means "H or H1, not said which". */
+  scheduleDrug: z.boolean().optional(),
+});
+export const medicineInput = medicineFields.extend({
+  form: medicineFormSchema.default("TABLET"), unitLabel: medicineFields.shape.unitLabel.default("tablet"), packSize: medicineFields.shape.packSize.default(1),
+  packLabel: medicineFields.shape.packLabel.default("strip"), reorderLevel: medicineFields.shape.reorderLevel.default(10),
 });
 export const documentKindSchema = z.enum(["PRESCRIPTION_SCAN", "LAB_REPORT", "IMAGING", "DISCHARGE_SUMMARY", "ID_PROOF", "CONSENT", "INSURANCE", "OTHER"]);
 export const documentFieldsInput = z.object({
@@ -287,12 +311,13 @@ export const medicineImportRow = z.object({
   unitLabel: z.string().trim().min(1).max(20).optional(),
   packSize: z.number().int().min(1).max(10_000).optional(),
   pricePaise: z.number().int().min(0).max(10_000_000),
-  gstPercent: z.union([z.literal(0), z.literal(5), z.literal(12), z.literal(18), z.literal(28)]).optional(),
+  ...taxChoice,
   barcode: z.string().trim().min(3).max(40).optional(),
   manufacturer: z.string().trim().max(80).optional(),
-  hsnCode: z.string().trim().max(12).optional(),
+  hsnCode: hsnSchema.optional(),
   rack: z.string().trim().max(30).optional(),
   reorderLevel: z.number().int().min(0).max(100_000).optional(),
+  scheduleClass: scheduleClassSchema.optional(),
   scheduleDrug: z.boolean().optional(),
   // Opening stock, all three or none.
   batchNo: z.string().trim().min(1).max(40).optional(),
@@ -302,7 +327,11 @@ export const medicineImportRow = z.object({
 });
 export const medicineImportInput = z.object({ rows: z.array(z.record(z.string(), z.unknown())).min(1).max(500), dryRun: z.boolean().default(false) });
 export const collectDuesInput = z.object({ amountPaise: z.number().int().min(1).max(100_000_000), method: z.enum(["CASH", "UPI", "CARD"]), reference: z.string().trim().max(80).optional() });
-export const medicinePatch = medicineInput.partial().extend({ active: z.boolean().optional() });
+// Only what is sent changes. (Built from the fields without defaults: a default here would quietly reset everything left out.)
+export const medicinePatch = medicineFields.partial().extend({ active: z.boolean().optional() });
+/** The worklist: one tax treatment for several medicines, chosen by a person. */
+export const medicineTaxInput = z.object({ ids: z.array(z.string().uuid()).min(1).max(200), ...taxChoice, hsnCode: hsnSchema.optional(), scheduleClass: scheduleClassSchema.optional() })
+  .refine((v) => v.taxCategory !== undefined || v.gstPercent !== undefined || v.hsnCode !== undefined || v.scheduleClass !== undefined, "Choose what to change");
 export const receiptInput = z.object({
   medicineId: z.string().uuid(),
   batchNo: z.string().trim().min(1).max(40),
@@ -316,12 +345,15 @@ export const adjustmentInput = z.object({
   reason: z.enum(["DAMAGE", "EXPIRED", "COUNT_CORRECTION"]),
   note: z.string().trim().max(200).optional(),
 });
+/** Rule 65 of the Drugs Rules 1945. Needed when a Schedule H, H1 or X medicine is sold against a prescription from outside this hospital. */
+const prescribedBy = { prescriber: z.string().trim().max(100).optional(), prescriberAddress: z.string().trim().max(300).optional(), prescriberRegNo: z.string().trim().max(40).optional() };
 export const dispenseInput = z.object({
   patientId: z.string().uuid(),
   consultationId: z.string().uuid().optional(),
   items: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(30),
   payment: z.object({ method: paymentMethodSchema }).optional(),
   acknowledgements: safetyAcknowledgements,
+  ...prescribedBy,
 });
 
 // ── lab ──
@@ -482,10 +514,27 @@ export const profileInput = z.object({
   legalName: z.string().trim().min(2).max(120),
   address: z.string().trim().max(300).optional().default(""),
   phone: z.string().trim().max(20).optional().default(""),
-  gstin: z.string().trim().toUpperCase().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "Enter a valid 15-character GSTIN").optional().or(z.literal("")).default(""),
+  gstin: gstinSchema.optional().or(z.literal("")).default(""),
   upiVpa: z.string().trim().regex(/^[\w.\-]{2,}@[A-Za-z]{2,}$/, "Enter a UPI id like name@bank").optional().or(z.literal("")).default(""),
   // Printed on pharmacy bills; a medical store must show it.
   drugLicence: z.string().trim().max(80).optional().default(""),
+  // Everything below is left as it is when a form does not send it.
+  /** REGISTERED needs the GSTIN. UNREGISTERED and COMPOSITION never charge tax. */
+  gstStatus: z.enum(["REGISTERED", "COMPOSITION", "UNREGISTERED"]).optional(),
+  stateCode: stateCode.optional(),
+  /** Digits of HSN the hospital must print: 4 up to Rs 5 crore turnover, 6 above it. */
+  hsnDigits: z.union([z.literal(4), z.literal(6)]).optional(),
+  eInvoiceDeclaration: z.boolean().optional(),
+  pharmacistName: z.string().trim().max(100).optional(),
+  pharmacistRegNo: z.string().trim().max(40).optional(),
+  /** Medicines sold to someone admitted that day: like any counter sale, or exempt as part of the treatment. */
+  inpatientMedicines: z.enum(["TAXED", "EXEMPT"]).optional(),
+  /** Tax on selling health cards and their plans. */
+  cardTax: z.object({ taxCategory: taxCategorySchema, gstPercent: gstRate, hsnSac: hsnSchema.or(z.literal("")) }).optional(),
+}).superRefine((v, ctx) => {
+  if (v.gstStatus === "UNREGISTERED" && v.gstin) ctx.addIssue({ code: "custom", path: ["gstStatus"], message: "A hospital with a GSTIN is registered" });
+  if ((v.gstStatus === "REGISTERED" || v.gstStatus === "COMPOSITION") && !v.gstin) ctx.addIssue({ code: "custom", path: ["gstin"], message: "Enter the GSTIN" });
+  if (v.gstin && v.stateCode && v.gstin.slice(0, 2) !== v.stateCode) ctx.addIssue({ code: "custom", path: ["stateCode"], message: "The State does not match the GSTIN" });
 });
 
 // ── branches, doctors, access control ──
@@ -494,6 +543,11 @@ export const branchInput = z.object({
   name: z.string().trim().min(2).max(100),
   address: z.string().trim().max(300).optional(),
   phone: z.string().trim().max(20).optional(),
+  /** Only when the branch has its own registration, for example in another State. */
+  gstin: clearable(gstinSchema),
+  drugLicence: clearable(z.string().trim().max(80)),
+  /** Starts the numbers of this branch's bills, e.g. SUN in SUN-T2627-00042. */
+  invoiceSeries: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, "1 to 3 letters or digits").optional(),
 });
 export const branchPatch = branchInput.partial().extend({ active: z.boolean().optional() });
 export const staffBranchesInput = z.object({ branchIds: z.array(z.string().uuid()).max(100) });
@@ -569,7 +623,8 @@ export const posSaleInput = z.object({
   patientId: z.string().uuid().optional(),
   customerName: z.string().trim().max(100).optional(),
   customerPhone: z.string().trim().max(15).optional(),
-  prescriber: z.string().trim().max(100).optional(),
+  ...prescribedBy,
+  ...billedTo,
   consultationId: z.string().uuid().optional(),
   items: z.array(z.object({ medicineId: z.string().uuid(), qty: z.number().int().min(1).max(10_000) })).min(1).max(60),
   discountPercent: z.number().min(0).max(100).optional(),
@@ -585,7 +640,7 @@ export const saleReturnInput = z.object({
   reason: z.string().trim().min(3).max(200),
   refundMethod: paymentMethodSchema,
 });
-export const supplierInput = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20).optional(), gstin: z.string().trim().max(15).optional(), address: z.string().trim().max(300).optional() });
+export const supplierInput = z.object({ name: z.string().trim().min(2).max(100), phone: z.string().trim().max(20).optional(), gstin: gstinSchema.optional(), address: z.string().trim().max(300).optional() });
 export const supplierPatch = supplierInput.partial().extend({ active: z.boolean().optional() });
 export const purchaseOrderInput = z.object({
   supplierId: z.string().uuid(),
@@ -601,7 +656,9 @@ export const goodsReceiptInput = z.object({
   billDate: ymdSchema.refine((d) => d <= istDate(), "The supplier's bill cannot be dated in the future").refine((d) => d >= addDaysTo(istDate(), -366), "The supplier's bill is more than a year old. Check the date.").optional(),
   /** More than was ordered has arrived, within the allowed margin, and the person receiving it has seen that. */
   acceptExtra: z.boolean().default(false),
-  lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money })).min(1).max(100),
+  lines: z.array(z.object({ medicineId: z.string().uuid(), batchNo: z.string().trim().min(1).max(40), expiryDate, qty: z.number().int().min(1).max(1_000_000), costPaise: money,
+    // As printed on the supplier's bill; the cost per unit includes the tax.
+    gstPercent: gstRate.optional(), hsnCode: hsnSchema.optional() })).min(1).max(100),
   payment: z.object({ method: paymentMethodSchema, amountPaise: money.min(1), reference: z.string().trim().max(80).optional() }).optional(),
 });
 export const supplierPaymentInput = z.object({ amountPaise: money.min(1), method: paymentMethodSchema, reference: z.string().trim().max(80).optional(), grnId: z.string().uuid().optional() });
@@ -611,8 +668,8 @@ export const transferInput = z.object({ toBranchId: z.string().uuid(), items: z.
 export const FEE_CATEGORIES = { CONSULTATION: "Consultation", EMERGENCY: "Emergency", THEATRE: "Operation theatre", WARD: "Ward and nursing", PROCEDURE: "Procedure", CONSUMABLE: "Consumable", OTHER: "Other" } as const;
 export type FeeCategory = keyof typeof FEE_CATEGORIES;
 const feeCategory = z.enum(Object.keys(FEE_CATEGORIES) as [FeeCategory, ...FeeCategory[]]);
-export const feeItemInput = z.object({ name: z.string().trim().min(2).max(120), category: feeCategory.default("OTHER"), pricePaise: paise });
-export const feeItemPatch = z.object({ name: z.string().trim().min(2).max(120).optional(), category: feeCategory.optional(), pricePaise: paise.optional(), active: z.boolean().optional() });
+export const feeItemInput = z.object({ name: z.string().trim().min(2).max(120), category: feeCategory.default("OTHER"), pricePaise: paise, ...taxChoice, sacCode: hsnSchema.optional() });
+export const feeItemPatch = z.object({ name: z.string().trim().min(2).max(120).optional(), category: feeCategory.optional(), pricePaise: paise.optional(), active: z.boolean().optional(), ...taxChoice, sacCode: clearable(hsnSchema) });
 /** One thing done: from the price list, or in words with its own price (which needs the billing permission). */
 const chargeLine = z.object({
   feeItemId: z.string().uuid().optional(),
@@ -633,3 +690,29 @@ export const noChargeField = noChargeReason.optional();
 export const chargeQuantityInput = z.object({ quantity: z.number().int().min(1).max(1000) });
 export const billCareInput = z.object({ items: optionalCharges, payment: z.object({ method: paymentMethodSchema, amountPaise: paise.min(1).optional(), reference: z.string().trim().max(80).optional() }).optional() });
 export const chargeSettingsInput = z.object({ teleBillAt: z.enum(["BOOKING", "START"]) });
+// ── GST rules and the operator's own details ──
+export const gstRuleInput = z.object({
+  kind: z.enum(["GOODS_RATE", "SERVICE_RATE", "ROOM_RENT", "NIL_MEDICINE"]),
+  label: z.string().trim().min(2).max(200),
+  ratePercent: z.number().int().min(1).max(100).optional(),
+  thresholdPaise: paise.optional(),
+  exemptWardKinds: z.array(z.string().trim().max(20)).max(10).default([]),
+  effectiveFrom: ymd,
+  effectiveTo: ymd.optional(),
+  source: z.string().trim().min(10, "Name the notification, with its number and date").max(500),
+  sourceUrl: z.string().trim().url().max(500).optional(),
+}).superRefine((v, ctx) => {
+  if ((v.kind === "NIL_MEDICINE") === (v.ratePercent !== undefined)) ctx.addIssue({ code: "custom", path: ["ratePercent"], message: v.kind === "NIL_MEDICINE" ? "An exempt medicine has no rate" : "Enter the rate" });
+  if ((v.kind === "ROOM_RENT") !== (v.thresholdPaise !== undefined)) ctx.addIssue({ code: "custom", path: ["thresholdPaise"], message: v.kind === "ROOM_RENT" ? "Enter the limit per day" : "Only the room rule has a limit" });
+  if (v.effectiveTo && v.effectiveTo < v.effectiveFrom) ctx.addIssue({ code: "custom", path: ["effectiveTo"], message: "The last day is before the first" });
+});
+export const gstRuleEndInput = z.object({ effectiveTo: ymd });
+export const operatorProfileInput = z.object({
+  legalName: z.string().trim().min(3).max(150), address: z.string().trim().min(5).max(300), stateCode,
+  gstin: clearable(gstinSchema), sacCode: clearable(hsnSchema), gstPercent: z.number().int().min(1).max(100).nullable().optional(),
+  email: clearable(z.string().trim().email().max(120)), phone: clearable(z.string().trim().max(20)), invoiceSeries: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, "1 to 3 letters or digits").default("SWA"),
+}).superRefine((v, ctx) => {
+  if (v.gstin && v.gstin.slice(0, 2) !== v.stateCode) ctx.addIssue({ code: "custom", path: ["stateCode"], message: "The State does not match the GSTIN" });
+  if (!!v.gstin !== !!v.gstPercent) ctx.addIssue({ code: "custom", path: ["gstPercent"], message: v.gstin ? "Enter the GST rate" : "Without a GSTIN no GST can be charged" });
+  if (v.gstin && !v.sacCode) ctx.addIssue({ code: "custom", path: ["sacCode"], message: "Enter the service code (SAC)" });
+});

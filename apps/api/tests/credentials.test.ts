@@ -272,7 +272,7 @@ describe("limits on guessing", () => {
     const strict = await buildApp(appDb, { jwtSecret: APP_SECRET, provider, store: testStore, logger: false, systemLog: false });
     for (const [url, body] of [["/auth/platform/login", { phone: phone(), password: "x" }], ["/auth/login/mfa", { challenge: "x".repeat(30), code: "123456" }], ["/patient/otp/verify", { phone: phone(), code: "123456" }], ["/auth/change-password", {}], ["/auth/password/forgot/confirm", {}], ["/auth/invites/accept", {}], ["/auth/password/link/use", {}]] as const) {
       const seen = new Set<number>();
-      for (let i = 0; i < 14; i++) seen.add((await strict.inject({ method: "POST", url, payload: body, remoteAddress: "10.1.1.1" })).statusCode);
+      for (let i = 0; i < 44 && !seen.has(429); i++) seen.add((await strict.inject({ method: "POST", url, payload: body, remoteAddress: "10.1.1.1" })).statusCode);
       assert.ok(seen.has(429), url);
     }
     let refreshes = 0; for (let i = 0; i < 125; i++) if ((await strict.inject({ method: "POST", url: "/auth/refresh", payload: { refreshToken: "x" }, remoteAddress: "10.1.1.2" })).statusCode === 429) refreshes++;

@@ -41,23 +41,24 @@ export default function PatientImport({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null)
   const [preview, setPreview] = useState<Outcome | null>(null)
   const [done, setDone] = useState<Outcome | null>(null)
-  const send = async (dryRun: boolean) => {
+  // The rows come as an argument: right after a file is chosen, the state still holds the previous one.
+  const send = async (rows: Row[], dryRun: boolean) => {
     const t: Outcome = { created: 0, duplicates: 0, errors: [] }
-    for (let i = 0; i < rows!.length; i += 200) {
-      const r = await api<Outcome>('/patients/import', { method: 'POST', body: JSON.stringify({ rows: rows!.slice(i, i + 200), dryRun }) })
+    for (let i = 0; i < rows.length; i += 200) {
+      const r = await api<Outcome>('/patients/import', { method: 'POST', body: JSON.stringify({ rows: rows.slice(i, i + 200), dryRun }) })
       t.created += r.created; t.duplicates += r.duplicates; t.errors.push(...r.errors.map((e) => ({ ...e, row: e.row + i })))
     }
     return t
   }
-  const check = useMutation({ mutationFn: () => send(true), onSuccess: setPreview })
-  const run = useMutation({ mutationFn: () => send(false), onSuccess: (r) => { setDone(r); for (const k of ['patients', 'setup', 'overview']) qc.invalidateQueries({ queryKey: [k] }) } })
+  const check = useMutation({ mutationFn: (r: Row[]) => send(r, true), onSuccess: setPreview })
+  const run = useMutation({ mutationFn: () => send(rows!, false), onSuccess: (r) => { setDone(r); for (const k of ['patients', 'setup', 'overview']) qc.invalidateQueries({ queryKey: [k] }) } })
   const load = async (f?: File) => {
     if (!f) return
     setErr(null); setPreview(null); setName(f.name)
     try {
       const t = parseCsv(await f.text()); if (t.length < 2) throw new Error('The file has no rows under the header.')
       const r = toRows(t); if (!r.some((x) => x['fullName'])) throw new Error('No name column found. Download the template to see the columns.')
-      setRows(r); check.mutate()
+      setRows(r); check.mutate(r)
     } catch (e) { setErr((e as Error).message); setRows(null) }
   }
   if (done) return <Modal title="Import finished" onClose={onClose}><div className="space-y-3 text-sm"><p className="rounded-xl bg-brand-50 px-4 py-3 font-semibold text-brand-800">{done.created} patients added{done.duplicates ? `, ${done.duplicates} already on record` : ''}.</p>{done.errors.length > 0 && <p className="text-amber-700">{done.errors.length} rows were skipped.</p>}<Button className="w-full" onClick={onClose}>Done</Button></div></Modal>

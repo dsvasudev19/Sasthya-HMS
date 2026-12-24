@@ -288,11 +288,11 @@ void pharmId; void cleanupIdentities;
 
 describe("pharmacy bills", () => {
   it("prints a GST tax invoice and a thermal receipt with batch, expiry and the tax split, for the counter without billing access", async () => {
-    await call(owner, "PUT", "/settings/profile", { legalName: "Test Medicals", address: "1 Main Road", phone: "9000011111", gstin: "29ABCDE1234F1Z5", drugLicence: "KA-B1-12345" });
-    const m = (await call(pharm, "POST", "/medicines", { name: "Bill Tab", strength: "10 mg", pricePaise: 11_200, gstPercent: 12, hsnCode: "30049099", manufacturer: "Acme Pharma", reorderLevel: 1 })).body as { id: string };
+    await call(owner, "PUT", "/settings/profile", { legalName: "Test Medicals", address: "1 Main Road", phone: "9000011111", gstin: "29ABCDE1234F1ZW", drugLicence: "KA-B1-12345" });
+    const m = (await call(pharm, "POST", "/medicines", { name: "Bill Tab", strength: "10 mg", pricePaise: 10_500, gstPercent: 5, hsnCode: "30049099", manufacturer: "Acme Pharma", reorderLevel: 1 })).body as { id: string };
     await call(pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "BILL1", expiryDate: day(300), qty: 10 });
     await call(pharm, "POST", "/pos/shifts/open", { openingCashPaise: 0 });
-    const sale = (await call(pharm, "POST", "/pos/sales", { customerName: "Bill Customer", items: [{ medicineId: m.id, qty: 2 }], payments: [{ method: "CASH", amountPaise: 22_400 }] })).body;
+    const sale = (await call(pharm, "POST", "/pos/sales", { customerName: "Bill Customer", items: [{ medicineId: m.id, qty: 2 }], payments: [{ method: "CASH", amountPaise: 21_000 }] })).body;
     const thermal = await app.inject({ method: "GET", url: `/pos/sales/${sale.saleId}/receipt.pdf?format=thermal`, headers: auth(pharm) });
     assert.equal(thermal.statusCode, 200);
     assert.equal(thermal.rawPayload.subarray(0, 4).toString(), "%PDF");
@@ -308,7 +308,7 @@ describe("pharmacy bills", () => {
   });
 
   it("writes amounts in words the Indian way", async () => {
-    const { rupeesInWords } = await import("../src/pdf");
+    const { rupeesInWords } = await import("../src/taxPdf");
     assert.equal(rupeesInWords(0), "Rupees zero only");
     assert.equal(rupeesInWords(123_456), "Rupees one thousand two hundred thirty four and fifty six paise only");
     assert.equal(rupeesInWords(12_500_000), "Rupees one lakh twenty five thousand only");

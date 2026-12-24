@@ -47,10 +47,10 @@ const ROUTES: Record<string, string> = {
   "documents:write": "POST /patients/:id/documents, PATCH /documents/:id, DELETE /documents/:id",
   "cards:read": "GET /card-plans, GET /cards, GET /cards/lookup, GET /cards/:id",
   "cards:write": "POST /cards, POST /cards/:id/renew, POST /cards/:id/members",
-  "billing:read": "GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled",
+  "billing:read": "GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled, GET /billing/tax-setup, GET /credit-notes, GET /credit-notes/:id/pdf",
   "billing:write": "POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge",
   "billing:refund": "POST /invoices/:id/refunds",
-  "billing:close": "PATCH /fee-items/:id, POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive",
+  "billing:close": "POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive",
   "billing:read|er:treat|ot:write|ipd:write": "GET /charge-items",
   "er:read": "GET /er/board, GET /er/visits, GET /er/visits/:id, GET /er/metrics",
   "er:write": "POST /er/visits",
@@ -75,12 +75,12 @@ const ROUTES: Record<string, string> = {
   "lab:write": "POST /lab/orders, POST /lab/orders/:id/collect, POST /lab/orders/:id/sample-reject, PUT /lab/orders/:id/results, POST /lab/orders/:id/cancel",
   "lab:verify": "POST /lab/orders/:id/release, POST /lab/orders/:id/amend",
   "lab:catalogue": "POST /lab/tests, PATCH /lab/tests/:id, PUT /lab/tests/:id/ranges",
-  "pharmacy:read": "GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard",
-  "pharmacy:write": "POST /medicines, PATCH /medicines/:id, POST /pharmacy/receipts, POST /pharmacy/adjustments, POST /medicines/import",
+  "pharmacy:read": "GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard, GET /tax/options, GET /pharmacy/tax-check",
+  "pharmacy:write": "POST /medicines, PATCH /medicines/:id, POST /pharmacy/receipts, POST /pharmacy/adjustments, POST /medicines/import, POST /pharmacy/tax-check",
   "pharmacy:pos": "POST /pharmacy/dispense, GET /pos/shift, POST /pos/shifts/open, POST /pos/shifts/:id/close, POST /pos/sales, GET /pos/sales, GET /pos/sales/:id/receipt.pdf, GET /pos/sales/:id, GET /pharmacy/receivables, GET /pharmacy/receivables/:patientId, POST /pharmacy/receivables/:patientId/collect, POST /pos/safety-check",
-  "pharmacy:returns": "POST /pos/returns, GET /pos/returns",
+  "pharmacy:returns": "POST /pos/returns, GET /pos/returns, GET /pos/returns/:id/credit-note.pdf",
   "pharmacy:transfer": "POST /pharmacy/transfers",
-  "pharmacy:reports": "GET /pos/shifts, GET /pharmacy/reports/sales, GET /pharmacy/reports/stock-value, GET /pharmacy/reports/expiry",
+  "pharmacy:reports": "GET /pos/shifts, GET /pharmacy/reports/sales, GET /pharmacy/reports/stock-value, GET /pharmacy/reports/expiry, GET /pharmacy/registers",
   "pharmacy:purchase": "GET /suppliers, POST /suppliers, PATCH /suppliers/:id, GET /suppliers/:id/ledger, POST /suppliers/:id/payments, GET /purchase-orders, GET /purchase-orders/:id, POST /purchase-orders, POST /purchase-orders/:id/order, POST /purchase-orders/:id/cancel, POST /purchase-orders/:id/close, GET /pharmacy/reorder-suggestions, GET /goods-receipts, POST /goods-receipts",
   "insurance:read": "GET /insurance/payers, GET /patients/:id/policies, GET /insurance/claims, GET /insurance/summary, GET /insurance/claims/:id",
   "insurance:write": "POST /patients/:id/policies, POST /insurance/claims, POST /insurance/claims/:id/act",
@@ -93,7 +93,7 @@ const ROUTES: Record<string, string> = {
   "payouts:manage": "PUT /payouts/shares, POST /payouts/approve, POST /payouts/:id/pay",
   "settings:write": "PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config",
   "abdm:read": "GET /abdm/facility-config",
-  "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
+  "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, POST /team/invites/:id/renew, DELETE /team/invites/:id, PUT /team/:id/paused, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
   "roles:manage": "POST /roles, PATCH /roles/:id, DELETE /roles/:id, POST /team/:id/overrides, DELETE /team/:id/overrides/:oid",
   "policies:manage": "GET /policies, POST /policies, PUT /policies/:id, DELETE /policies/:id, POST /policies/simulate",
   "security:manage": "GET /security/policy, PUT /security/policy, POST /security/mfa/:identityId/reset",
@@ -105,10 +105,11 @@ const ROUTES: Record<string, string> = {
   "executive:read": "GET /analytics/executive",
   "feedback:read": "GET /feedback",
   "exports:read": "GET /exports/reports, GET /exports/:report",
+  "exports:read & billing:read": "GET /exports/gst-summary",
   "exports:read & branches:all": "GET /exports/schedules/list, POST /exports/schedules, DELETE /exports/schedules/:id, POST /exports/schedules/:id/run, GET /exports/runs, GET /exports/runs/:id/download",
 };
 /** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
-const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
+const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
 
 const table = Object.entries(ROUTES).flatMap(([needs, list]) => list.split(", ").map((route) => ({ route, needs })));
 /** The roles that meet "a|b & c". */

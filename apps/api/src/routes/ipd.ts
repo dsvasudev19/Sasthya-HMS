@@ -5,12 +5,14 @@ import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { ymdSchema } from "@hms/contracts";
 import { hasPermission, inScope, may, need } from "../authz";
-import { createInvoice } from "../billing";
+import { createInvoice, feeTax, type LineInput } from "../billing";
 import { admissionCare } from "../care";
 import { featureGate } from "../gates";
 import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { inUse, noteView } from "../patients";
 import { dischargeSummaryPdf } from "../pdf";
+import { SAC, roomRentTax } from "@hms/billing-core";
+import { gstRules } from "../tax";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -143,7 +145,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       const seq = await nextSeq(tx, tenantId, `admission:${year}`);
       const adm = await tx.admission.create({ data: { tenantId, branchId: bed.ward.branchId, patientId: input.patientId, bedId: bed.id, doctorId: input.doctorId, admissionNo: `ADM-${year}-${String(seq).padStart(5, "0")}`, reason: input.reason, provisionalDiagnosis: input.provisionalDiagnosis, expectedDischargeOn: input.expectedDischargeOn ? new Date(input.expectedDischargeOn) : undefined, createdBy: staff(req).sub } })
         .catch((e) => conflict(e, "This patient is already admitted"));
-      await tx.bedStay.create({ data: { tenantId, admissionId: adm.id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, dailyRatePaise: bed.ward.dailyRatePaise } });
+      await tx.bedStay.create({ data: { tenantId, admissionId: adm.id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, wardKind: bed.ward.kind, dailyRatePaise: bed.ward.dailyRatePaise } });
       await audit(tx, tenantId, staff(req).sub, "ipd.admit", adm.id, { admissionNo: adm.admissionNo, bed: bed.code });
       return adm;
     });
@@ -211,7 +213,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       const now = new Date();
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });
-      await tx.bedStay.create({ data: { tenantId, admissionId: id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, dailyRatePaise: bed.ward.dailyRatePaise, fromAt: now } });
+      await tx.bedStay.create({ data: { tenantId, admissionId: id, bedId: bed.id, wardName: bed.ward.name, bedCode: bed.code, wardKind: bed.ward.kind, dailyRatePaise: bed.ward.dailyRatePaise, fromAt: now } });
       await tx.admissionNote.create({ data: { tenantId, admissionId: id, kind: "NOTE", text: `Moved to ${bed.ward.name}, bed ${bed.code}. ${input.reason}`, authorId: staff(req).sub } });
       await audit(tx, tenantId, staff(req).sub, "ipd.transfer", id, { to: bed.code, reason: input.reason });
       return tx.admission.update({ where: { id }, data: { bedId: bed.id } });
@@ -223,7 +225,8 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
     const { id } = idParam.parse(req.params);
     const input = z.object({
       type: z.enum(["RECOVERED", "REFERRED", "LAMA", "ABSCONDED", "DEATH"]), summary,
-      extraCharges: z.array(z.object({ description: z.string().trim().min(2).max(120), amountPaise: z.number().int().min(1).max(100_000_000) })).max(20).default([]),
+      extraCharges: z.array(z.object({ description: z.string().trim().min(2).max(120), amountPaise: z.number().int().min(1).max(100_000_000), feeItemId: z.string().uuid().optional() })).max(20).default([]),
+      customerAddress: z.string().trim().max(300).optional(),
       discountPaise: z.number().int().min(0).default(0), payment: z.object({ method: z.enum(["CASH", "UPI", "CARD"]), amountPaise: z.number().int().min(1).optional(), reference: z.string().trim().max(60).optional() }).optional(),
     }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -234,9 +237,17 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
       if (a.status !== "ADMITTED") throw httpError(409, "This patient has already been discharged");
       const now = new Date();
       await tx.bedStay.updateMany({ where: { admissionId: id, toAt: null }, data: { toAt: now } });
-      const lines = a.stays.map((s) => ({ s, days: stayDays(s.fromAt, s.toAt ?? now) })).map(({ s, days }) => ({ kind: "SERVICE" as const, description: `${s.wardName}, bed ${s.bedCode}: ${days} day${days > 1 ? "s" : ""}`, quantity: days, unitPaise: s.dailyRatePaise }))
-        .filter((l) => l.unitPaise > 0).concat(input.extraCharges.map((c) => ({ kind: "SERVICE" as const, description: c.description, quantity: 1, unitPaise: c.amountPaise })));
-      const invoice = lines.length ? await createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: a.branch, patientId: a.patientId, source: "IPD", lines, discountPaise: input.discountPaise, note: `Inpatient stay ${a.admissionNo}`, createdBy: staff(req).sub, payment: input.payment }) : null;
+      // Each stay is judged on its own room and rate, so a move out of intensive care starts a new line (rate rule: platform.gst_rules, ROOM_RENT).
+      const rules = await gstRules(tx);
+      const fees = await tx.feeItem.findMany({ where: { id: { in: input.extraCharges.flatMap((c) => c.feeItemId ?? []) } } });
+      if (input.extraCharges.some((c) => c.feeItemId && !fees.some((f) => f.id === c.feeItemId))) throw httpError(404, "Price list item not found");
+      const room = (s: (typeof a.stays)[number]) => { const { category, ...t } = roomRentTax(rules, { wardKind: s.wardKind, dailyRatePaise: s.dailyRatePaise, on: now }); return { taxCategory: category, ...t, unitLabel: "day" }; };
+      // Charges of the treatment itself are exempt with it (CBIC Circular 32/06/2018-GST); one taken from the price list keeps the treatment set there.
+      const extra = (c: { feeItemId?: string }) => ({ taxCategory: "EXEMPT" as const, gstPercent: 0, hsnSac: SAC.INPATIENT, ...feeTax(fees.find((f) => f.id === c.feeItemId)) });
+      const lines: LineInput[] = a.stays.map((s) => ({ s, days: stayDays(s.fromAt, s.toAt ?? now) })).map(({ s, days }) => ({ kind: "SERVICE" as const, description: `${s.wardName}, bed ${s.bedCode}: ${days} day${days > 1 ? "s" : ""}`, quantity: days, unitPaise: s.dailyRatePaise, ...room(s) }))
+        .filter((l) => l.unitPaise > 0);
+      lines.push(...input.extraCharges.map((c): LineInput => ({ kind: "SERVICE" as const, description: c.description, quantity: 1, unitPaise: c.amountPaise, ...extra(c) })));
+      const invoice = lines.length ? await createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: a.branch, patientId: a.patientId, source: "IPD", lines, customerAddress: input.customerAddress, discountPaise: input.discountPaise, note: `Inpatient stay ${a.admissionNo}`, createdBy: staff(req).sub, payment: input.payment }) : null;
       if (a.bedId) await tx.bed.update({ where: { id: a.bedId }, data: { status: "CLEANING" } });
       const done = await tx.admission.update({ where: { id }, data: { status: "DISCHARGED", dischargedAt: now, dischargeType: input.type, dischargedBy: staff(req).sub, summary: input.summary as never, invoiceId: invoice?.id } });
       await audit(tx, tenantId, staff(req).sub, "ipd.discharge", id, { type: input.type, billedPaise: invoice?.totalPaise ?? 0 });

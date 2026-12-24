@@ -4,12 +4,14 @@ import { goodsReceiptInput, purchaseCloseInput, purchaseOrderInput, supplierInpu
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope } from "../authz";
 import { featureGate } from "../gates";
-import { istYear, staff, staffGuard } from "../guards";
-import { receiveBatch, stockTotals } from "../stock";
+import { staff, staffGuard } from "../guards";
+import { receiveBatch, startOfToday, stockTotals } from "../stock";
+import { gstRules } from "../tax";
+import { financialYear, inForce } from "@hms/billing-core";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const year = istYear;
+const year = () => financialYear(new Date());
 const pad = (n: number) => String(n).padStart(5, "0");
 
 /** Suppliers round up to a full carton or add a free strip in ten. Beyond this share of the order it is more likely a mistake in counting or typing. */
@@ -208,6 +210,11 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
         if (extra.length && !input.acceptExtra) throw httpError(409, `More has arrived than was ordered: ${extra.map((e) => `${e.name} ${e.arriving} for ${e.pending} due`).join(", ")}. Confirm to accept it.`, { code: "CONFIRM_EXTRA", extra });
       }
 
+      // The rate must have been in force on the date of the supplier's bill, so an old bill can still show an old rate.
+      const billed = input.billDate ? new Date(`${input.billDate}T00:00:00+05:30`) : new Date();
+      const rates = new Set(inForce(await gstRules(tx), billed).filter((r) => r.kind === "GOODS_RATE").map((r) => r.ratePercent));
+      const odd = input.lines.find((l) => l.gstPercent && !rates.has(l.gstPercent));
+      if (odd) throw httpError(400, `${odd.gstPercent}% GST was not a rate in force on the bill's date. Check batch ${odd.batchNo}.`);
       const total = input.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
       authorize(req, "pharmacy:purchase", { amountPaise: total });
       if (input.payment && input.payment.amountPaise > total) throw httpError(400, "The payment is more than the bill");
@@ -217,7 +224,7 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
       });
       for (const l of input.lines) {
         const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, by: staff(req).sub, refType: "grn", refId: g.id });
-        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise } });
+        await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, gstPercent: l.gstPercent, hsnCode: l.hsnCode } });
       }
       if (po) {
         for (const medicineId of ids) await tx.purchaseOrderLine.update({ where: { id: po.lines.find((l) => l.medicineId === medicineId)!.id }, data: { receivedQty: { increment: input.lines.filter((l) => l.medicineId === medicineId).reduce((a, l) => a + l.qty, 0) } } });

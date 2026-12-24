@@ -7,6 +7,7 @@ import { recordPayment } from "../billing";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday } from "../stock";
+import { medicineTax } from "./pharmacy";
 import { httpError } from "../util";
 
 const UUID = /^[0-9a-f-]{36}$/;
@@ -20,7 +21,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
     const { rows, dryRun } = medicineImportInput.parse(req.body);
     const tenantId = staff(req).tid;
     if (!UUID.test(tenantId)) throw httpError(400, "Bad tenant");
-    const result = { created: 0, updated: 0, stockAdded: 0, errors: [] as { row: number; name?: string; message: string }[] };
+    const result = { created: 0, updated: 0, stockAdded: 0, withoutRate: 0, errors: [] as { row: number; name?: string; message: string }[] };
     await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
       const today = startOfToday();
@@ -33,11 +34,14 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
         const stock = [r.batchNo, r.expiryDate, r.qty].filter((x) => x !== undefined).length;
         if (stock !== 0 && stock !== 3) { fail("Opening stock needs batch number, expiry date and quantity together"); continue; }
         if (r.expiryDate && new Date(`${r.expiryDate}T00:00:00Z`) <= today) { fail("The batch is already expired"); continue; }
-        const { batchNo, expiryDate, qty, costPaise, ...med } = r;
+        const { batchNo, expiryDate, qty, costPaise, ...sent } = r;
         try {
           // A savepoint per row: one failing insert must not abort the whole transaction.
           await tx.$executeRaw`SAVEPOINT row_import`;
+          // An ended GST rate is refused row by row. A row without a rate is taken in and waits in the tax worklist.
+          const med = { ...sent, ...(await medicineTax(tx, sent, staff(req).sub)) };
           const existing = (med.barcode ? await tx.medicine.findFirst({ where: { barcode: med.barcode } }) : null) ?? (await tx.medicine.findFirst({ where: { name: { equals: med.name, mode: "insensitive" }, strength: med.strength ?? null } }));
+          if (!existing && med.taxCategory === undefined) result.withoutRate++;
           let id: string;
           const key = med.barcode ?? `${med.name.toLowerCase()}|${med.strength ?? ""}`;
           if (!existing && dryRun && (pending.has(key) || (med.barcode && pending.has(`${med.name.toLowerCase()}|${med.strength ?? ""}`)))) { result.updated++; id = ""; }
