@@ -1,0 +1,16 @@
+{
+  "name": "@hms/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "e2e": "node run.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^20.19.43",
+    "axe-core": "4.14.1",
+    "typescript": "^7.0.2"
+  }
+}
