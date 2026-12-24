@@ -43,7 +43,7 @@ await Promise.all(Array.from({ length: lanes }, async (_, n) => {
 console.log(`\nAPI: ${pass} passed, ${fail} failed in ${((Date.now() - t0) / 1000).toFixed(0)} s. Full reports are in ${path.relative(root, logs)}`);
 let code = failed.length ? 1 : 0;
 if (!asked.length && part === 1) {
-  const p = spawn("pnpm", ["-r", "--if-present", "--filter", "./packages/*", "--filter", "@hms/web-admin", "test"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
+  const p = spawn("pnpm", ["-r", "--if-present", "--filter", "./packages/*", "--filter", "@hms/web-admin", "--filter", "@hms/lab-gateway", "test"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
   if (await new Promise((r) => p.on("close", r))) { code = 1; console.log("\nPackage tests failed"); }
   const b = spawn(process.execPath, ["--test", "infra/backup/backup.test.mjs"], { cwd: root, stdio: "inherit" });
   if (await new Promise((r) => b.on("close", r))) { code = 1; console.log("\nBackup tests failed"); }

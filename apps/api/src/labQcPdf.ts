@@ -12,14 +12,14 @@ export function qcReportPdf(o: { head: Letterhead; month: string; sheets: (QcShe
   const title = new Date(`${o.month}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }), d = new Letter(o.head, "Laboratory quality control", null, [title]);
   if (!o.sheets.length) d.para("No control was measured in this month.");
   else {
-    d.table([cell("Test and analyser", 130), cell("Control, lot", 110), cell("Target mean, SD", 80), cell("Values", 40, true), cell("Mean", 45, true), cell("SD", 45, true), cell("CV %", 40, true), cell("Warnings", 45, true), cell("Failed", 40, true)],
+    d.table([cell("Test and analyser", 125), cell("Control, lot", 105), cell("Target mean, SD", 80), cell("Values", 40, true), cell("Mean", 45, true), cell("SD", 45, true), cell("CV %", 40, true), cell("Warnings", 58, true), cell("Failed", 40, true)],
       o.sheets.map((s) => [`${s.test}${s.unit ? ` (${s.unit})` : ""}, ${s.machine}`, `${s.control}, lot ${s.lot}`, `${n(s.mean, 4)}, ${n(s.sd, 4)}`, String(s.found.n), n(s.found.mean), n(s.found.sd), n(s.found.cv, 1), String(s.warnings), String(s.failed)]));
     d.para("Rules 1-3s, 2-2s, R-4s, 4-1s and 10x reject, 1-2s warns: Westgard and others, Clin Chem 1981;27:493-501. Mean, SD and CV are of the month's own values.", { muted: true, size: 8 }).gap(4);
     d.heading("Charts");
     for (const s of o.sheets.filter((x) => x.points.length)) {
       d.room(86); const { pdf } = d.p, top = d.y + 13, h = 60, x0 = L + 30, w = W - 34, first = new Date(`${o.month}-01T00:00:00+05:30`).getTime(), span = 31 * 86_400_000, y = (z: number) => top + h / 2 - (Math.max(-4, Math.min(4, z)) / 4) * (h / 2);
       d.p.text(`${s.test}, ${s.machine}: ${s.control}, lot ${s.lot}`, L, d.y, { size: 8, bold: true });
-      for (const z of [-3, -2, -1, 0, 1, 2, 3]) { pdf.moveTo(x0, y(z)).lineTo(x0 + w, y(z)).lineWidth(z === 0 ? 0.8 : 0.4).strokeColor(Math.abs(z) === 3 ? "#b91c1c" : Math.abs(z) === 2 ? "#d97706" : "#cbd5e1").stroke(); if (z % 2 !== 0 || z === 0) d.p.text(z === 0 ? "mean" : `${z > 0 ? "+" : "-"}${Math.abs(z)} SD`, L, y(z) - 4, { size: 6.5, width: 28, color: MUTE }); }
+      for (const z of [-3, -2, -1, 0, 1, 2, 3]) { pdf.moveTo(x0, y(z)).lineTo(x0 + w, y(z)).lineWidth(z === 0 ? 0.8 : 0.4).strokeColor(Math.abs(z) === 3 ? "#b91c1c" : Math.abs(z) === 2 ? "#d97706" : "#cbd5e1").stroke(); if (z % 3 === 0) d.p.text(z === 0 ? "mean" : `${z > 0 ? "+" : "-"}${Math.abs(z)} SD`, L, y(z) - 4, { size: 6.5, width: 28, color: MUTE }); }
       const at2 = s.points.map((p) => ({ x: x0 + ((p.at.getTime() - first) / span) * w, y: y((p.value - s.mean) / s.sd), p }));
       if (at2.length > 1) { pdf.moveTo(at2[0]!.x, at2[0]!.y); for (const q of at2.slice(1)) pdf.lineTo(q.x, q.y); pdf.lineWidth(0.6).strokeColor(GREEN).stroke(); }
       // A failed value is a square, so that it shows in black and white too.

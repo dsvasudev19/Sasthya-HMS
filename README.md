@@ -125,6 +125,7 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 | Folder | What |
 |---|---|
 | `apps/api` | The server: Fastify, one file for each area in `src/routes` |
+| `apps/lab-gateway` | A small program for a computer in the laboratory: takes results from analysers and passes them on |
 | `apps/worker` | Work in the background: messages, reminders, invoices, reports, reminding of critical results |
 | `apps/web-admin` | The hospital's screens: React, Vite, Tailwind |
 | `apps/web-platform` | The operator console |
@@ -154,7 +155,7 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 - **Front desk.** Booking into real free times, walk-ins, check-in by scanning a slip, card or wristband, queue, patient records with search, joining double records.
 - **Waiting room.** Any TV with a browser joins with the short code that it shows, and can be ended from the page Waiting-room screens. It shows token numbers, and names only if the hospital decides so.
 - **Doctor.** History beside the notes, readings over time, prescription with allergy and same-ingredient checks before signing, a PDF with a code that shows it is genuine, laboratory orders. A signed note is never overwritten: a correction is a new version with a reason, and the earlier one stays readable.
-- **Laboratory.** Samples with labels, results with ranges and critical limits, alerts until someone answers, second person to release, corrected reports with both versions kept.
+- **Laboratory.** Samples with labels, results with ranges and critical limits, alerts until someone answers, second person to release, corrected reports with both versions kept. Quality control: control materials with their mean and SD, Levey-Jennings charts, the Westgard rules, what was done about a failure, and the month on paper; the hospital decides whether a failed control holds a report back.
 - **Pharmacy.** Counter with scanner, first-expiry-first-out, purchases, returns, transfers, credit, shifts, Schedule H1 register, GST bills. A bill put on hold stays on the server for a day and can be finished at any counter of the branch.
 - **Wards.** Beds, observations with the NEWS2 early-warning score, an alert that stays until someone writes what was done and goes on to more people when nobody answers, medicine chart with every dose, fluids, handover between shifts, rounds, discharge checklist and summary.
 - **Emergency.** A board with the sickest first, five levels with a time limit each, a treatment log, patients without a name.
@@ -179,6 +180,7 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 | Radiology | Orders, slots, reports in versions, critical findings, Form F particulars, images and an archive (PACS) | Price list, rooms, and the ultrasound registration |
 | Medical records | Coded diagnoses, case files after discharge, medico-legal cases, births, deaths, copies, statistics | A code list, and who may see what |
 | Intensive care | Board of the beds, hourly chart, infusions, lines and breathing support, limits and alerts, checklists, daily goals, SOFA score, readings from monitors and ventilators | An intensivist confirms the limits and settings. **Never tried with a real monitor or ventilator** |
+| Laboratory analysers | Results sent by the machines themselves (HL7 v2 or ASTM) through a small gateway in the laboratory, matched by the label on the tube, for a technician to accept | Each machine's codes and units, set by the laboratory. **Never tried with a real analyser** |
 | ABDM link | ABHA, sharing records with consent, records from other hospitals | Registration with the National Health Authority. **Never run against the real gateway** |
 
 **Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.

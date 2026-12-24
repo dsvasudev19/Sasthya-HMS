@@ -57,22 +57,26 @@ function Exceptions({ onOpen, onCodes }: { onOpen: (orderId: string) => void; on
   const qc = useQueryClient(), ask = useAsk(), { can } = useAuth()
   const q = useQuery({ queryKey: ['lab-machines', 'exceptions'], queryFn: () => api<{ more: boolean; results: Lost[] }>('/lab/machine-results'), refetchInterval: 30_000 })
   const again = useMutation({ mutationFn: (r: Lost) => send<{ placed: boolean; orderId: string | null; words: string | null }>('POST', `/lab/machine-results/${r.id}/retry`), onSuccess: (r) => { refreshLab(qc); if (r.placed) toast(r.orderId ? 'It is beside its order now' : 'Kept as a control'); else toast(`Still not placed: ${r.words}`, 'bad') }, onError: (e) => toast(e.message, 'bad') })
+  const explain = (r: Lost) => ['CODE', 'UNIT'].includes(r.why ?? '') && !r.machineEnded
   return (
     <section>
       <h2 className="font-semibold">Values that belong nowhere yet</h2>
       <p className="mb-3 max-w-2xl text-muted">A value is matched by the label on the tube only. Put the cause right and try again, or put it aside with a reason. It is never given to a patient by guess.</p>
       <Load q={q} what="These values">{(d) => (<>
-        <Table label="Values that belong nowhere yet" minWidth={820} head={['Label', 'Sent', 'Why it waits', { label: '', sr: 'Actions', right: true }]} empty={!d.results.length && <Empty>Everything the analysers sent has its place.</Empty>}>
+        <Table label="Values that belong nowhere yet" minWidth={680} head={['Label', 'Sent', 'Why it waits', { label: '', sr: 'Actions', right: true }]} empty={!d.results.length && <Empty>Everything the analysers sent has its place.</Empty>}>
           {d.results.map((r) => (
             <tr key={r.id}>
               <td><b className="font-semibold">{r.label || 'None'}</b><span className="block text-xs text-muted">{r.machine}, {when(r.observedAt ?? r.receivedAt)}</span></td>
               <td>{r.codeName ?? r.code}: <b className="font-semibold tabular-nums">{r.rawValue} {r.rawUnit}</b>{r.codeName && r.codeName !== r.code && <span className="block text-xs text-muted">Code {r.code}</span>}</td>
               <td className="max-w-xs">{r.words}</td>
               <td className="whitespace-nowrap text-right">
-                {['CODE', 'UNIT'].includes(r.why ?? '') && !r.machineEnded && <Button size="sm" variant="ghost" onClick={() => onCodes(r.machine)}>{r.why === 'UNIT' ? 'Set the unit' : 'Explain the code'}</Button>}
-                {r.orderId && <Button size="sm" variant="quiet" onClick={() => onOpen(r.orderId!)}>Open {r.orderNo}</Button>}
-                {can('lab:write') && <><Button size="sm" variant="quiet" disabled={again.isPending} onClick={() => again.mutate(r)}>Try again</Button>
-                  <Button size="sm" variant="quiet" onClick={() => void ask({ title: 'Put this value aside?', body: `${r.codeName ?? r.code} ${r.rawValue} ${r.rawUnit ?? ''}, label ${r.label || 'none'}. It becomes nobody's result.`, yes: 'Put it aside', input: { label: 'Why?' }, run: (reason) => send('POST', `/lab/machine-results/${r.id}/dismiss`, { reason }) }).then((x) => { if (x !== null) refreshLab(qc) })}>Put aside</Button></>}
+                <span className="inline-flex items-center gap-1">
+                  {explain(r) ? <Button size="sm" variant="ghost" onClick={() => onCodes(r.machine)}>{r.why === 'UNIT' ? 'Set the unit' : 'Explain the code'}</Button> : can('lab:write') && <Button size="sm" variant="ghost" disabled={again.isPending} onClick={() => again.mutate(r)}>Try again</Button>}
+                  <RowMenu label={`More for ${r.codeName ?? r.code}, label ${r.label || 'none'}`} items={[
+                    !!r.orderId && { label: `Open ${r.orderNo}`, onSelect: () => onOpen(r.orderId!) }, explain(r) && can('lab:write') && { label: 'Try again', onSelect: () => again.mutate(r) },
+                    can('lab:write') && { label: 'Put it aside', danger: true, hint: 'It becomes nobody’s result', onSelect: () => void ask({ title: 'Put this value aside?', body: `${r.codeName ?? r.code} ${r.rawValue} ${r.rawUnit ?? ''}, label ${r.label || 'none'}. It becomes nobody's result.`, yes: 'Put it aside', input: { label: 'Why?' }, run: (reason) => send('POST', `/lab/machine-results/${r.id}/dismiss`, { reason }) }).then((x) => { if (x !== null) refreshLab(qc) }) },
+                  ]} />
+                </span>
               </td>
             </tr>
           ))}
