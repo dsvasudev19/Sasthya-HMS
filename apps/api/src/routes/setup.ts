@@ -38,7 +38,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
     const store = tenant.kind === "PHARMACY";
     // The shortest way to a first patient seen and billed comes first, in the order it is done.
     const steps: Step[] = [
-      { key: "profile", title: `Your ${store ? "shop" : tenant.kind === "CLINIC" ? "clinic" : "hospital"}'s details`, detail: "The name, address and phone printed on every bill and prescription.", done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
+      { key: "profile", title: `Your ${store ? "shop" : tenant.kind === "CLINIC" ? "clinic" : "hospital"}'s details`, detail: `The name, address and phone printed on every bill${store ? "" : " and prescription"}.`, done: !!p.address && !!p.phone, href: "/settings?tab=profile" },
       { key: "gst", title: "GST", detail: "Say whether you are registered for GST. Until then every bill is a plain receipt without GST.", done: !!data.bills.gstin || data.bills.gstStatus === "UNREGISTERED", href: "/settings?tab=profile" },
       ...(store ? [] : [{ key: "doctors", title: "Doctors, their hours and fees", detail: "The days and times each doctor sees patients, and the consultation fee.", done: data.doctors > 0, href: "/settings?tab=doctors" }]),
       ...(pharmacy ? [{ key: "medicines", title: "Medicines and opening stock", detail: "Bring them in from a spreadsheet with batch, expiry and quantity.", done: data.medicines > 0 && data.stock > 0, href: "/pharmacy/inventory", optional: !store }] : []),

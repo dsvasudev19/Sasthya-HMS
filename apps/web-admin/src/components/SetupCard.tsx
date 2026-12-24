@@ -28,7 +28,7 @@ export default function SetupCard() {
   return (
     <section aria-label="Setting up" className="rounded-2xl border border-line bg-white p-5 shadow-sm">
       <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">{done === 0 ? 'Get ready for your first patient' : 'Finish setting up'}</h2><p className="text-sm text-muted">{done} of {main.length} steps done</p></div>
+        <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">{done === 0 ? (store ? 'Get ready for your first sale' : 'Get ready for your first patient') : 'Finish setting up'}</h2><p className="text-sm text-muted">{done} of {main.length} steps done</p></div>
         <button type="button" onClick={() => { setHidden(true); try { localStorage.setItem(key, '1') } catch { /* private mode */ } }} className="rounded-lg p-1.5 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200" aria-label="Hide these steps"><X size={16} /></button>
       </div>
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-surface ring-1 ring-line" role="progressbar" aria-label="Set-up" aria-valuenow={done} aria-valuemin={0} aria-valuemax={main.length}><div className="h-full rounded-full bg-brand-600" style={{ width: `${(done / main.length) * 100}%` }} /></div>

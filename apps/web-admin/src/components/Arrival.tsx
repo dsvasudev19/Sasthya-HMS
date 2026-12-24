@@ -87,7 +87,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
   const [reason, setReason] = useState('')
   const [reference, setReference] = useState('')
   const [another, setAnother] = useState(false)
-  const [tried, setTried] = useState(false)
+  const [tried, setTried] = useState(false), [early, setEarly] = useState(false)
   const [done, setDone] = useState<Arrived | null>(null)
   const next = useRef<HTMLButtonElement>(null), sheet = useRef<HTMLDivElement>(null)
   const print = useAct(), ask = useAsk()
@@ -124,14 +124,16 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
   const onward = (to: string) => requestAnimationFrame(() => sheet.current?.querySelector<HTMLElement>(to)?.focus())
   const lastWay = useRef<Tender | null>(null)
   const go = useCallback((method: Tender | null, notDuplicate?: boolean) => {
-    setTried(true)
-    if (problem || !doctorId || (here && !another) || !feeSettled || send.isPending) {
+    // A key pressed before the fee was on the screen takes no money: nobody has seen the amount yet.
+    if (!ready || !feeSettled) return setEarly(true)
+    setEarly(false); setTried(true)
+    if (problem || !doctorId || (here && !another) || send.isPending) {
       if (problem) onward('[aria-invalid=true]'); else if (!doctorId) onward('[data-doctor][tabindex="0"]')
       return
     }
     lastWay.current = method
     send.send({ method, notDuplicate })
-  }, [problem, doctorId, here, another, feeSettled, send])
+  }, [problem, doctorId, here, another, feeSettled, ready, send])
   // The ways to pay are in view from the start; until the doctor is chosen, pressing one says that the doctor is missing.
   const takes = can('billing:write'), pays = takes && (!!fee || !doctorId)
   useEffect(() => {
@@ -232,7 +234,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
                 {WAYS.map((w) => <Button key={w.label} variant={w.method ? 'primary' : 'ghost'} disabled={send.isPending} className="!py-3" aria-keyshortcuts={w.key} onClick={() => go(w.method)}><span>{w.method ? `Paid by ${inWords(w.method)}` : w.label}</span><Key>{w.key}</Key></Button>)}
               </div>
             ) : <Button disabled={send.isPending} className="w-full sm:w-auto" aria-keyshortcuts="F9" onClick={() => go(null)}>{doctorId && fee && !takes ? 'Check in, pay at the cash counter' : 'Check in'}<Key>F9</Key></Button>}
-            <p className="mt-2 text-xs text-muted" role="status">{send.isPending ? 'Saving…' : pays ? 'Choosing how they pay checks the patient in and records the fee.' : ''}</p>
+            <p className={clsx('mt-2 text-xs', early && !send.isPending ? 'font-semibold text-amber-700' : 'text-muted')} role="status">{send.isPending ? 'Saving…' : early ? 'That was a moment too early. Look at the fee and press again.' : pays ? 'Choosing how they pay checks the patient in and records the fee.' : ''}</p>
           </div>
         </Hold>
       )}

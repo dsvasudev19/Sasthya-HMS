@@ -21,7 +21,8 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
   useLayoutEffect(() => {
     if (!open || !anchor.current) return
     const place = () => {
-      const r = anchor.current!.getBoundingClientRect()
+      if (!anchor.current) return
+      const r = anchor.current.getBoundingClientRect()
       const below = window.innerHeight - r.bottom - 12
       const above = r.top - 12
       const flip = below < 180 && above > below
@@ -31,9 +32,11 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
       setPos(flip ? { bottom: window.innerHeight - r.top + 6, left, width, maxHeight: room } : { top: r.bottom + 6, left, width, maxHeight: room })
     }
     place()
+    // What it hangs from can move without any scrolling, such as a dialog that grows when its content arrives.
+    let at = '', frame = requestAnimationFrame(function follow() { const r = anchor.current?.getBoundingClientRect(), now = r ? `${r.top},${r.left},${r.width},${r.height}` : at; if (at && now !== at) place(); at = now; frame = requestAnimationFrame(follow) })
     window.addEventListener('resize', place)
     window.addEventListener('scroll', place, true)
-    return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
+    return () => { cancelAnimationFrame(frame); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
   }, [open, anchor, maxHeight, minWidth])
 
   useEffect(() => {

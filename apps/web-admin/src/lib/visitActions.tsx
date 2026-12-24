@@ -10,6 +10,7 @@ import InvoiceModal from '../components/InvoiceModal'
 import MoveVisitModal from '../components/MoveVisitModal'
 import type { MenuItem } from '../components/ui'
 import { api, ApiError, printPdf } from './api'
+import { istYmd } from './calendar'
 import { useCalling, VISIT_KEYS } from './today'
 import type { AppointmentRow } from './types'
 
@@ -33,9 +34,9 @@ export function useVisitActions(): { actions: (a: AppointmentRow) => MenuItem[];
     if (e instanceof ApiError && e.code === 'OTHER_DOCTOR') void ask({ title: 'Call another doctor’s patient?', body: `${e.message} The visit stays with that doctor; you are only calling the patient in.`, yes: 'Call them in' }).then((v) => { if (v !== null) call(a, true) })
   } })
   const actions = (a: AppointmentRow): MenuItem[] => {
-    const open = a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS', here = a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS', person = a.channel === 'IN_PERSON'
+    const open = a.status === 'SCHEDULED' || a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS', here = a.status === 'CHECKED_IN' || a.status === 'IN_PROGRESS', person = a.channel === 'IN_PERSON', day = istYmd(new Date(a.scheduledAt)), today = istYmd()
     const list: (MenuItem | false)[] = [
-      a.status === 'SCHEDULED' && person && desk && { label: 'Check in', icon: <UserCheck size={16} />, disabled: !canStart(), onSelect: () => setArriving(a) },
+      a.status === 'SCHEDULED' && person && desk && day === today && { label: 'Check in', icon: <UserCheck size={16} />, disabled: !canStart(), onSelect: () => setArriving(a) },
       here && person && (desk || reads) && { label: a.status === 'CHECKED_IN' ? 'Call in' : 'Call again', icon: <Megaphone size={16} />, onSelect: () => call(a) },
       reads && (here || a.status === 'COMPLETED' || (!person && a.status === 'SCHEDULED')) && { label: a.status === 'COMPLETED' ? 'View the consultation' : 'Open the consultation', icon: <Stethoscope size={16} />, onSelect: () => nav(`/consult/${a.id}`) },
       { label: 'Open the patient’s page', icon: <FileText size={16} />, onSelect: () => nav(`/patients/${a.patient.id}`) },
@@ -43,7 +44,7 @@ export function useVisitActions(): { actions: (a: AppointmentRow) => MenuItem[];
       desk && (a.status === 'SCHEDULED' || (a.status === 'CHECKED_IN' && !a.doctor)) && { label: a.status === 'SCHEDULED' ? 'Change time or doctor' : 'Give to a doctor', icon: <ArrowRightLeft size={16} />, onSelect: () => setMoving(a) },
       // Someone who consults closes a visit by signing the note, so this is only for the desk.
       desk && !reads && a.status === 'IN_PROGRESS' && { label: 'Close the visit', icon: <UserCheck size={16} />, onSelect: () => void close(a, 'COMPLETED') },
-      desk && a.status === 'SCHEDULED' && { label: 'Did not come', icon: <UserX size={16} />, onSelect: () => void close(a, 'NO_SHOW') },
+      desk && a.status === 'SCHEDULED' && day <= today && { label: 'Did not come', icon: <UserX size={16} />, onSelect: () => void close(a, 'NO_SHOW') },
       desk && (a.status === 'SCHEDULED' || a.status === 'CHECKED_IN') && { label: 'Cancel the visit', icon: <XCircle size={16} />, danger: true, onSelect: () => void close(a, 'CANCELLED') },
     ]
     return list.filter(Boolean) as MenuItem[]
