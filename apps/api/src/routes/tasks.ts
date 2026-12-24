@@ -9,6 +9,7 @@ import { istDateOf } from "../booking";
 import { staff, staffGuard, todayIst } from "../guards";
 import { inUse } from "../patients";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
+import { imagingInbox, seesFindings } from "../imaging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -41,6 +42,14 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     for (const a of critical) out.unshift({ key: `lab-critical:${a.id}`, kind: "LAB_CRITICAL", title: `Critical ${a.item.testName} ${valueText(a.result)}: ${a.patient.fullName}`, detail: `On ${a.order.orderNo}. No doctor has acknowledged it yet.`, href: "/lab?tab=alerts", patientId: a.patientId, priority: "URGENT" });
     const slow = await tx.labOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["ORDERED", "COLLECTED"] }, createdAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, take: 15 });
     for (const o of slow) out.push({ key: `lab:${o.id}`, kind: "LAB", title: `Lab result pending: ${o.orderNo}`, detail: `${o.patient.fullName}'s order is over a day old and not resulted.`, href: `/lab`, patientId: o.patientId, priority: "HIGH" });
+  }
+  if (can("radiology:read")) {
+    const slow = await tx.imagingOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["PERFORMED", "REPORTED"] }, performedAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, orderBy: { performedAt: "asc" }, take: 15 });
+    for (const o of slow) out.push({ key: `scan:${o.id}`, kind: "SCAN", title: `Scan report pending: ${o.accessionNo}`, detail: `${o.patient.fullName}'s ${o.studyName} was done over a day ago and the report is not released.`, href: `/radiology?order=${o.id}`, patientId: o.patientId, priority: "HIGH" });
+  }
+  if (can("records:manage")) {
+    const requests = await tx.recordRelease.findMany({ where: { branchId: { in: branchIds }, status: "REQUESTED", dueAt: { lt: new Date(now.getTime() + DAY) } }, orderBy: { dueAt: "asc" }, take: 15 });
+    for (const r of requests) out.push({ key: `release:${r.id}`, kind: "RECORDS", title: `Copies of records due: ${r.requestNo}`, detail: r.dueAt < now ? "The 72 hours are over." : "Less than a day is left of the 72 hours.", href: "/records?tab=copies", patientId: r.patientId, priority: r.dueAt < now ? "URGENT" : "HIGH" });
   }
   if (can("cards:read")) {
     const ending = await tx.cardSubscription.findMany({ where: { endsAt: { gt: now, lt: new Date(now.getTime() + 14 * DAY) } }, include: { card: { include: { owner: { select: { id: true, fullName: true, phone: true } } } } }, take: 20 });
@@ -146,6 +155,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         if (waiting) alerts.push({ key: "tele-waiting", severity: "critical", title: `${waiting} patient${waiting > 1 ? "s" : ""} waiting in the video room`, detail: "Open the tele-consultation desk to start the call.", href: "/consultations", count: waiting });
       }
       if (seesResults(req)) alerts.push(...(await labInbox(tx, req)));
+      if (seesFindings(req)) alerts.push(...(await imagingInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`
           SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${todayIst()}::date), 0) <= m.reorder_level) AS low,

@@ -12,9 +12,12 @@ export const PATIENT_TABLES = {
   invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", patient_advances: "Deposits", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
   messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  imaging_orders: "Scan orders", imaging_reports: "Scan reports, every version", imaging_alerts: "Critical finding alerts", imaging_form_f: "Form F particulars", imaging_files: "Scan images (list)",
+  diagnoses: "Diagnoses", procedures_done: "Procedures", record_files: "Case files", record_file_items: "Case file checklist", record_deficiencies: "Missing from case files", record_movements: "Case file movements", record_amendments: "Late additions to records", record_releases: "Copies of records given out",
+  mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register",
   audit_logs: "Audit trail",
   // What the ids in the sheets above stand for.
-  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers",
+  staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", imaging_studies: "Scan list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
@@ -25,7 +28,7 @@ const PAGE = 500;
 const STAFF = `(SELECT i.id, i.full_name FROM platform.identities i WHERE i.id IN (
   SELECT identity_id FROM platform.tenant_memberships WHERE tenant_id = hms.current_tenant_id() UNION SELECT doctor_id FROM hms.appointments UNION SELECT doctor_id FROM hms.consultations
   UNION SELECT doctor_id FROM hms.admissions UNION SELECT discharged_by FROM hms.admissions UNION SELECT author_id FROM hms.admission_notes UNION SELECT doctor_id FROM hms.er_visits UNION SELECT surgeon_id FROM hms.surgeries
-  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT actor_identity_id FROM hms.audit_logs
+  UNION SELECT anaesthetist_id FROM hms.surgeries UNION SELECT uploaded_by FROM hms.documents UNION SELECT ordered_by FROM hms.imaging_orders UNION SELECT written_by FROM hms.imaging_reports UNION SELECT recorded_by FROM hms.diagnoses UNION SELECT examined_by FROM hms.mlc_cases UNION SELECT certified_by FROM hms.death_register UNION SELECT actor_identity_id FROM hms.audit_logs
 )) AS staff`;
 const source = (t: PatientTable) => (t === "staff" ? STAFF : `hms.${t}`);
 

@@ -4,7 +4,7 @@ import { featuresOf, tenantInfo } from "./gates";
 
 export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
 
-const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging"];
+const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "radiology", "records"];
 
 /** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
 export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
@@ -27,7 +27,10 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     EXISTS (SELECT 1 FROM hms.tasks) AS tasks,
     (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
     EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
-    EXISTS (SELECT 1 FROM hms.messages) AS messaging`);
+    EXISTS (SELECT 1 FROM hms.messages) AS messaging,
+    EXISTS (SELECT 1 FROM hms.imaging_orders) AS radiology,
+    (SELECT count(DISTINCT patient_id)::int FROM hms.imaging_orders WHERE status NOT IN ('RELEASED', 'CANCELLED')) AS radiology_n,
+    EXISTS (SELECT 1 FROM hms.record_files) OR EXISTS (SELECT 1 FROM hms.mlc_cases) AS records`);
   return RECORD_MODULES.map((feature) => ({
     feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
   }));

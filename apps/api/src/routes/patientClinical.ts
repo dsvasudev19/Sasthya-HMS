@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { patient, patientGuard } from "../guards";
 import { audit } from "./documents";
+import { scanReport } from "./radiology";
 import { buildPrescription } from "./rx";
 import { ensureTeleSession } from "./tele";
 import { joinWindow, teleJoinUrl } from "../tele";
@@ -53,7 +54,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
 
   // A phone cannot attach a login header to a PDF it hands to the system viewer, so the app asks for a link that works for two
   // minutes, for one file, for this person. The file itself is still served only after the same checks.
-  const sign = (req: Parameters<typeof patient>[0], what: "rx" | "doc", tenantId: string, id: string) =>
+  const sign = (req: Parameters<typeof patient>[0], what: "rx" | "doc" | "scan", tenantId: string, id: string) =>
     app.jwt.sign({ kind: "dl", what, tid: tenantId, rid: id, sub: patient(req).sub } as never, { expiresIn: "2m" });
   const base = (req: { headers: Record<string, unknown>; protocol: string }) => `${req.protocol}://${String(req.headers["host"])}`;
 
@@ -70,6 +71,13 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     return { url: `${base(req)}/dl/${sign(req, "doc", tenantId, id)}` };
   });
 
+  app.post("/patient/scans/:tenantId/:id/link", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
+    const { tenantId, id } = both.parse(req.params);
+    const l = await link(req, tenantId);
+    await withTenant(db, tenantId, async (tx) => { if (!(await tx.imagingOrder.count({ where: { id, patientId: l.patientId, status: "RELEASED" } }))) throw httpError(404, "Report not found"); });
+    return { url: `${base(req)}/dl/${sign(req, "scan", tenantId, id)}` };
+  });
+
   app.get("/dl/:token", async (req, reply) => {
     const { token } = z.object({ token: z.string().min(20).max(2000) }).parse(req.params);
     let c: { kind?: string; what?: string; tid?: string; rid?: string; sub?: string };
@@ -83,6 +91,10 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
         return buildPrescription(db, c.tid!, tx, c.rid!, { completedOnly: true });
       });
       return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${out.name}.pdf"`).header("cache-control", "private, no-store").send(out.bytes);
+    }
+    if (c.what === "scan") {
+      const { pdf, accessionNo } = await scanReport(db, c.tid, { id: c.rid, patientId: l.patientId, status: "RELEASED" }, false);
+      return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="report-${accessionNo}.pdf"`).header("cache-control", "private, no-store").send(pdf);
     }
     const doc = await withTenant(db, c.tid, async (tx) => {
       const d = await tx.patientDocument.findFirst({ where: { id: c.rid, patientId: l.patientId, removedAt: null, visibleToPatient: true } });

@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { prescriptionPdf } from "../pdf";
+import { getRecordSettings } from "../recordFile";
 import { staff, staffGuard } from "../guards";
 import { httpError } from "../util";
 
@@ -29,13 +30,15 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
   const at = c.safetyCheck as { allergyStatus: string; allergies: { text: string }[] } | null;
   const then = at ? at.allergies.map((a) => a.text) : c.patient.allergies;
   const since = at ? c.patient.allergies.filter((a) => !then.some((t) => t.toLowerCase() === a.toLowerCase())) : [];
+  // The words stay as the doctor wrote them. Codes are added only where the hospital wants them on paper.
+  const codes = (await getRecordSettings(tx, tenantId)).printCodes ? (await tx.diagnosis.findMany({ where: { consultationId: c.id, endedAt: null, code: { not: null }, certainty: { not: "RULED_OUT" } }, orderBy: [{ role: "asc" }, { position: "asc" }] })).map((x) => `${x.code} ${x.text}`) : [];
   const bytes = await prescriptionPdf({
     hospital: { name: profile.legalName || tenant.name, branch: c.appointment.branch.name, address: profile.address || c.appointment.branch.address, phone: profile.phone || c.appointment.branch.phone },
     doctor: identity ? { name: `Dr ${(dp?.displayName ?? identity.fullName ?? "").replace(/^Dr\.?\s+/i, "")}`, specialty: dp?.specialty, qualification: dp?.qualification, registrationNo: dp?.registrationNo } : null,
     patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: then, allergyStatus: at?.allergyStatus ?? c.patient.allergyStatus, since, bloodGroup: c.patient.bloodGroup },
     safetyNotes: c.overrides.map((o) => ({ title: o.title, reason: o.reason })),
     date: c.completedAt ?? c.appointment.scheduledAt, rxNo: c.rxNo, signed, channel: c.appointment.channel, vitals: (c.vitals as Record<string, number> | null) ?? null,
-    complaints: c.complaints, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, items: c.items, qrPng, verifyCode: c.rxCode,
+    complaints: c.complaints, diagnosis: [c.diagnosis, codes.length ? `Codes: ${codes.join("; ")}` : null].filter(Boolean).join("\n") || null, advice: c.advice, followUpOn: c.followUpOn, items: c.items, qrPng, verifyCode: c.rxCode,
   });
   return { bytes, name: c.rxNo ?? `draft-${c.id.slice(0, 8)}` };
 }

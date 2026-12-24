@@ -192,7 +192,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     return lists.flat().sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   });
 
-  // Prescriptions from completed visits and released lab reports, across the patient's hospitals.
+  // Prescriptions from completed visits and released lab and scan reports, across the patient's hospitals.
   app.get("/patient/records", { preHandler: patientGuard }, async (req) => {
     const links = await db.patientLink.findMany({ where: { identityId: patient(req).sub }, include: { tenant: true } });
     const parts = await Promise.all(
@@ -211,7 +211,9 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
             orderBy: { releasedAt: "desc" },
             take: 20,
           });
+          const scans = await tx.imagingOrder.findMany({ where: { patientId: l.patientId, status: "RELEASED" }, include: { reports: { where: { reportVersion: { not: null } }, orderBy: { revision: "desc" }, take: 1 } }, orderBy: { releasedAt: "desc" }, take: 20 });
           return {
+            scanReports: scans.map((o) => ({ id: o.id, accessionNo: o.accessionNo, study: o.studyName, date: o.releasedAt, hospital, version: o.reportVersion, impression: o.reports[0]?.impression ?? "", amendedBecause: o.reportVersion > 1 ? o.reports[0]?.reason ?? null : null })),
             consultations: consultations.map((c) => ({ id: c.id, date: c.completedAt, hospital, doctor: c.doctor?.fullName ?? null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, vitals: c.vitals, items: c.items })),
             // Only what the printed report says. An amended report says so, why, and what each value was before.
             labReports: labReports.map((o) => ({
@@ -225,6 +227,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     );
     return {
       consultations: parts.flatMap((p) => p.consultations).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)),
+      scanReports: parts.flatMap((p) => p.scanReports).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)),
       labReports: parts.flatMap((p) => p.labReports).sort((a, b) => +new Date(b.date!) - +new Date(a.date!)),
     };
   });

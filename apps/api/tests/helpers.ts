@@ -99,6 +99,7 @@ export async function cleanupTenant(f: Fixture) {
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
     await tx.abdmFacilityConfig.deleteMany();
+    for (const t of ["imagingFile", "imagingAlert", "imagingReport", "imagingFormF", "imagingOrder", "imagingRoom", "imagingStudy", "codeFavourite", "diagnosisCode", "codeSet", "diagnosis", "procedureDone", "recordDeficiency", "recordFileItem", "recordMovement", "recordAmendment", "recordRelease", "recordFile", "registerChange", "mlcCase", "birthEntry", "deathEntry"] as const) await (tx[t] as { deleteMany(): Promise<unknown> }).deleteMany();
     await tx.claimEvent.deleteMany();
     await tx.claim.deleteMany();
     await tx.patientPolicy.deleteMany();
