@@ -11,7 +11,7 @@ import { useOlder } from '../lib/older'
 import type { MessageRow, MessagingSettings, PatientRow } from '../lib/types'
 
 const BADGE = { SENT: 'bg-brand-50 text-brand-700 ring-1 ring-brand-200', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-600', SKIPPED: 'bg-stone-200 text-stone-600' } as const
-const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Manual message' }
+const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', TELE_READY: 'Video visit started', MANUAL: 'Written by staff' }
 const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText'>; title: string; hint: string }[] = [
   { key: 'appointmentConfirmed', title: 'Booking confirmation', hint: 'Sent right after an appointment is booked.' },
   { key: 'appointmentReminder', title: 'Appointment reminder', hint: 'One reminder within 24 hours of the visit. Skipped for same-day bookings.' },

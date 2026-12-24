@@ -43,7 +43,7 @@ export default function TeleCall({ appointmentId, locked }: { appointmentId: str
       {url ? (
         <iframe title="Video consultation" src={url} allow="camera; microphone; display-capture; fullscreen; autoplay" className="aspect-video w-full bg-black" />
       ) : !early && (
-        <div className="flex items-center gap-3 px-5 py-4 text-sm text-muted"><VideoOff size={16} />{locked ? 'This visit is closed.' : doctor ? (waiting ? 'The patient is in the waiting room. Start the visit when you are ready.' : 'Start the visit when you are ready. The patient is told by SMS and can join from the app.') : 'Only the doctor can open the call.'}</div>
+        <div className="flex items-center gap-3 px-5 py-4 text-sm text-muted"><VideoOff size={16} />{locked ? 'This visit is closed.' : doctor ? (waiting ? 'The patient is in the waiting room. Start the visit when you are ready.' : 'Start the visit when you are ready. The patient can then join from the app.') : 'Only the doctor can open the call.'}</div>
       )}
     </section>
   )

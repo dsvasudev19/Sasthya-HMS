@@ -181,7 +181,7 @@ export default function Onboard() {
           )}
           {step === 3 && (
             <div className="grid gap-5 sm:grid-cols-2">
-              <F label="Plan"><Select value={f.planCode} onChange={(v) => set('planCode', v)} options={[{ value: 'PAY_PER_PATIENT', label: 'Pay per patient · Rs 200 lifetime per patient' }, { value: 'STARTER', label: 'Starter · Rs 10,000 per month' }, { value: 'UNLIMITED', label: 'Unlimited · Rs 20,000 per month' }]} /></F>
+              <F label="Plan"><Select value={f.planCode} onChange={(v) => set('planCode', v)} options={[{ value: 'PAY_PER_PATIENT', label: 'Pay per patient · Rs 200 once for each new patient' }, { value: 'STARTER', label: 'Starter · Rs 10,000 per month' }, { value: 'UNLIMITED', label: 'Unlimited · Rs 20,000 per month' }]} /></F>
               <F label="Account starts as"><Select value={f.status} onChange={(v) => set('status', v)} options={[{ value: 'TRIAL', label: 'Free trial (every module)' }, { value: 'ACTIVE', label: 'Active (billed from the agreement start)' }]} /></F>
               {f.status === 'TRIAL' && <F label="Trial length (days)" error={err.trialDays}>{txt('trialDays', { digits: true, max: 3 })}</F>}
               <F label="First branch name" hint="Defaults to Main branch">{txt('branchName')}</F>

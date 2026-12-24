@@ -84,7 +84,7 @@ function Subscription() {
     <div className="space-y-6">
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Status</p><p className="mt-1 text-xl font-bold">{s.status === 'TRIAL' ? `Free trial, ${s.trialDaysLeft} days left` : s.status === 'ACTIVE' ? 'Active' : s.status.charAt(0) + s.status.slice(1).toLowerCase()}</p><p className="mt-1 text-xs text-muted">{s.plan.label} plan{s.status === 'TRIAL' ? ' after the trial' : ''}</p></div>
-        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">of {s.seats.limit >= 1000 ? 'unlimited' : s.seats.limit}</span></p></div>
+        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">of {s.seats.limit.toLocaleString('en-IN')}</span></p></div>
         <div className="rounded-2xl bg-brand-100 p-5 ring-1 ring-brand-200"><p className="text-xs text-brand-800">This month so far ({s.usage.month}){s.gstPercent ? ', with GST' : ''}</p><p className="mt-1 text-xl font-bold">{rupees(s.usage.estimate.totalPaise)}</p><p className="mt-1 text-xs text-brand-800">{s.usage.patientsAdded} new patients · {s.usage.messagesSent}{quota ? ` of ${quota}` : ''} messages</p></div>
       </div>
       <PlanCards s={s} canChange={can('subscription:manage')} />

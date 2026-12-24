@@ -24,7 +24,7 @@ export default function Organization() {
     <div className="space-y-5 pb-6">
       <div><h1 className="text-2xl font-bold tracking-tight">Organization</h1><p className="text-sm text-muted">People, access and branches. Change roles, policies and branches in <Link className="font-semibold text-brand-700 hover:underline" to="/settings">Settings</Link>.</p></div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi label="Staff accounts" value={`${o.seats.used} of ${o.seats.limit > 9999 ? 'unlimited' : o.seats.limit}`} sub={`${seatPct}% of plan used`} tone={seatPct >= 90 ? 'warn' : 'plain'} />
+        <Kpi label="Staff accounts" value={`${o.seats.used} of ${o.seats.limit.toLocaleString('en-IN')}`} sub={`${seatPct}% of plan used`} tone={seatPct >= 90 ? 'warn' : 'plain'} />
         <Kpi label="Active this week" value={o.people.activeLast7d} sub={`of ${o.people.total} people`} />
         <Kpi label="Not signed in for 30 days" value={o.people.idle30d} sub={`${o.people.neverSignedIn} never signed in`} tone={o.people.idle30d ? 'warn' : 'plain'} />
         <Kpi label="Security events, 7 days" value={o.security.eventsLast7d} sub="failed or blocked sign-ins" tone={o.security.eventsLast7d > 10 ? 'alert' : 'plain'} />
