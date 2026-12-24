@@ -167,6 +167,12 @@ describe("signing up", () => {
     assert.equal((await admin.identity.findUniqueOrThrow({ where: { phone: p } })).email, null);
     await done(r.body);
 
+    const again = phone(), code = await otp(again);
+    assert.equal((await post("/signup", form(again, code, { password: "hospital123" }))).status, 400);
+    const second = await post("/signup", form(again, code));
+    assert.equal(second.status, 201, "a refused password does not cost them the code");
+    await done(second.body);
+
     const p2 = phone(), free = "free.person@cred.test";
     const asked = await post("/auth/signup/email-code", { email: free }, live);
     assert.deepEqual(asked.body, { sent: true });

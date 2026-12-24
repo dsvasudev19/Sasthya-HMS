@@ -146,6 +146,9 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
   app.post("/signup", { config: { care: "open", rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const input = signupInput.parse(req.body);
     if (!(await platformFlags(db)).get("signup_open")?.enabled) throw httpError(403, "New sign-ups are paused for now. Please contact Swasthya.");
+    // Before the code is used up, so a refused password does not cost them the code.
+    const problem = passwordProblem(input.password, [input.phone, input.email, input.ownerName]);
+    if (problem) throw httpError(400, problem);
     if (!(await consumeOtp(input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
     // The code proves the mobile number and nothing else, so only the number finds an account. The email is used only when it was proven the same way.
     const emailProven = !!input.email && !!input.emailCode && !!(await takeCode(d, { purpose: "SIGNUP", value: input.email, code: input.emailCode }));
@@ -154,8 +157,6 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
       // Someone who already runs a hospital here can open another one with their existing password.
       await kit.confirmPassword(identity, input.password, "This account already has a password. Use your existing password, or sign in.", 409);
     } else {
-      const problem = passwordProblem(input.password, [input.phone, input.email, input.ownerName]);
-      if (problem) throw httpError(400, problem);
       const hash = await hashPassword(input.password);
       identity = identity
         ? await db.identity.update({ where: { id: identity.id }, data: { passwordHash: hash, fullName: identity.fullName ?? input.ownerName } })

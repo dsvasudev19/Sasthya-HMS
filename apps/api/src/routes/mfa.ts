@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import QRCode from "qrcode";
 import { z } from "zod";
 import type { PlatformClaims, StaffClaims } from "@hms/auth";
 import type { PrismaClient } from "@hms/db";
@@ -32,7 +33,8 @@ export default async function mfaRoutes(app: FastifyInstance, { db, secret }: { 
     const s = newSecret();
     await db.identityMfa.upsert({ where: { identityId: id }, create: { identityId: id, secretEnc: seal(secret, "mfa-secret", s) }, update: { secretEnc: seal(secret, "mfa-secret", s), lastStep: null, recoveryHashes: [] } });
     const label = identity.email ?? (identity.phone ? `${identity.phone.slice(-4).padStart(10, "•")}` : "Staff");
-    return { secret: s, otpauthUrl: otpauthUrl(s, label) };
+    const url = otpauthUrl(s, label);
+    return { secret: s, otpauthUrl: url, qr: await QRCode.toDataURL(url, { margin: 1, width: 352 }) };
   });
 
   // Step 2: prove the app works by entering a code. Recovery codes are shown once.

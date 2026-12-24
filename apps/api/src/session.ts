@@ -104,7 +104,7 @@ export function authenticate(req: FastifyRequest): Promise<AccessClaims | null> 
   let p = seen.get(req);
   if (!p) {
     p = (async () => {
-      try { await req.jwtVerify(); } catch { return null; }
+      try { await req.jwtVerify(); } catch { req.refusal = "TOKEN_EXPIRED"; return null; }
       const r = await checkClaims(req.user);
       if (!r.ok) { req.refusal = r.code; return null; }
       req.sessionState = r.state;
