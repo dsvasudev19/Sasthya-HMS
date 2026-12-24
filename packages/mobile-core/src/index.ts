@@ -57,7 +57,9 @@ export function createApiClient(tokenKey: string, opts: { refreshPath?: string; 
       const rt = await refreshStore.get()
       if (!rt || !opts.refreshPath) return false
       const res = await raw(opts.refreshPath, { method: 'POST', body: JSON.stringify({ refreshToken: rt }) }, null)
-      if (!res.ok) return false
+      if (res.status === 401) return false
+      // A busy or unreachable server is not the end of the session: keep the tokens and let the person try again.
+      if (!res.ok) throw new ApiError(res.status, 'The server is busy. Please try again.')
       const b = await res.json()
       await tokenStore.set(b.token)
       if (b.refreshToken) await refreshStore.set(b.refreshToken)
@@ -68,13 +70,15 @@ export function createApiClient(tokenKey: string, opts: { refreshPath?: string; 
 
   async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
     const res = await raw(path, init, await tokenStore.get())
-    if (res.status === 401 && retry && opts.refreshPath && !path.startsWith('/auth/')) {
+    const text = await res.text()
+    const body = text ? JSON.parse(text) : undefined
+    // On the sign-in routes a 401 can also mean a wrong password or code; only one about the token itself is worth renewing for.
+    const stale = path.startsWith('/auth/') ? body?.code === 'TOKEN_EXPIRED' || body?.code === 'TOKEN_STALE' : true
+    if (res.status === 401 && retry && opts.refreshPath && stale) {
       if (await refresh()) return api<T>(path, init, false)
       await Promise.all([tokenStore.clear(), refreshStore.clear()])
       opts.onSessionLost?.()
     }
-    const text = await res.text()
-    const body = text ? JSON.parse(text) : undefined
     if (!res.ok) throw new ApiError(res.status, body?.error ?? res.statusText, body)
     return body as T
   }

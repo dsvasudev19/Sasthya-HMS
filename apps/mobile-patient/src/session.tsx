@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
-import { api, tokenStore } from './api'
+import { api, ApiError, tokenStore } from './api'
 import type { Me } from './types'
 
 interface Session {
@@ -22,7 +22,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     tokenStore.get().then(async (t) => {
-      if (t) await refresh().catch(() => tokenStore.clear())
+      if (t) await refresh().catch((e) => { if (e instanceof ApiError && e.status === 401) return tokenStore.clear() }) // only a refused token is forgotten, not a missing connection
       setReady(true)
     })
   }, [refresh])
@@ -33,6 +33,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [refresh])
 
   const signOut = useCallback(async () => {
+    await api('/patient/sign-out', { method: 'POST' }).catch(() => undefined) // offline: the phone forgets it all the same
     await tokenStore.clear()
     setMe(null)
   }, [])
