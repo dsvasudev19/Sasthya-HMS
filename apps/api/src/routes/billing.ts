@@ -16,6 +16,7 @@ import { allowDiscount, belowList, usedOn } from "../discounts";
 import { assertPatientPart, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
+import { payLink } from "../payLinks";
 import { moneyBetween, postingDay } from "../money";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { findBills } from "../search";
@@ -306,19 +307,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { sendSms } = z.object({ sendSms: z.boolean().default(false) }).parse(req.body ?? {});
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
-    return once(db, req, reply, 201, async (tx) => {
+    const { url, amountPaise, invoice: inv } = await payLink(db, gateway, req, tenant, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
       if (!inv) throw httpError(404, "Invoice not found");
-      const due = (await whoPays(tx, inv)).patientDuePaise;
-      if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this invoice");
-      const link = await gateway.createPaymentLink({
-        amountPaise: due, reference: inv.id, description: `${tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName ?? inv.customerName ?? undefined,
-        customerPhone: (inv.patient?.phone ?? inv.customerPhone) ? `+91${inv.patient?.phone ?? inv.customerPhone}` : undefined, notes: { tenantId: tenant.id, invoiceId: inv.id },
-      });
-      await tx.paymentLink.create({ data: { tenantId: tenant.id, invoiceId: inv.id, gatewayRef: link.gatewayRef, url: link.url, amountPaise: due } });
+      return inv;
+    });
+    return once(db, req, reply, 201, async (tx) => {
       let sms = false;
-      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId!, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(due / 100).toFixed(2)} online: ${link.url}` });
-      return { url: link.url, amountPaise: due, smsQueued: sms };
+      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(amountPaise / 100).toFixed(2)} online: ${url}` });
+      return { url, amountPaise, smsQueued: sms };
     });
   });
 

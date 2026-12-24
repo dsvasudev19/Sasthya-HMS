@@ -9,6 +9,7 @@ import { dueOn, voidIfUnpaid } from "../billing";
 import { coverageFor, releaseCoverage } from "../cards";
 import { bookTele } from "../charges";
 import { onceFromPhone } from "../deviceEntries";
+import { payLink } from "../payLinks";
 import { featuresOf, tenantInfo } from "../gates";
 import { whoPays } from "../credits";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
@@ -265,19 +266,12 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     if (!gateway) throw httpError(503, "Online payments are not available at this hospital yet");
     const { tenantId, id } = both.parse(req.params);
     const link = await mySelf(db, patient(req).sub, tenantId);
-    const made = await withTenant(db, tenantId, async (tx) => {
+    const { url, amountPaise } = await payLink(db, gateway, req, link.tenant, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id }, include: { patient: true } });
       if (!inv || !(await mayOpen(tx, patient(req).sub, link.patientId, inv.patientId))) throw httpError(404, "Bill not found");
-      const due = (await whoPays(tx, inv)).patientDuePaise; // a company's part is not the patient's to pay
-      if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this bill");
-      const pl = await gateway.createPaymentLink({
-        amountPaise: due, reference: inv.id, description: `${link.tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName,
-        customerPhone: inv.patient?.phone ? `+91${inv.patient.phone}` : undefined, notes: { tenantId, invoiceId: inv.id },
-      });
-      await tx.paymentLink.create({ data: { tenantId, invoiceId: inv.id, gatewayRef: pl.gatewayRef, url: pl.url, amountPaise: due } });
-      return { url: pl.url, amountPaise: due };
+      return inv;
     });
-    return reply.code(201).send(made); // only once the link is saved: a payment on it has to find it
+    return reply.code(201).send({ url, amountPaise });
   });
 
   // Bills and receipts across all of the patient's hospitals. What is due is worked out here, so that no phone does its own arithmetic about money.

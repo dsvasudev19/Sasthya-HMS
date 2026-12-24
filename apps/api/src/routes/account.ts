@@ -82,7 +82,8 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
     if (inv.status !== "DUE") throw httpError(409, "This invoice is not due");
     if (inv.paymentLinkUrl) return { url: inv.paymentLinkUrl };
     const t = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const link = await gateway.createPaymentLink({ amountPaise: inv.totalPaise, reference: inv.invoiceNo, description: `Swasthya subscription ${inv.invoiceNo}`, customerName: t.name, notes: { kind: "platform", platformInvoiceId: inv.id, tenantId } });
+    const link = await gateway.createPaymentLink({ amountPaise: inv.totalPaise, reference: inv.invoiceNo, description: `Swasthya subscription ${inv.invoiceNo}`, customerName: t.name, notes: { kind: "platform", platformInvoiceId: inv.id, tenantId } })
+      .catch((err) => { req.log.error({ err }, "payment link"); throw httpError(502, "The online payment service did not answer, so no link was made. Try again in a minute."); });
     await db.platformInvoice.update({ where: { id }, data: { gatewayRef: link.gatewayRef, paymentLinkUrl: link.url } });
     return { url: link.url };
   });
