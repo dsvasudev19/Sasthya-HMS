@@ -88,6 +88,8 @@ body {
 /* ── accessibility ── */
 :focus-visible { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
 input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+/* a dialog or the page itself takes focus only so that the keyboard starts there */
+[role="dialog"]:focus-visible, #main:focus-visible { outline: none; }
 html.large-text { font-size: 118%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }

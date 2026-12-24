@@ -23,7 +23,7 @@ export default function Records() {
             <li key={s.key} className="flex items-center gap-3 px-4 py-2.5 text-sm">
               <span className="min-w-0 flex-1 font-semibold">{s.label}</span>
               <span className="tabular-nums text-muted">{s.rows.toLocaleString('en-IN')} row{s.rows === 1 ? '' : 's'}</span>
-              <Button variant="ghost" className="!px-3 !py-2" disabled={s.rows === 0 || get.isPending} onClick={() => get.mutate(s)} aria-label={`Download ${s.label}`}><Download size={15} /> {busy ? 'Preparing…' : 'Download'}</Button>
+              <Button size="sm" variant="ghost" disabled={s.rows === 0 || get.isPending} onClick={() => get.mutate(s)} aria-label={`Download ${s.label}`}><Download size={15} /> {busy ? 'Preparing…' : 'Download'}</Button>
             </li>
           )
         })}

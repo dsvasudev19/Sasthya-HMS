@@ -142,7 +142,7 @@ export default function Doctors() {
             </div>
           </div>
         ))}
-        {data?.length === 0 && <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted lg:col-span-2">No one has a role that can see patients yet. Add a doctor from the Team tab.</p>}
+        {data?.length === 0 && <p className="rounded-2xl bg-surface py-10 text-center text-sm text-muted lg:col-span-2">No one has a role that can see patients yet. Invite a doctor under Staff.</p>}
       </div>
       {open && modal?.kind === 'profile' && <ProfileModal d={open} onClose={() => setModal(null)} />}
       {open && modal?.kind === 'schedule' && <ScheduleModal d={open} branches={branches} onClose={() => setModal(null)} />}

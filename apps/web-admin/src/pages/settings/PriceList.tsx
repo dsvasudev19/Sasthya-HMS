@@ -109,8 +109,8 @@ export default function PriceList() {
                       <td className={`whitespace-nowrap px-4 py-2.5 ${i.pricePaise === 0 && !i.required ? 'text-amber-700' : 'font-semibold'}`}>{i.pricePaise === 0 ? (i.required ? 'Free' : 'No price yet') : rupees(i.pricePaise)}</td>
                       <td className="whitespace-nowrap px-4 py-2.5">{i.taxCategory === 'UNSPECIFIED' ? <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">Not decided</span> : taxText(i)}</td>
                       <td className="px-4 py-2.5 text-muted" title={s.sacChoices.find((c) => c.code === i.sacCode)?.label}>{i.sacCode ?? '-'}</td>
-                      <td className="px-3 py-1.5 text-right">{edits && <span className="inline-flex gap-1.5"><Button variant="ghost" className="!px-3 !py-1.5 text-xs" aria-label={`Change ${i.name}`} onClick={() => setOpen(i)}><Pencil size={13} /> Change</Button>
-                        {!i.required && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={toggle.isPending} aria-label={`${i.active ? 'Switch off' : 'Switch on'} ${i.name}`} onClick={() => toggle.mutate(i)}>{i.active ? 'Switch off' : 'Switch on'}</Button>}</span>}</td>
+                      <td className="px-3 py-1.5 text-right">{edits && <span className="inline-flex gap-1.5"><Button size="sm" variant="ghost" aria-label={`Change ${i.name}`} onClick={() => setOpen(i)}><Pencil size={13} /> Change</Button>
+                        {!i.required && <Button size="sm" variant="ghost" disabled={toggle.isPending} aria-label={`${i.active ? 'Switch off' : 'Switch on'} ${i.name}`} onClick={() => toggle.mutate(i)}>{i.active ? 'Switch off' : 'Switch on'}</Button>}</span>}</td>
                     </tr>
                   ))}
                 </tbody>

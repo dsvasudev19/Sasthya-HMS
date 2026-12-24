@@ -21,7 +21,7 @@ import Select from './Select'
 import { canOpen, PAGE_NEEDS, pageOf } from '../lib/access'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
-const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string }[] }[] = [
+const groups: { title: string; items: { to: string; label: string; icon: ReactNode; feature?: string; /** Only for a hospital with more than one branch. */ group?: boolean }[] }[] = [
   {
     title: 'Front office',
     items: [
@@ -60,16 +60,19 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/executive', label: 'Overview', icon: <Gauge size={18} />, feature: 'reports' },
       { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports' },
       { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports' },
-      { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, feature: 'workforce' },
+      { to: '/staff', label: 'Staff', icon: <UserCog size={18} /> },
       { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging' },
       { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback' },
-      { to: '/organization', label: 'Organization', icon: <Building2 size={18} /> },
+      { to: '/organization', label: 'Branches', icon: <Building2 size={18} />, group: true },
       { to: '/audit', label: 'Audit trail', icon: <Shield size={18} /> },
-      { to: '/security', label: 'Security', icon: <Lock size={18} /> },
+      { to: '/security', label: 'Your sign-in', icon: <Lock size={18} /> },
       { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} /> },
     ],
   },
 ]
+
+/** What a pharmacy on its own uses outside its own workspace. */
+const PHARMACY_PAGES = ['/staff', '/security', '/settings']
 
 function Sidebar({ drawer = false }: { drawer?: boolean }) {
   const { can, hasFeature, isReadOnly, me } = useAuth()
@@ -79,7 +82,9 @@ function Sidebar({ drawer = false }: { drawer?: boolean }) {
       <SidebarBrand icon={<HeartPulse size={19} strokeWidth={2.5} />} sub={pharmacyOnly ? 'Pharmacy' : me?.tenant.name} />
       <nav className="flex flex-1 flex-col gap-5 overflow-y-auto pb-4 [scrollbar-width:thin]">
         {groups.map((g) => {
-          const items = g.items.filter((i) => (!pharmacyOnly || i.to === '/settings') && canOpen(i.to, can))
+          const items = g.items.filter((i) => (!pharmacyOnly || PHARMACY_PAGES.includes(i.to)) && canOpen(i.to, can) && (!i.group || (me?.branches.length ?? 0) > 1)
+            // People and their access are always there. Someone without them only comes here for duty and leave, which the plan may not include.
+            && (i.to !== '/staff' || can('team:manage', 'policies:manage') || hasFeature('workforce') || isReadOnly('workforce')))
           if (items.length === 0) return null
           return (
           <div key={g.title}>
@@ -175,7 +180,7 @@ function NoAccess() {
     <div className="mx-auto max-w-md py-16 text-center">
       <Lock className="mx-auto mb-3 text-muted" size={26} />
       <h1 className="text-lg font-semibold">This page is not part of your role</h1>
-      <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Settings, Roles.</p>
+      <p className="mt-2 text-sm text-muted">If your work needs it, ask your administrator. They can change what your role includes under Staff, Roles.</p>
       <NavLink to={first} className="mt-5 inline-block rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-800">Go to your workspace</NavLink>
     </div>
   )
@@ -210,8 +215,8 @@ export default function Layout() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // A standalone pharmacy lives in the pharmacy workspace; only settings are reached from here.
-  if (me?.tenant.kind === 'PHARMACY' && !pathname.startsWith('/settings')) return <Navigate to="/pharmacy" replace />
+  // A standalone pharmacy lives in the pharmacy workspace; only staff, sign-in and settings are reached from here.
+  if (me?.tenant.kind === 'PHARMACY' && !PHARMACY_PAGES.some((p) => pathname.startsWith(p))) return <Navigate to="/pharmacy" replace />
   return (
     <div className="h-screen overflow-hidden bg-white">
       <a href="#main" className="sr-only z-[90] rounded-xl bg-brand-700 px-4 py-2 font-semibold text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4">Skip to content</a>

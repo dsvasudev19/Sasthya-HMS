@@ -1,28 +1,16 @@
+import { ConfirmModal, CopyBox, Empty, Load, Notice, Pill, Problem, RowMenu, SearchBox, Table, toast, Toolbar } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import {
-  Building2,
-  Edit2,
-  KeyRound,
-  Link2,
-  PauseCircle,
-  PlayCircle,
-  Plus,
-  Search,
-  ShieldCheck,
-  Trash2,
-  UserCheck,
-  UserCog,
-  Users,
-} from 'lucide-react'
-import { ConfirmModal, CopyBox, Problem } from '@hms/ui-web'
-import { useState, type FormEvent } from 'react'
+import { Building2, KeyRound, Link2, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserCog } from 'lucide-react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { grants, useAuth } from '../auth'
-import { Button, Field, inputCls, Modal } from './ui'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import { fieldError, restOf } from '../lib/unsaved'
 import Access from '../pages/settings/Access'
 import { useRoles } from '../pages/settings/Roles'
+import Select from './Select'
+import { Avatar, Button, Field, inputCls, Modal } from './ui'
 
 export interface Member {
   identityId: string
@@ -33,6 +21,9 @@ export interface Member {
   branchIds: string[]
   mustChangePassword: boolean
   paused: boolean
+  lastSignIn: string | null
+  /** Joined more than 30 days ago and has not signed in since. */
+  idle: boolean
 }
 interface Invite { id: string; name: string; email: string | null; phone: string | null; roles: string[]; invitedAt: string; expiresAt: string; expired: boolean }
 interface Delivery { sent: boolean; to: string[] }
@@ -72,435 +63,168 @@ function ResetModal({ name, r, onClose }: { name: string; r: { link: string; exp
   )
 }
 
-function RoleChips({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
-  const { me } = useAuth()
-  const { data: roles } = useRoles()
+/** Things to choose any number of, as pressed or unpressed buttons. */
+function Chips({ items, value, onChange }: { items: { value: string; label: string; hint?: string }[]; value: string[]; onChange: (v: string[]) => void }) {
   return (
     <div className="flex flex-wrap gap-2">
-      {roles
-        ?.filter((r) => value.includes(r.key) || r.permissions.every((p) => (p === '*' ? !!me?.user.roles.includes('OWNER') : grants(me?.permissions ?? [], p))))
-        .map((r) => {
-          const on = value.includes(r.key)
-          return (
-            <button
-              key={r.key}
-              type="button"
-              aria-pressed={on}
-              title={r.description ?? ''}
-              onClick={() => onChange(on ? value.filter((x) => x !== r.key) : [...value, r.key])}
-              className={clsx(
-                'rounded-full border px-3 py-1.5 text-xs font-semibold transition',
-                on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white text-ink hover:border-brand-300',
-              )}
-            >
-              {r.name}
-            </button>
-          )
-        })}
+      {items.map((r) => {
+        const on = value.includes(r.value)
+        return <button key={r.value} type="button" aria-pressed={on} title={r.hint} onClick={() => onChange(on ? value.filter((x) => x !== r.value) : [...value, r.value])} className={clsx('rounded-full border px-3.5 py-2 text-sm font-medium outline-none transition focus-visible:ring-4 focus-visible:ring-brand-200', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white text-ink hover:border-brand-300')}>{r.label}</button>
+      })}
     </div>
   )
 }
+/** Only the roles this person may hand out, and the ones already given. What each chosen role is for is said underneath. */
+function RoleChips({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const { me } = useAuth()
+  const roles = useRoles()
+  return (
+    <Load q={roles} what="The roles">{(list) => {
+      const mine = list.filter((r) => value.includes(r.key) || r.permissions.every((p) => (p === '*' ? !!me?.user.roles.includes('OWNER') : grants(me?.permissions ?? [], p))))
+      return <><Chips items={mine.map((r) => ({ value: r.key, label: r.name, hint: r.description ?? undefined }))} value={value} onChange={onChange} />
+        {value.length > 0 && <ul className="mt-2 space-y-0.5 text-xs text-muted">{mine.filter((r) => value.includes(r.key) && r.description).map((r) => <li key={r.key}><b className="font-semibold text-ink">{r.name}:</b> {r.description}</li>)}</ul>}</>
+    }}</Load>
+  )
+}
 
+type Asked = { what: 'remove' | 'pause' | 'reset' | 'resume'; m: Member }
+type Editing = { what: 'roles' | 'branches' | 'name' | 'access'; m: Member }
+interface BranchRow { id: string; name: string; active: boolean }
+
+function InviteModal({ branches, messaging, onClose, onInvited }: { branches: BranchRow[]; messaging: boolean; onClose: () => void; onInvited: (r: Invited) => void }) {
+  const [f, setF] = useState({ fullName: '', email: '', phone: '', roles: [] as string[], branchIds: [] as string[], oneTimePassword: false })
+  const add = useMutation({
+    mutationFn: () => api<Invited>('/team', { method: 'POST', body: JSON.stringify({ fullName: f.fullName, email: f.email.trim() || undefined, phone: f.phone || undefined, roles: f.roles, branchIds: f.branchIds.length ? f.branchIds : undefined, oneTimePassword: f.oneTimePassword }) }),
+    onSuccess: onInvited,
+  })
+  const reachable = f.phone.length === 10 || f.email.includes('@')
+  return (
+    <Modal title="Invite someone" onClose={onClose} size="lg">
+      <form onSubmit={(e: FormEvent) => { e.preventDefault(); add.mutate() }} className="space-y-4">
+        <Field label="Full name" required error={fieldError(add.error, 'fullName')}><input className={inputCls} required minLength={2} value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} autoFocus /></Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Mobile number" hint="A mobile number or an email is needed" error={fieldError(add.error, 'phone')}><input className={inputCls} inputMode="numeric" maxLength={10} placeholder="10 digits" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} /></Field>
+          <Field label="Email" error={fieldError(add.error, 'email')}><input className={inputCls} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        </div>
+        <Field label="What they will do" required group><RoleChips value={f.roles} onChange={(roles) => setF({ ...f, roles })} /></Field>
+        {branches.length > 1 && <Field label="Branches" group hint="Choose none for the main branch"><Chips items={branches.map((b) => ({ value: b.id, label: b.name }))} value={f.branchIds} onChange={(branchIds) => setF({ ...f, branchIds })} /></Field>}
+        {!messaging && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.oneTimePassword} onChange={(e) => setF({ ...f, oneTimePassword: e.target.checked })} /><span>Also make a one-time password, for someone who cannot open a link</span></label>}
+        <p className="text-xs text-muted">They choose their own password, or sign in with the one they already have. You will not see it.</p>
+        <Problem error={restOf(add.error, 'fullName', 'phone', 'email')} />
+        <Button type="submit" className="w-full" disabled={f.roles.length === 0 || !reachable || add.isPending}>{add.isPending ? 'Inviting…' : 'Invite'}</Button>
+      </form>
+    </Modal>
+  )
+}
+
+/** One small change to one person: what is chosen, a line on what it does, and Save. */
+function EditModal({ title, note, ready, save, onClose, children }: { title: string; note: string; ready: boolean; save: () => Promise<unknown>; onClose: () => void; children: ReactNode }) {
+  const m = useMutation({ mutationFn: save, onSuccess: () => { toast('Saved'); onClose() } })
+  return (
+    <Modal title={title} onClose={onClose}>
+      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); m.mutate() }}>
+        {children}<p className="text-xs text-muted">{note}</p><Problem error={m.error} />
+        <Button type="submit" className="w-full" disabled={!ready || m.isPending}>{m.isPending ? 'Saving…' : 'Save'}</Button>
+      </form>
+    </Modal>
+  )
+}
+
+/** Everyone with a sign-in here, who has been invited, and what can be done about each of them. */
 export default function TeamDirectory() {
   const { me, can } = useAuth()
   const qc = useQueryClient()
   const { data: roleList } = useRoles()
-  const roleLabel = (r: string) => roleList?.find((x) => x.key === r)?.name ?? r
-
-  const { data: allBranches } = useQuery({
-    queryKey: ['branches-manage'],
-    queryFn: () => api<{ id: string; code: string; name: string; active: boolean }[]>('/branches/manage'),
-    enabled: can('branches:manage'),
-  })
-
-  const { data, error: loadError, refetch } = useQuery({ queryKey: ['team'], queryFn: () => api<Team>('/team') })
-
-  const [query, setQuery] = useState('')
-  const [roleFilter, setRoleFilter] = useState<string>('ALL')
-  const [inspecting, setInspecting] = useState<Member | null>(null)
-  const [placing, setPlacing] = useState<Member | null>(null)
-  const [placed, setPlaced] = useState<string[]>([])
-  const [editingProfile, setEditingProfile] = useState<Member | null>(null)
-  const [displayName, setDisplayName] = useState('')
-
+  const roleLabel = (r: string) => roleList?.find((x) => x.key === r)?.name ?? r.charAt(0) + r.slice(1).toLowerCase().replace(/_/g, ' ')
+  const { data: allBranches } = useQuery({ queryKey: ['branches-manage'], queryFn: () => api<BranchRow[]>('/branches/manage'), enabled: can('branches:manage') })
+  const team = useQuery({ queryKey: ['team'], queryFn: () => api<Team>('/team') })
+  const [query, setQuery] = useState(''), [role, setRole] = useState(''), [state, setState] = useState('')
   const [adding, setAdding] = useState(false)
-  const [editingRoles, setEditingRoles] = useState<Member | null>(null)
-  const [roles, setRoles] = useState<string[]>([])
   const [invited, setInvited] = useState<Invited | null>(null)
   const [resetLink, setResetLink] = useState<{ name: string; r: { link: string; expiresAt: string; delivery: Delivery } } | null>(null)
-  const [asking, setAsking] = useState<{ what: 'remove' | 'pause' | 'reset'; m: Member } | null>(null)
+  const [asking, setAsking] = useState<Asked | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const [draft, setDraft] = useState<string[]>([]), [name, setName] = useState('')
   const [cancelling, setCancelling] = useState<Invite | null>(null)
-  const blank = { fullName: '', email: '', phone: '', roles: [] as string[], branchIds: [] as string[], oneTimePassword: false }
-  const [f, setF] = useState(blank)
-
-  const done = () => {
-    qc.invalidateQueries({ queryKey: ['team'] })
-    qc.invalidateQueries({ queryKey: ['team-stats'] })
-  }
-
-  const add = useMutation({
-    mutationFn: () => api<Invited>('/team', { method: 'POST', body: JSON.stringify({ fullName: f.fullName, email: f.email.trim() || undefined, phone: f.phone || undefined, roles: f.roles, branchIds: f.branchIds.length ? f.branchIds : undefined, oneTimePassword: f.oneTimePassword }) }),
-    onSuccess: (r) => { done(); setAdding(false); setF(blank); setInvited(r) },
-  })
+  const done = () => { for (const k of ['team', 'organization']) void qc.invalidateQueries({ queryKey: [k] }) }
   const renew = useMutation({ mutationFn: (i: Invite) => api<Invited>(`/team/invites/${i.id}/renew`, { method: 'POST', body: '{}' }), onSuccess: (r) => { done(); setInvited(r) } })
-  const resume = useMutation({ mutationFn: (m: Member) => api(`/team/${m.identityId}/paused`, { method: 'PUT', body: JSON.stringify({ paused: false }) }), onSuccess: done })
+  const branches = (allBranches ?? []).filter((b) => b.active)
+  const edit = (what: Editing['what'], m: Member) => { setDraft(what === 'branches' ? m.branchIds : m.roles); setName(m.name ?? ''); setEditing({ what, m }) }
+  const put = (m: Member, path: string, body: object, method = 'PUT') => api(`/team/${m.identityId}${path}`, { method, body: JSON.stringify(body) }).then(done)
 
-  const saveRoles = useMutation({
-    mutationFn: () => api(`/team/${editingRoles!.identityId}/roles`, { method: 'PUT', body: JSON.stringify({ roles }) }),
-    onSuccess: () => {
-      done()
-      setEditingRoles(null)
-    },
-  })
-
-  const saveBranches = useMutation({
-    mutationFn: () => api(`/team/${placing!.identityId}/branches`, { method: 'PUT', body: JSON.stringify({ branchIds: placed }) }),
-    onSuccess: () => {
-      done()
-      setPlacing(null)
-    },
-  })
-
-  const updateProfile = useMutation({
-    mutationFn: () => api(`/team/${editingProfile!.identityId}`, { method: 'PATCH', body: JSON.stringify({ fullName: displayName.trim() }) }),
-    onSuccess: () => { done(); setEditingProfile(null) },
-  })
-
-  const members = data?.members ?? []
-  const filtered = members.filter((m) => {
-    const q = query.toLowerCase().trim()
-    const matchesQuery =
-      !q ||
-      (m.name && m.name.toLowerCase().includes(q)) ||
-      (m.email && m.email.toLowerCase().includes(q)) ||
-      (m.phone && m.phone.includes(q)) ||
-      m.roles.some((r) => r.toLowerCase().includes(q))
-    const matchesRole = roleFilter === 'ALL' || m.roles.includes(roleFilter)
-    return matchesQuery && matchesRole
-  })
-
-  const err = (renew.error || resume.error) as Error | null
-
-  if (!data) return loadError ? <Problem error={loadError as Error} retry={() => void refetch()} /> : <p role="status" className="py-8 text-center text-sm text-muted">Loading the staff list…</p>
-  const seats = data.seats
+  if (!team.data) return <Load q={team} what="The staff list" />
+  const { members, invites, seats, messaging } = team.data
+  const idle = members.filter((m) => m.idle && !m.paused)
+  const q = query.toLowerCase().trim()
+  const shown = members.filter((m) => (!q || [m.name, m.email, m.phone, ...m.roles.map(roleLabel)].some((x) => x?.toLowerCase().includes(q))) && (!role || m.roles.includes(role)) && (!state || (state === 'idle' ? m.idle && !m.paused : state === 'paused' ? m.paused : !m.paused)))
+  const full = seats.limit < 1000 && seats.used >= seats.limit
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="relative w-64 sm:w-80">
-            <Search className="absolute left-3 top-2.5 text-muted" size={16} />
-            <input
-              className={`${inputCls} !pl-9`}
-              aria-label="Search staff"
-              placeholder="Search staff by name, email, phone..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-          <span className="text-xs text-muted">
-            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({seats.limit >= 1000 ? 'no limit' : `${seats.used} of ${seats.limit} in use`})
-          </span>
-        </div>
+      <Toolbar>
+        <SearchBox value={query} onChange={setQuery} placeholder="Name, mobile, email or role" label="Search staff" className="w-72" />
+        <div className="w-44"><Select value={role} onChange={setRole} ariaLabel="Role" options={[{ value: '', label: 'Every role' }, ...(roleList ?? []).filter((r) => r.members > 0).map((r) => ({ value: r.key, label: r.name, hint: String(r.members) }))]} /></div>
+        <div className="w-52"><Select value={state} onChange={setState} ariaLabel="Access" options={[{ value: '', label: 'Any access' }, { value: 'on', label: 'Can sign in' }, { value: 'paused', label: 'Access paused' }, { value: 'idle', label: 'Unused for 30 days' }]} /></div>
+        <span className="ml-auto text-sm text-muted">{members.length} {members.length === 1 ? 'person' : 'people'}{seats.limit < 1000 && `, ${seats.used} of ${seats.limit} accounts used`}</span>
+        <Button onClick={() => setAdding(true)} disabled={full}><Plus size={16} /> Invite someone</Button>
+      </Toolbar>
+      {full && <Notice title="Every staff account in your plan is used">Remove someone who has left, cancel an invitation, or change the plan under Settings.</Notice>}
+      {idle.length > 0 && !state && <Notice title={`${idle.length} ${idle.length === 1 ? 'account has' : 'accounts have'} not been used for 30 days`}>Remove or pause the ones nobody needs. <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setState('idle')}>Show them</button></Notice>}
+      <Problem error={renew.error} />
 
-        {can('team:manage') && (
-          <Button onClick={() => setAdding(true)}>
-            <Plus size={16} /> Invite someone
-          </Button>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5 pt-1">
-        <span className="mr-1 text-xs font-semibold text-muted">Role filter:</span>
-        {['ALL', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'PATHOLOGIST', 'LAB_TECH', 'ADMIN', 'OWNER'].map((rf) => (
-          <button
-            key={rf}
-            onClick={() => setRoleFilter(rf)}
-            className={clsx(
-              'rounded-full px-3 py-1 text-xs font-medium transition',
-              roleFilter === rf ? 'bg-brand-800 text-white shadow-sm' : 'border border-line bg-surface text-muted hover:text-ink',
-            )}
-          >
-            {rf === 'ALL' ? 'All Roles' : roleLabel(rf)}
-          </button>
-        ))}
-      </div>
-
-      <Problem error={err} />
-
-      {data.invites.length > 0 && (
-        <section aria-label="Invitations not yet accepted" className="rounded-2xl ring-1 ring-line">
-          <h3 className="px-4 pt-3 text-sm font-semibold">Invited, not joined yet</h3>
+      {invites.length > 0 && (
+        <section aria-label="Invited, not joined yet" className="rounded-2xl ring-1 ring-line">
+          <h2 className="px-4 pt-3 text-sm font-semibold">Invited, not joined yet</h2>
           <ul className="divide-y divide-line">
-            {data.invites.map((i) => {
-              const mine = i.roles.every((k) => (k === 'OWNER' ? me?.user.roles.includes('OWNER') : true))
-              return (
-                <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
-                  <div className="min-w-0 flex-1"><p className="font-semibold">{i.name} <span className="font-normal text-muted">· {i.roles.map(roleLabel).join(', ')}</span></p>
-                    <p className="text-xs text-muted">{[i.phone, i.email].filter(Boolean).join(' · ')} · {i.expired ? <span className="font-semibold text-amber-700">ran out on {fmtDate(i.expiresAt)}</span> : `open until ${fmtDate(i.expiresAt)}`}</p></div>
-                  {mine && <span className="flex gap-2"><Button variant="ghost" className="!px-3 !py-1.5" disabled={renew.isPending} onClick={() => renew.mutate(i)}><Link2 size={15} />New link</Button><Button variant="ghost" className="!px-3 !py-1.5" onClick={() => setCancelling(i)}>Cancel</Button></span>}
-                </li>
-              )
-            })}
+            {invites.map((i) => (
+              <li key={i.id} className="flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+                <div className="min-w-0 flex-1"><p className="font-semibold">{i.name} <span className="font-normal text-muted">· {i.roles.map(roleLabel).join(', ')}</span></p>
+                  <p className="text-xs text-muted">{[i.phone, i.email].filter(Boolean).join(' · ')} · {i.expired ? <span className="font-semibold text-amber-700">ran out on {fmtDate(i.expiresAt)}</span> : `open until ${fmtDate(i.expiresAt)}`}</p></div>
+                {(!i.roles.includes('OWNER') || me?.user.roles.includes('OWNER')) && <span className="flex gap-2"><Button size="sm" variant="ghost" disabled={renew.isPending} onClick={() => renew.mutate(i)}><Link2 size={14} /> New link</Button><Button size="sm" variant="ghost" onClick={() => setCancelling(i)}>Cancel</Button></span>}
+              </li>
+            ))}
           </ul>
         </section>
       )}
 
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-        <table className="w-full min-w-[700px] text-left text-sm">
-          <thead className="bg-surface text-xs font-semibold">
-            <tr>
-              <th className="px-4 py-3.5">Staff Member</th>
-              <th className="px-4 py-3.5">Contact Details</th>
-              <th className="px-4 py-3.5">Assigned Roles</th>
-              <th className="hidden px-4 py-3.5 lg:table-cell">Branches</th>
-              <th className="px-4 py-3.5 text-right">Access & Actions</th>
+      <Table label="Staff" minWidth={branches.length > 1 ? 820 : 680} head={['Person', 'Contact', 'Roles', ...(branches.length > 1 ? ['Branches'] : []), 'Last signed in', { label: '', sr: 'Actions' }]} empty={shown.length ? undefined : <Empty>Nobody matches. Change the search or the filters.</Empty>}>
+        {shown.map((m) => {
+          const isMe = m.identityId === me?.user.id, who = m.name ?? 'this person'
+          // Only an organization admin changes another admin, and nobody changes themselves here.
+          const locked = isMe || (!me?.user.roles.includes('OWNER') && m.roles.some((r) => r === 'OWNER' || r === 'ADMIN'))
+          return (
+            <tr key={m.identityId} className={clsx(m.paused && 'text-muted')}>
+              <td><div className="flex items-center gap-3"><Avatar name={m.name} className="!size-9 !text-xs" /><div><p className="font-semibold">{m.name || 'No name'}{isMe && <span className="font-normal text-muted"> (you)</span>}</p>{m.paused ? <Pill className="bg-red-100 text-red-700">Access paused</Pill> : m.mustChangePassword && <span className="text-xs text-amber-700">Has not chosen a password yet</span>}</div></div></td>
+              <td className="text-muted">{m.phone && <span className="block text-ink">{m.phone}</span>}{m.email && <span className="block break-all text-xs">{m.email}</span>}</td>
+              <td>{m.roles.map(roleLabel).join(', ')}</td>
+              {branches.length > 1 && <td className="text-muted">{m.branchIds.map((id) => allBranches?.find((b) => b.id === id)?.name).filter(Boolean).join(', ') || 'Main branch'}</td>}
+              <td className="whitespace-nowrap text-muted">{m.lastSignIn ? fmtDate(m.lastSignIn) : 'Never'}</td>
+              <td className="w-12 text-right"><RowMenu label={`Actions for ${who}`} items={[
+                { label: 'See what they can do', icon: <ShieldCheck size={16} />, onSelect: () => edit('access', m) },
+                !locked && { label: 'Change roles', icon: <UserCog size={16} />, onSelect: () => edit('roles', m) },
+                !locked && branches.length > 1 && { label: 'Change branches', icon: <Building2 size={16} />, onSelect: () => edit('branches', m) },
+                !locked && { label: 'Correct the name', icon: <Pencil size={16} />, onSelect: () => edit('name', m) },
+                !locked && { label: 'Reset the password', icon: <KeyRound size={16} />, hint: 'Makes a link to pass on', onSelect: () => setAsking({ what: 'reset', m }) },
+                !locked && (m.paused ? { label: 'Give access back', icon: <PlayCircle size={16} />, onSelect: () => setAsking({ what: 'resume', m }) } : { label: 'Pause access', icon: <PauseCircle size={16} />, onSelect: () => setAsking({ what: 'pause', m }) }),
+                !locked && { label: 'Remove from the staff', icon: <Trash2 size={16} />, danger: true, onSelect: () => setAsking({ what: 'remove', m }) },
+              ]} /></td>
             </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {filtered.map((m) => {
-              const locked = !me?.user.roles.includes('OWNER') && m.roles.some((r) => r === 'OWNER' || r === 'ADMIN')
-              const isMe = m.identityId === me?.user.id
-              const branchNames = allBranches
-                ? m.branchIds.map((bid) => allBranches.find((b) => b.id === bid)?.name).filter(Boolean)
-                : []
+          )
+        })}
+      </Table>
 
-              return (
-                <tr key={m.identityId} className="hover:bg-surface/50">
-                  <td className="px-4 py-3.5">
-                    <div className="flex items-center gap-2.5">
-                      <div className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-100 font-semibold text-brand-800">
-                        {m.name ? m.name.charAt(0).toUpperCase() : 'U'}
-                      </div>
-                      <div>
-                        <p className="font-semibold text-ink">
-                          {m.name || 'Unnamed staff'}
-                          {isMe && (
-                            <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">
-                              You
-                            </span>
-                          )}
-                        </p>
-                        {m.paused ? (
-                          <span className="text-xs font-semibold text-red-600">Access paused</span>
-                        ) : m.mustChangePassword ? (
-                          <span className="text-xs font-medium text-amber-700">Has not chosen a password yet</span>
-                        ) : (
-                          <span className="flex items-center gap-1 text-xs text-emerald-700">
-                            <UserCheck size={11} /> Active
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </td>
-
-                  <td className="px-4 py-3.5 text-xs text-muted">
-                    <p className="font-medium text-ink">{m.email || '-'}</p>
-                    {m.phone && <p>{m.phone}</p>}
-                  </td>
-
-                  <td className="px-4 py-3.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      {m.roles.map((r) => (
-                        <span
-                          key={r}
-                          className="rounded-full bg-surface px-2.5 py-0.5 text-xs font-semibold text-ink ring-1 ring-line"
-                        >
-                          {roleLabel(r)}
-                        </span>
-                      ))}
-                    </div>
-                  </td>
-
-                  <td className="hidden px-4 py-3.5 text-xs text-muted lg:table-cell">
-                    {branchNames.length > 0 ? (
-                      branchNames.join(', ')
-                    ) : (
-                      <span className="text-muted">Main Branch</span>
-                    )}
-                  </td>
-
-                  <td className="px-4 py-3.5 text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <button
-                        className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-brand-700"
-                        title="Granular Permissions & Exceptions"
-                        aria-label="Granular Permissions & Exceptions"
-                        onClick={() => setInspecting(m)}
-                      >
-                        <ShieldCheck size={17} />
-                      </button>
-
-                      {!locked && !isMe && can('team:manage') && (
-                        <>
-                          <button
-                            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
-                            title="Change the name shown here"
-                            aria-label={`Change the name shown for ${m.name ?? 'this person'}`}
-                            onClick={() => { setEditingProfile(m); setDisplayName(m.name ?? '') }}
-                          >
-                            <Edit2 size={16} />
-                          </button>
-
-                          <button
-                            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
-                            title="Change Roles"
-                            aria-label="Change Roles"
-                            onClick={() => {
-                              setEditingRoles(m)
-                              setRoles(m.roles)
-                            }}
-                          >
-                            <UserCog size={17} />
-                          </button>
-
-                          {allBranches && allBranches.length > 1 && (
-                            <button
-                              className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
-                              title="Assign Branches"
-                              aria-label="Assign Branches"
-                              onClick={() => {
-                                setPlacing(m)
-                                setPlaced(m.branchIds)
-                              }}
-                            >
-                              <Building2 size={16} />
-                            </button>
-                          )}
-
-                          <button
-                            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-amber-700"
-                            title="Make a password reset link"
-                            aria-label={`Make a password reset link for ${m.name ?? 'this person'}`}
-                            onClick={() => setAsking({ what: 'reset', m })}
-                          >
-                            <KeyRound size={16} />
-                          </button>
-
-                          <button
-                            className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-amber-700"
-                            title={m.paused ? 'Give access back' : 'Pause access'}
-                            aria-label={`${m.paused ? 'Give access back to' : 'Pause access for'} ${m.name ?? 'this person'}`}
-                            onClick={() => (m.paused ? resume.mutate(m) : setAsking({ what: 'pause', m }))}
-                          >
-                            {m.paused ? <PlayCircle size={17} /> : <PauseCircle size={17} />}
-                          </button>
-
-                          <button
-                            className="rounded-lg p-1.5 text-muted hover:bg-red-50 hover:text-red-600"
-                            title="Remove Member"
-                            aria-label="Remove Member"
-                            onClick={() => setAsking({ what: 'remove', m })}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-
-        {filtered.length === 0 && (
-          <div className="py-12 text-center text-sm text-muted">
-            <Users className="mx-auto mb-2 text-muted" size={28} />
-            <p>No staff members matched your search or filter.</p>
-          </div>
-        )}
-      </div>
-
-      {adding && (
-        <Modal title="Invite someone to your staff" onClose={() => setAdding(false)}>
-          <form onSubmit={(e: FormEvent) => { e.preventDefault(); add.mutate() }} className="space-y-4">
-            <Field label="Full name"><input className={inputCls} required minLength={2} value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} autoFocus /></Field>
-            <Field label="Mobile number"><input className={inputCls} inputMode="numeric" maxLength={10} placeholder="10 digits" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, '') })} /></Field>
-            <Field label="Email address (if they have no mobile number, or as well)"><input className={inputCls} type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-            <div><p className="mb-1.5 text-sm font-medium">What they will do</p><RoleChips value={f.roles} onChange={(v) => setF({ ...f, roles: v })} /></div>
-            {allBranches && allBranches.filter((b) => b.active).length > 1 && (
-              <div><p className="mb-1.5 text-sm font-medium">Branches (none: the main branch)</p>
-                <div className="flex flex-wrap gap-2">{allBranches.filter((b) => b.active).map((b) => { const on = f.branchIds.includes(b.id); return <button key={b.id} type="button" aria-pressed={on} onClick={() => setF({ ...f, branchIds: on ? f.branchIds.filter((x) => x !== b.id) : [...f.branchIds, b.id] })} className={clsx('rounded-full border px-3 py-1.5 text-xs font-semibold transition', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white hover:border-brand-300')}>{b.name}</button> })}</div></div>
-            )}
-            {!data.messaging && <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.oneTimePassword} onChange={(e) => setF({ ...f, oneTimePassword: e.target.checked })} /><span>Also make a one-time password, for someone who cannot open a link</span></label>}
-            <p className="text-xs text-muted">They choose their own password, or sign in with the one they already have. You will not see it.</p>
-            <Problem error={add.error as Error | null} />
-            <Button type="submit" className="w-full" disabled={f.roles.length === 0 || (f.phone.length !== 10 && !f.email.includes('@')) || add.isPending}>{add.isPending ? 'Please wait…' : 'Invite'}</Button>
-          </form>
-        </Modal>
-      )}
-
-      {editingRoles && (
-        <Modal title={`Roles for ${editingRoles.name || 'Staff'}`} onClose={() => setEditingRoles(null)}>
-          <div className="space-y-4">
-            <RoleChips value={roles} onChange={setRoles} />
-            <p className="text-xs text-muted">
-              The change reaches their open screens within seconds. They are not signed out.
-            </p>
-            {saveRoles.error && <p className="text-sm text-red-600">{(saveRoles.error as Error).message}</p>}
-            <Button className="w-full" disabled={roles.length === 0 || saveRoles.isPending} onClick={() => saveRoles.mutate()}>
-              Save Role Assignments
-            </Button>
-          </div>
-        </Modal>
-      )}
-
-      {editingProfile && (
-        <Modal title="Name shown at your hospital" onClose={() => setEditingProfile(null)}>
-          <form onSubmit={(e: FormEvent) => { e.preventDefault(); updateProfile.mutate() }} className="space-y-4">
-            <Field label="Full name"><input className={inputCls} value={displayName} onChange={(e) => setDisplayName(e.target.value)} required minLength={2} maxLength={100} autoFocus /></Field>
-            <p className="text-xs text-muted">The mobile number and email they sign in with are theirs. They change them from their own Security page.</p>
-            <Problem error={updateProfile.error as Error | null} />
-            <Button type="submit" className="w-full" disabled={displayName.trim().length < 2 || updateProfile.isPending}>Save</Button>
-          </form>
-        </Modal>
-      )}
-
-      {placing && allBranches && (
-        <Modal title={`Branch Access for ${placing.name || 'Staff'}`} onClose={() => setPlacing(null)}>
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              {allBranches
-                .filter((b) => b.active)
-                .map((b) => {
-                  const on = placed.includes(b.id)
-                  return (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => setPlaced(on ? placed.filter((x) => x !== b.id) : [...placed, b.id])}
-                      className={clsx(
-                        'rounded-full border px-3 py-1.5 text-xs font-semibold transition',
-                        on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white hover:border-brand-300',
-                      )}
-                    >
-                      {b.name}
-                    </button>
-                  )
-                })}
-            </div>
-            <p className="text-xs text-muted">
-              With none selected, the staff member works in the Main branch. Staff members with role permissions for all branches are not limited by this selection.
-            </p>
-            {saveBranches.error && <p className="text-sm text-red-600">{(saveBranches.error as Error).message}</p>}
-            <Button className="w-full" disabled={saveBranches.isPending} onClick={() => saveBranches.mutate()}>
-              Save Branch Access
-            </Button>
-          </div>
-        </Modal>
-      )}
-
-      {inspecting && (
-        <Access personId={inspecting.identityId} canEdit={can('roles:manage')} onClose={() => setInspecting(null)} />
-      )}
-
+      {adding && <InviteModal branches={branches} messaging={messaging} onClose={() => setAdding(false)} onInvited={(r) => { done(); setAdding(false); setInvited(r) }} />}
+      {editing?.what === 'roles' && <EditModal title={`Roles for ${editing.m.name ?? 'this person'}`} note="The change reaches their open screens within seconds. They are not signed out." ready={draft.length > 0} save={() => put(editing.m, '/roles', { roles: draft })} onClose={() => setEditing(null)}><RoleChips value={draft} onChange={setDraft} /></EditModal>}
+      {editing?.what === 'branches' && <EditModal title={`Branches for ${editing.m.name ?? 'this person'}`} note="With none chosen they work in the main branch. A role that covers all branches is not limited by this." ready save={() => put(editing.m, '/branches', { branchIds: draft })} onClose={() => setEditing(null)}><Chips items={branches.map((b) => ({ value: b.id, label: b.name }))} value={draft} onChange={setDraft} /></EditModal>}
+      {editing?.what === 'name' && <EditModal title="Name shown at your hospital" note="The mobile number and email they sign in with are theirs. They change them under Your sign-in." ready={name.trim().length >= 2} save={() => put(editing.m, '', { fullName: name.trim() }, 'PATCH')} onClose={() => setEditing(null)}><Field label="Full name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={100} autoFocus /></Field></EditModal>}
+      {editing?.what === 'access' && <Access personId={editing.m.identityId} canEdit={can('roles:manage')} onClose={() => setEditing(null)} />}
       {invited && <InvitedModal r={invited} onClose={() => setInvited(null)} />}
       {resetLink && <ResetModal {...resetLink} onClose={() => setResetLink(null)} />}
-      {cancelling && <ConfirmModal title={`Cancel the invitation to ${cancelling.name}?`} action="Cancel invitation" danger onClose={() => setCancelling(null)} onConfirm={() => api(`/team/invites/${cancelling.id}`, { method: 'DELETE' }).then(done)}><p>The link they have stops working. You can invite them again later.</p></ConfirmModal>}
+      {cancelling && <ConfirmModal title={`Cancel the invitation to ${cancelling.name}?`} action="Cancel invitation" danger onClose={() => setCancelling(null)} onConfirm={() => api(`/team/invites/${cancelling.id}`, { method: 'DELETE' }).then(() => { done(); toast('Invitation cancelled') })}><p>The link they have stops working. You can invite them again later.</p></ConfirmModal>}
       {asking?.what === 'reset' && <ConfirmModal title={`Reset the password for ${asking.m.name}?`} action="Make a link" onClose={() => setAsking(null)} onConfirm={async () => setResetLink({ name: asking.m.name ?? 'them', r: await api(`/team/${asking.m.identityId}/reset-password`, { method: 'POST', body: '{}' }) })}><p>You get a link to pass on, not a password. Be sure it is really {asking.m.name} asking.</p></ConfirmModal>}
-      {asking?.what === 'pause' && <ConfirmModal title={`Pause access for ${asking.m.name}?`} action="Pause access" danger reason="Reason (kept in the audit trail)" onClose={() => setAsking(null)} onConfirm={(reason) => api(`/team/${asking.m.identityId}/paused`, { method: 'PUT', body: JSON.stringify({ paused: true, reason }) }).then(done)}><p>They are signed out here within seconds and cannot sign in to your hospital until you give access back. Their roles are kept. Other hospitals they work at are not affected.</p></ConfirmModal>}
-      {asking?.what === 'remove' && <ConfirmModal title={`Remove ${asking.m.name}?`} action="Remove" danger onClose={() => setAsking(null)} onConfirm={() => api(`/team/${asking.m.identityId}`, { method: 'DELETE' }).then(done)}><p>They are signed out here within seconds. What they recorded stays, under their name. To bring them back you invite them again.</p></ConfirmModal>}
+      {asking?.what === 'pause' && <ConfirmModal title={`Pause access for ${asking.m.name}?`} action="Pause access" danger reason="Reason (kept in the audit trail)" onClose={() => setAsking(null)} onConfirm={(reason) => put(asking.m, '/paused', { paused: true, reason }).then(() => toast('Access paused'))}><p>They are signed out here within seconds and cannot sign in to your hospital until you give access back. Their roles are kept. Other hospitals they work at are not affected.</p></ConfirmModal>}
+      {asking?.what === 'resume' && <ConfirmModal title={`Give access back to ${asking.m.name}?`} action="Give access back" onClose={() => setAsking(null)} onConfirm={() => put(asking.m, '/paused', { paused: false }).then(() => toast('Access given back'))}><p>They can sign in again with the same roles as before.</p></ConfirmModal>}
+      {asking?.what === 'remove' && <ConfirmModal title={`Remove ${asking.m.name} from the staff?`} action="Remove" danger onClose={() => setAsking(null)} onConfirm={() => api(`/team/${asking.m.identityId}`, { method: 'DELETE' }).then(() => { done(); toast(`${asking.m.name} removed from the staff`) })}><p>They are signed out here within seconds. What they recorded stays, under their name. To bring them back you invite them again.</p></ConfirmModal>}
     </div>
   )
 }
