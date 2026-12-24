@@ -1,27 +1,26 @@
 import { stateTaxName } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileDown, Link2, Printer, ReceiptText, Undo2, Wallet } from 'lucide-react'
+import { CheckCircle2, FileDown, Link2, MessageCircle, Printer, ReceiptText, Share2 } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { api, ApiError, openFile, printPdf } from '../lib/api'
+import { api, ApiError, openFile, printPdf, shareFile } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
 import { taxText } from '../lib/tax'
-import { inWords, methodLabel, onlyAmount, paiseOf, TENDERS, useMoney, type Tender } from '../lib/money'
+import { inWords, methodLabel, onlyAmount, paiseOf, useMoney } from '../lib/money'
 import type { InvoiceDetail, InvoicePayment, InvoiceStatus, PatientAdvance } from '../lib/types'
 import { CompanyBillModal } from './CompanyShare'
 import { Hold, MoneyNotice } from './Money'
 import { paidWays, RefundHowFields, useRefundHow } from './RefundHow'
-import Select from './Select'
-import { Load, Notice, Problem } from './States'
+import TakePayment, { type Paid } from './TakePayment'
+import { Load, Notice, Pill, Problem } from './States'
 import { Button, Field, inputCls, Modal } from './ui'
 
 export const BILL_STATUS: Record<InvoiceStatus, { label: string; cls: string }> = {
   PAID: { label: 'Paid', cls: 'bg-brand-100 text-brand-700' }, PARTIAL: { label: 'Part paid', cls: 'bg-amber-100 text-amber-800' }, UNPAID: { label: 'Unpaid', cls: 'bg-red-100 text-red-700' },
-  REFUNDED: { label: 'Refunded', cls: 'bg-stone-200 text-stone-700' }, VOID: { label: 'Void', cls: 'bg-stone-200 text-stone-700' },
+  REFUNDED: { label: 'Refunded', cls: 'bg-slate-200 text-slate-600' }, VOID: { label: 'Cancelled', cls: 'bg-slate-200 text-slate-600' },
 }
-const REFERENCE: Record<Tender, string> = { CASH: '', UPI: 'UPI reference', CARD: 'Last 4 digits or slip number', BANK_TRANSFER: 'NEFT or RTGS reference', CHEQUE: 'Cheque number and bank' }
 const at = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 const upiUri = (vpa: string, name: string, paise: number, note: string) => `upi://pay?${new URLSearchParams({ pa: vpa, pn: name, am: (paise / 100).toFixed(2), cu: 'INR', tn: note })}`
@@ -43,13 +42,15 @@ function RefundForm({ inv, onDone, onCancel }: { inv: InvoiceDetail; onDone: (d:
   })
   const how = useRefundHow(paidWays(inv), paise, refund.error)
   return (
-    <div className="space-y-3 rounded-2xl bg-red-50 p-4">
+    <div className="space-y-3">
+      <div className="text-sm"><h3 className="font-semibold">Give money back</h3>
+        <p className="mt-1 text-muted">Received {rupees(inv.paidPaise)}{inv.refundedPaise > 0 ? `, already given back ${rupees(inv.refundedPaise)}` : ''}. The bill goes down by what you give back, so nothing becomes due again.{inv.seller?.status === 'REGISTERED' ? ' A credit note is made with it.' : ''}</p></div>
       <Hold m={refund} className="space-y-3">
-        <Field label={`Refund (₹, up to ${rupees(refundable)})`}><input className={inputCls} inputMode="decimal" value={amount} onChange={(e) => setAmount(onlyAmount(e.target.value))} /></Field>
+        <Field label={`Amount (₹, up to ${rupees(refundable)})`}><input className={inputCls} inputMode="decimal" value={amount} onChange={(e) => setAmount(onlyAmount(e.target.value))} /></Field>
         <RefundHowFields h={how} />
         <Field label="Reason"><input className={inputCls} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Test was not done" /></Field>
-        {!['ADVANCE', 'CASH'].includes(how.method) && <p className="text-xs text-red-800">This records the refund. Send the money itself from your {how.method === 'CARD' ? 'card machine' : how.method === 'UPI' ? 'UPI app or payment company' : 'bank'}.</p>}
-        <div className="flex gap-2"><Button className="flex-1" disabled={reason.trim().length < 3 || paise <= 0 || paise > refundable || !how.ready} onClick={() => refund.send()}>{refund.isPending ? 'Saving…' : `Refund ${rupees(paise)}`}</Button><Button variant="ghost" onClick={onCancel}>Cancel</Button></div>
+        {!['ADVANCE', 'CASH'].includes(how.method) && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-900 ring-1 ring-amber-200">This records the refund. Send the money itself from your {how.method === 'CARD' ? 'card machine' : how.method === 'UPI' ? 'UPI app or payment company' : 'bank'}.</p>}
+        <div className="flex gap-2"><Button variant="danger" className="flex-1" disabled={reason.trim().length < 3 || paise <= 0 || paise > refundable || !how.ready} onClick={() => refund.send()}>{refund.isPending ? 'Saving…' : `Give back ${rupees(paise)}`}</Button><Button variant="ghost" onClick={onCancel}>Cancel</Button></div>
       </Hold>
       <MoneyNotice m={refund} />
     </div>
@@ -60,27 +61,33 @@ function RefundForm({ inv, onDone, onCancel }: { inv: InvoiceDetail; onDone: (d:
 function VoidForm({ inv, onDone, onCancel }: { inv: InvoiceDetail; onDone: (d: InvoiceDetail & { returnedToStock: { medicine: string; qty: number }[] }) => void; onCancel: () => void }) {
   const [reason, setReason] = useState('')
   const [back, setBack] = useState(false)
-  const kill = useMoney<InvoiceDetail & { returnedToStock: { medicine: string; qty: number }[] }>({ scope: `void:${inv.id}`, label: `Voiding ${inv.invoiceNo}`, path: `/invoices/${inv.id}/void`, body: () => ({ reason: reason.trim(), medicinesReturned: back || undefined }), onSuccess: onDone })
+  const kill = useMoney<InvoiceDetail & { returnedToStock: { medicine: string; qty: number }[] }>({ scope: `void:${inv.id}`, label: `Cancelling ${inv.invoiceNo}`, path: `/invoices/${inv.id}/void`, body: () => ({ reason: reason.trim(), medicinesReturned: back || undefined }), onSuccess: onDone })
   const out = kill.error instanceof ApiError && kill.error.code === 'MEDICINES_OUT' ? (kill.error.body!['medicines'] as { medicine: string; batchNo: string; qty: number; expired: boolean }[]) : null
   return (
-    <div className="space-y-3 rounded-2xl bg-red-50 p-4 text-sm">
-      <p className="font-semibold text-red-800">Void {inv.invoiceNo} for {rupees(inv.totalPaise)}? This cannot be undone. The number stays used.{inv.taxPaise > 0 ? ' The bill carries GST, so a credit note for the full amount is issued with it.' : ''}</p>
+    <div className="space-y-3 text-sm">
+      <h3 className="font-semibold">Cancel this bill</h3>
+      <p className="text-muted">{inv.invoiceNo} for {rupees(inv.totalPaise)}. This cannot be undone, and the number stays used.{inv.taxPaise > 0 ? ' The bill carries GST, so a credit note for the full amount is issued with it.' : ''}</p>
       <Hold m={kill} className="space-y-3">
-        <Field label="Why the bill is voided"><input className={inputCls} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Billed to the wrong patient" /></Field>
+        <Field label="Why it is cancelled"><input className={inputCls} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Billed to the wrong patient" /></Field>
         {(out || back) && (
           <div className="space-y-2 rounded-xl bg-white p-3 ring-1 ring-red-200">
             {out && <><p>These medicines were given out on this bill:</p><ul className="space-y-0.5">{out.map((o) => <li key={o.medicine + o.batchNo}><b>{o.medicine} × {o.qty}</b> <span className="text-xs text-muted">batch {o.batchNo}{o.expired ? ', expired since' : ''}</span></li>)}</ul></>}
             <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5 size-4" checked={back} onChange={(e) => setBack(e.target.checked)} /><span>They are back in the pharmacy. Put them back into stock.</span></label>
-            <p className="text-xs text-muted">If the patient keeps them, do not void the bill.</p>
+            <p className="text-xs text-muted">If the patient keeps them, do not cancel the bill.</p>
           </div>
         )}
-        <div className="flex gap-2"><Button className="flex-1 !bg-red-700 hover:!bg-red-800" disabled={reason.trim().length < 3 || (!!out && !back)} onClick={() => kill.send()}>{kill.isPending ? 'Saving…' : 'Void this bill'}</Button><Button variant="ghost" onClick={onCancel}>Keep it</Button></div>
+        <div className="flex gap-2"><Button variant="danger" className="flex-1" disabled={reason.trim().length < 3 || (!!out && !back)} onClick={() => kill.send()}>{kill.isPending ? 'Saving…' : 'Cancel the bill'}</Button><Button variant="ghost" onClick={onCancel}>Keep it</Button></div>
       </Hold>
       <MoneyNotice m={kill} hide={!!out} />
     </div>
   )
 }
 
+/** What is sent on WhatsApp: the figures, no treatment. */
+const waText = (inv: InvoiceDetail, due: number) => `${inv.seller?.name ?? inv.hospital.legalName}\n${inv.title} ${inv.invoiceNo}, ${fmtDate(inv.createdAt)}\nTotal ${rupees(inv.totalPaise)}, received ${rupees(inv.paidPaise)}${due > 0 ? `, balance ${rupees(due)}` : ''}.${due > 0 && inv.hospital.upiVpa ? `\nPay by UPI to ${inv.hospital.upiVpa}` : ''}`
+const Line = ({ label, children, cls }: { label: ReactNode; children: ReactNode; cls?: string }) => <div className={`flex justify-between gap-4 ${cls ?? 'text-muted'}`}><dt>{label}</dt><dd className="shrink-0 whitespace-nowrap tabular-nums">{children}</dd></div>
+
+/** A bill: what is on it on the left, and on the right what can be done about it. */
 export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
   const qc = useQueryClient()
   const { can, canStart } = useAuth()
@@ -89,22 +96,18 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   const inv = q.data
   const patientId = inv?.patient?.id
   const { data: deposits } = useQuery({ queryKey: ['patient-advances', patientId], queryFn: () => api<{ advances: PatientAdvance[]; availableBalancePaise: number }>(`/patients/${patientId}/advances`), enabled: !!patientId })
-  const onDeposit = deposits?.availableBalancePaise ?? 0
-
-  const [amount, setAmount] = useState('')
-  const [method, setMethod] = useState<Tender>('CASH')
-  const [reference, setReference] = useState('')
   const [mode, setMode] = useState<null | 'refund' | 'void'>(null)
   const [done, setDone] = useState<string | null>(null)
   const paper = useMutation({ mutationFn: (f: () => Promise<void>) => f() })
 
   const refresh = (d: InvoiceDetail) => {
     qc.setQueryData(['invoice', invoiceId], { ...inv, ...d })
-    for (const k of ['invoice', 'invoices', 'today', 'appointments', 'collections', 'advances', 'advance', 'patient', 'patient-advances', 'cheques', 'medicines', 'pos-sales', 'ipd', 'lab-orders']) void qc.invalidateQueries({ queryKey: [k] })
-    setAmount(''); setReference(''); setMode(null)
+    for (const k of ['invoice', 'invoices', 'dues', 'today', 'appointments', 'collections', 'advances', 'advance', 'patient', 'patient-advances', 'cheques', 'medicines', 'pos-sales', 'ipd', 'lab-orders']) void qc.invalidateQueries({ queryKey: [k] })
+    setMode(null)
   }
-  const pay = useMoney<InvoiceDetail, { amountPaise: number; method: Tender | 'ADVANCE'; reference?: string }>({
-    scope: `pay:${invoiceId}`, label: (v) => `Payment of ${rupees(v.amountPaise)} on ${inv?.invoiceNo ?? 'a bill'}`, path: `/invoices/${invoiceId}/payments`, body: (v) => v, onSuccess: (d) => { refresh(d); setDone('Payment recorded.') },
+  const pay = useMoney<InvoiceDetail, Paid[]>({
+    scope: `pay:${invoiceId}`, label: (v) => `Payment of ${rupees(v.reduce((a, p) => a + p.amountPaise, 0))} on ${inv?.invoiceNo ?? 'a bill'}`, path: `/invoices/${invoiceId}/payments`, body: (v) => ({ payments: v }),
+    onSuccess: (d) => { refresh(d); setDone('Payment saved.') },
   })
   const payLink = useMoney<{ url: string; smsQueued: boolean }, boolean>({ scope: `link:${invoiceId}`, label: 'Payment link', path: `/invoices/${invoiceId}/payment-link`, body: (sendSms) => ({ sendSms }) })
   const link = payLink.data
@@ -112,118 +115,99 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
   if (!inv) return <Modal title="Bill" onClose={onClose}><Load q={q} what="This bill">{() => null}</Load></Modal>
   // The patient is only ever asked for their own part.
   const { company, claim, credits, patientDuePaise: balance } = inv.payers
-  const open = balance > 0
+  const open = balance > 0, dead = inv.status === 'VOID'
   const mayTake = open && can('billing:write')
-  const canVoid = can('billing:close') && inv.paidPaise === 0 && inv.status !== 'VOID'
-  const canRefund = can('billing:refund') && inv.paidPaise - inv.refundedPaise > 0 && inv.status !== 'VOID'
-  const entered = paiseOf(amount)
+  const canVoid = can('billing:close') && inv.paidPaise === 0 && !dead
+  const canRefund = can('billing:refund') && inv.paidPaise - inv.refundedPaise > 0 && !dead
   const seller = inv.seller, showTax = seller?.status === 'REGISTERED', stateTax = stateTaxName(seller?.stateCode)
-  const h = inv.hospital
-  const status = BILL_STATUS[inv.status]
-  const send = (amountPaise: number) => { setDone(null); pay.send({ amountPaise, method, reference: reference.trim() || undefined }) }
+  const h = inv.hospital, phone = inv.patient?.phone ?? inv.customerPhone
+  const print = (roll: boolean) => paper.mutate(() => printPdf(`/invoices/${invoiceId}/pdf${roll ? '?format=thermal' : ''}`))
+  const who = inv.patient?.fullName ?? inv.customerName ?? 'Walk-in customer'
 
   return (
-    <Modal title={`${inv.title} ${inv.invoiceNo}`} onClose={onClose}>
-      <div className="space-y-4 text-sm">
-        {seller && (
-          <div className="border-b border-line pb-3"><p className="font-bold">{seller.name}</p>{seller.address && <p className="text-xs text-muted">{seller.address}</p>}<p className="text-xs text-muted">{[seller.phone, seller.gstin && `GSTIN ${seller.gstin}`].filter(Boolean).join(' · ')}</p>{seller.statement && <p className="mt-1 text-xs font-semibold">{seller.statement}</p>}</div>
-        )}
-        {seller?.status === 'NOT_SET' && inv.status !== 'VOID' && <Notice>No GSTIN was set when this bill was made, so it is a plain receipt without GST.</Notice>}
-        <div className="flex items-start justify-between">
-          <div>
-            <p className="font-semibold">{inv.patient?.fullName ?? inv.customerName ?? 'Walk-in customer'}</p>
-            <p className="text-xs text-muted">{inv.patient ? `${inv.patient.patientNo}${inv.patient.phone ? ` · ${inv.patient.phone}` : ''}` : inv.customerPhone ?? ''}</p>
-            {(inv.customerAddress || inv.customerGstin) && <p className="text-xs text-muted">{[inv.customerAddress, inv.customerGstin && `GSTIN ${inv.customerGstin}`].filter(Boolean).join(' · ')}</p>}
-            <p className="text-xs text-muted">{at(inv.createdAt)}</p>
+    <Modal title={`${inv.title} ${inv.invoiceNo}`} onClose={onClose} size="xl">
+      <div className="grid gap-6 text-sm md:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-4">
+          {seller?.status === 'NOT_SET' && !dead && <Notice>No GSTIN was set when this bill was made, so it is a plain receipt without GST.</Notice>}
+          {dead && <Notice title="This bill is cancelled">{inv.voidedAt ? `On ${at(inv.voidedAt)}` : ''}{inv.voidReason ? `: ${inv.voidReason}` : ''}</Notice>}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-base font-semibold">{inv.patient ? <Link className="hover:underline" to={`/patients/${inv.patient.id}`} onClick={onClose}>{who}</Link> : who}</p>
+              <p className="text-xs text-muted">{[inv.patient?.patientNo, phone, at(inv.createdAt)].filter(Boolean).join(' · ')}</p>
+              {(inv.customerAddress || inv.customerGstin) && <p className="text-xs text-muted">{[inv.customerAddress, inv.customerGstin && `GSTIN ${inv.customerGstin}`].filter(Boolean).join(' · ')}</p>}
+            </div>
+            <Pill className={BILL_STATUS[inv.status].cls}>{BILL_STATUS[inv.status].label}</Pill>
           </div>
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${status.cls}`}>{status.label}</span>
-        </div>
-        <table className="w-full">
-          <tbody className="divide-y divide-line">
-            {inv.lines.map((l) => (
-              <tr key={l.id}><td className="py-2">{l.description}{l.quantity > 1 && <span className="text-muted"> × {l.quantity}</span>}{showTax && <span className={`block text-xs ${l.taxCategory === 'UNSPECIFIED' ? 'text-amber-700' : 'text-muted'}`}>{l.taxCategory === 'UNSPECIFIED' ? 'GST not decided' : taxText(l)}{l.hsnSac ? ` · ${l.hsnSac}` : ''}</span>}</td><td className="py-2 text-right align-top">{rupees(l.amountPaise)}</td></tr>
-            ))}
-          </tbody>
-        </table>
-        <div className="space-y-1 border-t border-line pt-3">
-          {inv.discountPaise > 0 && <div className="flex justify-between gap-3 text-muted"><span>Discount{inv.discountReason ? `: ${inv.discountReason}` : ''}</span><span className="shrink-0 whitespace-nowrap">−{rupees(inv.discountPaise)}</span></div>}
+          <div className="max-h-80 overflow-y-auto rounded-xl ring-1 ring-line" tabIndex={inv.lines.length > 8 ? 0 : -1}>
+            <table aria-label="Items on this bill" className="w-full">
+              <thead className="sticky top-0 bg-surface text-xs font-semibold text-muted"><tr><th scope="col" className="px-3 py-2 text-left">Item</th><th scope="col" className="px-3 py-2 text-right">Quantity</th><th scope="col" className="px-3 py-2 text-right">Amount</th></tr></thead>
+              <tbody className="divide-y divide-line">
+                {inv.lines.map((l) => (
+                  <tr key={l.id}><td className="px-3 py-2">{l.description}{showTax && <span className={`block text-xs ${l.taxCategory === 'UNSPECIFIED' ? 'text-amber-700' : 'text-muted'}`}>{l.taxCategory === 'UNSPECIFIED' ? 'GST not decided' : taxText(l)}{l.hsnSac ? ` · ${l.hsnSac}` : ''}</span>}</td><td className="px-3 py-2 text-right align-top tabular-nums text-muted">{l.quantity}{l.quantity > 1 && <span className="block text-xs">at {rupees(l.unitPaise)}</span>}</td><td className="whitespace-nowrap px-3 py-2 text-right align-top tabular-nums">{rupees(l.amountPaise)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <dl className="ml-auto max-w-sm space-y-1.5">
+            {inv.discountPaise > 0 && <Line label={`Discount${inv.discountReason ? `: ${inv.discountReason}` : ''}`}>−{rupees(inv.discountPaise)}</Line>}
+            <Line label="Total" cls="text-base font-bold">{rupees(inv.totalPaise)}</Line>
+            {inv.taxBreakup.map((t) => <Line key={t.gstPercent} label={`Includes ${t.gstPercent}% GST on ${rupees(t.taxablePaise)}`} cls="text-xs text-muted">{t.igstPaise > 0 ? `IGST ${rupees(t.igstPaise)}` : `CGST ${rupees(t.cgstPaise)} + ${stateTax} ${rupees(t.sgstPaise)}`}</Line>)}
+            <Line label="Received">{rupees(inv.paidPaise)}</Line>
+            {credits.map((c) => <Line key={c.id} label={`${c.kind === 'TDS' ? 'Tax deducted by the payer' : c.kind === 'RETURN' ? 'Medicines returned, taken off the bill' : 'Written off'}${c.reference ? `, ${c.reference}` : ''}`}>−{rupees(c.amountPaise)}</Line>)}
+            {inv.refundedPaise > 0 && <Line label="Given back">−{rupees(inv.refundedPaise)}</Line>}
+            {company && company.duePaise > 0 && <Line label={`${company.name} to pay${company.statement ? `, on ${company.statement.no}` : ''}`}>{rupees(company.duePaise)}</Line>}
+            {open && <Line label={company ? 'Patient to pay' : 'Balance due'} cls="border-t border-line pt-1.5 font-semibold text-red-600">{rupees(balance)}</Line>}
+          </dl>
           {inv.note && <p className="text-xs text-muted">{inv.note}</p>}
-          <div className="flex justify-between text-base font-bold"><span>Total</span><span>{rupees(inv.totalPaise)}</span></div>
-          {inv.taxBreakup.length > 0 && (
-            <div className="rounded-xl bg-surface p-3 text-xs text-muted">
-              <p className="mb-1 font-semibold text-ink">GST included in the total</p>
-              {inv.taxBreakup.map((t) => <p key={t.gstPercent} className="flex justify-between gap-3"><span>{t.gstPercent}% on {rupees(t.taxablePaise)}</span><span>{t.igstPaise > 0 ? `IGST ${rupees(t.igstPaise)}` : `CGST ${rupees(t.cgstPaise)} + ${stateTax} ${rupees(t.sgstPaise)}`}</span></p>)}
-            </div>
+          {(inv.payments.length > 0 || inv.refunds.length > 0) && (
+            <div><h3 className="mb-1.5 text-xs font-semibold text-muted">Money received and given back</h3>
+              <ul className="space-y-1.5 text-xs">
+                {inv.payments.map((p) => { const from = inv.allocations.filter((x) => x.paymentId === p.id).map((x) => x.advance.receiptNo); return <li key={p.id} className="flex justify-between gap-3"><span>{at(p.receivedAt)} · {paymentText(p)}{from.length ? ` (${from.join(', ')})` : p.reference && p.kind !== 'ADVANCE' ? ` · ${p.reference}` : ''}</span><span className={`shrink-0 tabular-nums ${p.amountPaise < 0 ? 'text-red-700' : ''}`}>{p.amountPaise < 0 ? '−' : ''}{rupees(Math.abs(p.amountPaise))}</span></li> })}
+                {inv.refunds.map((r) => <li key={r.id} className="flex justify-between gap-3 text-red-700"><span>{at(r.createdAt)} · {r.kind === 'TO_ADVANCE' ? 'Returned onto the deposit' : `Given back by ${inWords(r.method)}`} · {r.reason}{r.otherMethodReason ? ` (${r.otherMethodReason})` : ''}</span><span className="shrink-0 tabular-nums">−{rupees(r.amountPaise)}</span></li>)}
+              </ul></div>
           )}
-          <div className="flex justify-between text-muted"><span>Paid</span><span>{rupees(inv.paidPaise)}</span></div>
-          {credits.map((c) => <div key={c.id} className="flex justify-between gap-3 text-muted"><span>{c.kind === 'TDS' ? 'Tax deducted by the payer' : c.kind === 'RETURN' ? 'Medicines returned, taken off the bill' : 'Written off'}{c.reference ? `, ${c.reference}` : ''}</span><span className="shrink-0 whitespace-nowrap">−{rupees(c.amountPaise)}</span></div>)}
-          {inv.refundedPaise > 0 && <div className="flex justify-between text-muted"><span>Refunded</span><span>−{rupees(inv.refundedPaise)}</span></div>}
-          {company && company.duePaise > 0 && <div className="flex justify-between text-muted"><span>{company.name} to pay{company.statement ? `, on ${company.statement.no}` : ''}</span><span className="shrink-0 whitespace-nowrap">{rupees(company.duePaise)}</span></div>}
-          {open && <div className="flex justify-between font-semibold text-red-600"><span>{company ? 'Patient to pay' : 'Balance due'}</span><span>{rupees(balance)}</span></div>}
+          {inv.creditNotes.length > 0 && (
+            <div><h3 className="mb-1.5 text-xs font-semibold text-muted">Credit notes</h3>
+              <ul className="space-y-1">{inv.creditNotes.map((n) => (
+                <li key={n.id} className="flex items-center gap-2 text-xs"><span className="mr-auto"><b>{n.noteNo}</b> · {fmtDate(n.createdAt)} · {n.reason}{!n.withinTime && <span className="block text-amber-700">After 30 November: the GST can no longer be reduced.</span>}</span><span className="shrink-0 tabular-nums">−{rupees(n.totalPaise)}</span>
+                  <Button size="sm" variant="quiet" aria-label={`Open credit note ${n.noteNo}`} onClick={() => paper.mutate(() => openFile(`/credit-notes/${n.id}/pdf`))}><FileDown size={14} /> PDF</Button></li>
+              ))}</ul></div>
+          )}
         </div>
-        {inv.status === 'VOID' && <p className="rounded-xl bg-stone-100 px-3 py-2 text-xs text-stone-700">Voided{inv.voidedAt ? ` on ${at(inv.voidedAt)}` : ''}{inv.voidReason ? `: ${inv.voidReason}` : '.'}</p>}
-        {(inv.payments.length > 0 || inv.refunds.length > 0) && (
-          <div className="space-y-1.5 text-xs">
-            <p className="font-semibold text-muted">Payments</p>
-            {inv.payments.map((p) => { const from = inv.allocations.filter((x) => x.paymentId === p.id).map((x) => x.advance.receiptNo); return <p key={p.id} className="flex justify-between gap-3"><span>{at(p.receivedAt)} · {paymentText(p)}{from.length ? ` (${from.join(', ')})` : p.reference && p.kind !== 'ADVANCE' ? ` · ${p.reference}` : ''}</span><span className={`shrink-0 ${p.amountPaise < 0 ? 'text-red-700' : ''}`}>{p.amountPaise < 0 ? '−' : ''}{rupees(Math.abs(p.amountPaise))}</span></p> })}
-            {inv.refunds.map((r) => <p key={r.id} className="flex justify-between gap-3 text-red-700"><span>{at(r.createdAt)} · {r.kind === 'TO_ADVANCE' ? 'Returned onto the deposit' : `Refunded by ${inWords(r.method)}`} · {r.reason}{r.otherMethodReason ? ` (${r.otherMethodReason})` : ''}</span><span className="shrink-0">−{rupees(r.amountPaise)}</span></p>)}
-          </div>
-        )}
-        {inv.creditNotes.length > 0 && (
-          <div className="rounded-xl bg-surface p-3">
-            <p className="mb-1 text-xs font-semibold">Credit notes</p>
-            {inv.creditNotes.map((n) => (
-              <div key={n.id} className="flex items-center gap-2 text-xs"><span className="mr-auto"><b>{n.noteNo}</b> · {fmtDate(n.createdAt)} · {n.reason}{!n.withinTime && <span className="block text-amber-700">After 30 November: the GST can no longer be reduced.</span>}</span><span className="shrink-0 whitespace-nowrap">−{rupees(n.totalPaise)}</span>
-                <button className="rounded-full p-2 text-brand-700 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`Open credit note ${n.noteNo}`} onClick={() => paper.mutate(() => openFile(`/credit-notes/${n.id}/pdf`))}><FileDown size={15} /></button></div>
-            ))}
-          </div>
-        )}
-        {open && h.upiVpa && <div className="flex items-center gap-3 rounded-xl bg-surface p-3 print:hidden"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={84} /><p className="text-xs text-muted">Scan with any UPI app to pay <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. Then record the payment below with the UPI reference.</p></div>}
-      </div>
 
-      {(claim || company) && <p className="mt-3 rounded-xl bg-surface p-3 text-sm ring-1 ring-line print:hidden">{claim ? <>On claim {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/claims/${claim.id}`} onClick={onClose}>{claim.claimNo}</Link> : claim.claimNo} with {claim.payer}{claim.payTo === 'PATIENT' ? ', which pays the patient' : claim.expectedPaise > 0 ? `, which is expected to pay ${rupees(claim.expectedPaise)}` : ''}.</> : company && <>{rupees(company.sharePaise)} of this bill is on {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/companies/${company.accountId}`} onClick={onClose}>{company.name}&rsquo;s account</Link> : `${company.name}'s account`}{company.receivedPaise ? `, ${rupees(company.receivedPaise)} received` : ''}.</>}</p>}
-      {open && !company && !claim && inv.patient && can('billing:write') && can('insurance:read') && canStart('insurance') && <button className="mt-3 text-sm font-semibold text-brand-700 hover:underline print:hidden" onClick={() => setToCompany(true)}>Bill this to a company</button>}
-      {toCompany && inv.patient && <CompanyBillModal invoiceId={invoiceId} patientId={inv.patient.id} openPaise={balance} onClose={() => setToCompany(false)} />}
-      {mayTake && mode === null && (
-        <div className="mt-5 space-y-3 print:hidden">
-          <Hold m={pay} className="space-y-3">
-            {onDeposit > 0 && (
-              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-brand-50 p-3 text-sm ring-1 ring-brand-200">
-                <Wallet className="shrink-0 text-brand-700" size={18} /><p className="min-w-0 flex-1"><b>{rupees(onDeposit)}</b> is unused on this patient's deposits.</p>
-                <Button type="button" className="!py-2" onClick={() => { setDone(null); pay.send({ amountPaise: Math.min(balance, onDeposit), method: 'ADVANCE' }) }}>Use {rupees(Math.min(balance, onDeposit))}</Button>
-              </div>
-            )}
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Amount (₹)"><input className={inputCls} inputMode="decimal" placeholder={`up to ${balance / 100}`} value={amount} onChange={(e) => setAmount(onlyAmount(e.target.value))} /></Field>
-              <Field label="Paid by"><Select value={method} onChange={setMethod} options={TENDERS} ariaLabel="Paid by" /></Field>
-            </div>
-            {method !== 'CASH' && <Field label={REFERENCE[method]}><input className={inputCls} maxLength={80} value={reference} onChange={(e) => setReference(e.target.value)} /></Field>}
-            {method === 'CHEQUE' && <p className="text-xs text-muted">The bill is marked paid now. Mark the cheque under Billing, Cheques when the bank answers.</p>}
-            <div className="flex flex-wrap gap-2">
-              <Button className="flex-1" disabled={!(entered > 0 && entered <= balance)} onClick={() => send(entered)}>{pay.isPending ? 'Saving…' : `Take ${amount ? rupees(entered) : 'payment'}`}</Button>
-              <Button variant="ghost" onClick={() => send(balance)}>Take all, {rupees(balance)}</Button>
-            </div>
-            {entered > balance && <p className="text-xs text-red-600">Only {rupees(balance)} is due.</p>}
-          </Hold>
-          <MoneyNotice m={pay} />
-          {inv.gatewayEnabled && !pay.unsure && (
-            <div className="flex gap-2"><Button variant="ghost" className="flex-1" disabled={payLink.isPending} onClick={() => payLink.send(false)}><Link2 size={16} /> Online payment link</Button><Button variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(true)}>Link by SMS</Button></div>
+        <div className="space-y-5 md:border-l md:border-line md:pl-6">
+          {done && !pay.unsure && !pay.isPending && !pay.error && <p role="status" className="flex items-start gap-2 rounded-xl bg-brand-50 px-3 py-2.5 font-semibold text-brand-800"><CheckCircle2 size={17} className="mt-px shrink-0" /> {done}</p>}
+          {(claim || company) && <p className="rounded-xl bg-surface p-3 ring-1 ring-line">{claim ? <>On claim {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/claims/${claim.id}`} onClick={onClose}>{claim.claimNo}</Link> : claim.claimNo} with {claim.payer}{claim.payTo === 'PATIENT' ? ', which pays the patient' : claim.expectedPaise > 0 ? `, which is expected to pay ${rupees(claim.expectedPaise)}` : ''}.</> : company && <>{rupees(company.sharePaise)} of this bill is on {can('insurance:read') ? <Link className="font-semibold text-brand-700 hover:underline" to={`/insurance/companies/${company.accountId}`} onClick={onClose}>{company.name}&rsquo;s account</Link> : `${company.name}'s account`}{company.receivedPaise ? `, ${rupees(company.receivedPaise)} received` : ''}.</>}</p>}
+          {mayTake && mode === null && (
+            <section aria-label="Take a payment" className="space-y-3">
+              <Hold m={pay} className="block"><TakePayment key={balance} duePaise={balance} onDepositPaise={deposits?.availableBalancePaise} busy={pay.isPending} onTake={(p) => { setDone(null); pay.send(p) }} /></Hold>
+              <MoneyNotice m={pay} />
+              {h.upiVpa && !pay.unsure && <details className="rounded-xl ring-1 ring-line"><summary className="cursor-pointer px-3 py-2.5 font-medium">Show a UPI code to scan</summary><div className="flex items-center gap-3 px-3 pb-3"><span className="rounded-lg bg-[#fff] p-1.5"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={104} /></span><p className="text-xs text-muted">For <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. When the money has come, choose UPI above and take it.</p></div></details>}
+              {inv.gatewayEnabled && !pay.unsure && <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(false)}><Link2 size={14} /> Online payment link</Button><Button size="sm" variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(true)}>Send it by SMS</Button></div>}
+              <MoneyNotice m={payLink} />
+              {link && <p className="break-all rounded-xl bg-brand-50 p-3 text-xs"><b>Payment link:</b> {link.url}{link.smsQueued && ' (SMS queued to the patient)'}<br /><span className="text-muted">The bill updates by itself when the patient pays.</span></p>}
+              {!company && !claim && inv.patient && can('insurance:read') && canStart('insurance') && <Button size="sm" variant="quiet" className="!px-0" onClick={() => setToCompany(true)}>Bill this to a company</Button>}
+            </section>
           )}
-          <MoneyNotice m={payLink} />
-          {link && <p className="break-all rounded-xl bg-brand-50 p-3 text-xs"><b>Payment link:</b> {link.url}{link.smsQueued && ' (SMS queued to the patient)'}<br /><span className="text-muted">The bill updates by itself when the patient pays.</span></p>}
+          {mode === 'refund' && <RefundForm inv={inv} onCancel={() => setMode(null)} onDone={(d) => { refresh(d); setDone('Refund saved.') }} />}
+          {mode === 'void' && <VoidForm inv={inv} onCancel={() => setMode(null)} onDone={(d) => { refresh(d); setDone(d.returnedToStock.length ? `Bill cancelled. Back in stock: ${d.returnedToStock.map((x) => `${x.medicine} × ${x.qty}`).join(', ')}.` : 'Bill cancelled.') }} />}
+          {mode === null && (
+            <section aria-label="Print or send" className={mayTake ? 'border-t border-line pt-4' : ''}>
+              <h3 className="mb-2 text-xs font-semibold text-muted">{open ? 'Bill' : 'Receipt'}</h3>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant={done && !open ? 'primary' : 'ghost'} disabled={paper.isPending} onClick={() => print(true)}><ReceiptText size={16} /> Small receipt</Button>
+                <Button variant="ghost" disabled={paper.isPending} onClick={() => print(false)}><Printer size={16} /> Print A4</Button>
+                {phone && /^[6-9]\d{9}$/.test(phone) && !dead && <a className="inline-flex items-center justify-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200" href={`https://wa.me/91${phone}?text=${encodeURIComponent(waText(inv, balance))}`} target="_blank" rel="noopener noreferrer"><MessageCircle size={16} /> WhatsApp</a>}
+                <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => shareFile(`/invoices/${invoiceId}/pdf`, `${inv.invoiceNo}.pdf`))}><Share2 size={16} /> Share PDF</Button>
+                <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => openFile(`/invoices/${invoiceId}/pdf`))}><FileDown size={16} /> Open PDF</Button>
+              </div>
+              <Problem error={paper.error} />
+            </section>
+          )}
+          {mode === null && (canRefund || canVoid) && <div className="flex flex-wrap gap-2 border-t border-line pt-4">{canRefund && <Button size="sm" variant="ghost" onClick={() => { setDone(null); setMode('refund') }}>Give money back</Button>}{canVoid && <Button size="sm" variant="ghost" className="!text-red-600" onClick={() => { setDone(null); setMode('void') }}>Cancel this bill</Button>}</div>}
         </div>
-      )}
-      {done && !pay.unsure && !pay.isPending && !pay.error && <p role="status" className="mt-4 rounded-xl bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800 print:hidden">{done}</p>}
-      {mode === 'refund' && <div className="mt-4 print:hidden"><RefundForm inv={inv} onCancel={() => setMode(null)} onDone={(d) => { refresh(d); setDone('Refund recorded.') }} /></div>}
-      {mode === 'void' && <div className="mt-4 print:hidden"><VoidForm inv={inv} onCancel={() => setMode(null)} onDone={(d) => { refresh(d); setDone(d.returnedToStock.length ? `Bill voided. Back in stock: ${d.returnedToStock.map((x) => `${x.medicine} × ${x.qty}`).join(', ')}.` : 'Bill voided.') }} /></div>}
-      <div className="mt-2"><Problem error={paper.error} /></div>
-      <div className="mt-4 flex flex-wrap gap-2 print:hidden">
-        <Button variant="ghost" className="flex-1" disabled={paper.isPending} onClick={() => paper.mutate(() => printPdf(`/invoices/${invoiceId}/pdf`))}><Printer size={16} /> Print A4</Button>
-        <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => printPdf(`/invoices/${invoiceId}/pdf?format=thermal`))}><ReceiptText size={16} /> Small receipt</Button>
-        <Button variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(() => openFile(`/invoices/${invoiceId}/pdf`))}><FileDown size={16} /> PDF</Button>
-        {canRefund && mode === null && <Button variant="ghost" className="text-red-700" onClick={() => { setDone(null); setMode('refund') }}><Undo2 size={16} /> Refund</Button>}
-        {canVoid && mode === null && <Button variant="ghost" className="text-red-700" onClick={() => { setDone(null); setMode('void') }}>Void</Button>}
       </div>
+      {toCompany && inv.patient && <CompanyBillModal invoiceId={invoiceId} patientId={inv.patient.id} openPaise={balance} onClose={() => setToCompany(false)} />}
     </Modal>
   )
 }

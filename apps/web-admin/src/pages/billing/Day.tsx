@@ -1,3 +1,4 @@
+import { Kpi, numCls, Table } from '@hms/ui-web'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { useState } from 'react'
@@ -33,11 +34,11 @@ function CloseDay({ date, data, onDone }: { date: string; data: Collections; onD
       <div><h3 className="font-semibold">Close {fmtDate(date)}</h3><p className="text-xs text-muted">Count what is really there and type it beside what the system expects. Cash is needed; check the others when you can.</p></div>
       <Hold m={close} className="space-y-4">
         <div className="overflow-x-auto"><table className="w-full min-w-[480px]">
-          <thead className="text-left text-xs text-muted"><tr><th className="py-1 font-semibold">Way of paying</th><th className="py-1 font-semibold">Expected</th><th className="py-1 font-semibold">Counted (₹)</th><th className="py-1 font-semibold">Difference</th></tr></thead>
+          <thead className="text-left text-xs text-muted"><tr><th className="py-1 font-semibold">Way of paying</th><th className="py-1 pr-6 text-right font-semibold">Expected</th><th className="py-1 font-semibold">Counted (₹)</th><th className="py-1 text-right font-semibold">Difference</th></tr></thead>
           <tbody>{COUNTED.map((t) => { const e = data.byMethod[t] ?? 0, v = counted[t] ?? ''; return (
-            <tr key={t}><td className="py-1.5">{methodLabel(t)}<span className="block text-xs text-muted">{HINT[t]}</span></td><td className="py-1.5">{signed(e)}</td>
+            <tr key={t}><td className="py-1.5">{methodLabel(t)}<span className="block text-xs text-muted">{HINT[t]}</span></td><td className="py-1.5 pr-6 text-right tabular-nums">{signed(e)}</td>
               <td className="py-1.5 pr-3"><input className={`${inputCls} !w-36 !py-2`} inputMode="decimal" disabled={sure} aria-label={`${methodLabel(t)} counted`} value={v} onChange={(x) => setCounted({ ...counted, [t]: onlyAmount(x.target.value) })} /></td>
-              <td className="py-1.5">{v === '' ? <span className="text-muted">{t === 'CASH' ? '' : 'Not checked'}</span> : <Diff d={paiseOf(v) - e} />}</td></tr>) })}</tbody>
+              <td className="py-1.5 text-right">{v === '' ? <span className="text-muted">{t === 'CASH' ? '' : 'Not checked'}</span> : <Diff d={paiseOf(v) - e} />}</td></tr>) })}</tbody>
         </table></div>
         <Field label={off.length ? 'What explains the difference' : 'Note (optional)'}><input className={inputCls} disabled={sure} maxLength={300} value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         {data.openShifts > 0 && <label className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-amber-900 ring-1 ring-amber-200"><input type="checkbox" className="mt-0.5 size-4" disabled={sure} checked={shiftsOk} onChange={(e) => setShiftsOk(e.target.checked)} /><span>{data.openShifts} pharmacy counter{data.openShifts > 1 ? 's have' : ' has'} a shift open. Close {data.openShifts > 1 ? 'them' : 'it'} first, or tick this to close the day with {data.openShifts > 1 ? 'them' : 'it'} open.</span></label>}
@@ -92,7 +93,6 @@ export default function Day() {
   const q = useQuery({ queryKey: ['collections', date, branchId], queryFn: () => api<Collections>(`/billing/collections?date=${date}`) })
   const history = useQuery({ queryKey: ['closings', branchId], queryFn: () => api<Closing[]>('/billing/closings') })
   const d = q.data
-  const stat = (label: string, paise: number, sub?: string, accent?: boolean) => <div key={label} className={clsx('rounded-2xl p-4 ring-1 ring-line', accent ? 'bg-brand-100' : 'bg-surface')}><p className="text-xs text-muted">{label}</p><p className="mt-1 text-xl font-bold tracking-tight">{signed(paise)}</p>{sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}</div>
   const kind = (k: string) => d?.byKind[k] ?? 0
   return (
     <div className="space-y-6">
@@ -101,9 +101,9 @@ export default function Day() {
       {!d ? <Load q={q} what="The day's money" /> : (
         <>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-            {stat('Received less given back', d.collectedPaise, d.refundedPaise > 0 ? `${rupees(d.refundedPaise)} given back` : undefined, true)}
-            {COUNTED.map((t) => stat(methodLabel(t), d.byMethod[t] ?? 0))}
-            {(d.byMethod['INSURANCE'] ?? 0) !== 0 && stat('Insurance', d.byMethod['INSURANCE']!)}
+            <Kpi label="Received" value={signed(d.collectedPaise)} sub={d.refundedPaise > 0 ? `after ${rupees(d.refundedPaise)} given back` : undefined} />
+            {COUNTED.map((t) => <Kpi key={t} label={methodLabel(t)} value={signed(d.byMethod[t] ?? 0)} />)}
+            {(d.byMethod['INSURANCE'] ?? 0) !== 0 && <Kpi label="Insurance" value={signed(d.byMethod['INSURANCE']!)} />}
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="space-y-1.5 rounded-2xl p-5 text-sm ring-1 ring-line"><h3 className="mb-2 font-semibold">Where it came from</h3>
@@ -115,24 +115,19 @@ export default function Day() {
           {d.closing ? <Closed c={d.closing} onReopen={can('billing:reopen') ? () => setReopen(d.closing) : undefined} />
             : branchId === 'all' ? <p className="text-sm text-muted">Choose one branch at the top to close its day. Each branch counts its own drawer.</p>
               : can('billing:close') ? <CloseDay key={date} date={date} data={d} onDone={() => { for (const k of ['collections', 'closings']) void qc.invalidateQueries({ queryKey: [k] }) }} />
-                : <p className="text-sm text-muted">The owner or an admin closes the day.</p>}
+                : <p className="text-sm text-muted">An administrator closes the day.</p>}
         </>
       )}
       <section>
         <h3 className="mb-2 text-sm font-semibold">Recent closings</h3>
         {!history.data ? <Load q={history} what="The closings" /> : history.data.length === 0 ? <p className="text-sm text-muted">No day has been closed yet.</p> : (
-          <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Day', 'Received', 'Cash expected', 'Cash counted', 'Difference', 'Closed by'].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line">
+          <Table label="Recent closings" minWidth={760} head={['Day', { label: 'Received', right: true }, { label: 'Cash expected', right: true }, { label: 'Cash counted', right: true }, { label: 'Difference', right: true }, 'Closed by']}>
                 {history.data.map((c) => (
-                  <tr key={c.id} className={c.reopenedAt ? 'text-muted' : ''}><td className="px-4 py-3"><button className="font-semibold text-brand-700 hover:underline" onClick={() => setDate(c.date.slice(0, 10))}>{fmtDate(c.date)}</button>{branchId === 'all' && c.branch ? <span className="block text-xs text-muted">{c.branch.name}</span> : null}</td><td className="px-4 py-3">{signed(c.totalCollectedPaise)}</td><td className="px-4 py-3">{signed(c.expectedCashPaise)}</td><td className="px-4 py-3">{rupees(c.countedCashPaise)}</td>
-                    <td className="px-4 py-3"><Diff d={c.differencePaise} /></td>
-                    <td className="px-4 py-3">{c.closedByName ?? '-'}{c.reopenedAt && <span className="block text-xs text-amber-800">Opened again by {c.reopenedByName ?? 'staff'}: {c.reopenReason}</span>}</td></tr>
+                  <tr key={c.id} className={c.reopenedAt ? 'text-muted' : ''}><td><button className="font-semibold text-brand-700 hover:underline" onClick={() => setDate(c.date.slice(0, 10))}>{fmtDate(c.date)}</button>{branchId === 'all' && c.branch ? <span className="block text-xs text-muted">{c.branch.name}</span> : null}</td><td className={numCls}>{signed(c.totalCollectedPaise)}</td><td className={numCls}>{signed(c.expectedCashPaise)}</td><td className={numCls}>{rupees(c.countedCashPaise)}</td>
+                    <td className={numCls}><Diff d={c.differencePaise} /></td>
+                    <td>{c.closedByName ?? '-'}{c.reopenedAt && <span className="block text-xs text-amber-800">Opened again by {c.reopenedByName ?? 'staff'}: {c.reopenReason}</span>}</td></tr>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </Table>
         )}
       </section>
       {reopen && <Reopen c={reopen} onClose={() => setReopen(null)} />}

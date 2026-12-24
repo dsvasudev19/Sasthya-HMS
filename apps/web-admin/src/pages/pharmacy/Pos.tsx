@@ -426,7 +426,7 @@ export default function Pos() {
             </div>
           ) : <button className="text-xs font-semibold text-brand-700" onClick={() => setBuyer({ ...buyer, open: true })}>+ Address or company GSTIN on the bill</button>)}
 
-          {status === 'NOT_SET' && lines.length > 0 && <Notice tone="red">No GSTIN is set, so this bill will carry no GST. An admin sets it under Settings, Hospital profile.</Notice>}
+          {status === 'NOT_SET' && lines.length > 0 && <Notice tone="red">No GSTIN is set, so this bill will carry no GST. An admin sets it under Settings, GST.</Notice>}
           {registered && noRate.length > 0 && <Notice title="GST rate to confirm">{noRate.map((l) => medName(l.m)).join(', ')}. The sale can go on. {can('pharmacy:write') ? <a className="font-semibold underline" href="/pharmacy/inventory?view=tax" target="_blank" rel="noreferrer">Open the tax check</a> : 'Tell the pharmacist.'}</Notice>}
 
           {lines.length > 0 && <SaleSafetyPanel safety={safety} />}

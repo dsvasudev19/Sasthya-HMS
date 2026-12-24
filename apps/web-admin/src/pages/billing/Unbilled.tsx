@@ -1,3 +1,4 @@
+import { Table } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2 } from 'lucide-react'
 import { useState } from 'react'
@@ -65,25 +66,20 @@ export default function Unbilled() {
       {isLoading ? <Loading /> : error || !data ? <LoadError error={error} retry={() => void refetch()} what="The list" /> : data.items.length === 0 ? (
         <p className="rounded-2xl bg-surface py-12 text-center text-sm text-muted"><CheckCircle2 className="mx-auto mb-2 text-emerald-600" size={24} />Everything in this period has been billed or settled.</p>
       ) : (
-        <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="bg-surface text-xs font-semibold"><tr>{['Date', 'Patient', 'What was done', 'Noted so far', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line">
+        <Table label="Care not billed yet" minWidth={720} head={['Date', 'Patient', 'What was done', { label: 'Noted so far', right: true }, { label: '', sr: 'Actions' }]}>
               {data.items.map((i) => (
                 <tr key={`${i.type}${i.id}`}>
-                  <td className="whitespace-nowrap px-4 py-3 text-muted">{fmtDate(i.at)}</td>
-                  <td className="px-4 py-3">{i.patient.id ? <Link to={`/patients/${i.patient.id}`} className="font-medium hover:underline">{i.patient.name}</Link> : <span className="font-medium">{i.patient.name}</span>}<span className="block text-xs text-muted">{i.patient.patientNo ?? 'No patient record'}{i.branch ? ` · ${i.branch}` : ''}</span></td>
-                  <td className="px-4 py-3"><span className="mr-2 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{TYPE[i.type]}</span>{i.what.replace(/^Emergency /, '')}{i.doctor && <span className="block text-xs text-muted">Dr {i.doctor.replace(/^Dr\.?\s+/i, '')}</span>}</td>
-                  <td className="px-4 py-3">{i.pendingPaise > 0 ? rupees(i.pendingPaise) : <span className="text-muted">Nothing</span>}</td>
-                  <td className="px-3 py-3"><span className="flex justify-end gap-1.5">
-                    {data.may.bill && (i.pendingPaise === 0 || data.may.waive) && <Button variant="ghost" className="!px-3 !py-1.5 text-xs" disabled={none.isPending} onClick={() => void settle(i)}>{i.type === 'PHARMACY' ? 'Settled' : 'No charge'}</Button>}
-                    {data.may.bill && i.type !== 'PHARMACY' && <Button className="!px-3 !py-1.5 text-xs" onClick={() => setBilling(i)}>{i.finalBill ? 'Final bill' : 'Bill'}</Button>}
+                  <td className="whitespace-nowrap text-muted">{fmtDate(i.at)}</td>
+                  <td>{i.patient.id ? <Link to={`/patients/${i.patient.id}`} className="font-medium hover:underline">{i.patient.name}</Link> : <span className="font-medium">{i.patient.name}</span>}<span className="block text-xs text-muted">{i.patient.patientNo ?? 'No patient record'}{i.branch ? ` · ${i.branch}` : ''}</span></td>
+                  <td><span className="mr-2 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{TYPE[i.type]}</span>{i.what.replace(/^Emergency /, '')}{i.doctor && <span className="block text-xs text-muted">Dr {i.doctor.replace(/^Dr\.?\s+/i, '')}</span>}</td>
+                  <td>{i.pendingPaise > 0 ? rupees(i.pendingPaise) : <span className="text-muted">Nothing</span>}</td>
+                  <td><span className="flex justify-end gap-1.5">
+                    {data.may.bill && (i.pendingPaise === 0 || data.may.waive) && <Button size="sm" variant="ghost" disabled={none.isPending} onClick={() => void settle(i)}>{i.type === 'PHARMACY' ? 'Settled' : 'No charge'}</Button>}
+                    {data.may.bill && i.type !== 'PHARMACY' && <Button size="sm" onClick={() => setBilling(i)}>{i.finalBill ? 'Final bill' : 'Bill'}</Button>}
                   </span></td>
                 </tr>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </Table>
       )}
       {billing?.finalBill && <FinalBillModal stay={{ id: billing.id, patient: { id: billing.patient.id!, fullName: billing.patient.name } }} onClose={() => setBilling(null)} />}
       {billing && !billing.finalBill && <BillModal item={billing} onClose={() => setBilling(null)} onBilled={(id) => { setBilling(null); setInvoice(id) }} />}

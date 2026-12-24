@@ -67,7 +67,7 @@ function Worklist({ check, goods }: { check: Check; goods: GoodsTax }) {
   )
   return (
     <div className="space-y-4">
-      {check.gstStatus === 'NOT_SET' && <Notice tone="red" title="No GSTIN is set">Medicine bills are going out as plain receipts with no GST. The owner or an admin sets this under Settings, Hospital profile.</Notice>}
+      {check.gstStatus === 'NOT_SET' && <Notice tone="red" title="No GSTIN is set">Medicine bills are going out as plain receipts with no GST. The owner or an admin sets this under Settings, GST.</Notice>}
       {check.gstStatus === 'UNREGISTERED' && <Notice>This hospital is marked as not registered for GST, so no GST is charged. The rates are still worth keeping right for the day it registers.</Notice>}
       <details className="rounded-xl bg-surface px-4 py-3 text-sm ring-1 ring-line">
         <summary className="cursor-pointer font-medium">GST rates in force today: {goods.goodsRates.map((r) => `${r}%`).join(', ')}, and nil for {goods.nilMedicines.length} named medicines</summary>
