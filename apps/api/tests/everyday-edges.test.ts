@@ -55,6 +55,23 @@ describe("paying online", () => {
       assert.deepEqual([c.body.amountPaise, made], [40_000, 2], "another amount, another link");
     } finally { await app.close(); }
   });
+  it("a link paid after a company took on part of the bill does not pay that part twice", async () => {
+    const gateway: PaymentGateway = { name: "fake", verifyWebhook: () => true, createPaymentLink: async () => ({ gatewayRef: `plink_co_${Date.now()}`, url: "https://pay.example/co" }) };
+    const app = await buildApp(appDb, { jwtSecret: APP_SECRET, provider, logger: false, gateway });
+    try {
+      const p = await h.patient("Company Later"), inv = await h.bill(p.id, 1_000);
+      await h.ok(caller(app)(h.rec, "POST", `/invoices/${inv.id}/payment-link`, {}));
+      const link = await h.raw((tx) => tx.paymentLink.findFirstOrThrow({ where: { invoiceId: inv.id } }));
+      const co = await h.ok(h.call(h.adm, "POST", "/companies", { name: "Later Works" })), [m] = await h.ok(h.call(h.adm, "POST", `/companies/${co.id}/members`, { members: [{ employeeNo: "L1", fullName: "Company Later" }] }));
+      await h.ok(h.call(h.adm, "POST", `/invoices/${inv.id}/company`, { accountId: co.id, memberId: m.id, sharePercent: 80 }));
+      const paid = { event: "payment_link.paid", payload: { payment_link: { entity: { id: link.gatewayRef, notes: { tenantId: h.T.tenantId, invoiceId: inv.id } } }, payment: { entity: { id: `pay_co_${Date.now()}`, amount: 100_000, method: "upi" } } } };
+      const r = await app.inject({ method: "POST", url: "/webhooks/razorpay", headers: { "content-type": "application/json", "x-razorpay-signature": "x" }, payload: JSON.stringify(paid) });
+      assert.equal(r.json().outcome, "unmatched");
+      const waiting = await h.raw((tx) => tx.unmatchedPayment.findFirstOrThrow({ where: { invoiceId: inv.id } }));
+      const done = await h.ok(h.call(h.owner, "POST", `/billing/unmatched/${waiting.id}/resolve`, { action: "APPLY", invoiceId: inv.id, note: "Their own part" }), 200);
+      assert.deepEqual([done.appliedPaise, done.depositPaise], [20_000, 80_000]);
+    } finally { await app.close(); }
+  });
   it("says so when the gateway does not answer", async () => {
     const app = await buildApp(appDb, { jwtSecret: APP_SECRET, provider, logger: false, gateway: { name: "down", verifyWebhook: () => false, createPaymentLink: () => Promise.reject(new Error("gateway unreachable: secret-host")) } });
     try {

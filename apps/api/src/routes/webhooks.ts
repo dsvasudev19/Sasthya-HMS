@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { PaymentGateway } from "@hms/billing-core";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { dueOn, recordPayment } from "../billing";
+import { recordPayment } from "../billing";
+import { whoPays } from "../credits";
 import { lockPatientMoney } from "../money";
 import { settlePlatformInvoice } from "../platformPay";
 
@@ -56,7 +57,8 @@ export default async function webhookRoutes(app: FastifyInstance, { db, gateway 
         }
         const now = await tx.invoice.findUniqueOrThrow({ where: { id: inv.id } }); // as it is now that nobody else is changing it
         await tx.paymentLink.update({ where: { id: pl.id }, data: { status: "PAID" } });
-        const cause = now.status === "VOID" ? "BILL_VOID" : now.status === "REFUNDED" ? "BILL_REFUNDED" : pay.amount! > dueOn(now) ? "MORE_THAN_DUE" : null;
+        // A company may have taken on its part since the link was made: that part is not the patient's to pay.
+        const cause = now.status === "VOID" ? "BILL_VOID" : now.status === "REFUNDED" ? "BILL_REFUNDED" : pay.amount! > (await whoPays(tx, now)).patientDuePaise ? "MORE_THAN_DUE" : null;
         if (cause) { await park(cause, { branchId: now.branchId, invoiceId: now.id, patientId: now.patientId }); return "unmatched"; }
         await recordPayment(tx, tenantId.data, invoiceId.data, { amountPaise: pay.amount!, method, reference: pay.id, externalId: pay.id });
         return "recorded";
