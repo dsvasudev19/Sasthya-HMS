@@ -28,7 +28,8 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<PayOption>('CASH')
 
-  const { data: feeItems = [] } = useQuery({ queryKey: ['fee-items'], queryFn: () => api<FeeItem[]>('/fee-items') })
+  const { data: list = [] } = useQuery({ queryKey: ['fee-items'], queryFn: () => api<FeeItem[]>('/fee-items') })
+  const feeItems = list.filter((f) => f.pricePaise > 0)
 
   const subtotal = lines.reduce((s, l) => s + Math.round(Number(l.price || 0) * 100) * Math.max(1, Number(l.quantity || 1)), 0)
   const disc = Math.min(subtotal, Math.round(Number(discount || 0) * 100))
@@ -68,10 +69,10 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
         {feeItems.length > 0 && (
           <div className="space-y-1 rounded-xl bg-surface p-3 ring-1 ring-line">
             <p className="flex items-center gap-1.5 text-xs font-semibold text-muted">
-              <Sparkles size={13} className="text-brand-600" /> Standard Services & Fee Catalog
+              <Sparkles size={13} className="text-brand-600" /> From the price list
             </p>
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {feeItems.slice(0, 8).map((f) => (
+            <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pt-1">
+              {feeItems.map((f) => (
                 <button
                   key={f.id}
                   type="button"

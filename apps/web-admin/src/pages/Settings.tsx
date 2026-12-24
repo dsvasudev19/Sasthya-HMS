@@ -16,6 +16,7 @@ import SafetyRules from './settings/SafetyRules'
 import TeamDirectory from '../components/TeamDirectory'
 import { fmtDate, rupees } from '../lib/format'
 import ChangePassword from './ChangePassword'
+import PriceList from './settings/PriceList'
 import Records from './settings/Records'
 
 function Team() {
@@ -133,6 +134,7 @@ const TABS = [
   { k: 'policies', label: 'Policies', perm: 'policies:manage' },
   { k: 'branches', label: 'Branches', perm: 'branches:manage' },
   { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
+  { k: 'prices', label: 'Price list', perm: 'billing:close' },
   { k: 'safety', label: 'Medicine safety', perm: 'clinical:safety' },
   { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
@@ -156,7 +158,7 @@ export default function Settings() {
           ))}
         </div>
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
+      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'prices' ? <PriceList /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }
