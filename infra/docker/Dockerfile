@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # Every image of the service, from one file:
 #   docker build -f infra/docker/Dockerfile --target api -t swasthya/api .
 # targets: api, worker, web-admin, web-platform, ops (database changes, backups, first operator)
@@ -23,11 +22,11 @@ FROM source AS build
 ENV PRISMA_SCHEMA_ENGINE_BINARY=/bin/true
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --offline --frozen-lockfile --store-dir /pnpm/store && pnpm db:generate && pnpm build
 
-# Only what runs: the bundle and the npm packages it loads, without build tools.
+# Only what runs: the bundle and the npm packages it loads.
 FROM build AS api-files
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm --filter @hms/api deploy --prod --legacy --store-dir /pnpm/store /out && rm -rf /out/src /out/tests /out/node_modules/@hms && cp -r apps/api/dist /out/
+RUN node scripts/server-files.mjs api /out
 FROM build AS worker-files
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm --filter @hms/worker deploy --prod --legacy --store-dir /pnpm/store /out && rm -rf /out/src /out/node_modules/@hms && cp -r apps/worker/dist /out/
+RUN node scripts/server-files.mjs worker /out
 
 FROM ${NODE_IMAGE} AS api
 ARG HMS_VERSION=unknown

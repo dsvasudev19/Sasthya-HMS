@@ -20,6 +20,9 @@ await build({
   plugins: [{ name: "npm-outside", setup(b) { b.onResolve({ filter: /^[^./]/ }, (a) => { if (a.path.startsWith("@hms/") || a.kind === "entry-point" || a.path.startsWith("node:")) return null; used.add(a.path.split("/").slice(0, a.path.startsWith("@") ? 2 : 1).join("/")); return { path: a.path, external: true }; }); } }],
 });
 
+// Packages that are looked up while running, such as the fonts for printed papers, do not show as imports.
+for (const f of readdirSync(out).filter((n) => n.endsWith(".js"))) for (const m of readFileSync(path.join(out, f), "utf8").matchAll(/\brequire\w*\.resolve\([`"']((?:@[\w.-]+\/)?[\w.-]+)\//g)) used.add(m[1]);
+
 // What the bundle needs at run time, with the versions the workspace asks for.
 const wanted = {};
 for (const dir of ["apps/api", "apps/worker", ...readdirSync(path.join(root, "packages")).map((d) => `packages/${d}`)]) Object.assign(wanted, JSON.parse(readFileSync(path.join(root, dir, "package.json"), "utf8")).dependencies ?? {});
@@ -28,5 +31,5 @@ for (const name of [...used].sort()) { if (builtin.has(name)) continue; if (!wan
 const mine = JSON.parse(readFileSync(path.join(root, "apps", app, "package.json"), "utf8")).dependencies;
 const missing = Object.keys(dependencies).filter((n) => !mine[n]);
 if (missing.length) throw new Error(`apps/${app}/package.json must list what the bundle loads: ${missing.map((n) => `"${n}": "${wanted[n]}"`).join(", ")}`);
-writeFileSync(path.join(out, "package.json"), JSON.stringify({ type: "module" }, null, 2));
+writeFileSync(path.join(out, "package.json"), JSON.stringify({ type: "module", loads: Object.keys(dependencies) }, null, 2)); // `loads` is for scripts/server-files.mjs
 console.log(`built apps/${app}/dist, database changes up to ${latest}`);
