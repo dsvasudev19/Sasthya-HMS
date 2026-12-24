@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { ALL_PERMISSIONS } from "@hms/auth";
 import type { TenantTx } from "@hms/db";
-import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, noKnownAllergies, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 /**
  * Every route that names a record by its id is called with a record of another branch, and with one of another hospital. Records that belong to a
@@ -42,6 +42,8 @@ before(async () => {
   const patient = async (name: string) => (await noKnownAllergies(T, (await make("/patients", { fullName: name })) as { id: string })).id;
   id.patient = await patient("Sweep Patient"); id.patient2 = await patient("Second Person"); id.patient3 = await patient("Third Person");
   id.branch = branchB;
+  // A registered hospital, so that refunds and returns come with credit notes.
+  assert.equal((await call(boss, "PUT", "/settings/profile", { legalName: "Sweep Care", gstin: "29ABCDE1234F1ZW" })).status, 200);
   id.profile = T.doctor.id;
   assert.equal((await call(boss, "PUT", `/doctor-profiles/${T.doctor.id}`, { displayName: "Dr Sweep" })).status, 200);
   id.doctorLeave = (await make(`/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(300), toDate: day(301) })).id;
@@ -53,6 +55,10 @@ before(async () => {
   id.invoice = (await make("/invoices", { patientId: id.patient, lines: [{ description: "Dressing", unitPaise: 10_000 }] })).id;
   id.advance = (await make(`/patients/${id.patient}/advances`, { amountPaise: 5_000, method: "CASH" })).id;
   id.advance ??= (await inTenant(T, (tx) => tx.patientAdvance.findFirstOrThrow())).id;
+  const paid = (await make("/invoices", { patientId: id.patient, lines: [{ description: "Cast", unitPaise: 10_000 }], payment: { method: "CASH" } })).id;
+  await make(`/invoices/${paid}/refunds`, { amountPaise: 1_000, method: "CASH", reason: "Charged twice" });
+  id.creditNote = (await inTenant(T, (tx) => tx.creditNote.findFirstOrThrow())).id;
+  id.invite = (await make("/team", { fullName: "Asked Person", phone: newPhone(), roles: ["NURSE"] })).invite.id;
   id.fee = (await make("/price-list", { name: "Dressing", category: "PROCEDURE", pricePaise: 10_000 })).id;
   const plan = (await call(boss, "GET", "/card-plans")).body[0].id;
   id.card = (await make("/cards", { planId: plan, ownerPatientId: id.patient, paymentMethod: "CASH" })).id;
@@ -83,7 +89,11 @@ before(async () => {
   id.batch = (await inTenant(T, (tx) => tx.stockBatch.findFirstOrThrow())).id;
   id.posShift = (await make("/pos/shifts/open", { openingCashPaise: 0 })).id;
   const sale = await make("/pos/sales", { patientId: id.patient, items: [{ medicineId: id.medicine, qty: 2 }], payments: [] }); id.sale = sale.saleId;
-  id.saleLine = (await inTenant(T, (tx) => tx.dispenseLine.findFirstOrThrow())).id;
+  id.saleLine = (await inTenant(T, (tx) => tx.dispenseLine.findFirstOrThrow({ where: { dispenseId: id.sale } }))).id;
+
+  const back = await make("/pos/sales", { items: [{ medicineId: id.medicine, qty: 2 }], payments: [{ method: "CASH", amountPaise: 2_000 }] });
+  const backLine = (await inTenant(T, (tx) => tx.dispenseLine.findFirstOrThrow({ where: { dispenseId: back.saleId } }))).id;
+  id.saleReturn = (await make("/pos/returns", { dispenseId: back.saleId, items: [{ dispenseLineId: backLine, qty: 1 }], reason: "Not needed", refundMethod: "CASH" })).id;
 
   id.payer = (await make("/insurance/payers", { name: "Sweep Insurer", kind: "INSURER" })).id;
   id.claim = (await make("/insurance/claims", { patientId: id.patient, payerId: id.payer, kind: "REIMBURSEMENT", invoiceId: id.invoice })).id;
@@ -142,7 +152,7 @@ const rows: Row[] = [
   ["GET /doctors/:id/slots", "none", "hospital"],
   // bills
   ["GET /invoices/:id", "invoice", "branch"], ["GET /invoices/:id/pdf", "invoice", "branch"], ["POST /invoices/:id/payments", "invoice", "branch", () => ({ amountPaise: 100, method: "CASH" })], ["POST /invoices/:id/refunds", "invoice", "branch", () => ({ amountPaise: 1, method: "CASH", reason: "Test" })], ["POST /invoices/:id/void", "invoice", "branch", () => ({})],
-  ["GET /advances/:id/receipt.pdf", "advance", "hospital"], ["PATCH /fee-items/:id", "fee", "hospital", () => ({ pricePaise: 10_000 })], ["PATCH /price-list/:id", "fee", "hospital", () => ({ pricePaise: 10_000 })],
+  ["GET /advances/:id/receipt.pdf", "advance", "hospital"], ["GET /credit-notes/:id/pdf", "creditNote", "branch"], ["PATCH /price-list/:id", "fee", "hospital", () => ({ pricePaise: 10_000 })],
   // emergency, theatre and the wards
   ["GET /er/visits/:id", "er", "branch"], ["GET /er/visits/:id/charges", "er", "branch"], ["PATCH /er/visits/:id", "er", "branch", () => ({ triage: 2 })], ["POST /er/visits/:id/charges", "er", "branch", () => ({ items: [{ description: "Splint", unitPaise: 100 }] })],
   ["PATCH /er/visits/:id/charges/:chargeId", "er,erCharge", "branch", () => ({ quantity: 2 })], ["POST /er/visits/:id/bill", "er", "branch", () => ({})], ["POST /er/visits/:id/act", "er", "branch", () => ({ action: "observe" })],
@@ -159,7 +169,7 @@ const rows: Row[] = [
   ["POST /lab/alerts/:id/phone", "labAlert", "branch", () => ({ informedName: "Sister", informedAt: new Date().toISOString(), readBack: true })], ["POST /lab/alerts/:id/acknowledge", "labAlert", "branch", () => ({ action: "Told the doctor" })],
   ["PATCH /lab/tests/:id", "labTest", "hospital", () => ({ pricePaise: 8_000 })], ["PUT /lab/tests/:id/ranges", "labTest", "hospital", () => ({ ranges: [] })],
   // pharmacy
-  ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
+  ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
   ["GET /purchase-orders/:id", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
   ["GET /suppliers/:id/ledger", "supplier", "hospital"], ["PATCH /suppliers/:id", "supplier", "hospital", () => ({ phone: "1" })], ["POST /suppliers/:id/payments", "supplier", "hospital", () => ({ amountPaise: 1, method: "CASH" })],
@@ -171,6 +181,7 @@ const rows: Row[] = [
   ["PATCH /tasks/:id", "task", "branch", () => ({ status: "DONE" })], ["POST /messages/:id/retry", "message", "hospital", () => ({})], ["PATCH /safety/rules/:id", "rule", "hospital", () => ({ active: false })], ["POST /safety/rules/:id/review", "rule", "hospital", () => ({})],
   ["PATCH /roles/:id", "role", "hospital", () => ({ name: "Spare role" })], ["DELETE /roles/:id", "role", "hospital"], ["PUT /policies/:id", "policy", "hospital", () => ({ name: "Night refunds", permission: "billing:refund", conditions: [], message: "Ask first", enabled: false })], ["DELETE /policies/:id", "policy", "hospital"],
   ["PATCH /branches/:id", "branch", "hospital", () => ({ name: "Branch Bee" })], ["GET /team/:id/access", "staff", "hospital"], ["PATCH /team/:id", "staff", "hospital", () => ({ fullName: "Desk Sweep" })], ["PUT /team/:id/roles", "staff", "hospital", () => ({ roles: ["RECEPTIONIST"] })], ["PUT /team/:id/branches", "staff", "hospital", () => ({ branchIds: [branchB] })],
+  ["PUT /team/:id/paused", "staff", "hospital", () => ({ paused: false })], ["POST /team/invites/:id/renew", "invite", "hospital", () => ({})], ["DELETE /team/invites/:id", "invite", "hospital"],
   ["GET /exports/runs/:id/download", "run", "hospital"], ["POST /exports/schedules/:id/run", "schedule", "hospital", () => ({})], ["DELETE /exports/schedules/:id", "schedule", "hospital"],
   ["DELETE /documents/:id", "document", "hospital", () => ({ reason: "Wrong patient" })],
 ];

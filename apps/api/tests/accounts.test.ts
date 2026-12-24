@@ -227,13 +227,16 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(asPlatform.statusCode, 401, "a hospital user cannot sign in as an operator");
   });
 
-  it("bills pay-per-patient hospitals Rs 200 per new patient plus 18% GST, once per month", async () => {
+  it("bills pay-per-patient hospitals Rs 200 per new patient, plus GST once the operator has a GSTIN, once per month", async () => {
     const T = await makeTenant("inv");
     created.push(T);
     await setTenant(T.tenantId, { planCode: "PAY_PER_PATIENT", trialEndsAt: null });
     const tok = await staffToken(app, T.receptionist.phone);
     for (let i = 0; i < 3; i++) await call(tok, "POST", "/patients", { fullName: `Billed Patient ${i}`, phone: newPhone() });
     const label = monthOf(new Date()).label;
+    const op = { legalName: "Swasthya Test Pvt Ltd", address: "1 Operator Road, Bengaluru 560001", stateCode: "29", gstin: "29ABCDE1234F1ZW", sacCode: "998315", gstPercent: 18, invoiceSeries: "SWT" };
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", { ...op, gstin: "" })).status, 400, "a rate without a GSTIN is refused");
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", op)).status, 200);
     const first = await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [T.tenantId] });
     assert.equal(first.body.created, 1);
     const second = await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [T.tenantId] });
@@ -242,6 +245,20 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(inv.subtotalPaise, 3 * 20_000);
     assert.equal(inv.gstPaise, 10_800);
     assert.equal(inv.totalPaise, 70_800);
+    assert.equal(inv.docType, "TAX_INVOICE");
+    assert.match(inv.invoiceNo, /^SWT-T\d{4}-\d{5}$/);
+    assert.equal(inv.cgstPaise, 5_400, "no State on record for the hospital, so the operator's own State applies");
+    assert.equal((await app.inject({ method: "GET", url: `/platform/invoices/${inv.id}/pdf`, headers: auth(platform) })).statusCode, 200);
+
+    // Without a GSTIN nobody may collect GST: the same usage makes a plain invoice without tax.
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", { ...op, gstin: "", sacCode: "", gstPercent: null })).status, 200);
+    const U = await makeTenant("inv2");
+    created.push(U);
+    await setTenant(U.tenantId, { planCode: "STARTER", trialEndsAt: null });
+    await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [U.tenantId] });
+    const plain = await admin.platformInvoice.findFirstOrThrow({ where: { tenantId: U.tenantId } });
+    assert.deepEqual([plain.docType, plain.gstPaise, plain.totalPaise], ["RECEIPT", 0, 1_000_000]);
+    await admin.operatorProfile.deleteMany();
     const mine = (await call(tok2(T), "GET", "/subscription")).body;
     void mine;
   });

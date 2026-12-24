@@ -204,8 +204,9 @@ describe("the hospital's own policies hold wherever the action is done", () => {
   it("a scheduled or downloaded report needs what the page with the same figures needs", async () => {
     await admin.tenantRole.create({ data: { tenantId: T.tenantId, key: "AUDITOR", name: "Auditor", permissions: ["exports:read", "billing:read"] } }); clearAuthzCache(T.tenantId);
     tok.aud = await staffToken(app, (await addStaff(T, "AUDITOR", "Aud")).phone);
-    assert.deepEqual((await call("aud", "GET", "/exports/reports")).body.map((r: { key: string }) => r.key), ["COLLECTIONS", "GST_REGISTER", "RECEIVABLES"]);
+    assert.deepEqual((await call("aud", "GET", "/exports/reports")).body.map((r: { key: string }) => r.key), ["COLLECTIONS", "GST_REGISTER", "RECEIVABLES", "GST_B2B", "GST_B2C", "GST_HSN", "GST_EXEMPT", "GST_CREDIT_NOTES", "GST_DOCUMENTS", "GST_PURCHASES"]);
     assert.equal((await call("aud", "GET", "/exports/COLLECTIONS")).status, 200); assert.equal((await call("aud", "GET", "/exports/DOCTOR_SHARE")).status, 403);
+    assert.equal((await call("aud", "GET", "/exports/gst-summary")).status, 200);
     assert.equal((await call("aud", "GET", "/exports/schedules/list")).status, 403, "scheduled reports cover every branch");
     // Someone without access to patients can still sign in and do their own work.
     const me = await call("aud", "GET", "/me"); assert.equal(me.status, 200); assert.equal((await call("aud", "GET", "/patients")).status, 403); assert.equal((await call("aud", "GET", "/inbox")).status, 200);

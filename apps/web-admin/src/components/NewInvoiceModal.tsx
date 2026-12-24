@@ -1,14 +1,21 @@
+import { NAME_AND_ADDRESS_FROM_PAISE } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
-import type { FeeItem, InvoiceDetail, PatientRow } from '../lib/types'
+import { taxText, treatmentInput, treatmentOptions, type Treatment } from '../lib/tax'
+import type { FeeItem, InvoiceDetail, PatientRow, TaxSetup } from '../lib/types'
+import { Load, Notice } from './States'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
+import { GstinInput, gstinReady, StateSelect } from './TaxFields'
 import { Button, Field, inputCls, Modal } from './ui'
 
-interface Line { description: string; quantity: string; price: string }
+/** A line from the price list brings its own GST; for anything typed by hand, staff say it or leave it to the accountant. */
+interface Line { description: string; quantity: string; price: string; item?: FeeItem; tax: Treatment }
+const BLANK: Line = { description: '', quantity: '1', price: '', tax: 'UNSPECIFIED' }
+
 
 const PAYMENT_OPTIONS = [
   { value: 'CASH', label: 'Cash' },
@@ -24,23 +31,29 @@ type PayOption = (typeof PAYMENT_OPTIONS)[number]['value']
 export default function NewInvoiceModal({ onClose, onCreated, initialPatient = null }: { onClose: () => void; onCreated: (id: string) => void; initialPatient?: PatientRow | null }) {
   const qc = useQueryClient()
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
-  const [lines, setLines] = useState<Line[]>([{ description: '', quantity: '1', price: '' }])
+  const [lines, setLines] = useState<Line[]>([BLANK])
   const [discount, setDiscount] = useState('')
   const [method, setMethod] = useState<PayOption>('CASH')
 
-  const { data: list = [] } = useQuery({ queryKey: ['fee-items'], queryFn: () => api<FeeItem[]>('/fee-items') })
-  const feeItems = list.filter((f) => f.pricePaise > 0)
+  const [buyer, setBuyer] = useState({ open: false, gstin: '', address: '', state: '' })
+  const [created, setCreated] = useState<InvoiceDetail | null>(null)
+  const [find, setFind] = useState('')
+
+  const fees = useQuery({ queryKey: ['fee-items'], queryFn: () => api<FeeItem[]>('/fee-items') })
+  const { data: setup } = useQuery({ queryKey: ['tax-setup'], queryFn: () => api<TaxSetup>('/billing/tax-setup') })
+  const registered = setup?.status === 'REGISTERED'
 
   const subtotal = lines.reduce((s, l) => s + Math.round(Number(l.price || 0) * 100) * Math.max(1, Number(l.quantity || 1)), 0)
   const disc = Math.min(subtotal, Math.round(Number(discount || 0) * 100))
 
   const addFeeItem = (f: FeeItem) => {
+    const line: Line = { description: f.name, quantity: '1', price: String(f.pricePaise / 100), item: f, tax: '' }
     setLines((ls) => {
       const emptyIdx = ls.findIndex((l) => !l.description && !l.price)
       if (emptyIdx >= 0) {
-        return ls.map((l, j) => (j === emptyIdx ? { description: f.name, quantity: '1', price: String(f.pricePaise / 100) } : l))
+        return ls.map((l, j) => (j === emptyIdx ? line : l))
       }
-      return [...ls, { description: f.name, quantity: '1', price: String(f.pricePaise / 100) }]
+      return [...ls, line]
     })
   }
 
@@ -50,54 +63,74 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
         method: 'POST',
         body: JSON.stringify({
           patientId: patient!.id,
-          lines: lines.filter((l) => l.description && l.price).map((l) => ({ description: l.description, quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: Math.round(Number(l.price) * 100) })),
+          lines: lines.filter((l) => l.description && l.price).map((l) => ({ description: l.description, quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: Math.round(Number(l.price) * 100), ...(l.item ? { feeItemId: l.item.id } : treatmentInput(l.tax)) })),
+          customerGstin: buyer.gstin || undefined, customerAddress: buyer.address.trim() || undefined, customerState: buyer.gstin ? buyer.gstin.slice(0, 2) : buyer.state || undefined,
           discountPaise: disc,
           payment: method !== 'NONE' ? { method } : undefined,
         }),
       }),
-    onSuccess: (inv) => { qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['collections'] }); onCreated(inv.id) },
+    onSuccess: (inv) => { qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['collections'] }); if (inv.taxWarnings?.length) setCreated(inv); else onCreated(inv.id) },
   })
   const set = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)))
   const submit = (e: FormEvent) => { e.preventDefault(); create.mutate() }
-  const valid = !!patient && lines.some((l) => l.description && Number(l.price) > 0)
+  const valid = !!patient && lines.some((l) => l.description && Number(l.price) > 0) && gstinReady(buyer.gstin)
+
+  // The bill exists by now; this only tells the desk what the accountant will ask about.
+  if (created) return (
+    <Modal title={`${created.title ?? 'Bill'} ${created.invoiceNo} saved`} onClose={() => onCreated(created.id)}>
+      <div className="space-y-4"><Notice title="Please check" items={created.taxWarnings} /><Button className="w-full" onClick={() => onCreated(created.id)}>Open the bill</Button></div>
+    </Modal>
+  )
+  // An item nobody has priced cannot be billed.
+  const priced = (fees.data ?? []).filter((f) => f.pricePaise > 0)
+  const shown = priced.filter((f) => !find.trim() || f.name.toLowerCase().includes(find.trim().toLowerCase())).slice(0, 10)
 
   return (
-    <Modal title="New bill" onClose={onClose}>
+    <Modal title="New bill" onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
+        {setup?.status === 'NOT_SET' && <Notice tone="red" title="GST status is not set">This will be a plain receipt with no GST. The owner or an admin sets the GSTIN under Settings, Hospital profile.</Notice>}
         <Field label="Patient"><PatientSearch value={patient} onChange={setPatient} autoFocus={!initialPatient} /></Field>
 
-        {feeItems.length > 0 && (
-          <div className="space-y-1 rounded-xl bg-surface p-3 ring-1 ring-line">
-            <p className="flex items-center gap-1.5 text-xs font-semibold text-muted">
-              <Sparkles size={13} className="text-brand-600" /> From the price list
-            </p>
-            <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pt-1">
-              {feeItems.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => addFeeItem(f)}
-                  className="rounded-lg border border-line bg-white px-2.5 py-1 text-xs font-medium text-ink transition hover:border-brand-500 hover:text-brand-700"
-                >
-                  {f.name} · {rupees(f.pricePaise)}
-                </button>
+        <Load q={fees} what="The price list">{() => priced.length === 0 ? null : (
+          <div className="space-y-2 rounded-xl bg-surface p-3 ring-1 ring-line">
+            <div className="flex items-center gap-3"><p className="flex items-center gap-1.5 text-xs font-semibold text-muted"><Sparkles size={13} className="text-brand-600" /> Price list</p>
+              {priced.length > 10 && <input className={`${inputCls} ml-auto !w-56 !py-1.5`} placeholder="Find an item" aria-label="Find an item in the price list" value={find} onChange={(e) => setFind(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (shown[0]) { addFeeItem(shown[0]); setFind('') } } }} />}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {shown.map((f) => (
+                <button key={f.id} type="button" onClick={() => addFeeItem(f)} className="rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs font-medium text-ink transition hover:border-brand-500 hover:text-brand-700 focus-visible:ring-4 focus-visible:ring-brand-200">{f.name} · {rupees(f.pricePaise)}</button>
               ))}
+              {shown.length === 0 && <span className="text-xs text-muted">Nothing on the price list matches.</span>}
             </div>
           </div>
-        )}
+        )}</Load>
 
         <div className="space-y-2">
           <p className="text-sm font-medium">Items</p>
           {lines.map((l, i) => (
-            <div key={i} className="flex gap-2">
-              <input className={`${inputCls} flex-1`} placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} />
-              <input className={`${inputCls} w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
-              <input className={`${inputCls} w-24`} inputMode="decimal" placeholder="₹" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
-              {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="px-1 text-muted hover:text-red-600" aria-label="Remove"><Trash2 size={16} /></button>}
+            <div key={i} className="flex flex-wrap gap-2 sm:flex-nowrap">
+              <input className={`${inputCls} min-w-40 flex-1`} placeholder="Description" aria-label="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} />
+              {registered && (l.item
+                ? <span className="flex w-40 shrink-0 items-center rounded-xl bg-surface px-3 text-xs text-muted ring-1 ring-line">{taxText(l.item)}</span>
+                : <div className="w-40 shrink-0"><Select value={l.tax} onChange={(tax) => set(i, { tax })} options={treatmentOptions(setup.serviceRates, { goods: false, undecided: true })} ariaLabel="GST" /></div>)}
+              <input className={`${inputCls} !w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
+              <input className={`${inputCls} !w-28`} inputMode="decimal" placeholder="₹ each" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
+              {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="px-1 text-muted hover:text-red-600" aria-label={`Remove ${l.description || 'this item'}`}><Trash2 size={16} /></button>}
             </div>
           ))}
-          <button type="button" onClick={() => setLines((ls) => [...ls, { description: '', quantity: '1', price: '' }])} className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700"><Plus size={14} /> Add item</button>
+          <button type="button" onClick={() => setLines((ls) => [...ls, BLANK])} className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700"><Plus size={14} /> Add item</button>
+          {registered && <p className="text-xs text-muted">Prices include any GST. Treatment and care by the hospital are exempt.</p>}
         </div>
+
+        {buyer.open || subtotal - disc >= NAME_AND_ADDRESS_FROM_PAISE ? (
+          <div className="space-y-3 rounded-xl p-4 ring-1 ring-line">
+            <p className="text-sm font-medium">Print on the bill{subtotal - disc >= NAME_AND_ADDRESS_FROM_PAISE && registered ? <span className="font-normal text-muted"> (a taxable bill of ₹50,000 or more needs the address and State)</span> : null}</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Company GSTIN (only if a business pays)"><GstinInput value={buyer.gstin} onChange={(gstin) => setBuyer({ ...buyer, gstin })} /></Field>
+              <Field label="State">{buyer.gstin ? <StateSelect value={gstinReady(buyer.gstin) ? buyer.gstin.slice(0, 2) : ''} onChange={() => undefined} disabled placeholder="From the GSTIN" /> : <StateSelect value={buyer.state} onChange={(state) => setBuyer({ ...buyer, state })} />}</Field>
+              <div className="sm:col-span-2"><Field label="Address"><input className={inputCls} maxLength={300} value={buyer.address} onChange={(e) => setBuyer({ ...buyer, address: e.target.value })} /></Field></div>
+            </div>
+          </div>
+        ) : <button type="button" className="text-sm font-semibold text-brand-700" onClick={() => setBuyer({ ...buyer, open: true })}>+ Address or company GSTIN on the bill</button>}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>
           <Field label="Collect now">

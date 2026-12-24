@@ -1,13 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { GRACE_DAYS, HANDOVER_DAYS, MAX_GRACE_DAYS, MAX_HANDOVER_DAYS, PLANS, lockDate, monthOf } from "@hms/billing-core";
-import { enforceInput, generateInvoicesInput, payPlatformInvoiceInput, platformTenantPatch } from "@hms/contracts";
+import { GRACE_DAYS, HANDOVER_DAYS, MAX_GRACE_DAYS, MAX_HANDOVER_DAYS, PLANS, GST_STATES, indianDay, lockDate, monthOf, ratesFor } from "@hms/billing-core";
+import { enforceInput, generateInvoicesInput, gstRuleEndInput, gstRuleInput, operatorProfileInput, payPlatformInvoiceInput, platformTenantPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { enforceBilling, generateInvoices, tenantUsage } from "@hms/db/platform-billing";
 import { clearTenantCache } from "../gates";
-import { platformGuard, startOfDay } from "../guards";
+import { platformGuard, platformUser, startOfDay } from "../guards";
 import { patientsInCare } from "../moduleUse";
-import { platformInvoicePdf } from "../pdf";
+import { platformInvoicePdf } from "../platformInvoice";
+import { gstRules } from "../tax";
 import { settlePlatformInvoice } from "../platformPay";
 import { httpError } from "../util";
 import { operatorAudit } from "./platformOps";
@@ -121,6 +122,49 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
     clearTenantCache(id);
     await operatorAudit(db, req, "tenant.update", { tenantId: id, type: "tenant", id, meta: { before: { status: t.status, plan: t.planCode, trialEndsAt: t.trialEndsAt }, after: { status: updated.status, plan: updated.planCode, trialEndsAt: updated.trialEndsAt }, extendTrialDays: extendTrialDays ?? null, reason: suspendedReason ?? graceReason ?? null, ...(graceUntil ? { graceUntil: updated.billingGraceUntil, overdue: overdue.map((i) => i.invoiceNo) } : {}), ...(updated.handoverUntil ? { handoverUntil: updated.handoverUntil } : {}), ...(inCare && inCare.admitted + inCare.emergency > 0 ? { closedWithPatients: inCare } : {}) } });
     return updated;
+  });
+
+  // ── the operator's own legal details, as its invoices must show them ──
+  app.get("/platform/operator-profile", async () => ({ profile: await db.operatorProfile.findUnique({ where: { id: 1 } }), states: GST_STATES, serviceRates: ratesFor(await gstRules(db), "SERVICE_RATE", new Date()) }));
+  app.put("/platform/operator-profile", { config: { care: "open" } }, async (req) => {
+    const input = operatorProfileInput.parse(req.body);
+    if (input.gstPercent && !ratesFor(await gstRules(db), "SERVICE_RATE", new Date()).includes(input.gstPercent)) throw httpError(400, `${input.gstPercent}% is not a GST rate in force for services`);
+    const data = { ...input, gstin: input.gstin ?? null, sacCode: input.sacCode ?? null, gstPercent: input.gstPercent ?? null, email: input.email ?? null, phone: input.phone ?? null, updatedBy: platformUser(req).sub };
+    const row = await db.operatorProfile.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
+    await operatorAudit(db, req, "operator.profile", { type: "operator_profile", meta: { gstin: data.gstin, gstPercent: data.gstPercent, sacCode: data.sacCode } });
+    return row;
+  });
+
+  // ── GST rules for every hospital: dated, sourced, added and ended but never rewritten ──
+  const dateOnly = (s: string) => new Date(`${s}T00:00:00Z`);
+  app.get("/platform/gst-rules", async () => db.gstRule.findMany({ orderBy: [{ kind: "asc" }, { effectiveFrom: "desc" }, { label: "asc" }] }));
+  app.post("/platform/gst-rules", { config: { care: "open" } }, async (req, reply) => {
+    const input = gstRuleInput.parse(req.body);
+    const from = dateOnly(input.effectiveFrom), to = input.effectiveTo ? dateOnly(input.effectiveTo) : null;
+    const row = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('gst-rules', 0))`;
+      const same = await tx.gstRule.findMany({ where: { kind: input.kind, ...(input.kind === "ROOM_RENT" ? {} : input.kind === "NIL_MEDICINE" ? { label: { equals: input.label, mode: "insensitive" } } : { ratePercent: input.ratePercent }) } });
+      if (input.kind === "ROOM_RENT") {
+        // Only one room rule applies on any day: the new one takes over, and the old one ends the day before.
+        const open = same.find((r) => !r.effectiveTo && r.effectiveFrom < from);
+        if (open) { open.effectiveTo = new Date(from.getTime() - DAY); await tx.gstRule.update({ where: { id: open.id }, data: { effectiveTo: open.effectiveTo } }); }
+      }
+      if (same.some((r) => (!to || r.effectiveFrom <= to) && (!r.effectiveTo || r.effectiveTo >= from))) throw httpError(409, "A rule like this already covers those dates. End it first.");
+      return tx.gstRule.create({ data: { ...input, effectiveFrom: from, effectiveTo: to, createdBy: platformUser(req).sub } });
+    });
+    await operatorAudit(db, req, "gst_rule.add", { type: "gst_rule", id: row.id, meta: { ...input } });
+    return reply.code(201).send(row);
+  });
+  app.post("/platform/gst-rules/:id/end", { config: { care: "open" } }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const effectiveTo = dateOnly(gstRuleEndInput.parse(req.body).effectiveTo);
+    const old = await db.gstRule.findUnique({ where: { id } });
+    if (!old) throw httpError(404, "Rule not found");
+    if (effectiveTo < old.effectiveFrom) throw httpError(400, "The last day is before the first");
+    if (old.effectiveTo && old.effectiveTo < indianDay(new Date())) throw httpError(409, "This rule has already ended");
+    const row = await db.gstRule.update({ where: { id }, data: { effectiveTo } });
+    await operatorAudit(db, req, "gst_rule.end", { type: "gst_rule", id, meta: { label: old.label, effectiveTo } });
+    return row;
   });
 
   // ── Swasthya's invoices to hospitals ──

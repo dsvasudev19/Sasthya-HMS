@@ -17,7 +17,7 @@ interface Ward { id: string; name: string; kind: string; dailyRatePaise: number;
 interface Overview { wards: Ward[]; totals: { beds: number; occupied: number; available: number; cleaning: number; maintenance: number; occupancyPct: number }; today: { admissions: number; discharges: number } }
 interface Row { id: string; admissionNo: string; status: string; admittedAt: string; dischargedAt: string | null; reason: string; expectedDischargeOn: string | null; patient: { id: string; fullName: string; patientNo: string }; doctorName: string | null; ward: string | null; bedCode: string | null }
 interface Doctor { id: string; name: string | null }
-const KINDS = [['GENERAL', 'General'], ['SEMI_PRIVATE', 'Semi-private'], ['PRIVATE', 'Private'], ['ICU', 'ICU'], ['NICU', 'NICU'], ['MATERNITY', 'Maternity'], ['EMERGENCY', 'Emergency'], ['DAY_CARE', 'Day care']] as const
+const KINDS = [['GENERAL', 'General'], ['SEMI_PRIVATE', 'Semi-private'], ['PRIVATE', 'Private'], ['ICU', 'ICU, CCU or ICCU'], ['NICU', 'NICU'], ['MATERNITY', 'Maternity'], ['EMERGENCY', 'Emergency'], ['DAY_CARE', 'Day care']] as const
 const TONE = { AVAILABLE: 'border-brand-300 bg-brand-50', OCCUPIED: 'border-sky-300 bg-sky-50', CLEANING: 'border-amber-300 bg-amber-50', MAINTENANCE: 'border-slate-300 bg-slate-100 text-slate-500' } as const
 const days = (iso: string) => Math.max(1, Math.ceil((Date.now() - new Date(iso).getTime()) / 86_400_000))
 

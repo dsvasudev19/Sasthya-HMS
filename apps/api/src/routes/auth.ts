@@ -209,8 +209,9 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
     return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
   });
-  app.post("/patient/sign-out", { config: { care: "open" } }, async (req) => {
+  app.post("/patient/sign-out", { config: { care: "open" } }, async (req, reply) => {
     const user = await authenticate(req);
+    if (user && user.kind !== "patient") return reply.code(403).send({ error: "Forbidden" });
     if (user?.kind === "patient") await endSessions(db, { id: user.sid }, "signed_out");
     return { ok: true };
   });

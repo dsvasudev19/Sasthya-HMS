@@ -73,6 +73,8 @@ model Tenant {
   counters               Counter[]
   invoices               Invoice[]
   invoiceLines           InvoiceLine[]
+  creditNotes            CreditNote[]
+  creditNoteLines        CreditNoteLine[]
   payments               Payment[]
   dailyClosings          DailyClosing[]
   consultations          Consultation[]
@@ -578,6 +580,9 @@ model FeeItem {
   category   String   @default("OTHER")
   // 0 means the hospital has not set a price: nothing is charged for it by itself.
   pricePaise Int      @map("price_paise")
+  taxCategory String   @default("UNSPECIFIED") @map("tax_category")
+  gstPercent  Int      @default(0) @map("gst_percent")
+  sacCode     String?  @map("sac_code")
   active     Boolean  @default(true)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -610,6 +615,14 @@ model Invoice {
   tenantId      String        @map("tenant_id") @db.Uuid
   branchId      String        @map("branch_id") @db.Uuid
   invoiceNo     String        @map("invoice_no")
+  // TAX_INVOICE, BILL_OF_SUPPLY, INVOICE_CUM_BILL_OF_SUPPLY, RECEIPT (not registered for GST), or INVOICE (made before they were told apart).
+  docType         String        @default("INVOICE") @map("doc_type")
+  // Name, address, GSTIN and licence as they were when the bill was issued.
+  seller          Json?
+  customerGstin   String?       @map("customer_gstin")
+  customerAddress String?       @map("customer_address")
+  // State code, only on an inter-state sale of goods.
+  placeOfSupply   String?       @map("place_of_supply")
   // Optional: a counter sale to a walk-in customer has no patient record.
   patientId     String?       @map("patient_id") @db.Uuid
   customerName  String?       @map("customer_name")
@@ -642,6 +655,7 @@ model Invoice {
   labOrder         LabOrder?
   careCharges      CareCharge[]
   admissionCharges AdmissionCharge[]
+  creditNotes      CreditNote[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceNo])
@@ -662,10 +676,23 @@ model InvoiceLine {
   unitPaise   Int      @map("unit_paise")
   amountPaise Int      @map("amount_paise")
   gstPercent  Int      @default(0) @map("gst_percent")
+  taxCategory   String   @default("UNSPECIFIED") @map("tax_category")
+  hsnSac        String?  @map("hsn_sac")
+  unitLabel     String?  @map("unit_label")
+  medicineId    String?  @map("medicine_id") @db.Uuid
+  // discount + value + tax = amount, to the paisa. Empty on bills made before tax was kept per line.
+  discountPaise Int?     @map("discount_paise")
+  valuePaise    Int?     @map("value_paise")
+  cgstPaise     Int      @default(0) @map("cgst_paise")
+  sgstPaise     Int      @default(0) @map("sgst_paise")
+  igstPaise     Int      @default(0) @map("igst_paise")
 
   tenant  Tenant  @relation(fields: [tenantId], references: [id])
   invoice Invoice @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  medicine    Medicine?        @relation(fields: [tenantId, medicineId], references: [tenantId, id])
+  creditLines CreditNoteLine[]
 
+  @@unique([tenantId, id])
   @@index([tenantId, invoiceId])
   @@map("invoice_lines")
   @@schema("hms")
@@ -898,13 +925,19 @@ model Medicine {
   packLabel    String       @default("strip") @map("pack_label")
   pricePaise   Int          @map("price_paise")
   reorderLevel Int          @default(10) @map("reorder_level")
-  gstPercent   Int          @default(12) @map("gst_percent")
+  gstPercent     Int          @default(0) @map("gst_percent")
+  // TAXABLE, NIL, EXEMPT, or UNSPECIFIED until someone chooses. The rate must be one in force (platform.gst_rules).
+  taxCategory    String       @default("UNSPECIFIED") @map("tax_category")
+  taxConfirmedBy String?      @map("tax_confirmed_by") @db.Uuid
+  taxConfirmedAt DateTime?    @map("tax_confirmed_at") @db.Timestamptz(3)
   barcode      String?
   manufacturer String?
   hsnCode      String?      @map("hsn_code")
   rack         String?
   // Schedule H / H1 drugs: the counter must record the prescriber.
   scheduleDrug Boolean      @default(false) @map("schedule_drug")
+  // NONE, H, H1, X, or UNCLASSIFIED (ticked as scheduled before classes existed). Set by the pharmacist.
+  scheduleClass  String       @default("NONE") @map("schedule_class")
   active       Boolean      @default(true)
   createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -916,6 +949,7 @@ model Medicine {
   dispenseLines      DispenseLine[]
   purchaseOrderLines PurchaseOrderLine[]
   goodsReceiptLines  GoodsReceiptLine[]
+  invoiceLines       InvoiceLine[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name, strength])
@@ -982,6 +1016,11 @@ model Dispense {
   patientId      String?  @map("patient_id") @db.Uuid
   customerName   String?  @map("customer_name")
   customerPhone  String?  @map("customer_phone")
+  customerAddress   String?  @map("customer_address")
+  // Rule 65 of the Drugs Rules 1945: who prescribed it, with the address.
+  prescriberName    String?  @map("prescriber_name")
+  prescriberAddress String?  @map("prescriber_address")
+  prescriberRegNo   String?  @map("prescriber_reg_no")
   shiftId        String?  @map("shift_id") @db.Uuid
   consultationId String?  @map("consultation_id") @db.Uuid
   invoiceId      String?  @map("invoice_id") @db.Uuid
@@ -1015,6 +1054,8 @@ model DispenseLine {
   qty         Int
   unitPaise   Int    @map("unit_paise")
   amountPaise Int    @map("amount_paise")
+  // The schedule the medicine was in when it was sold.
+  scheduleClass String? @map("schedule_class")
 
   tenant   Tenant     @relation(fields: [tenantId], references: [id])
   dispense Dispense   @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
@@ -1022,6 +1063,7 @@ model DispenseLine {
   batch    StockBatch @relation(fields: [tenantId, batchId], references: [tenantId, id])
 
   @@index([tenantId, dispenseId])
+  @@index([tenantId, scheduleClass])
   @@map("dispense_lines")
   @@schema("hms")
 }
@@ -1408,6 +1450,15 @@ model PlatformInvoice {
   planCode       PlanCode              @map("plan_code")
   lines          Json
   subtotalPaise  Int                   @map("subtotal_paise")
+  docType        String                @default("INVOICE") @map("doc_type")
+  seller         Json?
+  buyer          Json?
+  placeOfSupply  String?               @map("place_of_supply")
+  sacCode        String?               @map("sac_code")
+  gstPercent     Int?                  @map("gst_percent")
+  cgstPaise      Int                   @default(0) @map("cgst_paise")
+  sgstPaise      Int                   @default(0) @map("sgst_paise")
+  igstPaise      Int                   @default(0) @map("igst_paise")
   gstPaise       Int                   @map("gst_paise")
   totalPaise     Int                   @map("total_paise")
   status         PlatformInvoiceStatus @default(DUE)
@@ -1688,6 +1739,11 @@ model Branch {
   name      String
   address   String?
   phone     String?
+  // Only when it differs from the hospital's own registration (another state).
+  gstin         String?
+  drugLicence   String?  @map("drug_licence")
+  // 1 to 3 letters or digits that start this branch's bill numbers. Given on the first bill.
+  invoiceSeries String?  @map("invoice_series")
   isMain    Boolean  @default(false) @map("is_main")
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1714,9 +1770,11 @@ model Branch {
   erVisits        ErVisit[]
   claims          Claim[]
   careCharges     CareCharge[]
+  creditNotes     CreditNote[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
+  @@unique([tenantId, invoiceSeries])
   @@map("branches")
   @@schema("hms")
 }
@@ -1904,6 +1962,9 @@ model GoodsReceiptLine {
   expiryDate DateTime @map("expiry_date") @db.Date
   qty        Int
   costPaise  Int      @map("cost_paise")
+  // As printed on the supplier's bill. The cost includes it.
+  gstPercent Int?     @map("gst_percent")
+  hsnCode    String?  @map("hsn_code")
 
   tenant   Tenant       @relation(fields: [tenantId], references: [id])
   grn      GoodsReceipt @relation(fields: [tenantId, grnId], references: [tenantId, id])
@@ -1952,6 +2013,7 @@ model SaleReturn {
   branch   Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
   dispense Dispense         @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
   lines    SaleReturnLine[]
+  creditNotes CreditNote[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, returnNo])
@@ -2454,6 +2516,8 @@ model BedStay {
   bedId          String    @map("bed_id") @db.Uuid
   wardName       String    @map("ward_name")
   bedCode        String    @map("bed_code")
+  // The ward's kind on the day; intensive care is outside the room-rent tax.
+  wardKind       String?   @map("ward_kind")
   dailyRatePaise Int       @map("daily_rate_paise")
   fromAt         DateTime  @default(now()) @map("from_at") @db.Timestamptz(3)
   toAt           DateTime? @map("to_at") @db.Timestamptz(3)
@@ -2987,7 +3051,6 @@ model CareCharge {
   description String
   quantity    Int       @default(1)
   unitPaise   Int       @map("unit_paise")
-  gstPercent  Int       @default(0) @map("gst_percent")
   status      String    @default("PENDING") // PENDING, BILLED, WAIVED, MOVED (to the admission's charges)
   invoiceId   String?   @map("invoice_id") @db.Uuid
   reason      String?
@@ -3022,7 +3085,6 @@ model AdmissionCharge {
   description String
   quantity    Int       @default(1)
   unitPaise   Int       @map("unit_paise")
-  gstPercent  Int       @default(0) @map("gst_percent")
   status      String    @default("PENDING") // PENDING, BILLED, WAIVED
   invoiceId   String?   @map("invoice_id") @db.Uuid
   reason      String?
@@ -3059,4 +3121,109 @@ model ChargeDecision {
   @@unique([tenantId, sourceType, sourceId])
   @@map("charge_decisions")
   @@schema("hms")
+}
+
+// ───────────── GST ─────────────
+
+// What the notifications say, each with its dates and source. The same for every hospital; the operator adds a row when a rate changes.
+model GstRule {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  kind            String // GOODS_RATE, SERVICE_RATE, ROOM_RENT, NIL_MEDICINE
+  label           String
+  ratePercent     Int?      @map("rate_percent")
+  thresholdPaise  Int?      @map("threshold_paise")
+  exemptWardKinds String[]  @default([]) @map("exempt_ward_kinds")
+  effectiveFrom   DateTime  @map("effective_from") @db.Date
+  effectiveTo     DateTime? @map("effective_to") @db.Date
+  source          String
+  sourceUrl       String?   @map("source_url")
+  createdBy       String?   @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([kind, effectiveFrom])
+  @@map("gst_rules")
+  @@schema("platform")
+}
+
+// Section 34 credit notes. Append-only.
+model CreditNote {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  tenantId     String   @map("tenant_id") @db.Uuid
+  branchId     String   @map("branch_id") @db.Uuid
+  invoiceId    String   @map("invoice_id") @db.Uuid
+  saleReturnId String?  @map("sale_return_id") @db.Uuid
+  noteNo       String   @map("note_no")
+  kind         String // RETURN, REFUND, VOID
+  reason       String
+  seller       Json
+  valuePaise   Int      @map("value_paise")
+  cgstPaise    Int      @map("cgst_paise")
+  sgstPaise    Int      @map("sgst_paise")
+  igstPaise    Int      @map("igst_paise")
+  totalPaise   Int      @map("total_paise")
+  withinTime   Boolean  @map("within_time")
+  createdBy    String?  @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id])
+  branch     Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  invoice    Invoice          @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  saleReturn SaleReturn?      @relation(fields: [tenantId, saleReturnId], references: [tenantId, id])
+  lines      CreditNoteLine[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, noteNo])
+  @@index([tenantId, invoiceId])
+  @@index([tenantId, branchId, createdAt])
+  @@map("credit_notes")
+  @@schema("hms")
+}
+
+model CreditNoteLine {
+  id            String @id @default(uuid(7)) @db.Uuid
+  tenantId      String @map("tenant_id") @db.Uuid
+  creditNoteId  String @map("credit_note_id") @db.Uuid
+  invoiceLineId String @map("invoice_line_id") @db.Uuid
+  quantity      Int?
+  valuePaise    Int    @map("value_paise")
+  cgstPaise     Int    @map("cgst_paise")
+  sgstPaise     Int    @map("sgst_paise")
+  igstPaise     Int    @map("igst_paise")
+  amountPaise   Int    @map("amount_paise")
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id])
+  creditNote  CreditNote  @relation(fields: [tenantId, creditNoteId], references: [tenantId, id])
+  invoiceLine InvoiceLine @relation(fields: [tenantId, invoiceLineId], references: [tenantId, id])
+
+  @@index([tenantId, creditNoteId])
+  @@index([tenantId, invoiceLineId])
+  @@map("credit_note_lines")
+  @@schema("hms")
+}
+
+// The company that runs the platform, as its own invoices to hospitals must show it. One row; a tax invoice only once the GSTIN is in.
+model OperatorProfile {
+  id            Int      @id @default(1)
+  legalName     String   @map("legal_name")
+  address       String
+  stateCode     String   @map("state_code")
+  gstin         String?
+  sacCode       String?  @map("sac_code")
+  gstPercent    Int?     @map("gst_percent")
+  email         String?
+  phone         String?
+  invoiceSeries String   @default("SWA") @map("invoice_series")
+  updatedBy     String?  @map("updated_by") @db.Uuid
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("operator_profile")
+  @@schema("platform")
+}
+
+model DocumentCounter {
+  key   String @id
+  value Int    @default(0)
+
+  @@map("document_counters")
+  @@schema("platform")
 }

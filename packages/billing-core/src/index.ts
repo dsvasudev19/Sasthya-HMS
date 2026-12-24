@@ -46,7 +46,7 @@ export const PLANS: Record<PlanCode, Plan> = {
 
 /** Cost passed through for each message beyond the plan quota: Rs 0.25. */
 export const MESSAGE_OVERAGE_PAISE = 25;
-/** GST charged on our own invoices to hospitals. */
+/** GST on our own invoices to hospitals, until the operator enters the GSTIN and rate that apply. Nothing is charged while there is no GSTIN. */
 export const PLATFORM_GST_PERCENT = 18;
 export const TRIAL_DAYS = 30;
 /** A hospital with an invoice overdue by more than this is suspended (read-only). */
@@ -79,7 +79,7 @@ export function resolveFeatures(plan: PlanCode, overrides: Record<string, boolea
 export interface InvoiceLine { description: string; quantity: number; unitPaise: number; amountPaise: number }
 
 /** What a hospital owes for one calendar month. Pay-per-patient hospitals pay for patients registered in the month. */
-export function computePlatformInvoice(o: { plan: PlanCode; patientsAdded: number; messagesSent: number }) {
+export function computePlatformInvoice(o: { plan: PlanCode; patientsAdded: number; messagesSent: number; gstPercent?: number }) {
   const p = PLANS[o.plan];
   const lines: InvoiceLine[] = [];
   if (p.monthlyPaise > 0) lines.push({ description: `${p.label} plan, monthly subscription`, quantity: 1, unitPaise: p.monthlyPaise, amountPaise: p.monthlyPaise });
@@ -87,7 +87,7 @@ export function computePlatformInvoice(o: { plan: PlanCode; patientsAdded: numbe
   const over = Math.max(0, o.messagesSent - p.messageQuota);
   if (over > 0 && p.messageQuota > 0) lines.push({ description: `Messages above the ${p.messageQuota} included`, quantity: over, unitPaise: MESSAGE_OVERAGE_PAISE, amountPaise: over * MESSAGE_OVERAGE_PAISE });
   const subtotalPaise = lines.reduce((s, l) => s + l.amountPaise, 0);
-  const gstPaise = Math.round((subtotalPaise * PLATFORM_GST_PERCENT) / 100);
+  const gstPaise = Math.round((subtotalPaise * (o.gstPercent ?? PLATFORM_GST_PERCENT)) / 100);
   return { lines, subtotalPaise, gstPaise, totalPaise: subtotalPaise + gstPaise };
 }
 
@@ -114,4 +114,5 @@ export function readOnlyReason(t: TenantPlanState, suspendedReason?: string | nu
   if (t.status === "TRIAL" && t.trialEndsAt && t.trialEndsAt <= now) return "Your free trial has ended. Choose a plan to continue.";
   return null;
 }
+export * from "./gst";
 export * from "./gateway";

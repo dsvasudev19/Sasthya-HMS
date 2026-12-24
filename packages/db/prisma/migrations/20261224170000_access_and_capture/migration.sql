@@ -61,8 +61,10 @@ ALTER TABLE "hms"."fee_items" ADD COLUMN "category" TEXT NOT NULL DEFAULT 'OTHER
 ALTER TABLE "hms"."fee_items" NO FORCE ROW LEVEL SECURITY;
 UPDATE "hms"."fee_items" SET "category" = 'CONSULTATION' WHERE "kind" = 'CONSULTATION';
 -- The usual emergency, theatre and ward charges, listed without a price. Nothing is charged for them until the hospital sets one.
-INSERT INTO "hms"."fee_items" ("id", "tenant_id", "code", "name", "kind", "category", "price_paise", "updated_at")
-SELECT gen_random_uuid(), t."id", d.code, d.name, 'SERVICE', d.category, 0, now()
+-- Emergency care and a doctor's visit are treatment, exempt like a consultation (serial 74 of Notification 12/2017-Central Tax (Rate)). A theatre is also
+-- used for cosmetic surgery, which is not, so the hospital says how it is taxed.
+INSERT INTO "hms"."fee_items" ("id", "tenant_id", "code", "name", "kind", "category", "price_paise", "tax_category", "sac_code", "updated_at")
+SELECT gen_random_uuid(), t."id", d.code, d.name, 'SERVICE', d.category, 0, CASE d.category WHEN 'THEATRE' THEN 'UNSPECIFIED' ELSE 'EXEMPT' END, CASE d.category WHEN 'THEATRE' THEN NULL ELSE '999312' END, now()
   FROM "platform"."tenants" t CROSS JOIN (VALUES
     ('ER_REGISTRATION', 'Emergency registration', 'EMERGENCY'), ('ER_CONSULT', 'Emergency doctor consultation', 'EMERGENCY'),
     ('OT_THEATRE', 'Theatre charges', 'THEATRE'), ('OT_SURGEON', 'Surgeon fee', 'THEATRE'), ('OT_ANAESTHESIA', 'Anaesthesia charges', 'THEATRE'),
@@ -84,7 +86,6 @@ CREATE TABLE "hms"."care_charges" (
     "description" TEXT NOT NULL,
     "quantity" INTEGER NOT NULL DEFAULT 1,
     "unit_paise" INTEGER NOT NULL,
-    "gst_percent" INTEGER NOT NULL DEFAULT 0,
     "status" TEXT NOT NULL DEFAULT 'PENDING',
     "invoice_id" UUID,
     "reason" TEXT,
@@ -123,7 +124,6 @@ CREATE TABLE "hms"."admission_charges" (
     "description" TEXT NOT NULL,
     "quantity" INTEGER NOT NULL DEFAULT 1,
     "unit_paise" INTEGER NOT NULL,
-    "gst_percent" INTEGER NOT NULL DEFAULT 0,
     "status" TEXT NOT NULL DEFAULT 'PENDING',
     "invoice_id" UUID,
     "reason" TEXT,

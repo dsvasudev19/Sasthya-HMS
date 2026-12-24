@@ -40,7 +40,7 @@ after(async () => {
 });
 
 const org = (kind: string, name: string) => ({
-  profile: { legalName: `${name} Pvt Ltd`, entityType: "PRIVATE_LIMITED", ...(kind === "PHARMACY" ? { drugLicenceNo: "KA-BNG-20-12345" } : { registrationNo: "KPME/2026/0042" }), gstin: "29ABCDE1234F1Z5", pan: "ABCDE1234F", addressLine1: "12 MG Road", city: "Bengaluru", state: "Karnataka", pincode: "560001", contactEmail: "office@example.in" },
+  profile: { legalName: `${name} Pvt Ltd`, entityType: "PRIVATE_LIMITED", ...(kind === "PHARMACY" ? { drugLicenceNo: "KA-BNG-20-12345" } : { registrationNo: "KPME/2026/0042" }), gstin: "29ABCDE1234F1ZW", pan: "ABCDE1234F", addressLine1: "12 MG Road", city: "Bengaluru", state: "Karnataka", pincode: "560001", contactEmail: "office@example.in" },
   agreements: [{ kind: "MSA", version: "2026.1", signedByName: "Dr Rao", signedByTitle: "Director", signedByEmail: "rao@example.in", signedAt: "2026-10-10T10:00:00.000Z", effectiveFrom: "2026-10-15", termMonths: 12 }],
 });
 
