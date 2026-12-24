@@ -6,6 +6,7 @@ import { configureAuthz } from "./authz";
 import { configureSecurity } from "./security";
 import jwt from "@fastify/jwt";
 import { readOnlyGate } from "./gates";
+import type { StaffGuard } from "./guards";
 import { ZodError } from "zod";
 import type { AccessClaims } from "@hms/auth";
 import type { PrismaClient } from "@hms/db";
@@ -15,6 +16,7 @@ import accessRoutes from "./routes/access";
 import accountRoutes from "./routes/account";
 import authRoutes from "./routes/auth";
 import billingRoutes from "./routes/billing";
+import chargeRoutes from "./routes/charges";
 import clinicalRoutes from "./routes/clinical";
 import doctorRoutes from "./routes/doctors";
 import labRoutes from "./routes/lab";
@@ -88,17 +90,18 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
 
   // Every route that changes something says what it means for patients (care.ts). Kept as a list so a test can find one that does not.
   app.decorate("routeCare", []);
-  app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD" && m !== "OPTIONS") app.routeCare.push({ method: m, url: r.url, care: r.config?.care }); });
+  app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD" && m !== "OPTIONS") app.routeCare.push({ method: m, url: r.url, care: r.config?.care, needs: [r.preHandler ?? []].flat().flatMap((g) => ("needs" in g ? [(g as StaffGuard).needs] : [])) }); });
   app.addHook("preHandler", readOnlyGate(db));
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, _req, reply) => {
     if (err instanceof ZodError) return reply.code(400).send({ error: "ValidationError", issues: err.issues });
     if (err.code === "P2025") return reply.code(404).send({ error: "Not found" });
     if (err.code === "P2002") return reply.code(409).send({ error: "Already exists" });
+    if (/patient_was_merged/.test(err.message)) return reply.code(409).send({ error: "This patient record was joined with another one. Search for the patient again and use the record that opens.", code: "PATIENT_MERGED" });
     if (err.code === "P2003") return reply.code(409).send({ error: "Invalid reference" });
     const status = err.statusCode ?? 500;
     if (status >= 500) { _req.log.error(err); noteError(_req, err); }
-    return reply.code(status).send({ error: status >= 500 ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
+    return reply.code(status).send({ error: status >= 500 && !(status === 503 && err.statusCode) ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
   });
 
   if (opts.systemLog !== false) registerRequestLogging(app);
@@ -124,6 +127,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(announcementRoutes, { db });
   await app.register(messagesRoutes, { db });
   await app.register(billingRoutes, { db, gateway: opts.gateway ?? null });
+  await app.register(chargeRoutes, { db });
   await app.register(webhookRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(clinicalRoutes, { db });
   await app.register(pharmacyRoutes, { db });

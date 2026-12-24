@@ -3,9 +3,11 @@ import { z } from "zod";
 import { taskInput, taskPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { effectivePlan, readOnlyReason } from "@hms/billing-core";
-import { hasPermission, inScope } from "../authz";
+import { hasPermission, inScope, may, need, seesResults } from "../authz";
 import { featureGate, tenantInfo } from "../gates";
-import { staff, staffGuard } from "../guards";
+import { istDateOf } from "../booking";
+import { staff, staffGuard, todayIst } from "../guards";
+import { inUse } from "../patients";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { httpError } from "../util";
 
@@ -27,7 +29,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
       out.push({ key: `followup:${c.id}`, kind: "FOLLOW_UP", title: `Follow-up due: ${c.patient.fullName}`, detail: `Doctor asked for a visit on ${c.followUpOn!.toISOString().slice(0, 10)}${c.patient.phone ? `. Call ${c.patient.phone}.` : ""}`, href: `/patients/${c.patientId}`, patientId: c.patientId, priority: "NORMAL" });
     }
     const missed = await tx.appointment.findMany({ where: { branchId: { in: branchIds }, status: "NO_SHOW", scheduledAt: { gte: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, take: 20 });
-    for (const a of missed) out.push({ key: `noshow:${a.id}`, kind: "NO_SHOW", title: `Missed visit: ${a.patient.fullName}`, detail: `Did not come on ${a.scheduledAt.toISOString().slice(0, 10)}. Offer a new slot.`, href: `/patients/${a.patientId}`, patientId: a.patientId, priority: "NORMAL" });
+    for (const a of missed) out.push({ key: `noshow:${a.id}`, kind: "NO_SHOW", title: `Missed visit: ${a.patient.fullName}`, detail: `Did not come on ${istDateOf(a.scheduledAt)}. Offer a new slot.`, href: `/patients/${a.patientId}`, patientId: a.patientId, priority: "NORMAL" });
   }
   if (can("billing:read")) {
     const unpaid = await tx.invoice.findMany({ where: { branchId: { in: branchIds }, status: { in: ["UNPAID", "PARTIAL"] }, patientId: { not: null }, createdAt: { lt: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { totalPaise: "desc" }, take: 15 });
@@ -44,7 +46,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     const ending = await tx.cardSubscription.findMany({ where: { endsAt: { gt: now, lt: new Date(now.getTime() + 14 * DAY) } }, include: { card: { include: { owner: { select: { id: true, fullName: true, phone: true } } } } }, take: 20 });
     for (const s of ending) {
       if (await tx.cardSubscription.count({ where: { cardId: s.cardId, endsAt: { gt: s.endsAt } } })) continue; // already renewed
-      out.push({ key: `card:${s.id}`, kind: "RENEWAL", title: `Health card renewal: ${s.card.owner.fullName}`, detail: `Plan ends ${s.endsAt.toISOString().slice(0, 10)}. Renewals are free of the card fee.`, href: `/cards`, patientId: s.card.owner.id, priority: "NORMAL" });
+      out.push({ key: `card:${s.id}`, kind: "RENEWAL", title: `Health card renewal: ${s.card.owner.fullName}`, detail: `Plan ends ${istDateOf(s.endsAt)}. Renewals are free of the card fee.`, href: `/cards`, patientId: s.card.owner.id, priority: "NORMAL" });
     }
   }
   return out;
@@ -57,16 +59,16 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
   const can = (req: Parameters<typeof hasPermission>[0]) => (p: string) => hasPermission(req, p);
 
   // People a task can be handed to: everyone on the staff, shown by name and role.
-  app.get("/staff-directory", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/staff-directory", { preHandler: staffGuard() }, async (req) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId: staff(req).tid }, include: { identity: { select: { id: true, fullName: true } } } });
     const by = new Map<string, { id: string; name: string | null; roles: string[] }>();
     for (const r of rows) { const e = by.get(r.identityId) ?? { id: r.identityId, name: r.identity.fullName, roles: [] }; e.roles.push(r.role); by.set(r.identityId, e); }
     return [...by.values()].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
   });
 
-  app.get("/tasks", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/tasks", { preHandler: staffGuard() }, async (req) => {
     const q = z.object({ scope: z.enum(["mine", "all", "created"]).default("mine"), status: z.enum(["OPEN", "DONE", "CANCELLED", "ALL"]).default("OPEN"), patientId: z.string().uuid().optional() }).parse(req.query);
-    if (q.scope === "all" && !hasPermission(req, "tasks:manage")) throw httpError(403, "Only people who manage tasks can see everyone's");
+    if (q.scope === "all") await need(req, "tasks:manage");
     const me = staff(req).sub;
     const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.task.findMany({
@@ -79,37 +81,40 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
     return rows.map((r) => ({ ...r, assigneeName: r.assignedTo ? names.get(r.assignedTo) ?? null : null, creatorName: names.get(r.createdBy) ?? null, overdue: r.status === "OPEN" && !!r.dueAt && r.dueAt < new Date() }));
   });
 
-  app.post("/tasks", { config: { care: "normal" }, preHandler: staffGuard("patients:read") }, async (req, reply) => {
+  app.post("/tasks", { config: { care: "normal" }, preHandler: staffGuard() }, async (req, reply) => {
     const input = taskInput.parse(req.body);
     const tenantId = staff(req).tid;
     const t = await tenantInfo(db, tenantId);
     const why = readOnlyReason(t, t.suspendedReason);
     if (why) throw httpError(402, why);
     const assignee = input.assignedTo === undefined ? staff(req).sub : input.assignedTo;
-    if (assignee !== staff(req).sub && !hasPermission(req, "tasks:manage")) throw httpError(403, "You can create tasks for yourself. Assigning to others needs the task manager permission.");
+    if (assignee !== staff(req).sub) await need(req, "tasks:manage");
+    if (input.patientId) await need(req, "patients:read");
+    if (input.dueAt && input.dueAt.getTime() < Date.now() - DAY) throw httpError(400, "The due date has already passed");
     const task = await withTenant(db, tenantId, async (tx) => {
       if (assignee && (await db.tenantMembership.count({ where: { tenantId, identityId: assignee } })) === 0) throw httpError(404, "That person is not on your staff");
-      if (input.patientId && !(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
+      if (input.patientId && !(await tx.patient.findFirst({ where: { id: input.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       return tx.task.create({ data: { tenantId, branchId: req.access!.branchId, title: input.title, details: input.details, priority: input.priority, dueAt: input.dueAt ?? null, assignedTo: assignee, patientId: input.patientId ?? null, createdBy: staff(req).sub } });
     });
     return reply.code(201).send(task);
   });
 
-  app.patch("/tasks/:id", { config: { care: "continue" }, preHandler: staffGuard("patients:read") }, async (req) => {
+  app.patch("/tasks/:id", { config: { care: "continue" }, preHandler: staffGuard() }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = taskPatch.parse(req.body);
     const tenantId = staff(req).tid;
     const me = staff(req).sub;
     return withTenant(db, tenantId, async (tx) => {
-      const t = await tx.task.findUnique({ where: { id } });
+      // One's own task opens from any branch; other people's only from the branch on screen.
+      const t = await tx.task.findFirst({ where: { id, OR: [{ assignedTo: me }, { createdBy: me }, { branchId: null }, inScope(req)] } });
       if (!t) throw httpError(404, "Task not found");
-      const manager = hasPermission(req, "tasks:manage");
+      const manager = may(req, "tasks:manage");
       const mine = t.assignedTo === me || t.createdBy === me;
       if (!manager && !mine) throw httpError(403, "This task is not yours");
       const onlyStatus = Object.keys(input).every((k) => k === "status");
       if (!manager && !onlyStatus && t.createdBy !== me) throw httpError(403, "You can mark this task done, but only its creator or a task manager can edit it");
       if (input.assignedTo !== undefined && input.assignedTo !== t.assignedTo) {
-        if (!manager && input.assignedTo !== me) throw httpError(403, "Assigning to others needs the task manager permission");
+        if (input.assignedTo !== me) await need(req, "tasks:manage");
         if (input.assignedTo && (await db.tenantMembership.count({ where: { tenantId, identityId: input.assignedTo } })) === 0) throw httpError(404, "That person is not on your staff");
       }
       const done = input.status === "DONE" && t.status !== "DONE";
@@ -130,7 +135,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
   });
 
   // ── the bell: things that need attention right now, with how urgent they are ──
-  app.get("/inbox", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/inbox", { preHandler: staffGuard() }, async (req) => {
     const ids = req.access!.branchIds;
     const me = staff(req).sub;
     const tenantId = staff(req).tid;
@@ -140,11 +145,11 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         const waiting = await tx.teleSession.count({ where: { status: "WAITING", patientJoinedAt: { not: null }, appointment: { branchId: { in: ids } } } });
         if (waiting) alerts.push({ key: "tele-waiting", severity: "critical", title: `${waiting} patient${waiting > 1 ? "s" : ""} waiting in the video room`, detail: "Open the tele-consultation desk to start the call.", href: "/consultations", count: waiting });
       }
-      if (hasPermission(req, "lab:read")) alerts.push(...(await labInbox(tx, req)));
+      if (seesResults(req)) alerts.push(...(await labInbox(tx, req)));
       if (hasPermission(req, "pharmacy:read")) {
         const [s] = await tx.$queryRaw<{ low: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > CURRENT_DATE), 0) <= m.reorder_level) AS low,
-                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= CURRENT_DATE) AS expired`;
+          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${todayIst()}::date), 0) <= m.reorder_level) AS low,
+                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${todayIst()}::date) AS expired`;
         if (Number(s?.expired)) alerts.push({ key: "stock-expired", severity: "critical", title: `${s!.expired} expired batch${Number(s!.expired) > 1 ? "es" : ""} still on the shelf`, detail: "Remove and write them off.", href: "/pharmacy/inventory?view=alerts", count: Number(s!.expired) });
         if (Number(s?.low)) alerts.push({ key: "stock-low", severity: "warning", title: `${s!.low} medicine${Number(s!.low) > 1 ? "s" : ""} low on stock`, detail: "At or below the reorder level.", href: "/pharmacy/purchases", count: Number(s!.low) });
       }

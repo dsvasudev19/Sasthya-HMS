@@ -76,7 +76,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
       const patient = await tx.patient.findUnique({ where: { id: patientId }, select: { id: true, fullName: true, phone: true, patientNo: true } });
       if (!patient) throw httpError(404, "Customer not found");
       const bills = await tx.invoice.findMany({ where: { ...inScope(req), source: "PHARMACY", patientId, status: { in: ["UNPAID", "PARTIAL"] } }, orderBy: { createdAt: "asc" }, select: { id: true, invoiceNo: true, createdAt: true, totalPaise: true, paidPaise: true } });
-      const recent = await tx.payment.findMany({ where: { invoice: { patientId, source: "PHARMACY" } }, orderBy: { receivedAt: "desc" }, take: 10, select: { id: true, amountPaise: true, method: true, receivedAt: true, invoice: { select: { invoiceNo: true } } } });
+      const recent = await tx.payment.findMany({ where: { invoice: { ...inScope(req), patientId, source: "PHARMACY" } }, orderBy: { receivedAt: "desc" }, take: 10, select: { id: true, amountPaise: true, method: true, receivedAt: true, invoice: { select: { invoiceNo: true } } } });
       return { patient, bills, duePaise: bills.reduce((a, b) => a + b.totalPaise - b.paidPaise, 0), recent };
     });
   });

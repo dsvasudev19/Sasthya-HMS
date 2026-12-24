@@ -84,7 +84,7 @@ describe("inpatient care", () => {
     assert.equal((await call(nurse, "POST", `/ipd/admissions/${id}/notes`, { kind: "VITALS", vitals: { pulse: 400 } })).status, 400);
     assert.equal((await call(nurse, "POST", `/ipd/admissions/${id}/notes`, { kind: "VITALS", vitals: { pulse: 88, systolic: 122, diastolic: 80, spo2: 97, temperatureC: 38.1 } })).status, 201);
     assert.equal((await call(doc, "POST", `/ipd/admissions/${id}/notes`, { kind: "ROUND", text: "Improving, continue IV fluids" })).status, 201);
-    const d = (await call(rec, "GET", `/ipd/admissions/${id}`)).body;
+    const d = (await call(nurse, "GET", `/ipd/admissions/${id}`)).body;
     assert.equal(d.notes.length, 2);
     assert.equal(d.notes[0].kind, "ROUND", "newest first");
     assert.equal(d.stays.length, 1);

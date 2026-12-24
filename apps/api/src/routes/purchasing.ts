@@ -1,16 +1,31 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { goodsReceiptInput, purchaseOrderInput, supplierInput, supplierPatch, supplierPaymentInput } from "@hms/contracts";
+import { goodsReceiptInput, purchaseCloseInput, purchaseOrderInput, supplierInput, supplierPatch, supplierPaymentInput } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope } from "../authz";
 import { featureGate } from "../gates";
-import { staff, staffGuard } from "../guards";
-import { receiveBatch, startOfToday, stockTotals } from "../stock";
+import { istYear, staff, staffGuard } from "../guards";
+import { receiveBatch, stockTotals } from "../stock";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const year = () => new Date().getFullYear();
+const year = istYear;
 const pad = (n: number) => String(n).padStart(5, "0");
+
+/** Suppliers round up to a full carton or add a free strip in ten. Beyond this share of the order it is more likely a mistake in counting or typing. */
+const EXTRA_PERCENT = 10;
+const OPEN_PO = ["DRAFT", "ORDERED", "PARTIAL"];
+type PoLine = { qty: number; receivedQty: number };
+/** An order with what has come in and what is still to come on every line. */
+const poView = <T extends { status: string; lines: PoLine[] }>(po: T) => ({
+  ...po, lines: po.lines.map((l) => ({ ...l, pendingQty: OPEN_PO.includes(po.status) ? Math.max(0, l.qty - l.receivedQty) : 0 })),
+  receivedPercent: Math.round((po.lines.reduce((a, l) => a + Math.min(l.qty, l.receivedQty), 0) / Math.max(1, po.lines.reduce((a, l) => a + l.qty, 0))) * 100),
+});
+/** Takes the order for this transaction, so two deliveries booked in at once are counted one after the other. */
+async function lockPo(tx: TenantTx, id: string, branchIds: string[]) {
+  await tx.$queryRaw`SELECT id FROM hms.purchase_orders WHERE id = ${id}::uuid AND branch_id = ANY(${branchIds}::uuid[]) FOR UPDATE`;
+  return tx.purchaseOrder.findFirst({ where: { id, branchId: { in: branchIds } }, include: { lines: { orderBy: { id: "asc" } } } });
+}
 
 /** Pays down a supplier's open bills, oldest first (or one named bill). Each update is capped, so over-payment is impossible. */
 async function allocateSupplierPayment(tx: TenantTx, supplierId: string, amount: number, grnId?: string) {
@@ -80,19 +95,21 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
 
   // ── purchase orders ──
   app.get("/purchase-orders", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
-    const { status } = z.object({ status: z.enum(["DRAFT", "ORDERED", "RECEIVED", "CANCELLED"]).optional() }).parse(req.query);
-    return withTenant(db, staff(req).tid, (tx) =>
-      tx.purchaseOrder.findMany({ where: { ...inScope(req), ...(status ? { status } : {}) }, include: { supplier: { select: { name: true } }, lines: true }, orderBy: { createdAt: "desc" }, take: 80 }),
+    const { status } = z.object({ status: z.enum(["DRAFT", "ORDERED", "PARTIAL", "RECEIVED", "CLOSED", "CANCELLED"]).optional() }).parse(req.query);
+    const rows = await withTenant(db, staff(req).tid, (tx) =>
+      tx.purchaseOrder.findMany({ where: { ...inScope(req), ...(status ? { status } : {}) }, include: { supplier: { select: { name: true } }, lines: { orderBy: { id: "asc" } }, receipts: { select: { id: true, grnNo: true, createdAt: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "desc" }, take: 80 }),
     );
+    return rows.map(poView);
   });
 
   app.get("/purchase-orders/:id", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) }, include: { supplier: true, lines: true } });
+      const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) }, include: { supplier: true, lines: { orderBy: { id: "asc" } }, receipts: { select: { id: true, grnNo: true, billNo: true, totalPaise: true, createdAt: true, lines: { select: { medicineId: true, batchNo: true, qty: true } } }, orderBy: { createdAt: "asc" } } } });
       if (!po) throw httpError(404, "Purchase order not found");
       const meds = await tx.medicine.findMany({ where: { id: { in: po.lines.map((l) => l.medicineId) } }, select: { id: true, name: true, strength: true } });
-      return { ...po, lines: po.lines.map((l) => ({ ...l, medicine: meds.find((m) => m.id === l.medicineId) })) };
+      const v = poView(po);
+      return { ...v, lines: v.lines.map((l) => ({ ...l, medicine: meds.find((m) => m.id === l.medicineId) })) };
     });
   });
 
@@ -115,18 +132,37 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     return reply.code(201).send(po);
   });
 
-  const transition = (path: string, from: string[], to: "ORDERED" | "CANCELLED") =>
+  const transition = (path: string, from: string[], to: "ORDERED" | "CANCELLED", action: string) =>
     app.post(path, { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
       const { id } = idParam.parse(req.params);
       return withTenant(db, staff(req).tid, async (tx) => {
-        const po = await tx.purchaseOrder.findFirst({ where: { id, ...inScope(req) } });
+        const po = await lockPo(tx, id, req.access!.branchIds);
         if (!po) throw httpError(404, "Purchase order not found");
+        if (po.status === "PARTIAL") throw httpError(409, "Part of this order has already arrived. Close it short instead.", { code: "PARTLY_RECEIVED" });
         if (!from.includes(po.status)) throw httpError(409, `A ${po.status.toLowerCase()} order cannot be changed this way`);
+        // Placing a draft commits the hospital to the same amount as placing it at once.
+        if (to === "ORDERED") authorize(req, "pharmacy:purchase", { amountPaise: po.lines.reduce((a, l) => a + l.qty * l.costPaise, 0) });
+        await tx.auditLog.create({ data: { tenantId: po.tenantId, actorIdentityId: staff(req).sub, action, entity: "purchase_order", entityId: id, meta: { poNo: po.poNo } } });
         return tx.purchaseOrder.update({ where: { id }, data: { status: to, ...(to === "ORDERED" ? { orderedAt: new Date() } : {}) } });
       });
     });
-  transition("/purchase-orders/:id/order", ["DRAFT"], "ORDERED");
-  transition("/purchase-orders/:id/cancel", ["DRAFT", "ORDERED"], "CANCELLED");
+  transition("/purchase-orders/:id/order", ["DRAFT"], "ORDERED", "po.place");
+  transition("/purchase-orders/:id/cancel", ["DRAFT", "ORDERED"], "CANCELLED", "po.cancel");
+
+  // The supplier will not send the rest: the order is finished with what came, and says why.
+  app.post("/purchase-orders/:id/close", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const { reason } = purchaseCloseInput.parse(req.body);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const po = await lockPo(tx, id, req.access!.branchIds);
+      if (!po) throw httpError(404, "Purchase order not found");
+      if (po.status !== "PARTIAL") throw httpError(409, po.status === "ORDERED" || po.status === "DRAFT" ? "Nothing has arrived on this order yet. Cancel it instead." : `This order is already ${po.status.toLowerCase()}`);
+      const short = po.lines.filter((l) => l.receivedQty < l.qty).map((l) => ({ medicineId: l.medicineId, qty: l.qty - l.receivedQty }));
+      await tx.auditLog.create({ data: { tenantId: po.tenantId, actorIdentityId: staff(req).sub, action: "po.close_short", entity: "purchase_order", entityId: id, meta: { poNo: po.poNo, reason, short } } });
+      await tx.purchaseOrder.update({ where: { id }, data: { status: "CLOSED", closedAt: new Date(), closedBy: staff(req).sub, closeReason: reason } });
+      return poView(await tx.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { lines: { orderBy: { id: "asc" } }, supplier: { select: { name: true } } } }));
+    });
+  });
 
   // Medicines at or below their reorder level, with a suggested quantity and the last cost paid.
   app.get("/pharmacy/reorder-suggestions", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
@@ -152,14 +188,28 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
     const { branchId, branchCode } = req.access!;
     const grn = await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.supplier.findFirst({ where: { id: input.supplierId, active: true } }))) throw httpError(404, "Supplier not found");
-      const po = input.poId ? await tx.purchaseOrder.findFirst({ where: { id: input.poId, supplierId: input.supplierId, ...inScope(req) } }) : null;
-      if (input.poId && !po) throw httpError(404, "Purchase order not found for this supplier");
-      if (po && !["ORDERED", "DRAFT"].includes(po.status)) throw httpError(409, `That order is already ${po.status.toLowerCase()}`);
+      // Stock goes to the branch being worked in, so the order must be that branch's.
+      const po = input.poId ? await lockPo(tx, input.poId, [branchId]) : null;
+      if (input.poId && (!po || po.supplierId !== input.supplierId)) throw httpError(404, "Purchase order not found for this supplier in this branch");
+      if (po && !OPEN_PO.includes(po.status)) throw httpError(409, `That order is already ${po.status.toLowerCase()}`);
       const ids = [...new Set(input.lines.map((l) => l.medicineId))];
       if ((await tx.medicine.count({ where: { id: { in: ids } } })) !== ids.length) throw httpError(404, "Medicine not found");
-      for (const l of input.lines) if (new Date(`${l.expiryDate}T00:00:00Z`) <= startOfToday()) throw httpError(400, `Batch ${l.batchNo} is already expired`);
+      const names = new Map((po ? await tx.medicine.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, strength: true } }) : []).map((m) => [m.id, [m.name, m.strength].filter(Boolean).join(" ")]));
+      if (po) {
+        const extra: { medicineId: string; name: string; ordered: number; pending: number; arriving: number }[] = [];
+        for (const medicineId of ids) {
+          const arriving = input.lines.filter((l) => l.medicineId === medicineId).reduce((a, l) => a + l.qty, 0);
+          const line = po.lines.find((l) => l.medicineId === medicineId);
+          if (!line) throw httpError(409, `${names.get(medicineId)} is not on ${po.poNo}. Receive it separately, without the order.`, { code: "NOT_ON_ORDER", medicineId });
+          const pending = Math.max(0, line.qty - line.receivedQty);
+          if (line.receivedQty + arriving > line.qty + Math.floor((line.qty * EXTRA_PERCENT) / 100)) throw httpError(409, `${names.get(medicineId)}: ${arriving} received, but only ${pending} of ${line.qty} ${pending === 1 ? "is" : "are"} still due. Check the count, or receive the rest separately, without the order.`, { code: "OVER_RECEIPT", medicineId, pending });
+          if (arriving > pending) extra.push({ medicineId, name: names.get(medicineId)!, ordered: line.qty, pending, arriving });
+        }
+        if (extra.length && !input.acceptExtra) throw httpError(409, `More has arrived than was ordered: ${extra.map((e) => `${e.name} ${e.arriving} for ${e.pending} due`).join(", ")}. Confirm to accept it.`, { code: "CONFIRM_EXTRA", extra });
+      }
 
       const total = input.lines.reduce((a, l) => a + l.qty * l.costPaise, 0);
+      authorize(req, "pharmacy:purchase", { amountPaise: total });
       if (input.payment && input.payment.amountPaise > total) throw httpError(400, "The payment is more than the bill");
       const seq = await nextSeq(tx, tenantId, `grn:${year()}`);
       const g = await tx.goodsReceipt.create({
@@ -169,12 +219,16 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
         const batch = await receiveBatch(tx, { tenantId, branchId, medicineId: l.medicineId, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise, by: staff(req).sub, refType: "grn", refId: g.id });
         await tx.goodsReceiptLine.create({ data: { tenantId, grnId: g.id, medicineId: l.medicineId, batchId: batch.id, batchNo: l.batchNo, expiryDate: new Date(`${l.expiryDate}T00:00:00Z`), qty: l.qty, costPaise: l.costPaise } });
       }
-      if (po) await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "RECEIVED" } });
+      if (po) {
+        for (const medicineId of ids) await tx.purchaseOrderLine.update({ where: { id: po.lines.find((l) => l.medicineId === medicineId)!.id }, data: { receivedQty: { increment: input.lines.filter((l) => l.medicineId === medicineId).reduce((a, l) => a + l.qty, 0) } } });
+        const after = await tx.purchaseOrderLine.findMany({ where: { poId: po.id } });
+        await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: after.every((l) => l.receivedQty >= l.qty) ? "RECEIVED" : "PARTIAL", orderedAt: po.orderedAt ?? new Date() } });
+      }
       if (input.payment) {
         await allocateSupplierPayment(tx, input.supplierId, input.payment.amountPaise, g.id);
         await tx.supplierPayment.create({ data: { tenantId, supplierId: input.supplierId, grnId: g.id, amountPaise: input.payment.amountPaise, method: input.payment.method, reference: input.payment.reference, paidBy: staff(req).sub } });
       }
-      return tx.goodsReceipt.findUniqueOrThrow({ where: { id: g.id }, include: { lines: true, supplier: { select: { name: true } } } });
+      return tx.goodsReceipt.findUniqueOrThrow({ where: { id: g.id }, include: { lines: true, supplier: { select: { name: true } }, po: { select: { id: true, poNo: true, status: true } } } });
     });
     return reply.code(201).send(grn);
   });

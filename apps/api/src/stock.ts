@@ -1,7 +1,9 @@
 import type { TenantTx } from "@hms/db";
+import { todayIst } from "./guards";
 import { httpError } from "./util";
 
-export const startOfToday = () => new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+/** Today in India as a date column holds it. Between midnight and half past five the UTC date is still yesterday, which would sell a batch on the day it expired. */
+export const startOfToday = () => new Date(`${todayIst()}T00:00:00Z`);
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 
 /** Sellable stock (not expired) per medicine across the given branches. */
@@ -26,7 +28,7 @@ export async function allocateFefo(tx: TenantTx, o: { branchId: string; medicine
   const picks: Pick[] = [];
   const batches = await tx.$queryRaw<{ id: string; qty_on_hand: number; cost_paise: number | null }[]>`
     SELECT id, qty_on_hand, cost_paise FROM hms.stock_batches
-    WHERE branch_id = ${o.branchId}::uuid AND medicine_id = ${o.medicine.id}::uuid AND qty_on_hand > 0 AND expiry_date > CURRENT_DATE
+    WHERE branch_id = ${o.branchId}::uuid AND medicine_id = ${o.medicine.id}::uuid AND qty_on_hand > 0 AND expiry_date > ${todayIst()}::date
     ORDER BY expiry_date, received_at FOR UPDATE`;
   for (const b of batches) {
     if (need === 0) break;

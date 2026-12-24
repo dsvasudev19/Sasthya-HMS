@@ -41,7 +41,7 @@ export async function doctorSlots(tx: TenantTx, tenantId: string, identityId: st
  * schedule (staff with the override permission may book outside it); doctors without a profile are not checked. The check runs
  * under a lock per doctor and day, so two people booking the same slot at once cannot both succeed.
  */
-export async function assertBookable(tx: TenantTx, o: { tenantId: string; doctorId?: string | null; branchId: string; scheduledAt: Date; canOverride: boolean }): Promise<void> {
+export async function assertBookable(tx: TenantTx, o: { tenantId: string; doctorId?: string | null; branchId: string; scheduledAt: Date; canOverride: boolean; backdated?: boolean }): Promise<void> {
   if (!o.doctorId) return;
   const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId: o.tenantId, identityId: o.doctorId } } });
   if (!profile) return;
@@ -49,7 +49,8 @@ export async function assertBookable(tx: TenantTx, o: { tenantId: string; doctor
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`${o.doctorId}:${date}`}, 0))`;
   const slots = await doctorSlots(tx, o.tenantId, o.doctorId, o.branchId, date);
   const slot = slots.find((s) => s.time.getTime() === o.scheduledAt.getTime());
-  if (slot) {
+  // A visit entered after it happened has no free slot to take; it only must not sit on top of another one.
+  if (slot && !o.backdated) {
     if (!slot.available) throw httpError(409, "That slot is already taken or has passed. Pick another time.");
     return;
   }

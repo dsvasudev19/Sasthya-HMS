@@ -6,7 +6,8 @@ import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { visitOrderCare } from "../care";
 import { createLabOrder } from "../lab";
 import { featureGate } from "../gates";
-import { staff, staffGuard } from "../guards";
+import { istYear, staff, staffGuard } from "../guards";
+import { noteView } from "../patients";
 import { requireAnswers, runCheck, snapshot } from "../safety";
 import { httpError, prefixOf } from "../util";
 
@@ -44,6 +45,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
         where: { patientId: appointment.patientId, completedAt: { not: null }, NOT: { appointmentId: id } },
         include: { items: true }, orderBy: { completedAt: "desc" }, take: 5,
       });
+      if (consultation || history.length) await noteView(tx, req, "consultation.view", "patient", appointment.patientId, { appointmentId: id });
       return { appointment, consultation, history };
     });
   });
@@ -114,7 +116,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
         await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "safety.prescribe_override", entity: "consultation", entityId: c.id, meta: { alerts: answered.length, stops: answered.filter((r) => r.level === "STOP").length } } });
       }
       // Signing off numbers the prescription and gives it a code anyone can verify. After this the record cannot be edited.
-      const year = new Date().getFullYear();
+      const year = istYear();
       const branch = req.access!.allowed.find((b) => b.id === appt.branchId)!;
       const rxNo = `RX-${branch.code}-${year}-${String(await nextSeq(tx, tenantId, `rx:${year}`)).padStart(5, "0")}`;
       await tx.consultation.update({ where: { id: c.id }, data: { completedAt: new Date(), safetyCheck: snapshot(safety), rxNo, rxCode: randomBytes(6).toString("hex").toUpperCase() } });
@@ -140,8 +142,10 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
 
   app.get("/patients/:id/consultations", { preHandler: staffGuard("clinical:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    return withTenant(db, staff(req).tid, (tx) =>
-      tx.consultation.findMany({ where: { patientId: id }, include: { items: true, doctor: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 30 }),
-    );
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!(await tx.patient.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
+      await noteView(tx, req, "consultation.view", "patient", id);
+      return tx.consultation.findMany({ where: { patientId: id }, include: { items: true, doctor: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 30 });
+    });
   });
 }

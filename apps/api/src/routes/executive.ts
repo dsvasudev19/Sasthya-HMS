@@ -61,7 +61,7 @@ export default async function executiveRoutes(app: FastifyInstance, { db }: { db
       const discharged = await tx.admission.count({ where: { branchId: { in: ids }, dischargedAt: { gte: A, lt: Z } } });
       const outcomes = await tx.admission.groupBy({ by: ["dischargeType"], where: { branchId: { in: ids }, status: "DISCHARGED", dischargedAt: { gte: d30 } }, _count: { _all: true } });
       const overdue = await tx.admission.count({ where: { branchId: { in: ids }, status: "ADMITTED", expectedDischargeOn: { lt: new Date(`${today}T00:00:00Z`) } } });
-      const [stock] = await tx.$queryRaw<{ expired: bigint; value: bigint }[]>`SELECT count(*) FILTER (WHERE expiry_date <= CURRENT_DATE AND qty_on_hand > 0) AS expired, COALESCE(sum(qty_on_hand * COALESCE(cost_paise, 0)) FILTER (WHERE expiry_date <= CURRENT_DATE), 0) AS value FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[])`;
+      const [stock] = await tx.$queryRaw<{ expired: bigint; value: bigint }[]>`SELECT count(*) FILTER (WHERE expiry_date <= ${todayIst()}::date AND qty_on_hand > 0) AS expired, COALESCE(sum(qty_on_hand * COALESCE(cost_paise, 0)) FILTER (WHERE expiry_date <= ${todayIst()}::date), 0) AS value FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[])`;
       // the newer departments: all read as zero where a hospital does not use them
       const claims = await tx.claim.findMany({ where: { branchId: { in: ids } }, select: { status: true, approvedPaise: true, settledPaise: true, submittedAt: true, payer: { select: { creditDays: true } } } });
       const owed = claims.filter((c) => c.status === "APPROVED");

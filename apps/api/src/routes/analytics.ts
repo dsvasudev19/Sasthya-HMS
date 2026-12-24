@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { hasPermission, inScope } from "../authz";
+import { hasPermission, inScope, seesResults } from "../authz";
 import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
@@ -16,7 +16,7 @@ const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 /** Numbers for the dashboard and the reports page. Money is only included for people who may see billing. */
 export default async function analyticsRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   // ── the dashboard: today at a glance ──
-  app.get("/analytics/overview", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/analytics/overview", { preHandler: staffGuard() }, async (req) => {
     const ids = req.access!.branchIds;
     const today = todayIst();
     const t = dayRange(today), y = dayRange(addDays(today, -1));
@@ -48,7 +48,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
           WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'CANCELLED' AND scheduled_at >= ${istDay(addDays(today, -6)).from} AND scheduled_at < ${t.to} GROUP BY 1 ORDER BY 1`;
         out["visitsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, n: num(week.find((w) => w.day === d)?.n) }; });
         out["newPatientsToday"] = await tx.patient.count({ where: { createdAt: { gte: t.from, lt: t.to } } });
-        out["totalPatients"] = await tx.patient.count();
+        out["totalPatients"] = await tx.patient.count({ where: { mergedIntoId: null } });
       }
 
       if (money) {
@@ -69,13 +69,13 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       if (lab) {
         attention["labAwaitingResult"] = await tx.labOrder.count({ where: { ...inScope(req), status: { in: ["ORDERED", "COLLECTED"] } } });
         attention["labToRelease"] = await tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } });
-        attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
+        if (seesResults(req)) attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
       }
       if (pharmacy) {
         const [s] = await tx.$queryRaw<{ low: bigint; soon: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > CURRENT_DATE), 0) <= m.reorder_level) AS low,
-                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > CURRENT_DATE AND expiry_date <= CURRENT_DATE + 60) AS soon,
-                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= CURRENT_DATE) AS expired`;
+          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > ${today}::date), 0) <= m.reorder_level) AS low,
+                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > ${today}::date AND expiry_date <= ${addDays(today, 60)}::date) AS soon,
+                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${today}::date) AS expired`;
         attention["lowStock"] = num(s?.low); attention["expiringSoon"] = num(s?.soon); attention["expiredStock"] = num(s?.expired);
       }
       attention["openTasks"] = await tx.task.count({ where: { status: "OPEN", assignedTo: staff(req).sub } });
@@ -115,7 +115,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       access: { roles: byRole, customRoles: roles.filter((r) => !r.isSystem).length, policies: policies.length, policiesOn: policies.filter((p) => p.enabled).length },
       security: { eventsLast7d: fails },
       recentAccessChanges: out.changes.map((c) => ({ id: c.id, action: c.action, by: c.actorIdentityId ? who.get(c.actorIdentityId) ?? null : null, at: c.createdAt })),
-      branches: out.branchRows.map((b) => ({ code: b.code, name: b.name, visits30d: num(b.visits), billed30dPaise: num(b.billed) })),
+      branches: out.branchRows.map((b) => ({ code: b.code, name: b.name, visits30d: num(b.visits), billed30dPaise: hasPermission(req, "billing:read") ? num(b.billed) : null })),
       modules: featuresOf(t),
     };
   });

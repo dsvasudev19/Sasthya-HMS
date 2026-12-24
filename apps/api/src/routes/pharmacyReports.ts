@@ -57,7 +57,7 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
       const rows = await tx.$queryRaw<{ id: string; name: string; strength: string | null; qty: bigint; at_cost: bigint | null; at_price: bigint }[]>`
         SELECT m.id, m.name, m.strength, sum(sb.qty_on_hand) AS qty, sum(sb.qty_on_hand * COALESCE(sb.cost_paise, 0)) AS at_cost, sum(sb.qty_on_hand * m.price_paise) AS at_price
         FROM hms.stock_batches sb JOIN hms.medicines m ON m.id = sb.medicine_id
-        WHERE sb.branch_id = ANY(${ids}::uuid[]) AND sb.qty_on_hand > 0 AND sb.expiry_date > CURRENT_DATE GROUP BY m.id, m.name, m.strength ORDER BY at_price DESC`;
+        WHERE sb.branch_id = ANY(${ids}::uuid[]) AND sb.qty_on_hand > 0 AND sb.expiry_date > ${todayIst()}::date GROUP BY m.id, m.name, m.strength ORDER BY at_price DESC`;
       const items = rows.map((r) => ({ medicineId: r.id, name: `${r.name}${r.strength ? ` ${r.strength}` : ""}`, qty: Number(r.qty), costValuePaise: Number(r.at_cost ?? 0), sellingValuePaise: Number(r.at_price) }));
       return { items, costValuePaise: items.reduce((a, i) => a + i.costValuePaise, 0), sellingValuePaise: items.reduce((a, i) => a + i.sellingValuePaise, 0) };
     });

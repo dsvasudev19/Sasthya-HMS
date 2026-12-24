@@ -19,7 +19,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
     const tenantId = staff(req).tid;
     const withDocs = hasPermission(req, "documents:read");
     const data = await withTenant(db, tenantId, async (tx) => {
-      const patient = await tx.patient.findUnique({ where: { id } });
+      const patient = await tx.patient.findFirst({ where: { id, mergedIntoId: null } });
       if (!patient) throw httpError(404, "Patient not found");
       const consultations = await tx.consultation.findMany({
         where: { patientId: id, ...(exclude ? { NOT: { appointmentId: exclude } } : {}) },
@@ -55,7 +55,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
 
     const p = data.patient;
     return {
-      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, allergyStatus: p.allergyStatus, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
+      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, dobEstimated: p.dobEstimated, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, allergyStatus: p.allergyStatus, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
       events, vitals,
       counts: { visits: data.consultations.filter((c) => c.completedAt).length, labs: data.labs.length, documents: data.docs.length },
     };
@@ -66,7 +66,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
     const { allergies, abhaNumber, abhaAddress, ...input } = clinicalProfileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      const current = await tx.patient.findUnique({ where: { id }, select: { allergyStatus: true } });
+      const current = await tx.patient.findFirst({ where: { id, mergedIntoId: null }, select: { allergyStatus: true } });
       if (!current) throw httpError(404, "Patient not found");
       // An empty list from this form means nothing is listed. It is not someone confirming that there are none.
       if (allergies) await setAllergies(tx, { tenantId, patientId: id, by: staff(req).sub, status: current.allergyStatus === "NONE_KNOWN" ? "NONE_KNOWN" : "NOT_RECORDED", entries: allergies.map((text) => ({ text })) });

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { addDaysTo, leaveInput, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope } from "../authz";
 import { featureGate } from "../gates";
@@ -9,7 +10,7 @@ import { doctorStatement } from "../payouts";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const ymd = ymdSchema;
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const DAY = 86_400_000;
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
@@ -19,7 +20,7 @@ const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 /** The people side: who is on duty, who turned up, who is on leave, and what each doctor is owed. Gated as the "workforce" feature. */
 export default async function workforceRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const gate = featureGate(db, "workforce");
-  const self = { preHandler: [gate, staffGuard("patients:read")] };
+  const self = { preHandler: [gate, staffGuard()] };
   const read = { preHandler: [gate, staffGuard("roster:read")] };
   const manage = { preHandler: [gate, staffGuard("roster:manage")] };
   const pRead = { preHandler: [gate, staffGuard("payouts:read")] };
@@ -41,6 +42,10 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
 
   app.post("/roster/shifts", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ identityId: z.string().uuid(), date: ymd, startTime: hhmm, endTime: hhmm, kind: z.enum(["DAY", "EVENING", "NIGHT", "ON_CALL"]).default("DAY") }).parse(req.body);
+    // Yesterday's gaps can still be filled in; a roster is not planned years ahead.
+    if (i.date < addDaysTo(todayIst(), -7)) throw httpError(400, "A shift can be added up to a week late");
+    if (i.date > addDaysTo(todayIst(), 366)) throw httpError(400, "Plan the roster up to a year ahead");
+    if (i.startTime === i.endTime) throw httpError(400, "The shift must end at a different time than it starts");
     const tenantId = staff(req).tid;
     if (!(await isMember(tenantId, i.identityId))) throw httpError(404, "That person is not on the staff");
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
@@ -95,8 +100,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
 
   // ── leave ──
   app.post("/leave", { ...self, config: { care: "normal" } }, async (req, reply) => {
-    const i = z.object({ fromDate: ymd, toDate: ymd, kind: z.enum(["CASUAL", "SICK", "EARNED", "OTHER"]), reason: z.string().trim().max(300).optional() }).parse(req.body);
-    if (i.toDate < i.fromDate) throw httpError(400, "The last day cannot be before the first");
+    const i = leaveInput.parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       const d = { gte: new Date(`${i.fromDate}T00:00:00Z`), lte: new Date(`${i.toDate}T00:00:00Z`) };

@@ -81,7 +81,7 @@ const collected = async (codes: string[], o: { visit?: boolean; patientId?: stri
     const r = await call(doc, "POST", `/appointments/${a.id}/lab-orders`, { testIds });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     order = r.body;
-    if (o.paid !== false) await call(rec, "POST", `/invoices/${order.invoice.id}/payments`, { amountPaise: order.invoice.totalPaise, method: "CASH" });
+    if (o.paid !== false && order.invoice) await call(rec, "POST", `/invoices/${order.invoice.id}/payments`, { amountPaise: order.invoice.totalPaise, method: "CASH" });
   } else {
     const r = await call(tech, "POST", "/lab/orders", { patientId, testIds, ...(o.paid === false ? {} : { payment: { method: "CASH" } }) });
     assert.equal(r.status, 201, JSON.stringify(r.body));
@@ -426,13 +426,13 @@ describe("amending a released report", () => {
 
 describe("limits and flags", () => {
   it("refuses limits that are the wrong way round, without touching anything else", async () => {
-    const t = (n: number, extra: object) => call(tech, "POST", "/lab/tests", { code: `RNG${n}`, name: `Range ${n}`, pricePaise: 100, ...extra });
+    const t = (n: number, extra: object) => call(path, "POST", "/lab/tests", { code: `RNG${n}`, name: `Range ${n}`, pricePaise: 100, ...extra });
     const bad: object[] = [{ refLow: 10, refHigh: 5 }, { critLow: 9, critHigh: 9 }, { refLow: 5, refHigh: 10, critLow: 6 }, { refLow: 5, refHigh: 10, critHigh: 9 }, { refLow: 5, critHigh: 4 }];
     for (const [i, b] of bad.entries()) assert.equal((await t(i, b)).status, 400, JSON.stringify(b));
     const ok = await t(9, { sampleType: "URINE", turnaroundHours: 12, refLow: 5, refHigh: 10, critLow: 2 });
     assert.equal(ok.status, 201);
-    assert.equal((await call(tech, "PATCH", `/lab/tests/${ok.body.id}`, { refLow: 12 })).status, 400, "checked against what is already there");
-    const priced = await call(tech, "PATCH", `/lab/tests/${ok.body.id}`, { pricePaise: 200 });
+    assert.equal((await call(path, "PATCH", `/lab/tests/${ok.body.id}`, { refLow: 12 })).status, 400, "checked against what is already there");
+    const priced = await call(path, "PATCH", `/lab/tests/${ok.body.id}`, { pricePaise: 200 });
     assert.equal(priced.body.sampleType, "URINE", "a new price does not turn urine into blood"); assert.equal(priced.body.turnaroundHours, 12);
     assert.equal((await call(rec, "PATCH", `/lab/tests/${ok.body.id}`, { pricePaise: 1 })).status, 403);
     assert.equal((await call(other, "PATCH", `/lab/tests/${ok.body.id}`, { pricePaise: 1 })).status, 404);
@@ -453,8 +453,8 @@ describe("limits and flags", () => {
   });
 
   it("uses a hospital's own range for sex and age, frozen on the order, and never loses the critical limits", async () => {
-    const id = (await call(tech, "POST", "/lab/tests", { code: "BAND", name: "Banded test", pricePaise: 100, unit: "u", refLow: 10, refHigh: 20, critLow: 3, critHigh: 40 })).body.id as string;
-    const put = (ranges: object[]) => call(tech, "PUT", `/lab/tests/${id}/ranges`, { ranges });
+    const id = (await call(path, "POST", "/lab/tests", { code: "BAND", name: "Banded test", pricePaise: 100, unit: "u", refLow: 10, refHigh: 20, critLow: 3, critHigh: 40 })).body.id as string;
+    const put = (ranges: object[]) => call(path, "PUT", `/lab/tests/${id}/ranges`, { ranges });
     assert.equal((await put([{ sex: "FEMALE" }])).status, 400, "a row with no range says nothing");
     assert.equal((await put([{ sex: "FEMALE", refLow: 2, refHigh: 9 }])).status, 400, "the test's critical limit would fall inside it");
     assert.equal((await put([{ ageFrom: 0, ageTo: 17, refLow: 5, refHigh: 9 }, { ageFrom: 17, ageTo: 60, refLow: 6, refHigh: 9 }])).status, 400, "overlap");

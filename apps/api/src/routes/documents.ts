@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import multipart from "@fastify/multipart";
 import { z } from "zod";
 import { documentFieldsInput, documentKindSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { hasPermission } from "../authz";
 import { uploadCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { inUse, noteView } from "../patients";
 import { sniffMime, type FileStore } from "../storage";
 import { httpError } from "../util";
 
@@ -15,6 +17,20 @@ export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const KIND_TITLE: Record<string, string> = { PRESCRIPTION_SCAN: "Scanned prescription", LAB_REPORT: "Lab report", IMAGING: "Imaging", DISCHARGE_SUMMARY: "Discharge summary", ID_PROOF: "ID proof", CONSENT: "Consent form", INSURANCE: "Insurance", OTHER: "Document" };
 
 const listSelect = { id: true, patientId: true, appointmentId: true, consultationId: true, kind: true, title: true, note: true, fileName: true, mimeType: true, sizeBytes: true, visibleToPatient: true, uploadedBy: true, createdAt: true } as const;
+
+type Kind = z.infer<typeof documentKindSchema>;
+/**
+ * The papers a person's work needs. Identity, consent and insurance papers belong to every desk that handles documents. Clinical ones need the clinical
+ * record, except that the laboratory works from prescriptions and outside reports, and a claim goes out with its discharge summary. An unlabelled
+ * file counts as clinical. Whoever added a file can always open it again, to check the scan.
+ */
+export function readableDocuments(req: FastifyRequest): { OR?: [{ kind: { in: Kind[] } }, { uploadedBy: string }] } {
+  if (hasPermission(req, "clinical:read")) return {};
+  const kinds: Kind[] = ["ID_PROOF", "CONSENT", "INSURANCE"];
+  if (hasPermission(req, "lab:write") || hasPermission(req, "lab:verify")) kinds.push("PRESCRIPTION_SCAN", "LAB_REPORT", "IMAGING");
+  if (hasPermission(req, "insurance:write")) kinds.push("DISCHARGE_SUMMARY");
+  return { OR: [{ kind: { in: kinds } }, { uploadedBy: staff(req).sub }] };
+}
 
 export async function audit(tx: TenantTx, tenantId: string, actor: string, action: string, entityId: string, meta?: object) {
   await tx.auditLog.create({ data: { tenantId, actorIdentityId: actor, action, entity: "document", entityId, meta } });
@@ -51,7 +67,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const safeName = file.name.replace(/[^\w.\- ()]/g, "_").slice(-100) || "document";
 
     const out = await withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id: patientId } }))) throw httpError(404, "Patient not found");
+      if (!(await tx.patient.findFirst({ where: { id: patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       let consultationId: string | undefined;
       if (input.appointmentId) {
         const a = await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId, branchId: { in: req.access!.branchIds } } });
@@ -75,9 +91,11 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
   app.get("/patients/:id/documents", { preHandler: staffGuard("documents:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const q = z.object({ kind: documentKindSchema.optional(), appointmentId: z.string().uuid().optional() }).parse(req.query);
-    const rows = await withTenant(db, staff(req).tid, (tx) =>
-      tx.patientDocument.findMany({ where: { patientId: id, removedAt: null, ...(q.kind ? { kind: q.kind } : {}), ...(q.appointmentId ? { appointmentId: q.appointmentId } : {}) }, select: listSelect, orderBy: { createdAt: "desc" }, take: 200 }),
-    );
+    const rows = await withTenant(db, staff(req).tid, async (tx) => {
+      if (!(await tx.patient.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
+      await noteView(tx, req, "documents.list", "patient", id);
+      return tx.patientDocument.findMany({ where: { patientId: id, removedAt: null, ...readableDocuments(req), ...(q.kind ? { kind: q.kind } : {}), ...(q.appointmentId ? { appointmentId: q.appointmentId } : {}) }, select: listSelect, orderBy: { createdAt: "desc" }, take: 200 });
+    });
     const by = await names(rows.map((r) => r.uploadedBy));
     return rows.map((r) => ({ ...r, uploadedByName: by.get(r.uploadedBy) ?? null }));
   });
@@ -87,7 +105,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const q = z.object({ kind: documentKindSchema.optional(), q: z.string().trim().max(60).optional() }).parse(req.query);
     const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.patientDocument.findMany({
-        where: { removedAt: null, ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+        where: { removedAt: null, AND: [readableDocuments(req)], ...(q.kind ? { kind: q.kind } : {}), ...(q.q ? { OR: [{ title: { contains: q.q, mode: "insensitive" } }, { fileName: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
         select: { ...listSelect, patient: { select: { id: true, fullName: true, patientNo: true } } },
         orderBy: { createdAt: "desc" }, take: 100,
       }),
@@ -100,7 +118,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const doc = await withTenant(db, tenantId, async (tx) => {
-      const d = await tx.patientDocument.findFirst({ where: { id, removedAt: null } });
+      const d = await tx.patientDocument.findFirst({ where: { id, removedAt: null, ...readableDocuments(req) } });
       if (!d) throw httpError(404, "Document not found");
       await audit(tx, tenantId, staff(req).sub, "document.view", d.id, { patientId: d.patientId });
       return d;
@@ -114,7 +132,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const input = z.object({ title: z.string().trim().min(1).max(120).optional(), note: z.string().trim().max(500).nullable().optional(), kind: documentKindSchema.optional(), visibleToPatient: z.boolean().optional() }).parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patientDocument.findFirst({ where: { id, removedAt: null } }))) throw httpError(404, "Document not found");
+      if (!(await tx.patientDocument.findFirst({ where: { id, removedAt: null, ...readableDocuments(req) } }))) throw httpError(404, "Document not found");
       const d = await tx.patientDocument.update({ where: { id }, data: input, select: listSelect });
       await audit(tx, tenantId, staff(req).sub, "document.update", id, input);
       return d;
@@ -127,7 +145,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     const { reason } = z.object({ reason: z.string().trim().min(3).max(200) }).parse(req.body ?? {});
     const tenantId = staff(req).tid;
     await withTenant(db, tenantId, async (tx) => {
-      const done = await tx.patientDocument.updateMany({ where: { id, removedAt: null }, data: { removedAt: new Date(), removedBy: staff(req).sub } });
+      const done = await tx.patientDocument.updateMany({ where: { id, removedAt: null, ...readableDocuments(req) }, data: { removedAt: new Date(), removedBy: staff(req).sub } });
       if (done.count === 0) throw httpError(404, "Document not found");
       await audit(tx, tenantId, staff(req).sub, "document.remove", id, { reason });
     });
