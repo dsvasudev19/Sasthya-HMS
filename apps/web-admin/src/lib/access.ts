@@ -2,7 +2,7 @@
 export const PAGE_NEEDS: Record<string, string[]> = {
   '/': [], '/patients': ['patients:read'], '/checkin': ['appointments:write'], '/appointments': ['appointments:read'], '/billing': ['billing:read'], '/insurance': ['insurance:read'],
   '/executive': ['executive:read'], '/reports': ['reports:read'], '/organization': ['team:manage'], '/tasks': [],
-  '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
+  '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/radiology': ['radiology:read'], '/records': ['records:read', 'records:mlc'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
   '/staff': [], '/feedback': ['feedback:read'], '/exports': ['exports:read'], '/security': [], '/audit': ['audit:read'],
   '/settings': ['team:manage', 'policies:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety', 'billing:close', 'abdm:read', 'patients:export'],
   '/messages': ['messages:read'], '/consultations': ['appointments:read'], '/cards': ['cards:read'], '/consult': ['clinical:read', 'vitals:write'],

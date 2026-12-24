@@ -11,10 +11,10 @@ import { Button, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 
-type Type = 'CONSULTATION' | 'ER' | 'OT' | 'LAB' | 'PHARMACY' | 'IPD'
+type Type = 'CONSULTATION' | 'ER' | 'OT' | 'LAB' | 'IMAGING' | 'PHARMACY' | 'IPD'
 interface Item { type: Type; id: string; at: string; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null }
 interface List { items: Item[]; count: number; pendingPaise: number; may: { bill: boolean; waive: boolean } }
-const TYPE: Record<Type, string> = { CONSULTATION: 'Visit', ER: 'Emergency', OT: 'Operation', LAB: 'Lab', PHARMACY: 'Pharmacy', IPD: 'Inpatient' }
+const TYPE: Record<Type, string> = { CONSULTATION: 'Visit', ER: 'Emergency', OT: 'Operation', LAB: 'Lab', IMAGING: 'Scan', PHARMACY: 'Pharmacy', IPD: 'Inpatient' }
 
 /** Emergency visits and operations can have charges added right here; the other kinds already know their price. */
 function BillModal({ item, onClose, onBilled }: { item: Item; onClose: () => void; onBilled: (invoiceId: string) => void }) {

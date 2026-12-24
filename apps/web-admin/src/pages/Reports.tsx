@@ -22,7 +22,7 @@ const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).
 const back = (n: number) => iso(new Date(Date.now() - n * 86_400_000))
 const PRESETS = [{ k: '7', label: '7 days', from: () => back(6) }, { k: '30', label: '30 days', from: () => back(29) }, { k: '90', label: '90 days', from: () => back(89) }, { k: 'month', label: 'This month', from: () => iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)) }, { k: 'year', label: 'This year', from: () => iso(new Date(new Date().getFullYear(), 0, 1)) }] as const
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', PHARMACY: 'Pharmacy', LAB: 'Laboratory', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }
+const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', PHARMACY: 'Pharmacy', LAB: 'Laboratory', RADIOLOGY: 'Radiology', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }
 const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 const money = (n: number) => (n >= 10_000_000 ? `₹${(n / 10_000_000).toFixed(1)}Cr` : n >= 100_000 ? `₹${(n / 100_000).toFixed(1)}L` : n >= 1000 ? `₹${Math.round(n / 1000)}k` : `₹${n}`)
 

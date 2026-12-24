@@ -19,7 +19,7 @@ interface Ex {
   workforce: { rosteredToday: number; absentToday: number }
   insights: { level: 'good' | 'watch' | 'act'; title: string; detail: string }[]
 }
-const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', PHARMACY: 'Pharmacy', LAB: 'Laboratory', HEALTH_CARD: 'Health cards', IPD: 'Inpatient stays', MANUAL: 'Other bills' }
+const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', PHARMACY: 'Pharmacy', LAB: 'Laboratory', RADIOLOGY: 'Radiology', HEALTH_CARD: 'Health cards', IPD: 'Inpatient stays', MANUAL: 'Other bills' }
 const OUTCOME: Record<string, string> = { RECOVERED: 'Recovered', REFERRED: 'Referred', LAMA: 'Against advice', ABSCONDED: 'Absconded', DEATH: 'Death' }
 const delta = (v: number | null) => (v === null ? undefined : { value: v })
 const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })

@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Stethoscope, Trash2, Video } from 'lucide-react'
+import { Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Radiation, Stethoscope, Trash2, Video } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useAsk } from './Ask'
 import { useAuth } from '../auth'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import { SCAN_STATUS, type ScanStatus } from '../lib/imaging'
 import AbhaStatus, { formatAbha } from './AbhaStatus'
 import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
@@ -18,12 +20,14 @@ interface Item { name: string; dose?: string | null; frequency?: string | null; 
 type Ev =
   | { type: 'VISIT'; at: string; id: string; completed: boolean; channel: 'IN_PERSON' | 'TELE'; branch: string; doctor: string | null; complaints: string | null; diagnosis: string | null; advice: string | null; vitals: Record<string, number> | null; followUpOn: string | null; rxNo: string | null; items: Item[] }
   | { type: 'LAB'; at: string; id: string; orderNo: string; status: string; version: number; amendments: { version: number; at: string; reason: string; changes: { testName: string; from: string; to: string }[] }[]; items: { testName: string; result: string | null; unit: string | null; refRange: string | null; flag: string | null }[] }
+  | { type: 'IMAGING'; at: string; id: string; accessionNo: string; study: string; status: ScanStatus; version: number; impression: string | null; critical: boolean; images: number }
   | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] }
   | ({ type: 'DOCUMENT'; at: string } & DocRow)
 interface History {
   patient: { id: string; fullName: string; bloodGroup: string | null; allergies: string[]; chronicConditions: string[]; clinicalNotes: string | null; abhaNumber: string | null; abhaAddress: string | null; abhaStatus: string | null }
   events: Ev[]
   vitals: ({ at: string } & Record<string, number | string>)[]
+  problems: { code: string | null; text: string; certainty: string; first: string; last: string; times: number; where: string }[]
   counts: { visits: number; labs: number; documents: number }
 }
 
@@ -120,6 +124,8 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
         </div>
       </section>
 
+      {h.problems.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line"><h3 className="mb-1.5 text-sm font-semibold">Problems</h3><ul className="space-y-1 text-xs">{h.problems.slice(0, 12).map((x) => <li key={`${x.code}${x.text}`} className="flex gap-2"><span className="min-w-0 flex-1">{x.code && <span className="mr-1.5 font-mono font-bold text-brand-700">{x.code}</span>}{x.text}{x.certainty === 'SUSPECTED' && <span className="text-amber-700"> (suspected)</span>}</span><span className="shrink-0 text-muted">{fmtDate(x.last)}{x.times > 1 ? `, ${x.times}×` : ''}</span></li>)}</ul></section>}
+
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex rounded-full bg-surface p-1 ring-1 ring-line">
           {([['timeline', `History (${h.counts.visits})`], ['vitals', 'Vitals'], ['files', `Files (${docs.length})`]] as const).map(([k, label]) => <button key={k} onClick={() => setTab(k)} className={clsx('rounded-full px-4 py-1.5 text-sm font-medium', tab === k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{label}</button>)}
@@ -149,6 +155,12 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
                 <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'provisional, not verified' : e.version > 1 ? `amended, version ${e.version}` : e.status.toLowerCase()}</span></div>
                 <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'pending'} {i.unit ?? ''}{i.result !== null && !i.flag && <span className="ml-1 text-muted">(not auto-flagged)</span>}</span></li>)}</ul>
                 {e.amendments.map((a) => <p key={a.version} className="mt-2 text-xs text-red-700">Version {a.version}, {fmtDate(a.at)}: {a.changes.map((c) => `${c.testName} was ${c.from}, corrected to ${c.to}`).join('; ')}. Reason: {a.reason}</p>)}
+              </li>
+            )
+            if (e.type === 'IMAGING') return (
+              <li key={`s${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
+                <div className="flex flex-wrap items-center gap-2 text-sm"><Radiation size={15} className="text-violet-700" /><b>{fmtDate(e.at)}</b><Link to={`/radiology?order=${e.id}`} className="font-semibold text-brand-700 hover:underline">{e.study}</Link><span className="text-xs text-muted">{e.accessionNo}{e.images ? `, ${e.images} image${e.images > 1 ? 's' : ''}` : ''}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-xs font-semibold ring-1 ring-line">{e.version > 1 ? `Amended, version ${e.version}` : SCAN_STATUS[e.status][0]}</span></div>
+                {e.impression && <p className={clsx('mt-2 whitespace-pre-wrap text-xs', e.critical && 'font-semibold text-red-700')}>{e.impression}</p>}
               </li>
             )
             if (e.type === 'DISPENSE') return (

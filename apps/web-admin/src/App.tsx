@@ -33,6 +33,8 @@ import Theatre from './pages/Theatre'
 import Workforce from './pages/Workforce'
 import Executive from './pages/Executive'
 import Organization from './pages/Organization'
+import Radiology from './pages/Radiology'
+import Records from './pages/Records'
 import Reports from './pages/Reports'
 import Audit from './pages/Audit'
 import CheckIn from './pages/CheckIn'
@@ -77,6 +79,8 @@ export default function App() {
               <Route path="billing" element={<Billing />} />
               <Route path="consult/:appointmentId" element={<Consultation />} />
               <Route path="lab" element={<Lab />} />
+              <Route path="radiology" element={<Radiology />} />
+              <Route path="records" element={<Records />} />
               <Route path="documents" element={<Documents />} />
               <Route path="checkin" element={<CheckIn />} />
               <Route path="reports" element={<Reports />} />

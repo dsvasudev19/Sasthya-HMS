@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { istDate } from '@hms/contracts'
 import clsx from 'clsx'
-import { BedDouble, CheckCircle2, ChevronRight, HeartPulse, IndianRupee, Siren, UserCheck } from 'lucide-react'
+import { BedDouble, CheckCircle2, ChevronRight, HeartPulse, IndianRupee, Scale, Siren, Stethoscope, UserCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -10,7 +10,9 @@ import { CareChargesModal, ChargeDecision, decisionBody, undecided, type CareCha
 import { LoadError, Loading, Problem } from '../components/States'
 import { Kpi } from '../components/charts'
 import NewPatientModal from '../components/NewPatientModal'
+import Diagnoses from '../components/Diagnoses'
 import PatientSearch from '../components/PatientSearch'
+import PatientScans from '../components/ScanOrder'
 import { AllergyLine } from '../components/Safety'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
@@ -19,6 +21,7 @@ import { ER_INTERVENTION_PRESETS } from '../lib/ipdTemplates'
 import { rupees } from '../lib/format'
 import type { AllergyStatus } from '../lib/safety'
 import type { PatientRow } from '../lib/types'
+import { MlcForm } from './records/Mlc'
 
 interface Visit {
   id: string
@@ -505,6 +508,7 @@ export default function Emergency() {
   const [starting, setStarting] = useState<Visit | null>(null)
   const [charging, setCharging] = useState<Visit | null>(null)
   const [leaving, setLeaving] = useState<{ v: Visit; how: Leaving } | null>(null)
+  const [scans, setScans] = useState<Visit | null>(null), [mlc, setMlc] = useState<Visit | null>(null)
   const ask = useAsk()
 
   const { data: b, error, refetch } = useQuery<Board>({
@@ -638,6 +642,8 @@ export default function Emergency() {
                       </>
                     )}
                     {treats && <Button variant="ghost" onClick={() => setTreatingVisit(v)}><HeartPulse size={14} /> Notes and readings</Button>}
+                    {v.patient && can('clinical:read') && <Button variant="ghost" onClick={() => setScans(v)}><Stethoscope size={14} /> Diagnosis and scans</Button>}
+                    {can('records:mlc') && hasFeature('records') && <Button variant="ghost" onClick={() => setMlc(v)}><Scale size={14} /> Medico-legal</Button>}
                     {v.status === 'IN_TREATMENT' && treats && <Button variant="ghost" onClick={() => act.mutate({ id: v.id, action: 'observe' })}>Keep for observation</Button>}
                     {v.status !== 'WAITING' && (
                       <>
@@ -663,6 +669,8 @@ export default function Emergency() {
       {starting && <StartModal v={starting} onClose={() => setStarting(null)} />}
       {charging && <CareChargesModal base={`/er/visits/${charging.id}`} title={charging.patientLabel} first={['EMERGENCY', 'PROCEDURE']} onClose={() => setCharging(null)} />}
       {leaving && <LeaveModal v={leaving.v} how={leaving.how} onClose={() => setLeaving(null)} />}
+      {scans && <Modal title={scans.patientLabel} onClose={() => setScans(null)} size="lg"><div className="space-y-4"><Diagnoses path={`/er/visits/${scans.id}/diagnoses`} canEdit={can('clinical:write')} />{hasFeature('radiology') && <PatientScans patient={scans.patient!} from={{ erVisitId: scans.id }} canOrder />}</div></Modal>}
+      {mlc && <MlcForm from={{ patient: mlc.patient, erVisitId: mlc.id, label: mlc.patientLabel }} onClose={() => setMlc(null)} />}
       {identifyingVisit && <ErIdentifyModal v={identifyingVisit} onClose={() => setIdentifyingVisit(null)} />}
     </div>
   )

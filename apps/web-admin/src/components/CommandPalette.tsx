@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { Camera, CalendarCheck, FileText, FlaskConical, IndianRupee, LayoutGrid, Pill, ReceiptText, ScanLine, Search, Settings, Stethoscope, UserPlus, Users, Video, ClipboardList, BarChart3, Shield, CheckSquare, Plus } from 'lucide-react'
+import { Camera, CalendarCheck, FileText, FlaskConical, FolderArchive, Radiation, IndianRupee, LayoutGrid, Pill, ReceiptText, ScanLine, Search, Settings, Stethoscope, UserPlus, Users, Video, ClipboardList, BarChart3, Shield, CheckSquare, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
@@ -43,7 +43,7 @@ export default function CommandPalette({ open, onClose, onNew }: { open: boolean
     { perm: 'patients:read', label: 'Dashboard', to: '/', icon: <LayoutGrid size={16} /> }, { perm: 'appointments:write', label: 'Front desk check-in', to: '/checkin', icon: <ScanLine size={16} /> },
     { perm: 'patients:read', label: 'Patients', to: '/patients', icon: <Users size={16} /> }, { perm: 'appointments:read', label: 'Appointments', to: '/appointments', icon: <CalendarCheck size={16} /> },
     { perm: 'appointments:read', label: 'Video visits', to: '/consultations', icon: <Video size={16} /> }, { perm: 'billing:read', label: 'Billing', to: '/billing', icon: <IndianRupee size={16} /> },
-    { perm: 'lab:read', label: 'Laboratory', to: '/lab', icon: <FlaskConical size={16} /> }, { perm: 'pharmacy:read', label: 'Pharmacy', to: '/pharmacy', icon: <Pill size={16} /> },
+    { perm: 'lab:read', label: 'Laboratory', to: '/lab', icon: <FlaskConical size={16} /> }, { perm: 'radiology:read', label: 'Radiology', to: '/radiology', icon: <Radiation size={16} /> }, { perm: 'records:read', label: 'Medical records', to: '/records', icon: <FolderArchive size={16} /> }, { perm: 'pharmacy:read', label: 'Pharmacy', to: '/pharmacy', icon: <Pill size={16} /> },
     { perm: 'pharmacy:pos', label: 'Pharmacy counter (POS)', to: '/pharmacy/pos', icon: <ReceiptText size={16} /> }, { perm: 'documents:read', label: 'Documents', to: '/documents', icon: <FileText size={16} /> },
     { perm: 'reports:read', label: 'Reports', to: '/reports', icon: <BarChart3 size={16} /> }, { perm: '', label: 'Tasks', to: '/tasks', icon: <CheckSquare size={16} /> },
     { perm: 'audit:read', label: 'Audit trail', to: '/audit', icon: <Shield size={16} /> }, { perm: '', label: 'Settings', to: '/settings', icon: <Settings size={16} /> },

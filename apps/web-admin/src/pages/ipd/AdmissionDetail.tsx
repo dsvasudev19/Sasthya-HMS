@@ -4,9 +4,12 @@ import { ArrowLeft, CheckCheck, FileText, HeartPulse, LogOut, Plus, Printer, Rep
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import Diagnoses from '../../components/Diagnoses'
 import LabAlerts from '../../components/LabAlerts'
 import PatientRecord from '../../components/PatientRecord'
 import { AllergyLine } from '../../components/Safety'
+import ScanAlerts from '../../components/ScanAlerts'
+import PatientScans from '../../components/ScanOrder'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { RunningCharges } from '../../components/Charges'
@@ -118,6 +121,18 @@ function DischargeModal({ a, onClose }: { a: Adm; onClose: () => void }) {
   )
 }
 
+/** What the patient came in with, and what it turned out to be. The final one is what medical records codes the stay by. */
+function CodedDiagnoses({ id, open }: { id: string; open: boolean }) {
+  const { can } = useAuth()
+  const [stage, setStage] = useState<'PROVISIONAL' | 'FINAL'>(open ? 'PROVISIONAL' : 'FINAL')
+  return (
+    <section className="space-y-3 rounded-2xl p-4 ring-1 ring-line">
+      <div className="flex gap-1.5">{([['PROVISIONAL', 'On admission'], ['FINAL', 'Final']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={stage === k} onClick={() => setStage(k)} className={clsx('rounded-full px-3 py-1.5 text-xs font-semibold ring-1', stage === k ? 'bg-brand-800 text-white ring-brand-800' : 'bg-white text-muted ring-line')}>{l}</button>)}</div>
+      <Diagnoses key={stage} path={`/ipd/admissions/${id}/diagnoses`} stage={stage} title={stage === 'FINAL' ? 'Final diagnosis' : 'Diagnosis on admission'} canEdit={can('clinical:write', 'records:code')} />
+    </section>
+  )
+}
+
 export default function AdmissionDetail() {
   const { id = '' } = useParams()
   const { can } = useAuth()
@@ -162,6 +177,7 @@ export default function AdmissionDetail() {
       </div>
       <Problem error={pdf.error ?? markAdministered.error} />
       {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
+      {can('radiology:read') && <ScanAlerts patientId={a.patient.id} />}
       {can('clinical:read') && <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as ['care' | 'record', string][]).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>}
       {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (
         <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">
@@ -255,6 +271,8 @@ export default function AdmissionDetail() {
               {a.expectedDischargeOn && <p className="mt-1 text-muted">Expected discharge {fmtDate(a.expectedDischargeOn)}</p>}
               {a.summary && <p className="mt-2 font-semibold">Final diagnosis: {a.summary.diagnosis}</p>}
             </section>
+            {can('clinical:read') && <CodedDiagnoses id={a.id} open={open} />}
+            <PatientScans patient={a.patient} from={{ admissionId: a.id }} canOrder={open} only={(s) => s.admissionId === a.id} />
             <RunningCharges admissionId={a.id} open={open} />
             {vitals.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line text-xs"><h2 className="mb-2 text-sm font-semibold">Recent vitals</h2><table className="w-full"><thead className="text-muted"><tr><th className="text-left">Time</th><th>Pulse</th><th>BP</th><th>SpO₂</th><th>Temp</th></tr></thead><tbody>{vitals.map((n) => <tr key={n.id} className="text-center"><td className="text-left text-muted">{when(n.createdAt)}</td><td>{n.vitals?.pulse ?? '-'}</td><td>{n.vitals?.systolic ? `${n.vitals.systolic}/${n.vitals.diastolic ?? '-'}` : '-'}</td><td>{n.vitals?.spo2 ?? '-'}</td><td>{n.vitals?.temperatureC ?? '-'}</td></tr>)}</tbody></table></section>}
           </aside>

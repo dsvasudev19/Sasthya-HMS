@@ -1,22 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ArrowLeft, BookOpen, Camera, FileDown, Plus, Sparkles, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { ArrowLeft, Camera, FileDown, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import PatientAllergies from '../components/AllergyEditor'
+import Diagnoses from '../components/Diagnoses'
 import LabAlerts from '../components/LabAlerts'
 import MedicineSearch from '../components/MedicineSearch'
 import PatientRecord from '../components/PatientRecord'
+import PatientScans from '../components/ScanOrder'
+import ScanAlerts from '../components/ScanAlerts'
 import { AlertAnswers, AlertNote, SafetyScope } from '../components/Safety'
 import ScanModal from '../components/ScanModal'
 import TeleCall from '../components/TeleCall'
 import Select from '../components/Select'
 import { api, downloadFile, openFile } from '../lib/api'
 import { Avatar, Button, Field, inputCls, Modal, StatusBadge } from '../components/ui'
-import { CLINICAL_TEMPLATES, COMMON_ICD10_CODES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
+import { CLINICAL_TEMPLATES, QUICK_DOSES, QUICK_INSTRUCTIONS } from '../lib/clinicalTemplates'
 import { ageText, fmtDate, rupees } from '../lib/format'
 import { alertsIn, toAcknowledgements, unanswered, type Answers, type SafetyResult } from '../lib/safety'
+import type { Dx } from '../lib/records'
 import type { ConsultationBundle, LabTest, RxItem, Vitals } from '../lib/types'
 
 const FREQ = ['1-0-0', '0-1-0', '0-0-1', '1-0-1', '1-1-1', 'SOS'].map((f) => ({ value: f, label: f === 'SOS' ? 'SOS (when needed)' : `${f} (morning-noon-night)` }))
@@ -47,14 +51,11 @@ export default function Consultation() {
   const [picked, setPicked] = useState<string[]>([])
   const [loaded, setLoaded] = useState(false)
   const [scanning, setScanning] = useState(false)
-  const [icdQuery, setIcdQuery] = useState('')
+  // The coded diagnoses are saved before the notes, whichever button is pressed.
+  const saveCodes = useRef<(() => Promise<unknown>) | null>(null)
+  const [insert, setInsert] = useState<{ n: number; dx: Partial<Dx> } | null>(null)
   const [answers, setAnswers] = useState<Answers>({})
 
-  const filteredIcd = useMemo(() => {
-    if (!icdQuery.trim()) return COMMON_ICD10_CODES.slice(0, 14)
-    const q = icdQuery.toLowerCase()
-    return COMMON_ICD10_CODES.filter((c) => c.code.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
-  }, [icdQuery])
 
   const historyQuery = useQuery({
     queryKey: ['patient-alert-summary', data?.appointment?.patient?.id],
@@ -92,13 +93,13 @@ export default function Consultation() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['consult', appointmentId] }); qc.invalidateQueries({ queryKey: ['today'] }); qc.invalidateQueries({ queryKey: ['appointments'] }) }
 
   const save = useMutation({
-    mutationFn: () => api(`/appointments/${appointmentId}/consultation`, {
+    mutationFn: async () => { await saveCodes.current?.(); return api(`/appointments/${appointmentId}/consultation`, {
       method: 'PUT',
       body: JSON.stringify({
         complaints, vitals: vitalsPayload, diagnosis, advice, followUpOn: followUp || null,
         items: items.map((i) => ({ medicineId: i.medicineId ?? undefined, name: i.name, dose: i.dose || undefined, frequency: i.frequency || undefined, durationDays: i.durationDays || undefined, instructions: i.instructions || undefined, quantity: i.quantity })),
       }),
-    }),
+    }) },
     onSuccess: refresh,
   })
   const saveVitals = useMutation({ mutationFn: () => api(`/appointments/${appointmentId}/vitals`, { method: 'PUT', body: JSON.stringify(vitalsPayload) }), onSuccess: refresh })
@@ -152,6 +153,7 @@ export default function Consultation() {
       </div>
 
       {can('lab:read') && <div className="print:hidden empty:hidden"><LabAlerts patientId={p.id} /></div>}
+      {can('radiology:read') && <div className="print:hidden empty:hidden"><ScanAlerts patientId={p.id} /></div>}
 
       {!locked && isDoctor && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm print:hidden">
@@ -167,6 +169,7 @@ export default function Consultation() {
                   setComplaints(tmpl.complaints)
                   setDiagnosis(tmpl.diagnosis)
                   setAdvice(tmpl.advice)
+                  setInsert({ n: (insert?.n ?? 0) + 1, dx: { ...tmpl.code } })
                 }}
                 className="rounded-full border border-brand-200 bg-white px-3 py-1 text-xs font-semibold text-brand-800 hover:border-brand-500 hover:bg-brand-100 transition shadow-xs"
               >
@@ -196,40 +199,8 @@ export default function Consultation() {
 
           <section className="space-y-4 rounded-2xl p-5 ring-1 ring-line">
             <Field label="Complaints"><textarea className={`${inputCls} min-h-20`} disabled={locked || !isDoctor} value={complaints} onChange={(e) => setComplaints(e.target.value)} placeholder="Patient complaints, symptoms, duration..." /></Field>
-            <Field label="Diagnosis (ICD-10 / Clinical)">
-              <div className="space-y-2">
-                <textarea className={`${inputCls} min-h-16`} disabled={locked || !isDoctor} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="e.g. Essential hypertension (I10), Acute pharyngitis (J02.9)..." />
-                {!locked && isDoctor && (
-                  <div className="rounded-xl border border-line bg-surface p-2.5 print:hidden">
-                    <div className="flex items-center justify-between text-xs font-semibold text-muted mb-1.5">
-                      <span className="flex items-center gap-1 text-slate-700"><BookOpen size={13} className="text-brand-700" /> Standard ICD-10 Diagnosis Codes:</span>
-                      <input
-                        value={icdQuery}
-                        onChange={(e) => setIcdQuery(e.target.value)}
-                        placeholder="Search ICD-10 code/condition..."
-                        className="rounded-lg border border-line bg-white px-2 py-0.5 text-xs outline-none focus:border-brand-500 w-48"
-                      />
-                    </div>
-                    <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto pt-0.5">
-                      {filteredIcd.map((c) => (
-                        <button
-                          key={c.code}
-                          type="button"
-                          onClick={() => {
-                            const snippet = `${c.code} - ${c.description}`
-                            setDiagnosis((d) => (d.trim() ? `${d.trim()}; ${snippet}` : snippet))
-                          }}
-                          className="rounded-lg border border-line bg-white px-2 py-1 text-xs text-ink hover:border-brand-500 hover:bg-brand-50 transition text-left"
-                          title={`Add ${c.code} (${c.category})`}
-                        >
-                          <span className="font-mono font-bold text-brand-700">{c.code}</span> {c.description}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </Field>
+            <Field label="Diagnosis, in your own words (printed on the prescription)"><textarea className={`${inputCls} min-h-16`} disabled={locked || !isDoctor} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="Essential hypertension, controlled" /></Field>
+            {can('clinical:read') && <div className="rounded-xl p-3 ring-1 ring-line print:hidden"><Diagnoses path={`/appointments/${appointmentId}/diagnoses`} title="Coded diagnoses" canEdit={(isDoctor && !locked) || (!!c?.completedAt && can('records:code'))} insert={insert} saver={locked ? undefined : saveCodes} onText={(t) => setDiagnosis((d) => (d.trim() ? (d.toLowerCase().includes(t.toLowerCase()) ? d : `${d.trim()}; ${t}`) : t))} /></div>}
             <Field label="Advice & Instructions"><textarea className={`${inputCls} min-h-16`} disabled={locked || !isDoctor} value={advice} onChange={(e) => setAdvice(e.target.value)} placeholder="Dietary restrictions, precautions, lifestyle advice..." /></Field>
             <Field label="Follow-up on"><input type="date" className={inputCls} disabled={locked || !isDoctor} value={followUp} onChange={(e) => setFollowUp(e.target.value)} /></Field>
           </section>
@@ -343,6 +314,7 @@ export default function Consultation() {
               )}
             </section>
           )}
+          <PatientScans patient={p} from={{ appointmentId: a.id }} canOrder={isDoctor && !locked} />
         </div>
       </div>
 

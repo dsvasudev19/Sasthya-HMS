@@ -13,23 +13,23 @@ const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60
 const flagged = (value: string | null, flag: LabFlag | null) => (value === null ? 'withdrawn' : `${value}${flag && flag !== 'NORMAL' ? ` (${FLAG_LABEL[flag].toLowerCase()})` : ''}`)
 
 /** What you did about it. The words are kept with your name and the time. */
-function AcknowledgeForm({ alert, onDone, onCancel }: { alert: LabAlert; onDone: () => void; onCancel: () => void }) {
+export function AcknowledgeForm({ alert, onDone, onCancel, base = '/lab', example }: { alert: { id: string; kind: string }; onDone: () => void; onCancel: () => void; base?: string; example?: string }) {
   const [action, setAction] = useState('')
-  const save = useMutation({ mutationFn: () => api(`/lab/alerts/${alert.id}/acknowledge`, { method: 'POST', body: JSON.stringify({ action }) }), onSuccess: onDone })
+  const save = useMutation({ mutationFn: () => api(`${base}/alerts/${alert.id}/acknowledge`, { method: 'POST', body: JSON.stringify({ action }) }), onSuccess: onDone })
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate() }
   return (
     <form onSubmit={submit} className="mt-3 space-y-3 rounded-xl bg-white p-3 ring-1 ring-line">
-      <Field label="What did you do about it?"><textarea className={`${inputCls} min-h-16`} value={action} onChange={(e) => setAction(e.target.value)} maxLength={500} autoFocus placeholder={alert.kind === 'CRITICAL' ? 'Called the patient in, repeat sample sent' : 'Checked the treatment, no change needed'} /></Field>
+      <Field label="What did you do about it?"><textarea className={`${inputCls} min-h-16`} value={action} onChange={(e) => setAction(e.target.value)} maxLength={500} autoFocus placeholder={example ?? (alert.kind === 'CRITICAL' ? 'Called the patient in, repeat sample sent' : 'Checked the treatment, no change needed')} /></Field>
       {save.error && <p role="alert" className="text-sm text-red-600">{save.error.message}</p>}
       <div className="flex gap-2"><Button type="submit" disabled={action.trim().length < 3 || save.isPending}>{save.isPending ? 'Saving…' : 'Acknowledge'}</Button><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button></div>
     </form>
   )
 }
 
-function PhoneForm({ alert, onDone, onCancel }: { alert: LabAlert; onDone: () => void; onCancel: () => void }) {
+export function PhoneForm({ alert, onDone, onCancel, base = '/lab', what = 'test and value' }: { alert: { id: string }; onDone: () => void; onCancel: () => void; base?: string; what?: string }) {
   const [f, setF] = useState({ name: '', at: localNow(), readBack: false, note: '' })
   const save = useMutation({
-    mutationFn: () => api(`/lab/alerts/${alert.id}/phone`, { method: 'POST', body: JSON.stringify({ informedName: f.name, informedAt: new Date(f.at).toISOString(), readBack: f.readBack, note: f.note.trim() || undefined }) }),
+    mutationFn: () => api(`${base}/alerts/${alert.id}/phone`, { method: 'POST', body: JSON.stringify({ informedName: f.name, informedAt: new Date(f.at).toISOString(), readBack: f.readBack, note: f.note.trim() || undefined }) }),
     onSuccess: onDone,
   })
   const submit = (e: FormEvent) => { e.preventDefault(); save.mutate() }
@@ -39,7 +39,7 @@ function PhoneForm({ alert, onDone, onCancel }: { alert: LabAlert; onDone: () =>
         <Field label="Who did you tell?"><input className={inputCls} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={120} autoFocus placeholder="Name and role" /></Field>
         <Field label="When?"><input type="datetime-local" className={inputCls} value={f.at} max={localNow()} onChange={(e) => setF({ ...f, at: e.target.value })} /></Field>
       </div>
-      <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium"><input type="checkbox" className="size-4 accent-brand-700" checked={f.readBack} onChange={(e) => setF({ ...f, readBack: e.target.checked })} />They read the patient, test and value back to me correctly</label>
+      <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-medium"><input type="checkbox" className="size-4 accent-brand-700" checked={f.readBack} onChange={(e) => setF({ ...f, readBack: e.target.checked })} />They read the patient, {what} back to me correctly</label>
       <Field label="Note (optional)"><input className={inputCls} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={500} /></Field>
       {save.error && <p role="alert" className="text-sm text-red-600">{save.error.message}</p>}
       <div className="flex gap-2"><Button type="submit" disabled={f.name.trim().length < 2 || !f.at || !f.readBack || save.isPending}>{save.isPending ? 'Saving…' : 'Record the call'}</Button><Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button></div>

@@ -32,7 +32,7 @@ export async function searchCodes(tx: TenantTx, raw: string, system?: CodeSystem
   return rows;
 }
 
-/** Why a code cannot be recorded, or nothing. A code nobody can look up again is worse than none. */
+/** Refuses a code that cannot be recorded: one nobody can look up again is worse than none. Each code gets the version it was looked up in, whatever the screen sent. */
 export async function checkCodes(tx: TenantTx, refs: { system?: string; version?: string; code?: string }[]): Promise<void> {
   const used = refs.filter((r): r is { system: string; version: string; code: string } => !!r.code);
   if (!used.length) return;
@@ -40,12 +40,13 @@ export async function checkCodes(tx: TenantTx, refs: { system?: string; version?
   for (const r of used) {
     const set = sets.find((s) => s.system === r.system);
     if (!set) {
-      if (r.system === "ICD10CM" && SHORT_LIST.some((c) => c.code === r.code)) continue;
+      if (r.system === "ICD10CM" && SHORT_LIST.some((c) => c.code === r.code)) { r.version = SHORT_LIST_VERSION; continue; }
       throw httpError(409, r.system === "ICD10CM" ? `${r.code} is not on the short list. Load the full list first, or write the diagnosis in words.` : "That code list has not been loaded here", { code: "UNKNOWN_CODE" });
     }
     const c = await tx.diagnosisCode.findUnique({ where: { tenantId_codeSetId_code: { tenantId: set.tenantId, codeSetId: set.id, code: r.code } } });
     if (!c) throw httpError(409, `${r.code} is not in ${set.version}`, { code: "UNKNOWN_CODE" });
     if (!c.billable) throw httpError(409, `${r.code} (${c.title}) is a heading. Choose one of the codes under it.`, { code: "CODE_TOO_GENERAL" });
+    r.version = set.version;
   }
 }
 

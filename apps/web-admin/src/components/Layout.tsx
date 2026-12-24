@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import {
-  BarChart3, BedDouble, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
+  BarChart3, BedDouble, FolderArchive, Radiation, Download, Gauge, Landmark, Scissors, Siren, Star, UserCog, CalendarCheck, CheckSquare, ClipboardList, Clock, FileText, FlaskConical, HeartPulse, LayoutGrid,
   MessageCircle, BookOpen, Building2, ScanLine, Search, Shield, Pill, Receipt, Settings as SettingsIcon, Users, Video, LogOut, Lock, Menu,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -43,8 +43,10 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd' },
       { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot' },
       { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab' },
+      { to: '/radiology', label: 'Radiology', icon: <Radiation size={18} />, feature: 'radiology' },
       { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy' },
       { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents' },
+      { to: '/records', label: 'Medical records', icon: <FolderArchive size={18} />, feature: 'records' },
     ],
   },
   {
