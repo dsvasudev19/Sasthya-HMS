@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
 import type { StayAccount } from "./ipdBill";
 
 const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -7,7 +8,7 @@ const date = (d: Date) => d.toLocaleDateString("en-IN", { day: "2-digit", month:
 /** What a stay comes to so far, for the family to read and plan by. Says on its face that it is an estimate and not a tax invoice. */
 export function interimBillPdf(d: { hospital: { name: string; address?: string | null; phone?: string | null }; patient: { name: string; patientNo: string }; admissionNo: string; admittedAt: Date; ward: string; doctor: string; at: Date; account: StayAccount }): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margin: 44, info: { Title: `Interim bill ${d.admissionNo}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margin: 44, info: { Title: `Interim bill ${d.admissionNo}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c));
     pdf.on("end", () => resolve(Buffer.concat(chunks)));

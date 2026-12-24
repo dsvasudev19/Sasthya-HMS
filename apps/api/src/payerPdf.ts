@@ -1,4 +1,5 @@
 import PDFDocument from "pdfkit";
+import { anyScript } from "./anyScript";
 import { rupeesInWords } from "./taxPdf";
 
 const rs = (p: number) => `Rs ${(p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -14,7 +15,7 @@ type Pdf = InstanceType<typeof PDFDocument>;
 
 function page(h: Letterhead, title: string, no: string, draw: (pdf: Pdf, at: { y: number }) => void, footer: string): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const pdf = new PDFDocument({ size: "A4", margins: { top: 44, left: L, right: 44, bottom: 20 }, bufferPages: true, info: { Title: `${title} ${no}`, Producer: "Swasthya HMS" } });
+    const pdf = anyScript(new PDFDocument({ size: "A4", margins: { top: 44, left: L, right: 44, bottom: 20 }, bufferPages: true, info: { Title: `${title} ${no}`, Producer: "Swasthya HMS" } }));
     const chunks: Buffer[] = [];
     pdf.on("data", (c: Buffer) => chunks.push(c)); pdf.on("end", () => resolve(Buffer.concat(chunks))); pdf.on("error", reject);
     pdf.fillColor(GREEN).font("Helvetica-Bold").fontSize(16).text(h.name, L, 40, { width: 280 });
