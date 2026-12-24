@@ -114,7 +114,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
     if (err.code === "P2003") return reply.code(409).send({ error: "Invalid reference" });
     const status = err.statusCode ?? 500;
     if (status >= 500) { _req.log.error(err); noteError(_req, err); }
-    return reply.code(status).send({ error: status >= 500 && !(status === 503 && err.statusCode) ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
+    return reply.code(status).send({ error: status >= 500 && !([502, 503].includes(status) && err.statusCode) ? "Internal Server Error" : err.message, ...((err as { extra?: object }).extra ?? {}) });
   });
 
   if (opts.systemLog !== false) registerRequestLogging(app);

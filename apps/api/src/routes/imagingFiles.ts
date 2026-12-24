@@ -42,7 +42,10 @@ export default async function imagingFileRoutes(app: FastifyInstance, { db, stor
       },
     });
     source.on("error", (e) => watch.destroy(e));
-    const key = await store.putStream(tenantId, source.pipe(watch));
+    // The first bytes can be refused before the store has opened its file, so the reason is kept here. The rest of the body is read and dropped, so that the answer reaches the browser.
+    let why: Error | null = null;
+    watch.on("error", (e) => { why ??= e; source.resume(); });
+    const key = await store.putStream(tenantId, source.pipe(watch)).catch((e) => { throw why ?? e; });
     return { key, size, sha256: hash.digest("hex"), head: Buffer.concat(head) };
   };
 
