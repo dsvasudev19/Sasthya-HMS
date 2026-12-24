@@ -145,7 +145,7 @@ const isStaffDoctor = async (tx: TenantTx, tenantId: string, id: string) =>
   (await tx.tenantMembership.count({ where: { tenantId, identityId: id, role: "DOCTOR" } })) > 0 || (await tx.doctorProfile.count({ where: { identityId: id, active: true } })) > 0;
 
 /** Who has to hear about a result: the doctor who ordered it and, for an inpatient, the doctor the patient is under now. */
-async function responsibleDoctors(tx: TenantTx, tenantId: string, order: { patientId: string; consultationId: string | null; orderedBy: string | null }) {
+export async function responsibleDoctors(tx: TenantTx, tenantId: string, order: { patientId: string; consultationId: string | null; orderedBy: string | null }) {
   const onStaff = async (id: string | null | undefined) => (id && (await tx.tenantMembership.count({ where: { tenantId, identityId: id } })) > 0 ? id : null);
   let doctorId: string | null = null;
   if (order.consultationId) {

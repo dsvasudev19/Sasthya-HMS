@@ -24,7 +24,7 @@ export interface NewInvoice {
   customerName?: string;
   customerPhone?: string;
   appointmentId?: string;
-  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT";
+  source: "MANUAL" | "CONSULTATION" | "HEALTH_CARD" | "PHARMACY" | "LAB" | "IPD" | "ER" | "OT" | "RADIOLOGY";
   lines: LineInput[];
   discountPaise?: number;
   note?: string;

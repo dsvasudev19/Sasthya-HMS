@@ -95,7 +95,7 @@ export async function moveToAdmission(tx: TenantTx, req: FastifyRequest, source:
 }
 
 /** Records that nothing will be charged, and why. Waiving charges that are already on the list gives money away, so it takes the permission for that. */
-export async function decideNoCharge(tx: TenantTx, req: FastifyRequest, type: "CONSULTATION" | "LAB" | "PHARMACY" | "ER" | "OT", id: string, reason: string): Promise<void> {
+export async function decideNoCharge(tx: TenantTx, req: FastifyRequest, type: "CONSULTATION" | "LAB" | "IMAGING" | "PHARMACY" | "ER" | "OT", id: string, reason: string): Promise<void> {
   const { tid: tenantId, sub } = staff(req);
   if (type === "ER" || type === "OT") {
     const rows = await lockPending(tx, { kind: type, id });

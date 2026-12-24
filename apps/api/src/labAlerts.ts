@@ -13,15 +13,17 @@ const alertInclude = {
 } satisfies Prisma.LabResultAlertInclude;
 export type AlertRow = Prisma.LabResultAlertGetPayload<{ include: typeof alertInclude }>;
 
-const isMine = (a: { doctorId: string | null; admissionDoctorId: string | null }, me: string) => a.doctorId === me || a.admissionDoctorId === me;
+export const isMine = (a: { doctorId: string | null; admissionDoctorId: string | null }, me: string) => a.doctorId === me || a.admissionDoctorId === me;
 
 /**
  * Alerts a request may see: the branches it is reading from, plus the caller's own patients in any branch they work in, so that
  * switching branch never hides a doctor's own critical result. A laboratory supervisor answers for overdue alerts in every branch they work in.
  */
-export const alertScope = (req: FastifyRequest): Prisma.LabResultAlertWhereInput => {
+export const alertScope = (req: FastifyRequest): Prisma.LabResultAlertWhereInput => ownAlerts(req, "lab:verify");
+/** The rule itself, for any kind of result alert: `supervisor` is the permission that answers for overdue ones. */
+export const ownAlerts = (req: FastifyRequest, supervisor: string) => {
   const everyBranch = { branchId: { in: req.access!.allowed.map((b) => b.id) } };
-  if (hasPermission(req, "lab:verify")) return everyBranch;
+  if (hasPermission(req, supervisor)) return everyBranch;
   return { OR: [{ branchId: { in: req.access!.branchIds } }, { ...everyBranch, doctorId: staff(req).sub }, { ...everyBranch, admissionDoctorId: staff(req).sub }] };
 };
 
