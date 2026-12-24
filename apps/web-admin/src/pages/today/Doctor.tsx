@@ -43,7 +43,7 @@ export default function DoctorToday() {
               {v.channel === 'IN_PERSON' && <Button size="sm" variant="quiet" disabled={again.isPending} onClick={() => again.mutate({ id: v.id })}><Megaphone size={14} /> Call again</Button>}<ButtonLink to={`/consult/${v.id}`} size="sm">Open the visit</ButtonLink></VisitRow>)}</Rows></Panel>}
             <Panel title="Waiting for you" action={<More to="/appointments">Whole day</More>}>
               <Rows n={line.length} empty="Nobody is waiting for you. Patients appear here once the front desk checks them in.">{line.map((v) => <VisitRow key={v.id} v={v} now={now} vitals doctor={v.doctorId ? undefined : 'Any available doctor'}>
-                <Button size="sm" variant="ghost" disabled={calling.isPending} onClick={() => call(v)} aria-label={`Call ${v.patient.fullName} in`}><Megaphone size={14} /> Call in</Button></VisitRow>)}</Rows>
+                <Button size="sm" variant="ghost" disabled={calling.isPending} onClick={() => call(v)} ><Megaphone size={14} /> Call in<span className="sr-only">: {v.patient.fullName}</span></Button></VisitRow>)}</Rows>
             </Panel>
             {later.length > 0 && <Panel title="Still to come"><Rows n={later.length} empty="">{later.map((v) => <VisitRow key={v.id} v={v} now={now}>{v.channel === 'TELE' && <ButtonLink to={`/consult/${v.id}`} size="sm" variant={v.tele?.patientJoinedAt ? 'primary' : 'ghost'}>Open the video visit</ButtonLink>}</VisitRow>)}</Rows></Panel>}
             {!!w.unsigned?.length && (

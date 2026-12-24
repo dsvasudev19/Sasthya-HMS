@@ -129,7 +129,7 @@ function Logo() {
       <h2 className="font-semibold">Logo</h2><p className="mb-3 text-sm text-muted">Printed beside the name on A4 bills and receipts. A wide or square picture on a white background works best.</p>
       <Load q={q} what="The logo">{(d) => (
         <div className="flex flex-wrap items-center gap-4">
-          <span className="grid h-20 w-40 place-items-center overflow-hidden rounded-xl bg-[#fff] p-2 ring-1 ring-line">{d.image ? <img src={d.image} alt="The hospital’s logo" className="max-h-full max-w-full object-contain" /> : <span className="text-xs text-slate-500">No logo</span>}</span>
+          <span className="grid h-20 w-40 place-items-center overflow-hidden rounded-xl bg-[#fff] p-2 ring-1 ring-line">{d.image ? <img src={d.image} alt="The hospital’s logo" className="max-h-full max-w-full object-contain" /> : <span className="text-xs text-[#475569]">No logo</span>}</span>
           <label className="cursor-pointer rounded-xl bg-white px-4 py-2.5 text-sm font-semibold ring-1 ring-line focus-within:ring-4 focus-within:ring-brand-200 hover:bg-surface">{save.isPending ? 'Saving…' : d.image ? 'Choose another' : 'Choose a picture'}<input type="file" accept="image/png,image/jpeg" className="sr-only" disabled={save.isPending} onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = '' }} /></label>
           {d.image && <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => save.mutate(null)}>Remove</Button>}
         </div>

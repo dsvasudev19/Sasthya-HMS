@@ -10,7 +10,7 @@ import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
 import { api } from '../../lib/api'
 import type { PatientRow } from '../../lib/types'
 import { post } from '../ipd/care'
-import { LevelPicker, MODES, readTyped, ReadingBoxes, refreshEr, type Typed, type Visit } from './er'
+import { LEVEL, LevelPicker, MODES, readTyped, ReadingBoxes, refreshEr, type Typed, type Visit } from './er'
 
 const patch = <T = Visit,>(id: string, body: unknown) => api<T>(`/er/visits/${id}`, { method: 'PATCH', body: JSON.stringify(body) })
 
@@ -44,13 +44,13 @@ export function ArrivalModal({ onClose }: { onClose: () => void }) {
 /** A nurse or doctor looks and settles how urgent it is, for the first time or again. */
 export function TriageModal({ v, onClose }: { v: Visit; onClose: () => void }) {
   const qc = useQueryClient(), { can } = useAuth(), first = !v.triagedAt, vague = v.complaint === 'Not known yet'
-  const [level, setLevel] = useState<number | null>(first && vague ? null : v.triage), [complaint, setComplaint] = useState(vague ? '' : v.complaint), [label, setLabel] = useState(v.patientLabel), [t, setT] = useState<Typed>({})
+  const [level, setLevel] = useState<number | null>(first ? null : v.triage), [complaint, setComplaint] = useState(vague ? '' : v.complaint), [label, setLabel] = useState(v.patientLabel), [t, setT] = useState<Typed>({})
   const r = readTyped(t)
   const save = useMutation({ mutationFn: () => patch(v.id, { triage: level, ...(complaint.trim() && complaint.trim() !== v.complaint ? { complaint: complaint.trim() } : {}), ...(!v.patientId && can('er:write') && label.trim() && label.trim() !== v.patientLabel ? { patientLabel: label.trim() } : {}), ...(r.any ? { vitals: r.values } : {}) }), onSuccess: () => { refreshEr(qc); toast(`${label.trim() || v.patientLabel} is at level ${level}`); onClose() } })
   return (
     <Modal title={first ? `Triage ${v.patientLabel}` : `How urgent is ${v.patientLabel} now?`} onClose={onClose} size="lg">
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (level && !r.bad && !save.isPending) save.mutate() }}>
-        <Field label="How urgent" group hint="1 is the sickest"><LevelPicker value={level} onChange={setLevel} /></Field>
+        <Field label="How urgent" group hint={first && !vague ? `1 is the sickest. The desk thought: ${v.triage}, ${LEVEL[v.triage]!.name.toLowerCase()}.` : '1 is the sickest.'}><LevelPicker value={level} onChange={setLevel} /></Field>
         <div className="grid gap-3 sm:grid-cols-2"><Field label="What is wrong"><input className={inputCls} maxLength={300} value={complaint} onChange={(e) => setComplaint(e.target.value)} placeholder="What you see and what they say" /></Field>{!v.patientId && can('er:write') && <Field label="How to recognise them"><input className={inputCls} maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} /></Field>}</div>
         <Field label="Readings" group><ReadingBoxes value={t} onChange={setT} /></Field>
         <Problem error={save.error} />

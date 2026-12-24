@@ -1,4 +1,4 @@
-import { Moon, Sun, Type } from 'lucide-react'
+import { Moon, Sun } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTheme } from '../lib/theme'
 
@@ -14,17 +14,4 @@ export function useLargeText(): [boolean, (v: boolean) => void] {
 export function ThemeItem({ className }: { className?: string }) {
   const { isDark, set } = useTheme()
   return <button type="button" role="menuitemcheckbox" aria-checked={isDark} onClick={() => set(isDark ? 'light' : 'dark')} className={className}>{isDark ? <Sun size={17} className="text-muted" /> : <Moon size={17} className="text-muted" />}<span className="flex-1">Dark screen</span><span className="text-xs text-muted">{isDark ? 'On' : 'Off'}</span></button>
-}
-
-/** The same as two buttons, for screens without that menu. */
-export default function ThemeToggle() {
-  const { isDark, set } = useTheme()
-  const [large, setLarge] = useLargeText()
-  const cls = 'rounded-xl p-2.5 text-muted outline-none hover:bg-surface hover:text-ink focus-visible:ring-4 focus-visible:ring-brand-200'
-  return (
-    <>
-      <button type="button" onClick={() => setLarge(!large)} aria-pressed={large} className={cls} aria-label="Larger text" title="Larger text"><Type size={19} /></button>
-      <button type="button" onClick={() => set(isDark ? 'light' : 'dark')} className={cls} aria-label={isDark ? 'Switch to a light screen' : 'Switch to a dark screen'} title={isDark ? 'Light screen' : 'Dark screen'}>{isDark ? <Sun size={19} /> : <Moon size={19} />}</button>
-    </>
-  )
 }

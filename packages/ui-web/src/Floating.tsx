@@ -55,12 +55,20 @@ export default function Floating({ anchor, open, onClose, children, maxHeight = 
     return () => { document.removeEventListener('focusin', away); document.removeEventListener('mousedown', down); document.removeEventListener('keydown', key, true) }
   }, [open, onClose, anchor])
 
+  // Moving through a long list with the arrow keys keeps the chosen line in sight.
+  useEffect(() => {
+    if (!open || !anchor.current) return
+    const field = anchor.current.matches('[aria-activedescendant]') ? anchor.current : anchor.current.querySelector('[aria-activedescendant]')
+    const at = field?.getAttribute('aria-activedescendant')
+    if (at) document.getElementById(at)?.scrollIntoView({ block: 'nearest' })
+  })
+
   if (!open || !pos) return null
   return createPortal(
     <div
       ref={box}
       style={{ position: 'fixed', top: pos.top, bottom: pos.bottom, left: pos.left, width: pos.width, maxHeight: pos.maxHeight }}
-      className="z-[70] overflow-y-auto rounded-2xl bg-white p-1.5 shadow-xl ring-1 ring-line"
+      className="z-[70] flex flex-col overflow-y-auto rounded-2xl bg-white p-1.5 shadow-xl ring-1 ring-line [&>*]:shrink-0 [&>[role=listbox]]:min-h-16 [&>[role=listbox]]:shrink [&>[role=listbox]]:overflow-y-auto"
     >
       {children}
     </div>,

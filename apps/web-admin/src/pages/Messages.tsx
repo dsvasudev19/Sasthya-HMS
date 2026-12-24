@@ -14,7 +14,7 @@ import type { MessageRow, MessagingSettings, PatientRow } from '../lib/types'
 
 const BADGE = { SENT: 'bg-surface text-ink ring-1 ring-line', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-700', SKIPPED: 'bg-stone-200 text-stone-600' } as const
 const STATE: Record<MessageRow['status'], string> = { QUEUED: 'Waiting to go', SENT: 'Sent', DELIVERED: 'Delivered', FAILED: 'Failed', SKIPPED: 'Not sent' }
-const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Written by hand', OTP: 'Sign-in code', FEEDBACK: 'Feedback link' }
+const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Written by hand', OTP: 'Sign-in code', FEEDBACK: 'Feedback request', PAYMENT_LINK: 'Payment link', TELE_READY: 'Video visit is ready' }
 const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText'>; title: string; hint: string }[] = [
   { key: 'appointmentConfirmed', title: 'Booking confirmation', hint: 'Sent right after an appointment is booked.' },
   { key: 'appointmentReminder', title: 'Appointment reminder', hint: 'One reminder within 24 hours of the visit. Skipped for same-day bookings.' },

@@ -83,7 +83,7 @@ export default function CheckIn({ part }: { /** One of several kinds of work on 
   const buttons = (
     <>
       <Button variant="ghost" onClick={() => setBooking(true)} disabled={!starts}><CalendarPlus size={16} /> Book for later</Button>
-      {registers && <Button onClick={() => open({ kind: 'new', typed: '' })} disabled={!starts} aria-keyshortcuts="F2"><UserPlus size={16} /> New patient<kbd className="hidden rounded-md bg-white/15 px-1.5 text-xs font-medium sm:block" aria-hidden>F2</kbd></Button>}
+      {registers && <Button onClick={() => open({ kind: 'new', typed: '' })} disabled={!starts} aria-keyshortcuts="F2"><UserPlus size={16} /> New patient<kbd className="hidden rounded-md px-1.5 ring-1 ring-white/50 text-xs font-medium sm:block" aria-hidden>F2</kbd></Button>}
     </>
   )
   return (
@@ -96,7 +96,7 @@ export default function CheckIn({ part }: { /** One of several kinds of work on 
               <Search size={20} className="shrink-0 text-muted" aria-hidden />
               <input ref={input} data-scan="on" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} disabled={!branchId}
                 placeholder={scans ? 'Scan a slip or card, or type a name or phone' : 'Type a name or phone number'} role="combobox" aria-expanded={options > 0} aria-controls="desk-found" aria-activedescendant={options > 0 ? `desk-${active}` : undefined}
-                aria-label="Find a patient by name, phone or number, or scan a code" autoComplete="off" className="min-w-0 flex-1 bg-transparent py-4 text-lg outline-none placeholder:text-base placeholder:text-slate-400" />
+                aria-label="Find a patient by name, phone or number, or scan a code" autoComplete="off" className="min-w-0 flex-1 bg-transparent py-4 text-lg outline-none placeholder:text-base placeholder:text-slate-500" />
               {q && <button type="button" onClick={back} aria-label="Clear" className="rounded-lg p-1.5 text-muted hover:text-ink"><X size={17} /></button>}
               {scans && <Button type="button" variant="ghost" size="sm" onClick={() => openCamera(true)}><Camera size={15} /><span className="hidden sm:inline">Camera</span></Button>}
             </div>

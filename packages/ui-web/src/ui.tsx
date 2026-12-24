@@ -34,7 +34,7 @@ export function StatusBadge({ status }: { status: string }) {
 
 export function Avatar({ name, className }: { name: string | null | undefined; className?: string }) {
   return (
-    <span className={clsx('grid size-10 place-items-center rounded-xl bg-brand-100 text-sm font-bold text-brand-800', className)}>
+    <span aria-hidden className={clsx('grid size-10 place-items-center rounded-xl bg-brand-100 text-sm font-bold text-brand-800', className)}>
       {initials(name)}
     </span>
   )
@@ -54,7 +54,7 @@ export function Field({ label, children, hint, error, required, group, className
 }
 
 export const inputCls =
-  'w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm outline-none transition placeholder:text-slate-400 focus:border-brand-500 focus:ring-4 focus:ring-brand-100'
+  'w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm outline-none transition placeholder:text-slate-500 focus:border-brand-500 focus:ring-4 focus:ring-brand-100'
 
 /** Open dialogs, oldest first: only the newest answers Escape and Tab. */
 const openDialogs: symbol[] = []
@@ -135,7 +135,7 @@ export function SidebarBrand({ sub, icon }: { sub?: string; icon: ReactNode }) {
         <span className="grid size-9 place-items-center rounded-xl bg-brand-500 text-white shadow-lg shadow-brand-500/30">{icon}</span>
         <span className="text-xl font-bold tracking-tight text-white">Swasthya</span>
       </div>
-      {sub && <p className="mt-2 truncate text-xs font-medium text-brand-300" title={sub}>{sub}</p>}
+      {sub && <p className="mt-2 truncate text-xs font-medium text-[#6edad3]" title={sub}>{sub}</p>}
     </div>
   )
 }

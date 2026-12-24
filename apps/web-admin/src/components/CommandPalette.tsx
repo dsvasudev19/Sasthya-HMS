@@ -105,7 +105,7 @@ export default function CommandPalette({ open, onClose, onNew }: { open: boolean
       <div role="dialog" aria-modal="true" aria-label="Search and commands" className="w-full max-w-2xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-line" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-line px-5 py-4">
           <Search size={18} className="text-muted" />
-          <input ref={box} data-scan="on" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Name, phone, bill number or page" aria-label="Search" className="w-full bg-transparent text-base outline-none placeholder:text-slate-400" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[active] ? `pal-${active}` : undefined} />
+          <input ref={box} data-scan="on" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={key} placeholder="Name, phone, bill number or page" aria-label="Search" className="w-full bg-transparent text-base outline-none placeholder:text-slate-500" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-activedescendant={items[active] ? `pal-${active}` : undefined} />
           <kbd className="rounded-md bg-surface px-2 py-1 text-xs font-semibold text-muted ring-1 ring-line">Esc</kbd>
         </div>
         <ul ref={list} id="palette-list" role="listbox" aria-label="Results" className="max-h-[56vh] overflow-y-auto p-2">

@@ -144,7 +144,7 @@ export default function PatientDetail() {
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border border-line bg-white px-5 py-3 text-sm shadow-sm">
           <span className="font-semibold">Messages</span>
           <div className="flex items-center gap-2">Language
-            <span className="w-36"><Select value={p.language as 'en' | 'hi'} onChange={(v) => prefs.mutate({ language: v })} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी' }]} className="!py-1.5" /></span>
+            <span className="w-36"><Select ariaLabel="Language for messages" value={p.language as 'en' | 'hi'} onChange={(v) => prefs.mutate({ language: v })} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिन्दी' }]} className="!py-1.5" /></span>
           </div>
           <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-brand-700" disabled={prefs.isPending} checked={!p.reminderOptOut} onChange={(e) => prefs.mutate({ reminderOptOut: !e.target.checked })} /> Send reminders</label>
         </div>

@@ -1,14 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, IndianRupee, LayoutDashboard, Lock, LogOut, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, IndianRupee, LayoutDashboard, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
-import { BranchSwitcher } from '../../components/Layout'
+import { BranchSwitcher, PersonMenu } from '../../components/Layout'
 import { UnconfirmedSends } from '../../components/Money'
 import SetupCard from '../../components/SetupCard'
-import ThemeToggle from '../../components/ThemeToggle'
-import { Avatar, navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
+import { navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import Billing from '../Billing'
@@ -40,7 +39,7 @@ const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: b
 
 /** The pharmacy has its own full-screen workspace: counter, stock, buying, returns and reports in one place. */
 export default function PharmacyApp() {
-  const { me, can, logout, lock, hasFeature, isReadOnly } = useAuth()
+  const { me, can, hasFeature, isReadOnly } = useAuth()
   const [closing, setClosing] = useState(false)
   const [menu, setMenu] = useState(false)
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift'), enabled: can('pharmacy:pos') })
@@ -82,16 +81,13 @@ export default function PharmacyApp() {
             <button onClick={() => setMenu(true)} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
             <div className="mr-auto min-w-0"><p className="truncate text-sm font-semibold">{me?.tenant.name}</p><p className="text-xs text-muted">Pharmacy workspace</p></div>
             <BranchSwitcher />
-            <ThemeToggle />
             {waiting > 0 && <NavLink to={alone ? '/pharmacy/money?tab=discounts' : '/billing?tab=discounts'} className="rounded-xl bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100">{waiting} discount{waiting > 1 ? 's' : ''} to approve</NavLink>}
             {can('pharmacy:pos') && shift.data && (
               shift.data.shift
                 ? <button onClick={() => setClosing(true)} className="flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200" title={`${shift.data.sales} sales in this shift`}><Wallet size={14} className="text-brand-700" />Drawer {rupees(shift.data.expectedCashPaise)}<span className="text-brand-700">Close shift</span></button>
                 : <span className="rounded-xl bg-surface px-3.5 py-2 text-xs font-medium text-muted ring-1 ring-line">No shift open</span>
             )}
-            <div className="flex items-center gap-2"><Avatar name={me?.user.name} className="size-9 text-xs" /><span className="hidden text-sm font-semibold xl:block">{me?.user.name}</span>
-              <button onClick={lock} className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Lock screen or switch user" title="Lock screen or switch user"><Lock size={17} /></button>
-              <button onClick={() => void logout()} className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" aria-label="Sign out"><LogOut size={17} /></button></div>
+            <PersonMenu />
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pr-1">
             <Routes>

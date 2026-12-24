@@ -19,6 +19,7 @@ import { useLargeText, ThemeItem } from './ThemeToggle'
 import Select from './Select'
 import { canOpen } from '../lib/access'
 import { moneyUser, useOrphans } from '../lib/money'
+import { Waiting } from '../lib/page'
 import { featureOf, PHARMACY_PAGES, useMenu } from '../lib/nav'
 import { Avatar, navGroupCls, navLinkCls, SidebarBrand, sidebarCls } from './ui'
 
@@ -39,8 +40,8 @@ function Sidebar({ drawer = false }: { drawer?: boolean }) {
                   <NavLink to={i.as === 'upgrade' ? '/settings?tab=subscription' : i.to} end={i.to === '/'} className={({ isActive }) => navLinkCls(isActive && i.as !== 'upgrade')}>
                     {i.icon}
                     <span className="flex-1">{i.label}</span>
-                    {i.as === 'upgrade' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-slate-300">Not in plan</span>}
-                    {i.as === 'read-only' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-slate-200"><BookOpen size={10} />Read only</span>}
+                    {i.as === 'upgrade' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-sidebar-text">Not in plan</span>}
+                    {i.as === 'read-only' && <span className="inline-flex items-center gap-1 rounded-md bg-white/10 px-1.5 py-0.5 text-xs font-medium text-sidebar-text"><BookOpen size={10} />Read only</span>}
                   </NavLink>
                 </li>
               ))}
@@ -69,7 +70,7 @@ export function BranchSwitcher({ className }: { className?: string }) {
 
 const itemCls = 'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm outline-none hover:bg-surface focus-visible:bg-surface'
 /** The person who is signed in, and what is about them rather than about the hospital: their sign-in, how the screen looks, locking and leaving. */
-function PersonMenu() {
+export function PersonMenu() {
   const { me, logout, lock } = useAuth(), ask = useAsk(), unsure = useOrphans()
   // A payment that got no answer can only be settled by the person who sent it, on this screen.
   const signOut = async () => { if (unsure.length === 0 || (await ask({ title: 'Sign out now?', body: 'Something you saved was not confirmed yet. Settle it first with the notice at the top of the page, or check the bill after you sign in again.', yes: 'Sign out', danger: true })) !== null) { moneyUser(''); await logout() } }
@@ -82,8 +83,8 @@ function PersonMenu() {
   const move = (d: number) => { const all = Array.from(box.current?.querySelectorAll<HTMLElement>('[role^=menuitem]') ?? []); all[(all.indexOf(document.activeElement as HTMLElement) + d + all.length) % all.length]?.focus() }
   return (
     <>
-      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={`${me?.user.name ?? 'You'}, ${roles}. Your menu`} onClick={() => setOpen(!open)} className="flex items-center gap-2.5 rounded-xl p-1 outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 xl:pr-3">
-        <Avatar name={me?.user.name} className="size-9" />
+      <button ref={btn} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-2.5 rounded-xl p-1 outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 xl:pr-3">
+        <Avatar name={me?.user.name} className="size-9" /><span className="sr-only">Your menu:</span><span className="sr-only xl:hidden">{me?.user.name}, {roles}</span>
         <span className="hidden max-w-44 text-left text-sm leading-tight xl:block"><span className="block truncate font-semibold">{me?.user.name}</span><span className="block truncate text-xs text-muted">{roles}</span></span>
       </button>
       <Floating anchor={btn} open={open} onClose={close} minWidth={260} maxHeight={420}>
@@ -108,8 +109,8 @@ function Topbar({ onSearch, onMenu }: { onSearch: () => void; onMenu: () => void
   return (
     <header className="flex shrink-0 items-center gap-2 border-b border-line pb-3 sm:gap-3">
       <button onClick={onMenu} className="rounded-xl p-2.5 text-ink outline-none ring-1 ring-line hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 lg:hidden" aria-label="Open the menu"><Menu size={18} /></button>
-      <button onClick={onSearch} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-sm text-muted outline-none transition hover:border-brand-300 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200 lg:max-w-2xl" aria-label="Search (Ctrl K)">
-        <Search size={16} className="shrink-0" /><span className="flex-1 truncate">Find a patient, bill or page</span><kbd className="hidden rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold ring-1 ring-line md:block">Ctrl K</kbd>
+      <button onClick={onSearch} className="flex min-w-0 flex-1 items-center gap-3 rounded-xl border border-line bg-surface px-3.5 py-2.5 text-left text-sm text-muted outline-none transition hover:border-brand-300 hover:bg-white focus-visible:ring-4 focus-visible:ring-brand-200 lg:max-w-2xl" aria-keyshortcuts="Control+K /">
+        <Search size={16} className="shrink-0" /><span className="flex-1 truncate">Find a patient, bill or page</span><kbd aria-hidden className="hidden rounded-md bg-white px-1.5 py-0.5 text-xs font-semibold ring-1 ring-line md:block">Ctrl K</kbd>
       </button>
       <div className="ml-auto flex shrink-0 items-center gap-1 sm:gap-2">
         <BranchSwitcher className="hidden md:flex" />
@@ -177,7 +178,7 @@ export default function Layout() {
           <div id="main" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 pl-px pr-1 pt-6 outline-none">
             <BranchSwitcher className="mb-4 md:hidden" />
             <ModuleNotice feature={featureOf(pathname)} />
-            {canOpen(pathname, can) ? <Outlet /> : <NoAccess />}
+            {canOpen(pathname, can) ? <Waiting at={pathname}><Outlet /></Waiting> : <NoAccess />}
           </div>
         </main>
       </div>

@@ -57,11 +57,11 @@ export default function Access({ personId, canEdit, onClose }: { personId: strin
           {data.overrides.length === 0 && !adding && <p className="rounded-xl bg-surface px-4 py-3 text-sm text-muted">None. This person has exactly what their {data.roles.length === 1 ? 'role gives' : 'roles give'} them.</p>}
           <ul className="space-y-2">
             {data.overrides.map((o) => (
-              <li key={o.id} className={clsx('flex items-start gap-3 rounded-xl border px-4 py-3 text-sm', o.active ? (o.effect === 'GRANT' ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50') : 'border-line bg-surface opacity-60')}>
+              <li key={o.id} className={clsx('flex items-start gap-3 rounded-xl border px-4 py-3 text-sm', o.active ? (o.effect === 'GRANT' ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50') : 'border-line bg-surface text-muted')}>
                 <span className={clsx('mt-0.5 rounded-md px-1.5 py-0.5 text-xs font-bold', o.effect === 'GRANT' ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white')}>{o.effect === 'GRANT' ? 'Given' : 'Taken away'}</span>
                 <div className="min-w-0 flex-1"><p className="font-semibold">{options.find((x) => x.value === o.permission)?.label ?? o.permission}</p><p className="text-xs text-muted">{o.reason}</p>
                   <p className="mt-0.5 flex items-center gap-1 text-xs text-muted"><Clock size={11} />{o.expiresAt ? `${o.active ? 'Until' : 'Ended'} ${fmtDate(o.expiresAt)}` : 'No end date'}</p></div>
-                {canEdit && <button onClick={() => remove(o)} className="rounded-md p-1 text-slate-400 hover:bg-white hover:text-red-600" aria-label="Remove exception"><Trash2 size={15} /></button>}
+                {canEdit && <button onClick={() => remove(o)} className="rounded-md p-1 text-muted hover:bg-white hover:text-red-600" aria-label="Remove exception"><Trash2 size={15} /></button>}
               </li>
             ))}
           </ul>

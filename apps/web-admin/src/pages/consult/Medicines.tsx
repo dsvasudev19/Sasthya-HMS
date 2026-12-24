@@ -91,7 +91,7 @@ export function AddMedicine({ onAdd, shortcuts, last, inputRef, taken }: { onAdd
       <div ref={box} className="flex items-center gap-2.5 rounded-xl border border-line bg-white px-3.5 transition focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100">
         <Pill size={16} className="shrink-0 text-muted" aria-hidden />
         <input ref={inputRef} role="combobox" aria-label="Add a medicine" aria-expanded={open} aria-controls={id} aria-activedescendant={open && picks[active] ? `${id}-${active}` : undefined} autoComplete="off" value={q} maxLength={120}
-          onChange={(e) => { setQ(e.target.value); setActive(0); setOpen(true) }} onFocus={() => { setActive(0); if (!taken.length) setOpen(true) }} onClick={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey} placeholder="Add a medicine: type its name, or choose a favourite" className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-400" />
+          onChange={(e) => { setQ(e.target.value); setActive(0); setOpen(true) }} onFocus={() => { setActive(0); if (!taken.length) setOpen(true) }} onClick={() => setOpen(true)} onBlur={() => setOpen(false)} onKeyDown={onKey} placeholder="Add a medicine: type its name, or choose a favourite" className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-500" />
         <kbd className="hidden shrink-0 rounded-md bg-surface px-1.5 py-0.5 text-xs text-muted ring-1 ring-line sm:block">Alt M</kbd>
       </div>
       <Floating anchor={box} open={open} onClose={close} minWidth={340} maxHeight={380}>

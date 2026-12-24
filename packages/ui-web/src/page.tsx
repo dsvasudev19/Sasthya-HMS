@@ -25,7 +25,7 @@ export function SearchBox({ value, onChange, placeholder, label, className, auto
   return (
     <div className={clsx('flex min-w-56 items-center gap-2 rounded-xl border border-line bg-white px-3.5 focus-within:border-brand-500 focus-within:ring-4 focus-within:ring-brand-100', className)}>
       <Search size={16} className="shrink-0 text-muted" aria-hidden />
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} autoFocus={autoFocus} className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-400" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} aria-label={label} autoFocus={autoFocus} className="w-full bg-transparent py-2.5 text-sm outline-none placeholder:text-slate-500" />
       {value && <button type="button" onClick={() => onChange('')} aria-label="Clear the search" className="rounded-md p-1 text-muted hover:text-ink"><X size={14} /></button>}
     </div>
   )

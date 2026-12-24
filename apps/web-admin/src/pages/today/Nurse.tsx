@@ -23,7 +23,7 @@ export default function NurseToday() {
               const next = lineFor(all, d.id)[0], inside = all.filter((v) => v.doctorId === d.id && v.status === 'IN_PROGRESS').sort((a, b) => (b.calledAt ?? '').localeCompare(a.calledAt ?? ''))[0]
               return (
                 <li key={d.id} className="flex items-center gap-3"><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold">{d.name}</span><span className="block text-xs text-muted">{inside ? `With token ${inside.tokenNo}` : 'Free'}{d.room ? `, ${d.room}` : ''}</span></span>
-                  {inside && <Button size="sm" variant="quiet" disabled={calling.isPending} onClick={() => calling.mutate({ id: inside.id })} aria-label={`Call token ${inside.tokenNo} for ${d.name} again`}>Again</Button>}
+                  {inside && <Button size="sm" variant="quiet" disabled={calling.isPending} onClick={() => calling.mutate({ id: inside.id })} >Again<span className="sr-only">: call token {inside.tokenNo} for {d.name}</span></Button>}
                   <Button size="sm" variant="ghost" disabled={!next || calling.isPending} onClick={() => calling.mutate({ next: d.id })} aria-label={next ? `Call token ${next.tokenNo} for ${d.name}` : `Nobody is waiting for ${d.name}`}><Megaphone size={14} /> {next ? `Token ${next.tokenNo}` : 'Nobody'}</Button></li>
               )
             })}</ul>

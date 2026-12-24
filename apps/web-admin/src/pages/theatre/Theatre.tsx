@@ -59,7 +59,7 @@ export default function Theatre() {
               {!list.length ? <p className="px-4 py-10 text-center text-sm text-muted">Free all day</p> : <ol className="divide-y divide-line">{list.map((s) => {
                 const off = s.status === 'CANCELLED' || s.status === 'POSTPONED', st = where(s), late = st === 'Late to start'
                 return (
-                  <li key={s.id}><Link to={`/theatre?surgery=${s.id}`} className={clsx('block px-4 py-3.5 text-sm outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-brand-200', off && 'opacity-60')}>
+                  <li key={s.id}><Link to={`/theatre?surgery=${s.id}`} className={clsx('block px-4 py-3.5 text-sm outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-brand-200', off && 'text-muted')}>
                     <span className="flex items-center gap-2"><span className="mr-auto text-base font-semibold tabular-nums">{fmtTime(s.scheduledStart)} to {fmtTime(s.scheduledEnd)}</span><Pill className={s.status === 'IN_PROGRESS' ? 'bg-brand-800 text-white' : late ? 'bg-amber-100 text-amber-900' : s.arrivedAt && !s.leftAt ? 'bg-sky-100 text-sky-800' : 'bg-surface text-muted ring-1 ring-line'}>{st}</Pill></span>
                     <span className="mt-1 block text-[15px] font-medium">{s.procedure}</span><span className="block text-muted">{s.patient.fullName}{s.bed ? `, ${s.bed}` : ', not admitted'} · {dr(s.surgeon)}</span>
                     {s.patient.allergies.length > 0 && !off && <span className="mt-1 flex items-center gap-1.5 text-xs font-semibold text-red-700"><AlertTriangle size={13} /> Allergic to {s.patient.allergies.join(', ')}</span>}
