@@ -442,7 +442,7 @@ export interface LabReportData {
   patient: { name: string; patientNo: string; gender?: string | null; dob?: Date | null };
   items: { testName: string; unit?: string | null; refRange?: string | null; rangeLabel?: string | null; resultText?: string | null; resultValue?: string | null; flag?: string | null; notes?: string | null; method?: string | null; amended?: boolean }[];
   /** Null until someone has verified the report: it then prints as provisional, with no name under it. */
-  issued: { version: number; at: Date; firstAt: Date; by: string | null; registrationNo?: string | null; verification: string } | null;
+  issued: { version: number; at: Date; firstAt: Date; firstBy?: string | null; by: string | null; registrationNo?: string | null; verification: string } | null;
   enteredBy: string[];
   /** Every reissue, oldest first, with what each value was before. */
   amendments: { version: number; at: Date; reason: string; by: string | null; changes: { testName: string; from: string; to: string }[] }[];
@@ -568,6 +568,7 @@ export function labReportPdf(d: LabReportData): Promise<Buffer> {
     if (d.amendments.length) {
       py += 6;
       para("PREVIOUS VALUES", { font: "Helvetica-Bold", size: 8, color: "#991b1b" });
+      if (d.issued) para(`Version 1, ${date(d.issued.firstAt)}, released by ${d.issued.firstBy ?? "a person not recorded"}.`);
       for (const a of d.amendments) {
         para(`Version ${a.version}, ${date(a.at)}${a.by ? `, by ${a.by}` : ""}. Reason: ${a.reason}`);
         for (const c of a.changes) para(`   ${c.testName}: was ${c.from}, corrected to ${c.to}`);

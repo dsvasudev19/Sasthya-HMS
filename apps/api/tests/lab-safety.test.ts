@@ -375,7 +375,7 @@ describe("amending a released report", () => {
     assert.equal((await amend(path, {})).status, 409, "nothing is released yet");
     await call(path, "POST", `/lab/orders/${o.id}/release`, {});
     const v1 = await report(rec, o.id);
-    assert.match(v1.text, /Verified by Path Priya/); assert.match(v1.text, /TEST-REG-77/); assert.doesNotMatch(v1.text, /PROVISIONAL|On Duty|MBBS|Amended/); assert.match(v1.text, /entered by: Tech Tara/);
+    assert.match(v1.text, /Verified by Path Priya/); assert.match(v1.text, /TEST-REG-77/); assert.doesNotMatch(v1.text, /PROVISIONAL|On Duty|MBBS|Amended/); assert.match(v1.text, /entered by: Tech Tara/); assert.match(v1.text, /Dr\. labs/);
 
     assert.equal((await save(tech, o, [{ itemId: item, resultValue: 9, expectedRevision: 1, reason: "Wrong tube read" }])).status, 409, "a released result is not edited in place");
     assert.equal((await amend(tech, {})).status, 403);
@@ -394,7 +394,7 @@ describe("amending a released report", () => {
     const v2 = (await report(rec, o.id)).text;
     assert.match(v2, /Amended report, version 2, on \d\d \w+ \d{4}\. Reason: Wrong tube read/);
     assert.match(v2, new RegExp(`Haemoglobin: was 13 g/dL, corrected to ${value} g/dL \\(LOW\\)`));
-    assert.match(v2, new RegExp(`Amended by Path P`));
+    assert.match(v2, /Amended by Path P/); assert.match(v2, /Version 1, [^.]*released by Path Priya/);
 
     const [a] = await alertsOf(o, doc, "open");
     assert.equal(a!.kind, "CHANGED"); assert.equal(a!.previous!.value, "13 g/dL"); assert.equal(a!.mine, true);
