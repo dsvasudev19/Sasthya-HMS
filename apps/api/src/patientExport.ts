@@ -14,7 +14,7 @@ export const PATIENT_TABLES = {
   messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
   imaging_orders: "Scan orders", imaging_reports: "Scan reports, every version", imaging_alerts: "Critical finding alerts", imaging_form_f: "Form F particulars", imaging_files: "Scan images (list)",
   diagnoses: "Diagnoses", procedures_done: "Procedures", record_files: "Case files", record_file_items: "Case file checklist", record_deficiencies: "Missing from case files", record_movements: "Case file movements", record_amendments: "Late additions to records", record_releases: "Copies of records given out",
-  mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register",
+  mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register", register_changes: "Corrections in the registers",
   audit_logs: "Audit trail",
   // What the ids in the sheets above stand for.
   staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", imaging_studies: "Scan list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers",
