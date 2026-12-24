@@ -77,7 +77,8 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "appointments:override_slot", group: "Appointments", label: "Book outside a doctor's schedule" },
   { key: "clinical:read", group: "Clinical", label: "Read consultations and notes" },
   { key: "clinical:write", group: "Clinical", label: "Write consultations and prescriptions" },
-  { key: "vitals:write", group: "Clinical", label: "Record vitals" },
+  { key: "vitals:write", group: "Clinical", label: "Record vitals and allergies" },
+  { key: "clinical:safety", group: "Clinical", label: "Enter and review medicine interaction rules" },
   { key: "documents:read", group: "Documents", label: "View patient documents and the full history" },
   { key: "documents:write", group: "Documents", label: "Upload, scan and hide documents" },
   { key: "tele:conduct", group: "Clinical", label: "Run video consultations" },
@@ -145,7 +146,7 @@ export interface RoleDef { key: string; name: string; description: string; permi
 export const DEFAULT_ROLES: RoleDef[] = [
   { key: "OWNER", name: "Organization admin", description: "Controls the whole organisation: roles, permissions, access policies, plan and every feature", permissions: ["*"] },
   { key: "ADMIN", name: "Admin", description: "Runs the hospital day to day", permissions: ALL_PERMISSIONS.filter((p) => !OWNER_ONLY.includes(p)) },
-  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "ot:read", "ot:write", "ipd:read", "ipd:write", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
+  { key: "DOCTOR", name: "Doctor", description: "Consults, prescribes and orders tests", permissions: ["er:read", "er:write", "ot:read", "ot:write", "ipd:read", "ipd:write", "patients:read", "appointments:read", "appointments:write", "cards:read", "clinical:read", "clinical:write", "clinical:safety", "vitals:write", "pharmacy:read", "lab:read", "lab:order", "documents:read", "documents:write", "tele:conduct", "abdm:write"] },
   { key: "NURSE", name: "Nurse", description: "Vitals and the clinical record", permissions: ["er:read", "er:write", "ot:read", "ipd:read", "ipd:write", "patients:read", "appointments:read", "cards:read", "clinical:read", "vitals:write", "pharmacy:read", "lab:read", "documents:read", "documents:write"] },
   { key: "RECEPTIONIST", name: "Reception", description: "Registration, appointments, health cards and bills", permissions: ["er:read", "er:write", "insurance:read", "insurance:write", "ipd:read", "ipd:write", "patients:read", "patients:write", "appointments:read", "appointments:write", "cards:read", "cards:write", "billing:read", "billing:write", "lab:read", "messages:read", "messages:write", "documents:read", "documents:write"] },
   { key: "PHARMACIST", name: "Pharmacist", description: "Runs the pharmacy and its counter", permissions: ["patients:read", "pharmacy:read", "pharmacy:write", "pharmacy:pos", "pharmacy:purchase", "pharmacy:returns", "pharmacy:transfer", "pharmacy:reports"] },

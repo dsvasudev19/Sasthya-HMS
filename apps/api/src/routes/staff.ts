@@ -62,15 +62,18 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   // ── patients ──
+  // The front desk and the pharmacy see who the patient is and what they are allergic to; conditions and notes need the clinical record.
+  const visibleTo = <T extends { chronicConditions: string[]; clinicalNotes: string | null }>(req: Parameters<typeof hasPermission>[0], p: T) => (hasPermission(req, "clinical:read") ? p : (({ chronicConditions: _c, clinicalNotes: _n, ...rest }) => rest)(p));
   app.get("/patients", { preHandler: staffGuard("patients:read") }, async (req) => {
     const { q } = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
-    return withTenant(db, staff(req).tid, (tx) =>
+    const rows = await withTenant(db, staff(req).tid, (tx) =>
       tx.patient.findMany({
         where: q ? { OR: [{ fullName: { contains: q, mode: "insensitive" } }, { phone: { contains: q } }, { patientNo: { contains: q, mode: "insensitive" } }] } : {},
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
     );
+    return rows.map((p) => visibleTo(req, p));
   });
 
   // Everything the front desk and doctor need about one patient.
@@ -86,14 +89,14 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
         tx.invoice.findMany({ where: { patientId: id }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true } }),
       ]);
       const owed = invoices.filter((i) => i.status === "UNPAID" || i.status === "PARTIAL").reduce((a, i) => a + i.totalPaise - i.paidPaise, 0);
-      return { ...p, coverage, appointments, invoices, outstandingPaise: owed };
+      return { ...visibleTo(req, p), coverage, appointments, invoices, outstandingPaise: owed };
     });
   });
 
   app.patch("/patients/:id", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = patientPatchInput.parse(req.body);
-    return withTenant(db, staff(req).tid, (tx) => tx.patient.update({ where: { id }, data: input }));
+    return visibleTo(req, await withTenant(db, staff(req).tid, (tx) => tx.patient.update({ where: { id }, data: input })));
   });
 
   app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {

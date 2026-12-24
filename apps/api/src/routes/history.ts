@@ -5,6 +5,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { recordAbha } from "../abha";
 import { hasPermission } from "../authz";
 import { staff, staffGuard } from "../guards";
+import { setAllergies } from "../safety";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -53,7 +54,7 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
 
     const p = data.patient;
     return {
-      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
+      patient: { id: p.id, fullName: p.fullName, patientNo: p.patientNo, gender: p.gender, dateOfBirth: p.dateOfBirth, phone: p.phone, bloodGroup: p.bloodGroup, allergies: p.allergies, allergyStatus: p.allergyStatus, chronicConditions: p.chronicConditions, clinicalNotes: p.clinicalNotes, abhaNumber: p.abhaNumber, abhaAddress: p.abhaAddress, abhaStatus: p.abhaStatus, abhaCapturedAt: p.abhaCapturedAt },
       events, vitals,
       counts: { visits: data.consultations.filter((c) => c.completedAt).length, labs: data.labs.length, documents: data.docs.length },
     };
@@ -61,12 +62,15 @@ export default async function historyRoutes(app: FastifyInstance, { db }: { db: 
 
   app.put("/patients/:id/clinical-profile", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const { abhaNumber, abhaAddress, ...profile } = clinicalProfileInput.parse(req.body);
+    const { allergies, abhaNumber, abhaAddress, ...input } = clinicalProfileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      if (!(await tx.patient.findUnique({ where: { id } }))) throw httpError(404, "Patient not found");
+      const current = await tx.patient.findUnique({ where: { id }, select: { allergyStatus: true } });
+      if (!current) throw httpError(404, "Patient not found");
+      // An empty list from this form means nothing is listed. It is not someone confirming that there are none.
+      if (allergies) await setAllergies(tx, { tenantId, patientId: id, by: staff(req).sub, status: current.allergyStatus === "NONE_KNOWN" ? "NONE_KNOWN" : "NOT_RECORDED", entries: allergies.map((text) => ({ text })) });
       await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, abhaNumber, abhaAddress, source: "clinical_profile" });
-      const p = await tx.patient.update({ where: { id }, data: profile, select: { id: true, bloodGroup: true, allergies: true, chronicConditions: true, clinicalNotes: true, abhaNumber: true, abhaAddress: true, abhaStatus: true, abhaCapturedAt: true } });
+      const p = await tx.patient.update({ where: { id }, data: input, select: { id: true, bloodGroup: true, allergies: true, allergyStatus: true, chronicConditions: true, clinicalNotes: true, abhaNumber: true, abhaAddress: true, abhaStatus: true, abhaCapturedAt: true } });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "clinical_profile.update", entity: "patient", entityId: id } });
       return p;
     });

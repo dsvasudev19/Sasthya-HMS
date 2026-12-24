@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, testStore, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, patientToken, staffToken, testStore, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -129,7 +129,7 @@ describe("clinical history and prescriptions", () => {
   });
 
   it("prints a digital prescription, signs it with a verifiable code, and freezes it", async () => {
-    const p = await newPatient("Rx Patient", patientPhone);
+    const p = await noKnownAllergies(T, await newPatient("Rx Patient", patientPhone));
     const a = await visit(p.id);
     await call(rec, "PATCH", `/appointments/${a}`, { status: "CHECKED_IN" });
     const saved = (await call(doc, "PUT", `/appointments/${a}/consultation`, { complaints: "Cough", diagnosis: "Bronchitis", advice: "Steam inhalation", items: [{ name: "Azithromycin", dose: "500 mg", frequency: "Once a day", durationDays: 3, quantity: 3 }] })).body;

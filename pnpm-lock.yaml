@@ -145,6 +145,9 @@ importers:
       '@hms/billing-core':
         specifier: workspace:*
         version: link:../../packages/billing-core
+      '@hms/clinical-safety':
+        specifier: workspace:*
+        version: link:../../packages/clinical-safety
       '@hms/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -447,6 +450,18 @@ importers:
         version: 7.0.2
 
   packages/billing-core:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.43
+        version: 20.19.43
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+
+  packages/clinical-safety:
     devDependencies:
       '@types/node':
         specifier: ^20.19.43

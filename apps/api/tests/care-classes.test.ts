@@ -37,6 +37,6 @@ describe("what a plan or an unpaid invoice may block", () => {
     // These depend on whether the patient is already in the hospital's care; tests/continuity.test.ts proves both answers.
     assert.deepEqual(list((r) => typeof r.care === "function"), ["PATCH /appointments/:id", "POST /appointments/:id/lab-orders", "POST /ipd/admissions", "POST /lab/orders", "POST /ot/surgeries", "POST /patients", "POST /patients/:id/advances", "POST /patients/:id/documents", "POST /pharmacy/dispense", "POST /pos/sales"]);
     // Nothing that hospital staff do may claim to be outside the gates.
-    assert.deepEqual(list((r) => r.care === "open" && !/^\/(auth|platform|patient|public|webhooks)\//.test(r.url)), ["POST /abdm/v1.0/care-contexts/discover", "POST /signup"]);
+    assert.deepEqual(list((r) => r.care === "open" && !/^\/(auth|platform|patient|public|webhooks)\//.test(r.url)), ["POST /signup"]);
   });
 });

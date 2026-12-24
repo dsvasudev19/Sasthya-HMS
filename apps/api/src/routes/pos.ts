@@ -11,6 +11,7 @@ import { featureGate } from "../gates";
 import { istDay } from "../billing";
 import { staff, staffGuard, todayIst } from "../guards";
 import { addDays, allocateFefo, restock, startOfToday, stockTotals } from "../stock";
+import { checkSale } from "../safety";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -83,6 +84,7 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
         if (!input.patientId) throw httpError(400, "A prescription sale needs the patient");
         const c = await tx.consultation.findFirst({ where: { id: input.consultationId, patientId: input.patientId } });
         if (!c) throw httpError(404, "Prescription not found for this patient");
+        if (!c.completedAt) throw httpError(409, "The doctor has not signed this prescription yet");
         if (await tx.dispense.findFirst({ where: { consultationId: c.id } })) throw httpError(409, "This prescription was already dispensed");
       }
       const want = new Map<string, number>();
@@ -99,6 +101,8 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
       if (paid > total) throw httpError(400, "Payments add up to more than the total");
       if (paid < total && !input.patientId) throw httpError(400, `Collect the full ${(total / 100).toFixed(2)} from a walk-in customer`);
 
+      const safety = await checkSale(tx, { patientId: input.patientId, consultationId: input.consultationId, medicines: meds, acknowledgements: input.acknowledgements });
+
       const picks = [];
       for (const m of meds) picks.push(...(await allocateFefo(tx, { branchId, medicine: m, qty: want.get(m.id)! })));
       const invoice = await createInvoice(tx, {
@@ -107,10 +111,11 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
         lines: meds.map((m) => ({ kind: "MEDICINE" as const, description: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, quantity: want.get(m.id)!, unitPaise: m.pricePaise, gstPercent: m.gstPercent })),
       });
       const sale = await tx.dispense.create({
-        data: { tenantId, branchId, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone, consultationId: input.consultationId, invoiceId: invoice.id, shiftId: shift.id, createdBy: staff(req).sub },
+        data: { tenantId, branchId, patientId: input.patientId, customerName: input.customerName, customerPhone: input.customerPhone, consultationId: input.consultationId, invoiceId: invoice.id, shiftId: shift.id, safetyCheck: safety.safetyCheck, createdBy: staff(req).sub },
       });
       await tx.dispenseLine.createMany({ data: picks.map((p) => ({ tenantId, dispenseId: sale.id, medicineId: p.medicineId, batchId: p.batchId, qty: p.qty, unitPaise: p.unitPaise, amountPaise: p.qty * p.unitPaise })) });
       await tx.stockMovement.createMany({ data: picks.map((p) => ({ tenantId, branchId, medicineId: p.medicineId, batchId: p.batchId, type: "DISPENSE" as const, qty: -p.qty, refType: "dispense", refId: sale.id, createdBy: staff(req).sub })) });
+      await safety.keep({ tenantId, dispenseId: sale.id, by: staff(req).sub });
       return { saleId: sale.id, invoice, changePaise: 0 };
     });
     return reply.code(201).send(out);

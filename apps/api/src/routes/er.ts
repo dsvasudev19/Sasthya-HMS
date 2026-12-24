@@ -23,7 +23,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
   app.get("/er/board", read, async (req) => {
     const start = new Date(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) + "T00:00:00+05:30");
     const { active, today } = await withTenant(db, staff(req).tid, async (tx) => ({
-      active: await tx.erVisit.findMany({ where: { ...inScope(req), status: { in: ["WAITING", "IN_TREATMENT", "OBSERVATION"] } }, include: { patient: { select: { id: true, patientNo: true, allergies: true } } }, orderBy: [{ triage: "asc" }, { arrivedAt: "asc" }] }),
+      active: await tx.erVisit.findMany({ where: { ...inScope(req), status: { in: ["WAITING", "IN_TREATMENT", "OBSERVATION"] } }, include: { patient: { select: { id: true, patientNo: true, allergies: true, allergyStatus: true } } }, orderBy: [{ triage: "asc" }, { arrivedAt: "asc" }] }),
       today: await tx.erVisit.findMany({ where: { ...inScope(req), arrivedAt: { gte: start } }, select: { triage: true, arrivedAt: true, seenAt: true, status: true } }),
     }));
     const who = await names(active.map((a) => a.doctorId));

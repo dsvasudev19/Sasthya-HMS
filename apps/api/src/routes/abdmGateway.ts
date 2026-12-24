@@ -74,7 +74,7 @@ export default async function abdmGatewayRoutes(app: FastifyInstance, { db, gate
   };
 
   app.post("/abdm/v0.5/care-contexts/discover", {
-    config: { rateLimit: { max: 300, timeWindow: "1 minute" } },
+    config: { care: "open", rateLimit: { max: 300, timeWindow: "1 minute" } },
     // Who is asking comes first, before the body is looked at or anything is read.
     onRequest: async (req, reply) => { if (!(await isFromGateway(gateway, req.headers.authorization))) return reply.code(401).send({ error: "Unauthorized" }); },
   }, async (req, reply) => {

@@ -1,16 +1,17 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { consultationInput, vitalsSchema, labOrderInput } from "@hms/contracts";
+import { consultationCompleteInput, consultationInput, vitalsSchema, labOrderInput } from "@hms/contracts";
 import { randomBytes } from "node:crypto";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { visitOrderCare } from "../care";
 import { createLabOrder } from "../lab";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
+import { requireAnswers, runCheck, snapshot } from "../safety";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const consultInclude = { items: true, labOrders: { include: { items: true, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
+const consultInclude = { items: true, overrides: { where: { stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } }, labOrders: { include: { items: true, invoice: { select: { id: true, invoiceNo: true, status: true } } } } } as const;
 
 async function loadAppointment(tx: TenantTx, id: string, branchIds: string[]) {
   const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true } } } });
@@ -23,6 +24,9 @@ function assertEditable(status: string, completedAt: Date | null | undefined) {
   if (!["CHECKED_IN", "IN_PROGRESS"].includes(status)) throw httpError(409, "The patient must be checked in");
   if (completedAt) throw httpError(409, "This consultation is already completed");
 }
+
+/** Holds the consultation still, so that the lines being checked are the lines being signed. */
+const lockConsultation = (tx: TenantTx, appointmentId: string) => tx.$queryRaw`SELECT id FROM hms.consultations WHERE appointment_id = ${appointmentId}::uuid FOR UPDATE`;
 
 async function ensureConsultation(tx: TenantTx, tenantId: string, a: { id: string; patientId: string; status: string }, doctorId?: string) {
   const existing = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: a.id } } });
@@ -50,6 +54,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
+      await lockConsultation(tx, id);
       const current = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
       assertEditable(appt.status, current?.completedAt);
       const c = current ?? (await ensureConsultation(tx, tenantId, appt, staff(req).sub));
@@ -91,18 +96,28 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
 
   app.post("/appointments/:id/consultation/complete", { config: { care: "always" }, preHandler: staffGuard("clinical:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
+    const { overrides } = consultationCompleteInput.parse(req.body ?? {});
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
+      await loadAppointment(tx, id, req.access!.branchIds);
+      await lockConsultation(tx, id);
       const appt = await loadAppointment(tx, id, req.access!.branchIds);
-      const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
+      const c = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } }, include: { items: { include: { medicine: true } } } });
       if (!c) throw httpError(400, "Record the consultation first");
       assertEditable(appt.status, c.completedAt);
       if (!c.diagnosis?.trim()) throw httpError(400, "Add a diagnosis before completing the visit");
+      // The prescription is compared with what is on record now, whatever the screen showed earlier. No answer to an alert, no signature.
+      const safety = await runCheck(tx, { stage: "PRESCRIBE", patientId: appt.patientId, consultationId: c.id, lines: c.items });
+      const answered = requireAnswers(safety, overrides, "sign");
+      if (answered.length) {
+        await tx.safetyOverride.createMany({ data: answered.map((r) => ({ ...r, tenantId, stage: "PRESCRIBE", patientId: appt.patientId, consultationId: c.id, createdBy: staff(req).sub })) });
+        await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "safety.prescribe_override", entity: "consultation", entityId: c.id, meta: { alerts: answered.length, stops: answered.filter((r) => r.level === "STOP").length } } });
+      }
       // Signing off numbers the prescription and gives it a code anyone can verify. After this the record cannot be edited.
       const year = new Date().getFullYear();
       const branch = req.access!.allowed.find((b) => b.id === appt.branchId)!;
       const rxNo = `RX-${branch.code}-${year}-${String(await nextSeq(tx, tenantId, `rx:${year}`)).padStart(5, "0")}`;
-      await tx.consultation.update({ where: { id: c.id }, data: { completedAt: new Date(), rxNo, rxCode: randomBytes(6).toString("hex").toUpperCase() } });
+      await tx.consultation.update({ where: { id: c.id }, data: { completedAt: new Date(), safetyCheck: snapshot(safety), rxNo, rxCode: randomBytes(6).toString("hex").toUpperCase() } });
       await tx.appointment.update({ where: { id }, data: { status: "COMPLETED" } });
       return tx.consultation.findUniqueOrThrow({ where: { id: c.id }, include: consultInclude });
     });

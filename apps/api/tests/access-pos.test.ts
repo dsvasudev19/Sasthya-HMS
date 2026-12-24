@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { clearTenantCache } from "../src/gates";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -158,7 +158,7 @@ describe("branches and doctors", () => {
 });
 
 describe("pharmacy POS", () => {
-  const med = async (name: string, price = 1000, extra: object = {}) => (await call(pharm, "POST", "/medicines", { name, strength: "10 mg", pricePaise: price, reorderLevel: 5, ...extra })).body as { id: string };
+  const med = async (name: string, price = 1000, extra: object = {}) => (await call(pharm, "POST", "/medicines", { name, genericName: "Paracetamol", strength: "10 mg", pricePaise: price, reorderLevel: 5, ...extra })).body as { id: string };
   const receive = (medicineId: string, batchNo: string, expiryDate: string, qty: number) => call(pharm, "POST", "/pharmacy/receipts", { medicineId, batchNo, expiryDate, qty });
   let shiftId = "";
 
@@ -176,7 +176,7 @@ describe("pharmacy POS", () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.invoice.totalPaise, 3000);
     assert.equal(r.body.invoice.status, "PAID");
-    const part = (await call(rec, "POST", "/patients", { fullName: "Part Payer", phone: newPhone() })).body;
+    const part = await noKnownAllergies(T, (await call(rec, "POST", "/patients", { fullName: "Part Payer", phone: newPhone() })).body);
     const short = await call(pharm, "POST", "/pos/sales", { patientId: part.id, items: [{ medicineId: m.id, qty: 1 }], payments: [{ method: "CASH", amountPaise: 400 }] });
     assert.equal(short.status, 201, JSON.stringify(short.body));
     assert.equal(short.body.invoice.status, "PARTIAL", "a part payment leaves a balance");
@@ -345,9 +345,9 @@ describe("pack sizes, bulk import and customer credit", () => {
   });
 
   it("lets a registered customer buy on credit and settles their account oldest bill first", async () => {
-    const m = (await call(pharm, "POST", "/medicines", { name: "Credit Tab", pricePaise: 10_000, reorderLevel: 1 })).body as { id: string };
+    const m = (await call(pharm, "POST", "/medicines", { name: "Credit Tab", genericName: "Paracetamol", pricePaise: 10_000, reorderLevel: 1 })).body as { id: string };
     await call(pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "CR1", expiryDate: day(300), qty: 20 });
-    const cust = (await call(owner, "POST", "/patients", { fullName: "Credit Customer", phone: newPhone() })).body;
+    const cust = await noKnownAllergies(T, (await call(owner, "POST", "/patients", { fullName: "Credit Customer", phone: newPhone() })).body);
     await call(pharm, "POST", "/pos/shifts/open", { openingCashPaise: 0 }).catch(() => undefined);
     const sale = (qty: number, pay: number) => call(pharm, "POST", "/pos/sales", { patientId: cust.id, items: [{ medicineId: m.id, qty }], payments: pay ? [{ method: "CASH", amountPaise: pay }] : [] });
     assert.equal((await sale(2, 0)).status, 201);

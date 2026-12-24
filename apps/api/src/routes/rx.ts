@@ -13,7 +13,7 @@ const publicUrl = () => (process.env["PUBLIC_WEB_URL"] ?? "http://localhost:5173
 export async function buildPrescription(db: PrismaClient, tenantId: string, tx: TenantTx, consultationId: string, opts: { completedOnly: boolean }): Promise<{ bytes: Buffer; name: string }> {
   const c = await tx.consultation.findFirst({
     where: { id: consultationId, ...(opts.completedOnly ? { completedAt: { not: null } } : {}) },
-    include: { items: true, patient: true, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true, address: true, phone: true } } } } },
+    include: { items: true, overrides: { where: { stage: "PRESCRIBE" }, orderBy: { createdAt: "asc" } }, patient: true, appointment: { select: { channel: true, scheduledAt: true, branch: { select: { name: true, address: true, phone: true } } } } },
   });
   if (!c) throw httpError(404, "Prescription not found");
   const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -25,10 +25,15 @@ export async function buildPrescription(db: PrismaClient, tenantId: string, tx: 
   const age = dob ? Math.floor((Date.now() - dob.getTime()) / (365.25 * 86_400_000)) : null;
   const signed = !!c.completedAt && !!c.rxCode;
   const qrPng = signed ? await QRCode.toBuffer(`${publicUrl()}/verify/${tenantId}/${c.rxCode}`, { margin: 0, width: 160 }) : undefined;
+  // A signed prescription shows the allergies it was signed against; anything recorded since is added in its own line, never slipped in.
+  const at = c.safetyCheck as { allergyStatus: string; allergies: { text: string }[] } | null;
+  const then = at ? at.allergies.map((a) => a.text) : c.patient.allergies;
+  const since = at ? c.patient.allergies.filter((a) => !then.some((t) => t.toLowerCase() === a.toLowerCase())) : [];
   const bytes = await prescriptionPdf({
     hospital: { name: profile.legalName || tenant.name, branch: c.appointment.branch.name, address: profile.address || c.appointment.branch.address, phone: profile.phone || c.appointment.branch.phone },
     doctor: identity ? { name: `Dr ${(dp?.displayName ?? identity.fullName ?? "").replace(/^Dr\.?\s+/i, "")}`, specialty: dp?.specialty, qualification: dp?.qualification, registrationNo: dp?.registrationNo } : null,
-    patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: c.patient.allergies, bloodGroup: c.patient.bloodGroup },
+    patient: { fullName: c.patient.fullName, patientNo: c.patient.patientNo, phone: c.patient.phone, gender: c.patient.gender, ageYears: age, allergies: then, allergyStatus: at?.allergyStatus ?? c.patient.allergyStatus, since, bloodGroup: c.patient.bloodGroup },
+    safetyNotes: c.overrides.map((o) => ({ title: o.title, reason: o.reason })),
     date: c.completedAt ?? c.appointment.scheduledAt, rxNo: c.rxNo, signed, channel: c.appointment.channel, vitals: (c.vitals as Record<string, number> | null) ?? null,
     complaints: c.complaints, diagnosis: c.diagnosis, advice: c.advice, followUpOn: c.followUpOn, items: c.items, qrPng, verifyCode: c.rxCode,
   });

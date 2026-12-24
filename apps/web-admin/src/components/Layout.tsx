@@ -54,7 +54,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
       { to: '/exports', label: 'Exports', icon: <Download size={18} />, perm: ['exports:read'], feature: 'reports' },
       { to: '/security', label: 'Security', icon: <Lock size={18} />, perm: ['patients:read'] },
       { to: '/audit', label: 'Audit trail', icon: <Shield size={18} />, perm: ['audit:read'] },
-      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, perm: ['team:manage', 'policies:manage', 'branches:manage', 'doctors:manage', 'settings:write'] },
+      { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, perm: ['team:manage', 'policies:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety'] },
       { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, perm: ['messages:read'], feature: 'messaging' },
       { to: '/consultations', label: 'Tele-consultations', icon: <Video size={18} />, perm: ['appointments:read'], feature: 'tele' },
       { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} />, perm: ['cards:read'] },

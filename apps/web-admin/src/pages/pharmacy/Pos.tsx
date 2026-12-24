@@ -4,13 +4,16 @@ import { Banknote, CreditCard, History, LayoutGrid, List, Minus, PauseCircle, Pe
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import { AllergyLine } from '../../components/Safety'
 import SaleReceipt from '../../components/SaleReceipt'
+import { SaleSafetyPanel, useSaleSafety } from '../../components/SaleSafety'
 import PatientSearch from '../../components/PatientSearch'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, printPdf } from '../../lib/api'
 import { useScanner } from '../../lib/scan'
 import { fmtDate, rupees } from '../../lib/format'
+import { alertsIn } from '../../lib/safety'
 import type { Medicine, PatientRow, PendingRx } from '../../lib/types'
 import { medName, stockText } from './shared'
 
@@ -57,7 +60,7 @@ export function ShiftModal({ mode, state, onClose }: { mode: 'open' | 'close'; s
 interface Line { m: Medicine; qty: number; /** sold by the whole pack (strip) rather than loose units */ pack?: boolean }
 const stepOf = (l: Line) => (l.pack ? l.m.packSize : 1)
 interface PayRow { method: 'CASH' | 'UPI' | 'CARD'; amount: string; reference: string }
-interface Held { id: string; at: number; lines: Line[]; patient: PatientRow | null; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES' }
+interface Held { id: string; at: number; lines: Line[]; patient: PatientRow | null; name: string; phone: string; discount: string; discountMode: 'PERCENT' | 'RUPEES'; rxId?: string | null; prescriber?: string }
 const HELD = 'hms.pos.held'
 const loadHeld = (): Held[] => { try { return JSON.parse(localStorage.getItem(HELD) ?? '[]') } catch { return [] } }
 const saveHeld = (h: Held[]) => { try { localStorage.setItem(HELD, JSON.stringify(h)) } catch { /* private mode */ } }
@@ -178,18 +181,18 @@ export default function Pos() {
     if (id && rxs.data) { const rx = rxs.data.find((r) => r.id === id); if (rx) { loadRx(rx); setParams({}, { replace: true }) } }
   }, [params, rxs.data, loadRx, setParams])
 
-  const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setRxId(null); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null) }
+  const reset = () => { setLines([]); setPatient(null); setName(''); setPhone(''); setPrescriber(''); setRxId(null); setDiscount(''); setPays([{ method: 'CASH', amount: '', reference: '' }]); setNotice(null); safety.clear() }
   const holdRef = useRef<() => void>(() => undefined)
   const hold = () => {
     if (!lines.length) return
-    const next = [{ id: crypto.randomUUID(), at: Date.now(), lines, patient, name, phone, discount, discountMode }, ...held].slice(0, 10)
+    const next = [{ id: crypto.randomUUID(), at: Date.now(), lines, patient, name, phone, discount, discountMode, rxId, prescriber }, ...held].slice(0, 10)
     setHeld(next); saveHeld(next); reset()
   }
   holdRef.current = hold
   const resume = (h: Held) => {
     const rest = held.filter((x) => x.id !== h.id)
     setHeld(rest); saveHeld(rest)
-    setLines(h.lines); setPatient(h.patient); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode)
+    setLines(h.lines); setPatient(h.patient); setName(h.name); setPhone(h.phone); setDiscount(h.discount); setDiscountMode(h.discountMode); setRxId(h.rxId ?? null); setPrescriber(h.prescriber ?? '')
   }
 
   const sale = useMutation({
@@ -209,7 +212,7 @@ export default function Pos() {
           patientId: patient?.id, customerName: patient ? undefined : name || undefined, customerPhone: patient ? undefined : phone || undefined, consultationId: rxId ?? undefined, prescriber: prescriber || undefined,
           items: lines.map((l) => ({ medicineId: l.m.id, qty: l.qty })),
           ...(discountMode === 'PERCENT' ? { discountPercent: Number(discount || 0) } : { discountPaise: discountPaise }),
-          payments,
+          payments, acknowledgements: safety.acknowledgements,
         }),
       })
     },
@@ -221,8 +224,10 @@ export default function Pos() {
     },
   })
 
+  const safety = useSaleSafety({ patientId: patient?.id, consultationId: rxId ?? undefined, medicineIds: lines.map((l) => l.m.id), sale })
+
   const covered = recorded >= total
-  const canCharge = lines.length > 0 && !overStock && !needsRx && (walkIn ? covered : entered <= total + change)
+  const canCharge = lines.length > 0 && !overStock && !needsRx && safety.ready && (walkIn ? covered : entered <= total + change)
   const setPay = (i: number, p: Partial<PayRow>) => setPays((ps) => ps.map((x, j) => (j === i ? { ...x, ...p } : x)))
   const fillRest = (i: number) => { const others = pays.reduce((s, p, j) => (j === i ? s : s + Math.round(Number(p.amount || 0) * 100)), 0); setPay(i, { amount: String(Math.max(0, total - others) / 100) }) }
 
@@ -306,6 +311,8 @@ export default function Pos() {
               {rxs.data?.map((r) => (
                 <div key={r.id} className="rounded-2xl p-4 ring-1 ring-line">
                   <div className="flex items-start justify-between gap-3"><div><p className="font-semibold">{r.patient.fullName} <span className="text-xs font-normal text-muted">{r.patient.patientNo}</span></p><p className="text-xs text-muted">{r.doctor?.fullName ? `Dr ${r.doctor.fullName.replace(/^Dr\.?\s+/i, '')} · ` : ''}{new Date(r.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p></div><Button className="!py-2" onClick={() => loadRx(r)}>Load into cart</Button></div>
+                  <AllergyLine className="mt-2 text-xs" status={r.allergy.status} allergies={r.allergy.allergies.map((x) => x.text)} />
+                  {r.prescriber.map((x) => <p key={x.key} className="mt-1 text-xs text-amber-800">{x.title}.{x.reason ? ` Doctor's reason: “${x.reason}”` : ' Checked by the doctor.'}</p>)}
                   <ul className="mt-2 space-y-0.5 text-sm text-muted">{r.items.map((i) => <li key={i.id ?? i.name}>{i.name} × {i.quantity}</li>)}</ul>
                 </div>
               ))}
@@ -357,6 +364,8 @@ export default function Pos() {
 
           {lines.some((l) => l.m.scheduleDrug) && !rxId && <input className={clsx(inputCls, needsRx && 'border-red-300')} placeholder="Prescriber's name (required for Schedule H drugs)" value={prescriber} onChange={(e) => setPrescriber(e.target.value)} />}
 
+          {lines.length > 0 && <SaleSafetyPanel safety={safety} />}
+
           {lines.length > 0 && (
             <>
               <div className="flex items-center gap-2">
@@ -400,10 +409,10 @@ export default function Pos() {
           )}
         </div>
 
-        {sale.error && <p className="mt-2 text-sm text-red-600">{(sale.error as Error).message}</p>}
+        {sale.error && !alertsIn(sale.error) && <p className="mt-2 text-sm text-red-600">{(sale.error as Error).message}</p>}
         {overStock && <p className="mt-2 text-sm text-red-600">Only {overStock.m.onHand} of {medName(overStock.m)} in stock.</p>}
         <Button ref={chargeRef} className="mt-3 w-full !py-4 text-base" disabled={!canCharge || sale.isPending} onClick={() => sale.mutate()}>
-          {sale.isPending ? 'Saving…' : lines.length === 0 ? 'Add items to charge' : needsRx ? 'Enter the prescriber' : `Charge ${rupees(total)}`}
+          {sale.isPending ? 'Saving…' : lines.length === 0 ? 'Add items to charge' : needsRx ? 'Enter the prescriber' : !safety.ready ? 'Answer the safety alerts' : `Charge ${rupees(total)}`}
         </Button>
       </section>
       <div className="hidden gap-4 text-[11px] text-muted xl:col-span-2 xl:flex">{[['F2', 'Search'], ['↑↓ Enter', 'Add item'], ['+ −', 'Last item qty'], ['F4', 'Hold'], ['F6', 'Discount'], ['F7', 'Recent sales'], ['F8', 'Customer'], ['F9', 'Charge']].map(([k, t]) => <span key={k}><kbd className="rounded bg-surface px-1.5 py-0.5 font-sans font-semibold ring-1 ring-line">{k}</kbd> {t}</span>)}</div>
