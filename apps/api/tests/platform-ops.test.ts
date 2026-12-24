@@ -115,6 +115,12 @@ describe("feature switches and limits", () => {
     const { token: tok, id: ownerId } = await acceptInvite(app, { link: t.owner.inviteLink });
     keep(t.tenant.id, ownerId);
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 402, "pay-per-patient has no pharmacy");
+    // Registered details can be corrected later, and a box left empty is emptied.
+    const url = `/platform/tenants/${t.tenant.id}`, profile = org("CLINIC", "Small Plan Clinic").profile;
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "clinic.example" })).body.website, "clinic.example");
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "" })).body.website, null);
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, registrationNo: "" })).status, 400, "a clinic keeps its registration");
+    assert.equal((await call(op, "GET", url)).body.staff, 1);
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/features`, { changes: [{ feature: "pharmacy", enabled: true }], reason: "Pilot" });
     assert.equal((await call(tok, "POST", "/medicines", {})).status, 400, "the module is open, so the form itself is checked");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/limits`, { maxSeats: 2, maxBranches: 1 });

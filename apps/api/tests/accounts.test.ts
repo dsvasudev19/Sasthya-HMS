@@ -307,8 +307,7 @@ describe("platform admin and SaaS billing", () => {
     assert.equal((await change({ status: "CLOSED" })).status, 400);
     assert.equal((await change({ status: "TRIAL" })).status, 200, "nothing is owed, so it can be switched on without one");
     const told = (await withTenant(appDb, T.tenantId, (tx) => tx.auditLog.findMany({ where: { action: "support.account" }, orderBy: { createdAt: "asc" } }))).map((r) => (r.meta as { name: string }).name);
-    assert.match(told[0]!, /to Unlimited\. Trial longer by 14 days$/);
-    assert.deepEqual(told.slice(1), ["Account read-only", "Account on trial"]);
+    assert.deepEqual(told, ["Plan: Starter to Unlimited. Account on trial. Trial longer by 14 days", "Account read-only", "Account on trial"]);
     const list = (await call(platform, "GET", "/platform/tenants?q=Test")).body as { id: string; staff: number }[];
     assert.ok(list.find((x) => x.id === T.tenantId)!.staff >= 2);
     const detail = (await call(platform, "GET", `/platform/tenants/${T.tenantId}`)).body;
