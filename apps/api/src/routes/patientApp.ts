@@ -6,6 +6,7 @@ import type { PaymentGateway } from "@hms/billing-core";
 import { assertBookable, doctorSlots, nextToken } from "../booking";
 import { listDoctors } from "../doctorList";
 import { coverageFor } from "../cards";
+import { whoPays } from "../credits";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
 import { amendmentsOf } from "../labReport";
 import { confirmAppointment } from "../notify";
@@ -160,7 +161,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     return withTenant(db, tenantId, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, patientId: link.patientId }, include: { patient: true } });
       if (!inv) throw httpError(404, "Bill not found");
-      const due = inv.totalPaise - inv.paidPaise;
+      const due = (await whoPays(tx, inv)).patientDuePaise; // a company's part is not the patient's to pay
       if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this bill");
       const pl = await gateway.createPaymentLink({
         amountPaise: due, reference: inv.id, description: `${link.tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName,

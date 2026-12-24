@@ -75,10 +75,12 @@ type InvoiceLike = {
   invoiceNo: string; createdAt: Date; status: string; subtotalPaise: number; discountPaise: number; totalPaise: number; taxPaise: number; paidPaise: number; refundedPaise: number;
   customerName: string | null; customerPhone: string | null; note: string | null;
   lines: Row[]; payments: { method: string; amountPaise: number }[]; patient?: { fullName: string; patientNo: string; phone: string } | null;
+  /** Set when a company pays part of this bill. */ company?: { name: string; gstin: string | null; sharePaise: number } | null;
 };
 
 export function patientInvoicePdf(inv: InvoiceLike, hospital: { name: string; branchName?: string; address?: string | null; phone?: string | null; gstin?: string | null }) {
   const buyerLines = inv.patient ? [inv.patient.fullName, `Patient no. ${inv.patient.patientNo}`, inv.patient.phone] : [inv.customerName ?? "Walk-in customer", ...(inv.customerPhone ? [inv.customerPhone] : [])];
+  if (inv.company) buyerLines.push(`${inv.company.name} pays ${rupees(inv.company.sharePaise)}${inv.company.gstin ? `, GSTIN ${inv.company.gstin}` : ""}`);
   const due = Math.max(0, inv.totalPaise - inv.paidPaise + inv.refundedPaise);
   return render({
     title: "Invoice", number: inv.invoiceNo, issuedAt: inv.createdAt,

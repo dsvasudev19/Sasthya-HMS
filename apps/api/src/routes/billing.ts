@@ -8,6 +8,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
 import { depositCare } from "../care";
+import { assertPatientPart, releaseForVoid, whoPays } from "../credits";
 import { advanceReceiptPdf, gstInvoicePdf, patientInvoicePdf, thermalReceiptPdf } from "../pdf";
 import { loadPharmBill } from "../pharmBill";
 import { staff, staffGuard, todayIst } from "../guards";
@@ -80,7 +81,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return withTenant(db, staff(req).tid, async (tx) => {
       const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: invoiceInclude });
-      return { ...inv, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway };
+      return { ...inv, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway, payers: await whoPays(tx, inv) };
     });
   });
 
@@ -93,7 +94,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       if (!inv) throw httpError(404, "Invoice not found");
       const profile = await getProfile(tx, tenant.id, tenant.name);
       // A pharmacy sale prints as a GST bill with batch, expiry and HSN; everything else as the plain invoice.
-      return { inv, profile, pharm: inv.source === "PHARMACY" ? await loadPharmBill(db, tx, tenant, id, req.access!.branchIds, profile) : null };
+      return { inv: { ...inv, company: (await whoPays(tx, inv)).company }, profile, pharm: inv.source === "PHARMACY" ? await loadPharmBill(db, tx, tenant, id, req.access!.branchIds, profile) : null };
     });
     const { inv, profile, pharm } = data;
     if (pharm) {
@@ -131,6 +132,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
       if (!inv) throw httpError(404, "Invoice not found");
       authorize(req, "billing:write", { amountPaise: input.amountPaise });
+      await assertPatientPart(tx, inv, input.amountPaise);
 
       if (input.method === "ADVANCE") {
         if (!inv.patientId) throw httpError(400, "Cannot pay from advance for walk-in customer without patient profile");
@@ -264,6 +266,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       authorize(req, "billing:close", { amountPaise: inv.totalPaise });
       if (inv.status === "VOID") throw httpError(409, "Already void");
       if (inv.paidPaise > 0) throw httpError(409, "Money has been collected on this invoice, so it cannot be voided");
+      await releaseForVoid(tx, { invoiceId: id, by: staff(req).sub });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.void", entity: "invoice", entityId: id } });
       return tx.invoice.update({ where: { id }, data: { status: "VOID", voidedAt: new Date() }, include: invoiceInclude });
     });
@@ -308,7 +311,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     return withTenant(db, tenant.id, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
       if (!inv) throw httpError(404, "Invoice not found");
-      const due = inv.totalPaise - inv.paidPaise;
+      const due = (await whoPays(tx, inv)).patientDuePaise;
       if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this invoice");
       const link = await gateway.createPaymentLink({
         amountPaise: due, reference: inv.id, description: `${tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName ?? inv.customerName ?? undefined,
