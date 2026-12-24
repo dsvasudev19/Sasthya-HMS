@@ -406,6 +406,9 @@ export const messagingSettingsInput = z.object({
   followUpReminder: z.boolean(),
   cardExpiry: z.boolean(),
   reportReady: z.boolean(),
+  /** Reminders due between these times wait for the morning. The same time twice means at any hour. */
+  quietFrom: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 21:00").optional(),
+  quietTo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 08:00").optional(),
 });
 export const manualMessageInput = z.object({ patientId: z.string().uuid(), text: z.string().trim().min(2).max(500) });
 export const languageSchema = z.enum(["en", "hi"]);

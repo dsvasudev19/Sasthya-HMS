@@ -8,7 +8,11 @@ export type AccountTemplate = "OTP" | "INVITE" | "RESET_CODE" | "RESET_LINK" | "
 /** These hold something that opens an account: they are never written to a log. */
 export const SECRET_TEMPLATES: string[] = ["OTP", "INVITE", "RESET_CODE", "RESET_LINK", "CONTACT_CODE"] satisfies AccountTemplate[];
 
-const T: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
+/** What each blank holds, as the DLT portals ask for it. TRAI's direction of 18 November 2025 wants every variable in a content template tagged with
+ *  its kind: https://trai.gov.in/sites/default/files/2025-11/Directions_18112025_0.PDF (annexure I). */
+const TAG: Record<string, "numeric" | "url" | "alphanumeric"> = { code: "numeric", token: "numeric", link: "url" };
+
+export const TEMPLATES: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
   APPOINTMENT_CONFIRMED: {
     en: "{hospital}: Hi {name}, your appointment is booked for {date}, {time}. Token #{token}.",
     hi: "{hospital}: नमस्ते {name}, आपका अपॉइंटमेंट {date}, {time} को बुक हो गया है। टोकन #{token}।",
@@ -68,8 +72,11 @@ export const OPT_OUT_APPLIES: TemplateName[] = ["APPOINTMENT_REMINDER", "FOLLOWU
 
 export function render(template: Exclude<TemplateName, "MANUAL">, language: string, vars: Record<string, string | number>): string {
   const lang: Language = language === "hi" ? "hi" : "en";
-  return T[template][lang].replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
+  return fill(TEMPLATES[template][lang], vars);
 }
+export const fill = (text: string, vars: Record<string, unknown>) => text.replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k] ?? ""));
+/** The text to register on a DLT portal: the same words, with every blank as a tagged variable. */
+export const dltText = (text: string) => text.replace(/\{(\w+)\}/g, (_, k: string) => `{#${TAG[k] ?? "alphanumeric"}#}`);
 
 const fmt = (d: Date, opts: Intl.DateTimeFormatOptions, lang: string) => d.toLocaleString(lang === "hi" ? "hi-IN" : "en-IN", { timeZone: "Asia/Kolkata", ...opts });
 export const fmtDate = (d: Date, lang = "en") => fmt(d, { weekday: "short", day: "numeric", month: "short" }, lang);
