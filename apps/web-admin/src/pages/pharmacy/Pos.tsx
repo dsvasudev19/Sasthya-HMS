@@ -430,10 +430,11 @@ export default function Pos() {
             {lines.length === 0 && <li className="rounded-xl border border-dashed border-line py-10 text-center text-sm text-muted">Scan or tap a medicine to start the bill</li>}
           </ul>
 
-          {scheduled.length > 0 && (
+          {/* With our own doctor's prescription in the cart there is nothing left to ask, except for the paper that Schedule X wants kept. */}
+          {scheduled.length > 0 && (asksRx || !!missing || strict?.m.scheduleClass === 'X') && (
             <fieldset className={clsx('space-y-2 rounded-xl bg-white p-3 ring-1', missing ? 'ring-amber-300' : 'ring-line')}>
               <legend className="sr-only">Prescription</legend>
-              <p className="text-xs font-semibold">{medName((strict ?? scheduled[0]!).m)} is {strict ? `Schedule ${strict.m.scheduleClass}` : 'a scheduled medicine'}: sell only against a prescription{strict?.m.scheduleClass === 'X' ? ', and keep its second copy for two years' : ''}.</p>
+              <p className="text-xs font-semibold">{strict ? `${medName(strict.m)} is Schedule ${strict.m.scheduleClass}` : `${scheduled.map((l) => medName(l.m)).join(', ')}: Schedule H`}. Sell only against a prescription{strict?.m.scheduleClass === 'X' ? ', and keep its second copy for two years' : ''}.</p>
               {asksRx && <>
                 <input className={clsx(inputCls, '!py-2')} aria-label="Prescriber's name" placeholder="Prescriber's name (required)" maxLength={100} value={prescriber} onChange={(e) => setPrescriber(e.target.value)} />
                 <input className={clsx(inputCls, '!py-2')} aria-label="Prescriber's address" placeholder={strict ? "Prescriber's address (required)" : "Prescriber's address"} maxLength={300} value={script.address} onChange={(e) => setScript({ ...script, address: e.target.value })} />
