@@ -12,10 +12,13 @@ export function newCardNo(prefix: string): string {
   return `${prefix}-HC-${s}`;
 }
 
+const IST = 5.5 * 3600_000;
 export const addMonths = (d: Date, months: number) => {
-  const r = new Date(d);
-  r.setMonth(r.getMonth() + months);
-  return r;
+  // Counted on the Indian calendar. A plan that starts on the 31st ends on the last day of a shorter month, not in the month after.
+  const r = new Date(d.getTime() + IST), day = r.getUTCDate();
+  r.setUTCDate(1); r.setUTCMonth(r.getUTCMonth() + months);
+  r.setUTCDate(Math.min(day, new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate()));
+  return new Date(r.getTime() - IST);
 };
 
 export interface Coverage {

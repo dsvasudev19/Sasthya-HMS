@@ -1,7 +1,7 @@
 import type { TenantTx } from "@hms/db";
 import { releaseForVoid } from "./credits";
 import { lockPatientMoney } from "./money";
-import { restock } from "./stock";
+import { restock, startOfToday } from "./stock";
 import { issueCreditNote } from "./tax";
 import { httpError } from "./util";
 
@@ -28,7 +28,7 @@ export async function voidInvoice(tx: TenantTx, o: { tenantId: string; invoiceId
     for (const r of sale.returns) for (const l of r.lines) returned.set(l.dispenseLineId, (returned.get(l.dispenseLineId) ?? 0) + l.qty);
     const out = sale.lines.map((l) => ({ ...l, left: l.qty - (returned.get(l.id) ?? 0) })).filter((l) => l.left > 0)
       .sort((a, b) => a.medicineId.localeCompare(b.medicineId) || a.batch.expiryDate.getTime() - b.batch.expiryDate.getTime() || a.batchId.localeCompare(b.batchId)); // the order sales lock batches in
-    const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+    const today = startOfToday();
     back = out.map((l) => ({ medicine: `${l.medicine.name}${l.medicine.strength ? ` ${l.medicine.strength}` : ""}`, batchNo: l.batch.batchNo, qty: l.left, expired: l.batch.expiryDate <= today }));
     if (out.length && !o.medicinesReturned)
       throw httpError(409, `Medicines were given out on this bill: ${back.map((b) => `${b.medicine} x ${b.qty}`).join(", ")}. It can be voided only when they are back in the pharmacy. If the customer keeps them, the bill stays.`, { code: "MEDICINES_OUT", medicines: back });

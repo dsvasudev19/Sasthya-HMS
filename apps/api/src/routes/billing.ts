@@ -22,7 +22,8 @@ import { findBills } from "../search";
 import { httpError } from "../util";
 import { voidInvoice } from "../voids";
 
-const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(todayIst()) });
+/** Today is worked out for each request: a value made when the server started would still be yesterday's after midnight. */
+const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(() => todayIst()) });
 
 export default async function billingRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
   // What can be put on a bill. The list itself is kept under /price-list (routes/charges.ts).
