@@ -23,7 +23,8 @@ export class ApiError extends Error {
 }
 
 const BASE = '/api'
-const JSON_HEADERS = { 'content-type': 'application/json', 'x-requested-with': 'hms' }
+const CLIENT_HEADERS = { 'x-requested-with': 'hms' }
+const JSON_HEADERS = { 'content-type': 'application/json', ...CLIENT_HEADERS }
 
 let refreshing: Promise<unknown | null> | null = null
 
@@ -45,7 +46,8 @@ export async function api<T>(path: string, init: RequestInit = {}, retry = true)
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     credentials: 'same-origin',
-    headers: { ...JSON_HEADERS, ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}), ...init.headers },
+    // Only a request that carries a body says it is JSON; the server refuses an empty "JSON" one.
+    headers: { ...(init.body ? JSON_HEADERS : CLIENT_HEADERS), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...(branchHeader ? { 'x-branch-id': branchHeader } : {}), ...init.headers },
   })
   if (res.status === 401 && retry && !path.startsWith('/auth/')) {
     if (await refreshSession()) return api<T>(path, init, false)

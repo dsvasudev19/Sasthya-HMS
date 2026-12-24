@@ -8,7 +8,8 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status }
 }
 
-const H = { 'content-type': 'application/json', 'x-requested-with': 'hms' }
+const CLIENT = { 'x-requested-with': 'hms' }
+const H = { 'content-type': 'application/json', ...CLIENT }
 let refreshing: Promise<unknown | null> | null = null
 
 export function refreshSession<T = unknown>(): Promise<T | null> {
@@ -20,7 +21,7 @@ export function refreshSession<T = unknown>(): Promise<T | null> {
 }
 
 export async function api<T>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
-  const res = await fetch(`/api${path}`, { ...init, credentials: 'same-origin', headers: { ...H, ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...init.headers } })
+  const res = await fetch(`/api${path}`, { ...init, credentials: 'same-origin', headers: { ...(init.body ? H : CLIENT), ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}), ...init.headers } })
   if (res.status === 401 && retry && !path.startsWith('/auth/')) {
     if (await refreshSession()) return api<T>(path, init, false)
     logoutHandler?.()

@@ -9,6 +9,7 @@ const uuid = z.string().uuid();
 
 /** Payment gateway callbacks. The signature is checked against the exact bytes received, so JSON is parsed only afterwards. */
 export default async function webhookRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
+  app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
 
   app.post("/webhooks/razorpay", async (req, reply) => {

@@ -69,6 +69,12 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   if (opts.systemLog !== false) configureSyslog(db);
   const app = Fastify({ logger: opts.logger ?? true, maxParamLength: 1000 }); // download links carry a signed token in the path
 
+  // A POST or DELETE with nothing to say (complete a visit, void a bill) is still a valid request, even when the client labels it as JSON.
+  const parseJson = app.getDefaultJsonParser("error", "error");
+  app.addContentTypeParser("application/json", { parseAs: "string" }, (req, body, done) => {
+    if (body.length === 0) done(null, undefined); else parseJson(req, body as string, done);
+  });
+
   await app.register(helmet);
   await app.register(cors, { origin: opts.corsOrigins ?? false, methods: ["GET", "POST", "PATCH", "PUT", "DELETE"], credentials: true, allowedHeaders: ["content-type", "authorization", "x-requested-with", "x-branch-id"] });
   await app.register(cookie);
