@@ -63,7 +63,7 @@ function DayCalendar({ date, rows, columns, onBook }: { date: string; rows: Appo
                 {hours.map((h) => <div key={h} className="absolute inset-x-0 border-t border-line/70" style={{ top: (h - from) * PX }} />)}
                 {books && c.slots.filter((s) => s.available).map((s) => { const m = istMinutes(s.time); return (
                   <button key={s.time} type="button" onClick={() => onBook(c.id, new Date(s.time))} aria-label={`Book ${c.name} at ${fmtTime(s.time)}`} className="group absolute inset-x-1 rounded-md border border-dashed border-transparent text-left text-xs font-medium text-brand-700 outline-none hover:border-brand-400 hover:bg-brand-50 focus-visible:border-brand-500 focus-visible:bg-brand-50 focus-visible:ring-2 focus-visible:ring-brand-300" style={{ top: (m - from) * PX + 1, height: c.slotMinutes * PX - 2 }}>
-                    <span className="px-2 opacity-45 group-hover:opacity-100 group-focus-visible:opacity-100">+ {fmtTime(s.time)}</span>
+                    <span className="px-2 text-muted group-hover:text-brand-700 group-focus-visible:text-brand-700">+ {fmtTime(s.time)}</span>
                   </button>
                 ) })}
                 {mine.map((s) => { const at = place.get(s.id)!, w = 100 / at.lanes, r = s.row; return (

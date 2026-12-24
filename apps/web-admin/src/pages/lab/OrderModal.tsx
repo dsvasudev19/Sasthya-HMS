@@ -208,7 +208,7 @@ function Order({ initial, onClose }: { initial: LabOrder; onClose: () => void })
         )}
         {hasAny && (order.status === 'COLLECTED' || order.status === 'RESULTED') && seesValues && <p className="text-sm font-medium text-amber-800">Not verified yet. Nothing here has gone out as a report.</p>}
 
-        {sending && editable && <SendOut order={order} onDone={(o) => { toast('Written down'); done(o) }} onClose={() => setSending(false)} />}
+        {sending && editable && <SendOut order={order} onDone={(o) => { toast('Marked as sent out'); done(o) }} onClose={() => setSending(false)} />}
         {seesValues && order.status !== 'CANCELLED' && <OutsideTests order={order} edit={editable && changed.length === 0} onDone={(o) => { toast('Report received'); done(o) }} />}
 
         <div ref={boxes} className="divide-y divide-line rounded-xl ring-1 ring-line">
