@@ -11,14 +11,15 @@ export const PATIENT_TABLES = {
   documents: "Documents (list)", dispenses: "Medicines dispensed", dispense_lines: "Medicines dispensed, by item", sale_returns: "Medicines returned", sale_return_lines: "Medicines returned, by item",
   invoices: "Bills", invoice_lines: "Bill items", payments: "Payments", refunds: "Refunds", patient_advances: "Deposits", patient_policies: "Insurance policies", claims: "Insurance claims", claim_events: "Insurance claim history",
   health_cards: "Health cards", health_card_members: "Health card members", card_subscriptions: "Health card periods", benefit_usage: "Health card visits used",
-  messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents",
+  messages: "Messages sent", tasks: "Tasks", feedback: "Feedback", abdm_care_contexts: "ABDM care contexts", abdm_consent_artifacts: "ABDM consents", abdm_consent_requests: "ABDM requests for outside records", abdm_transfers: "ABDM record transfers", abdm_external_records: "Records from other hospitals (list)",
+  abdm_link_tokens: "ABDM linking permissions", abdm_link_sessions: "ABDM linking by patients", abdm_abha_sessions: "ABHA created or checked", abdm_profile_shares: "ABHA profiles shared at the desk",
   audit_logs: "Audit trail",
   // What the ids in the sheets above stand for.
   staff: "Names of people who made entries", branches: "Branches", medicines: "Medicine list", lab_tests: "Lab test list", health_card_plans: "Health card plans", theatres: "Theatres", payers: "Insurers and payers",
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
-const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room"]);
+const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc"]);
 const PAGE = 500;
 
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */

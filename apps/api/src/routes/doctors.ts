@@ -31,7 +31,7 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     const tenantId = staff(req).tid;
     const list = await doctors(tenantId);
     const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date() } }, orderBy: { fromDate: "asc" } } } }));
-    return list.map((d) => ({ ...d, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
+    return list.map((d) => ({ ...d, hprId: profiles.find((p) => p.identityId === d.id)?.hprId ?? null, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
   });
 
   app.put("/doctor-profiles/:id", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {

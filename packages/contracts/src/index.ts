@@ -500,6 +500,8 @@ export const doctorProfileInput = z.object({
   specialty: z.string().trim().max(80).optional(),
   qualification: z.string().trim().max(120).optional(),
   registrationNo: z.string().trim().max(40).optional(),
+  // Healthcare Professionals Registry ID: 14 digits, usually written 71-1234-5678-9012. Entered by the hospital; nothing here checks it with the registry.
+  hprId: z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^(\d{14})?$/, "An HPR ID has 14 digits")).transform((v) => v || null).nullable().optional(),
   feeInPersonPaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   feeTelePaise: z.number().int().min(0).max(10_000_000).nullable().optional(),
   slotMinutes: z.number().int().min(5).max(120).default(15),

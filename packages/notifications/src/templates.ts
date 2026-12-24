@@ -4,9 +4,9 @@ export const LANGUAGES: { code: Language; label: string }[] = [{ code: "en", lab
 export type TemplateName = "APPOINTMENT_CONFIRMED" | "APPOINTMENT_REMINDER" | "FOLLOWUP_REMINDER" | "CARD_EXPIRY" | "REPORT_READY" | "TELE_READY" | "MANUAL" | AccountTemplate;
 
 /** About a person's own sign-in. Sent at once and never put in a hospital's message log, because most of them carry a code or a link. */
-export type AccountTemplate = "OTP" | "INVITE" | "RESET_CODE" | "RESET_LINK" | "CONTACT_CODE" | "PASSWORD_CHANGED" | "CONTACT_CHANGED";
+export type AccountTemplate = "OTP" | "INVITE" | "RESET_CODE" | "RESET_LINK" | "CONTACT_CODE" | "PASSWORD_CHANGED" | "CONTACT_CHANGED" | "ABHA_LINK_CODE";
 /** These hold something that opens an account: they are never written to a log. */
-export const SECRET_TEMPLATES: string[] = ["OTP", "INVITE", "RESET_CODE", "RESET_LINK", "CONTACT_CODE"] satisfies AccountTemplate[];
+export const SECRET_TEMPLATES: string[] = ["OTP", "INVITE", "RESET_CODE", "RESET_LINK", "CONTACT_CODE", "ABHA_LINK_CODE"] satisfies AccountTemplate[];
 
 const T: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
   APPOINTMENT_CONFIRMED: {
@@ -60,6 +60,10 @@ const T: Record<Exclude<TemplateName, "MANUAL">, Record<Language, string>> = {
   CONTACT_CHANGED: {
     en: "The {what} for your Swasthya sign-in was changed on {date} at {time}. This one no longer signs in. If this was not you, tell your hospital admin at once.",
     hi: "आपके स्वास्थ्य साइन-इन का {what} {date} को {time} बजे बदला गया। अब इससे साइन-इन नहीं होगा। यदि यह आपने नहीं किया, तो तुरंत अपने अस्पताल के एडमिन को बताएँ।",
+  },
+  ABHA_LINK_CODE: {
+    en: "{hospital}: {code} is the code to link your visits to your ABHA. It is valid for 10 minutes. If you did not ask for this, do not share it with anyone.",
+    hi: "{hospital}: आपकी विज़िट को आपके ABHA से जोड़ने का कोड {code} है। यह 10 मिनट तक मान्य है। यदि आपने इसे नहीं माँगा, तो इसे किसी से साझा न करें।",
   },
 };
 
