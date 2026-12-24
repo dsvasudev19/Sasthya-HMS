@@ -103,8 +103,8 @@ CREATE INDEX "care_charges_tenant_id_er_visit_id_idx" ON "hms"."care_charges"("t
 CREATE INDEX "care_charges_tenant_id_surgery_id_idx" ON "hms"."care_charges"("tenant_id", "surgery_id");
 CREATE INDEX "care_charges_tenant_id_status_created_at_idx" ON "hms"."care_charges"("tenant_id", "status", "created_at");
 -- The same item is noted once per visit or operation; more of it is a larger quantity. Two people pressing Save together cannot charge it twice.
-CREATE UNIQUE INDEX "care_charges_once_per_er_visit" ON "hms"."care_charges"("tenant_id", "er_visit_id", "fee_item_id") WHERE "er_visit_id" IS NOT NULL AND "fee_item_id" IS NOT NULL AND "status" <> 'WAIVED';
-CREATE UNIQUE INDEX "care_charges_once_per_surgery" ON "hms"."care_charges"("tenant_id", "surgery_id", "fee_item_id") WHERE "surgery_id" IS NOT NULL AND "fee_item_id" IS NOT NULL AND "status" <> 'WAIVED';
+CREATE UNIQUE INDEX "care_charges_once_per_er_visit" ON "hms"."care_charges"("tenant_id", "er_visit_id", "fee_item_id") WHERE "er_visit_id" IS NOT NULL AND "fee_item_id" IS NOT NULL AND "status" = 'PENDING';
+CREATE UNIQUE INDEX "care_charges_once_per_surgery" ON "hms"."care_charges"("tenant_id", "surgery_id", "fee_item_id") WHERE "surgery_id" IS NOT NULL AND "fee_item_id" IS NOT NULL AND "status" = 'PENDING';
 ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_branch_id_fkey" FOREIGN KEY ("tenant_id", "branch_id") REFERENCES "hms"."branches"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_er_visit_id_fkey" FOREIGN KEY ("tenant_id", "er_visit_id") REFERENCES "hms"."er_visits"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "hms"."care_charges" ADD CONSTRAINT "care_charges_tenant_id_surgery_id_fkey" FOREIGN KEY ("tenant_id", "surgery_id") REFERENCES "hms"."surgeries"("tenant_id", "id") ON DELETE RESTRICT ON UPDATE CASCADE;

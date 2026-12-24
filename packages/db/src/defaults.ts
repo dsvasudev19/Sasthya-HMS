@@ -16,8 +16,11 @@ export async function ensureDefaultFeeItems(tx: TenantTx, tenantId: string): Pro
   if ((await tx.feeItem.count()) > 0) return;
   await tx.feeItem.createMany({
     data: [
-      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", pricePaise: 20_000 },
-      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", pricePaise: 15_000 },
+      { tenantId, code: "CONSULT_IN_PERSON", name: "Consultation (in person)", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 20_000 },
+      { tenantId, code: "CONSULT_TELE", name: "Tele-consultation", kind: "CONSULTATION", category: "CONSULTATION", pricePaise: 15_000 },
+      // What an emergency, a theatre and a ward usually charge for. Only the hospital knows its prices, so these start without one and are not billed until it sets them.
+      ...([["ER_REGISTRATION", "Emergency registration", "EMERGENCY"], ["ER_CONSULT", "Emergency doctor consultation", "EMERGENCY"], ["OT_THEATRE", "Theatre charges", "THEATRE"], ["OT_SURGEON", "Surgeon fee", "THEATRE"], ["OT_ANAESTHESIA", "Anaesthesia charges", "THEATRE"], ["IPD_VISIT", "Doctor visit in the ward", "WARD"]] as const)
+        .map(([code, name, category]) => ({ tenantId, code, name, kind: "SERVICE" as const, category, pricePaise: 0 })),
     ],
   });
 }
