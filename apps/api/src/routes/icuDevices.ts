@@ -9,7 +9,7 @@ import { featureGate, moduleOn } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { intensiveBeds } from "../icu/beds";
 import { DEVICE_FIELDS, factorOf, receive, unitsFor, type Incoming } from "../icu/devices";
-import { ackFor, Hl7Error, parseOru, type Oru } from "../icu/hl7";
+import { ackFor, Hl7Error, parseOru, type Oru } from "@hms/device-messages/hl7";
 import { limit, throttleKey, type Rule } from "../throttle";
 import { httpError } from "../util";
 

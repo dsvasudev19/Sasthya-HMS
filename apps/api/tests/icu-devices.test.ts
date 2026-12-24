@@ -1,7 +1,7 @@
 // A stand-in for the gateway of a monitor and a ventilator: what it may send, whose reading it becomes, and that none of it is on the chart before a nurse has looked.
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { ackFor, hl7Time, Hl7Error, parseOru } from "../src/icu/hl7";
+import { ackFor, hl7Time, Hl7Error, parseOru } from "@hms/device-messages/hl7";
 import { factorOf } from "../src/icu/devices";
 import { labFactor } from "../src/icu/settings";
 import { clearTenantCache } from "../src/gates";
