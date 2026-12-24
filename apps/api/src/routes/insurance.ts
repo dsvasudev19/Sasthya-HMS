@@ -38,13 +38,13 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
   const dup = (e: unknown, m: string): never => { if ((e as { code?: string }).code === "P2002") throw httpError(409, m); throw e; };
 
   // ── payers ──
-  app.get("/insurance/payers", read, async (req) => withTenant(db, staff(req).tid, (tx) => tx.payer.findMany({ orderBy: { name: "asc" } })));
-  app.post("/insurance/payers", manage, async (req, reply) => {
+  app.get("/insurance/payers", { ...read, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.payer.findMany({ orderBy: { name: "asc" } })));
+  app.post("/insurance/payers", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ name: z.string().trim().min(2).max(100), kind: z.enum(["INSURER", "TPA", "GOVERNMENT", "CORPORATE"]), contactEmail: z.string().email().optional(), contactPhone: z.string().trim().max(20).optional(), creditDays: z.number().int().min(0).max(365).default(30) }).parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.payer.create({ data: { tenantId, ...i } }).catch((e) => dup(e, "A payer with that name already exists"))));
   });
-  app.patch("/insurance/payers/:id", manage, async (req) => {
+  app.patch("/insurance/payers/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ name: z.string().trim().min(2).max(100).optional(), creditDays: z.number().int().min(0).max(365).optional(), active: z.boolean().optional(), contactEmail: z.string().email().nullable().optional(), contactPhone: z.string().trim().max(20).nullable().optional() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => { if (!(await tx.payer.findUnique({ where: { id } }))) throw httpError(404, "Payer not found"); return tx.payer.update({ where: { id }, data: i }).catch((e) => dup(e, "A payer with that name already exists")); });
@@ -55,7 +55,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, (tx) => tx.patientPolicy.findMany({ where: { patientId: id }, include: { payer: { select: { id: true, name: true, kind: true } } }, orderBy: { createdAt: "desc" } }));
   });
-  app.post("/patients/:id/policies", write, async (req, reply) => {
+  app.post("/patients/:id/policies", { ...write, config: { care: "normal" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ payerId: z.string().uuid(), policyNo: z.string().trim().min(2).max(60), memberId: z.string().trim().max(60).optional(), validUntil: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), sumInsuredPaise: paise.optional() }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -77,7 +77,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // Money the insurers owe, how old it is against each one's credit terms, and how they behave.
-  app.get("/insurance/summary", read, async (req) => {
+  app.get("/insurance/summary", { ...read, config: { care: "commercial" } }, async (req) => {
     return withTenant(db, staff(req).tid, async (tx) => {
       const claims = await tx.claim.findMany({ where: { ...inScope(req) }, include: { payer: { select: { id: true, name: true, creditDays: true } } } });
       const open = claims.filter((c) => !["SETTLED", "CLOSED", "REJECTED", "PREAUTH_REJECTED"].includes(c.status));
@@ -103,7 +103,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     });
   });
 
-  app.post("/insurance/claims", write, async (req, reply) => {
+  app.post("/insurance/claims", { ...write, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ patientId: z.string().uuid(), payerId: z.string().uuid(), policyId: z.string().uuid().optional(), admissionId: z.string().uuid().optional(), invoiceId: z.string().uuid().optional(), kind: z.enum(["CASHLESS", "REIMBURSEMENT"]), diagnosis: z.string().trim().max(300).optional(), preauthRequestedPaise: paise.default(0), notes: z.string().trim().max(500).optional() }).parse(req.body);
     if (i.kind === "CASHLESS" && i.preauthRequestedPaise <= 0) throw httpError(400, "Enter the amount you are asking the insurer to pre-authorise");
     const tenantId = staff(req).tid;
@@ -133,7 +133,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     return { ...view(c), patient: c.patient, payer: c.payer, policy: c.policy, events: c.events.map((e) => ({ id: e.id, status: e.status, amountPaise: e.amountPaise, note: e.note, at: e.at, by: who.get(e.byId) ?? null })), next: (Object.keys(FLOW) as Action[]).filter((a) => FLOW[a].from.includes(c.status)) };
   });
 
-  app.post("/insurance/claims/:id/act", write, async (req) => {
+  app.post("/insurance/claims/:id/act", { ...write, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ action: z.enum(Object.keys(FLOW) as [Action, ...Action[]]), amountPaise: paise.optional(), note: z.string().trim().max(500).optional(), invoiceId: z.string().uuid().optional(), closeShort: z.boolean().optional() }).parse(req.body);
     const tenantId = staff(req).tid;

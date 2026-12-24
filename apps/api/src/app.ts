@@ -84,6 +84,9 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   if (opts.rateLimit !== false) await app.register(rateLimit, { global: true, max: 1200, timeWindow: "1 minute", allowList: (req) => req.url === "/health" });
   await app.register(jwt, { secret: opts.jwtSecret, sign: { expiresIn: "15m" } });
 
+  // Every route that changes something says what it means for patients (care.ts). Kept as a list so a test can find one that does not.
+  app.decorate("routeCare", []);
+  app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD" && m !== "OPTIONS") app.routeCare.push({ method: m, url: r.url, care: r.config?.care }); });
   app.addHook("preHandler", readOnlyGate(db));
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string }, _req, reply) => {

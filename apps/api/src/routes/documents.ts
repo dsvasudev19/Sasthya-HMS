@@ -4,6 +4,7 @@ import multipart from "@fastify/multipart";
 import { z } from "zod";
 import { documentFieldsInput, documentKindSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { uploadCare } from "../care";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { sniffMime, type FileStore } from "../storage";
@@ -26,7 +27,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
 
   const names = async (ids: string[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
-  app.post("/patients/:id/documents", { preHandler: staffGuard("documents:write") }, async (req, reply) => {
+  app.post("/patients/:id/documents", { config: { care: uploadCare }, preHandler: staffGuard("documents:write") }, async (req, reply) => {
     const { id: patientId } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const fields: Record<string, string> = {};
@@ -108,7 +109,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
     return reply.header("content-type", doc.mimeType).header("content-disposition", `inline; filename="${doc.fileName.replace(/"/g, "")}"`).header("cache-control", "private, no-store").send(bytes);
   });
 
-  app.patch("/documents/:id", { preHandler: staffGuard("documents:write") }, async (req) => {
+  app.patch("/documents/:id", { config: { care: "always" }, preHandler: staffGuard("documents:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ title: z.string().trim().min(1).max(120).optional(), note: z.string().trim().max(500).nullable().optional(), kind: documentKindSchema.optional(), visibleToPatient: z.boolean().optional() }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -121,7 +122,7 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
   });
 
   // Hides a document from the record. The file and the row stay (medical records are retained) and the action is audited.
-  app.delete("/documents/:id", { preHandler: staffGuard("documents:write") }, async (req) => {
+  app.delete("/documents/:id", { config: { care: "always" }, preHandler: staffGuard("documents:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { reason } = z.object({ reason: z.string().trim().min(3).max(200) }).parse(req.body ?? {});
     const tenantId = staff(req).tid;

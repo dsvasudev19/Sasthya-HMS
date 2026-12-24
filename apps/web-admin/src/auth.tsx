@@ -9,7 +9,11 @@ export interface Tenant {
   status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'
   trialEndsAt: string | null
   suspendedReason: string | null
+  /** Set on a closed account: until when its records can still be read and downloaded. */
+  handoverUntil: string | null
   features: string[]
+  /** Modules that are off but hold records: they can be opened, and care under way in them finished. */
+  readOnlyFeatures: string[]
 }
 export interface Branch { id: string; code: string; name: string }
 export interface Me {
@@ -37,6 +41,9 @@ interface AuthState {
   /** True when the signed-in user holds at least one of these permissions. Hiding a button is a courtesy; the server enforces it. */
   can: (...permissions: string[]) => boolean
   hasFeature: (f: string) => boolean
+  isReadOnly: (f: string) => boolean
+  /** Whether new, planned work can be started now: the account is in good standing and the module is on. The server decides; this only spares people a refused form. */
+  canStart: (f?: string) => boolean
   branch: Branch | null
   /** 'all' means a combined view across every branch the user may see. */
   branchId: string
@@ -130,6 +137,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     me, loading, login, completeMfa, apply, logout,
     can: (...permissions) => !!me && permissions.some((p) => grants(me.permissions, p)),
     hasFeature: (f) => !!me?.tenant.features.includes(f),
+    isReadOnly: (f) => !!me && !me.tenant.features.includes(f) && me.tenant.readOnlyFeatures.includes(f),
+    canStart: (f) => !!me && me.tenant.status !== 'SUSPENDED' && me.tenant.status !== 'CLOSED' && !(me.tenant.status === 'TRIAL' && !!me.tenant.trialEndsAt && new Date(me.tenant.trialEndsAt) < new Date()) && (!f || me.tenant.features.includes(f)),
     branch: me?.branches.find((b) => b.id === branchId) ?? null,
     branchId,
     setBranchId: (id) => { write(id); session.setBranch(id); setBranch(id) },

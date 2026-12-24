@@ -28,7 +28,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   const isMember = async (tenantId: string, identityId: string) => (await db.tenantMembership.count({ where: { tenantId, identityId } })) > 0;
 
   // ── roster ──
-  app.get("/roster", read, async (req) => {
+  app.get("/roster", { ...read, config: { care: "commercial" } }, async (req) => {
     const q = z.object({ from: ymd.optional(), days: z.coerce.number().int().min(1).max(31).default(7) }).parse(req.query);
     const from = q.from ?? todayIst();
     const tenantId = staff(req).tid;
@@ -39,7 +39,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     return { from, days: q.days, people, shifts: shifts.map((s) => ({ id: s.id, identityId: s.identityId, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind })), leave: leave.map((l) => ({ identityId: l.identityId, from: l.fromDate.toISOString().slice(0, 10), to: l.toDate.toISOString().slice(0, 10), kind: l.kind })) };
   });
 
-  app.post("/roster/shifts", manage, async (req, reply) => {
+  app.post("/roster/shifts", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ identityId: z.string().uuid(), date: ymd, startTime: hhmm, endTime: hhmm, kind: z.enum(["DAY", "EVENING", "NIGHT", "ON_CALL"]).default("DAY") }).parse(req.body);
     const tenantId = staff(req).tid;
     if (!(await isMember(tenantId, i.identityId))) throw httpError(404, "That person is not on the staff");
@@ -50,18 +50,18 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
         .catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "They already have a shift starting then"); throw e; });
     }));
   });
-  app.delete("/roster/shifts/:id", manage, async (req) => {
+  app.delete("/roster/shifts/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => { if (!(await tx.shift.findFirst({ where: { id, ...inScope(req) } }))) throw httpError(404, "Shift not found"); await tx.shift.delete({ where: { id } }); return { removed: true }; });
   });
 
   // ── attendance ──
   const today = () => new Date(`${todayIst()}T00:00:00Z`);
-  app.get("/attendance/me", self, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+  app.get("/attendance/me", { ...self, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
     const a = await tx.attendance.findUnique({ where: { tenantId_identityId_date: { tenantId: staff(req).tid, identityId: staff(req).sub, date: today() } } });
     return { checkedIn: !!a && !a.checkOutAt, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
   }));
-  app.post("/attendance/punch", self, async (req) => {
+  app.post("/attendance/punch", { ...self, config: { care: "continue" } }, async (req) => {
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx: TenantTx) => {
       const where = { tenantId_identityId_date: { tenantId, identityId: staff(req).sub, date: today() } };
@@ -74,7 +74,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     });
   });
   // Rostered against turned up: who is absent, who is late.
-  app.get("/attendance", read, async (req) => {
+  app.get("/attendance", { ...read, config: { care: "commercial" } }, async (req) => {
     const date = z.object({ date: ymd.default(todayIst()) }).parse(req.query).date;
     const d = new Date(`${date}T00:00:00Z`);
     const { shifts, marks, leave } = await withTenant(db, staff(req).tid, async (tx) => ({ shifts: await tx.shift.findMany({ where: { ...inScope(req), date: d } }), marks: await tx.attendance.findMany({ where: { ...inScope(req), date: d } }), leave: await tx.leaveRequest.findMany({ where: { status: "APPROVED", fromDate: { lte: d }, toDate: { gte: d } } }) }));
@@ -94,7 +94,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── leave ──
-  app.post("/leave", self, async (req, reply) => {
+  app.post("/leave", { ...self, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ fromDate: ymd, toDate: ymd, kind: z.enum(["CASUAL", "SICK", "EARNED", "OTHER"]), reason: z.string().trim().max(300).optional() }).parse(req.body);
     if (i.toDate < i.fromDate) throw httpError(400, "The last day cannot be before the first");
     const tenantId = staff(req).tid;
@@ -104,14 +104,14 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
       return tx.leaveRequest.create({ data: { tenantId, identityId: staff(req).sub, fromDate: d.gte, toDate: d.lte, kind: i.kind, reason: i.reason } });
     }));
   });
-  app.get("/leave", self, async (req) => {
+  app.get("/leave", { ...self, config: { care: "commercial" } }, async (req) => {
     const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.coerce.boolean().optional() }).parse(req.query);
     const all = hasPermission(req, "roster:read") && !q.mine;
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.leaveRequest.findMany({ where: { ...(all ? {} : { identityId: staff(req).sub }), ...(q.status ? { status: q.status } : {}) }, orderBy: { createdAt: "desc" }, take: 100 }));
     const who = await names(rows.map((r) => r.identityId));
     return rows.map((r) => ({ ...r, name: who.get(r.identityId) ?? null }));
   });
-  app.post("/leave/:id/decide", manage, async (req) => {
+  app.post("/leave/:id/decide", { ...manage, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { approve } = z.object({ approve: z.boolean() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -122,7 +122,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
       return tx.leaveRequest.update({ where: { id }, data: { status: approve ? "APPROVED" : "REJECTED", decidedBy: staff(req).sub, decidedAt: new Date() } });
     });
   });
-  app.post("/leave/:id/cancel", self, async (req) => {
+  app.post("/leave/:id/cancel", { ...self, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const l = await tx.leaveRequest.findFirst({ where: { id, identityId: staff(req).sub } });
@@ -133,13 +133,13 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── doctor revenue share ──
-  app.get("/payouts/shares", pRead, async (req) => {
+  app.get("/payouts/shares", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.doctorShare.findMany({ orderBy: [{ doctorId: "asc" }, { source: "asc" }, { effectiveFrom: "desc" }] }));
     const who = await names(rows.map((r) => r.doctorId));
     return rows.map((r) => ({ id: r.id, doctorId: r.doctorId, doctor: who.get(r.doctorId) ?? null, source: r.source, percent: r.basisPoints / 100, effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10) }));
   });
   // A new rate is a new row from a date; earlier statements keep the rate that applied then.
-  app.put("/payouts/shares", pManage, async (req) => {
+  app.put("/payouts/shares", { ...pManage, config: { care: "normal" } }, async (req) => {
     const i = z.object({ doctorId: z.string().uuid(), source: z.enum(["CONSULTATION", "IPD"]), percent: z.number().min(0).max(100), effectiveFrom: ymd }).parse(req.body);
     const tenantId = staff(req).tid;
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
@@ -147,13 +147,13 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     return withTenant(db, tenantId, (tx) => tx.doctorShare.upsert({ where: { tenantId_doctorId_source_effectiveFrom: { tenantId, doctorId: i.doctorId, source: i.source, effectiveFrom: new Date(i.effectiveFrom) } }, create: { tenantId, doctorId: i.doctorId, source: i.source, effectiveFrom: new Date(i.effectiveFrom), ...data }, update: data }));
   });
 
-  app.get("/payouts/statement", pRead, async (req) => {
+  app.get("/payouts/statement", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const { period: p } = z.object({ period: period.default(todayIst().slice(0, 7)) }).parse(req.query);
     const tenantId = staff(req).tid;
     const approved = await withTenant(db, tenantId, (tx) => tx.doctorPayout.findMany({ where: { period: p } }));
     return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => ({ ...s, payout: (() => { const a = approved.find((x) => x.doctorId === s.doctorId); return a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference } : null; })() })) };
   });
-  app.post("/payouts/approve", pManage, async (req, reply) => {
+  app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);
     const tenantId = staff(req).tid;
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
@@ -161,7 +161,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
   });
-  app.post("/payouts/:id/pay", pManage, async (req) => {
+  app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { reference } = z.object({ reference: z.string().trim().min(2).max(80) }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {

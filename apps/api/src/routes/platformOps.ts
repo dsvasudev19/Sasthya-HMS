@@ -50,7 +50,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
   const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
   // ── onboarding ──
-  app.post("/platform/tenants", async (req, reply) => {
+  app.post("/platform/tenants", { config: { care: "open" } }, async (req, reply) => {
     const input = z.object({
       name: z.string().trim().min(3).max(100),
       kind: z.enum(["HOSPITAL", "CLINIC", "PHARMACY"]),
@@ -111,7 +111,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     ]);
     return { profile, agreements, admins: admins.map((m) => ({ identityId: m.identityId, name: m.identity.fullName, phone: m.identity.phone })) };
   });
-  app.put("/platform/tenants/:id/profile", async (req) => {
+  app.put("/platform/tenants/:id/profile", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const t = await db.tenant.findUnique({ where: { id }, select: { kind: true } });
     if (!t) throw httpError(404, "Hospital not found");
@@ -122,7 +122,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     await operatorAudit(db, req, "tenant.profile", { tenantId: id, type: "tenant", id });
     return row;
   });
-  app.post("/platform/tenants/:id/agreements", async (req, reply) => {
+  app.post("/platform/tenants/:id/agreements", { config: { care: "open" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     if (!(await db.tenant.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Hospital not found");
     const input = agreementShape.parse(req.body);
@@ -151,7 +151,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     };
   });
 
-  app.put("/platform/tenants/:id/features", async (req) => {
+  app.put("/platform/tenants/:id/features", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { changes, reason } = z.object({ changes: z.array(z.object({ feature: z.enum(FEATURE_KEYS), enabled: z.boolean().nullable() })).min(1).max(30), reason: z.string().trim().min(3).max(200) }).parse(req.body);
     if (!(await db.tenant.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Hospital not found");
@@ -166,7 +166,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     return { changed: changes.length };
   });
 
-  app.put("/platform/tenants/:id/limits", async (req) => {
+  app.put("/platform/tenants/:id/limits", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = z.object({ maxSeats: z.number().int().min(1).max(10_000).nullable(), maxBranches: z.number().int().min(1).max(500).nullable(), notes: z.string().trim().max(300).nullable().optional() }).parse(req.body);
     if (!(await db.tenant.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Hospital not found");
@@ -187,7 +187,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     return [...by.values()].map((u) => ({ ...u, activeSessions: sessions.find((s) => s.identityId === u.identityId)?._count._all ?? 0, lastSignIn: sessions.find((s) => s.identityId === u.identityId)?._max.createdAt ?? null }));
   });
 
-  app.post("/platform/tenants/:id/users/:identityId/reset-password", async (req) => {
+  app.post("/platform/tenants/:id/users/:identityId/reset-password", { config: { care: "open" } }, async (req) => {
     const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
     if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
     const temp = temporaryPassword();
@@ -197,7 +197,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     return { temporaryPassword: temp };
   });
 
-  app.post("/platform/tenants/:id/users/:identityId/sign-out", async (req) => {
+  app.post("/platform/tenants/:id/users/:identityId/sign-out", { config: { care: "open" } }, async (req) => {
     const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
     if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
     const r = await revokeAllFor(db, identityId);
@@ -206,7 +206,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     return { signedOut: r.count };
   });
 
-  app.post("/platform/tenants/:id/users/:identityId/reset-mfa", async (req) => {
+  app.post("/platform/tenants/:id/users/:identityId/reset-mfa", { config: { care: "open" } }, async (req) => {
     const { id, identityId } = z.object({ id: z.string().uuid(), identityId: z.string().uuid() }).parse(req.params);
     if ((await db.tenantMembership.count({ where: { tenantId: id, identityId } })) === 0) throw httpError(404, "That person is not on this hospital's staff");
     await db.identityMfa.deleteMany({ where: { identityId } });
@@ -271,7 +271,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
     };
   });
 
-  app.delete("/platform/logs", async (req) => {
+  app.delete("/platform/logs", { config: { care: "open" } }, async (req) => {
     const removed = await purgeLogs(db);
     await operatorAudit(db, req, "logs.purge", { meta: { removed } });
     return { removed };
@@ -288,7 +288,7 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
 
   // ── platform-wide switches ──
   app.get("/platform/flags", async () => db.platformFlag.findMany({ orderBy: { key: "asc" } }));
-  app.put("/platform/flags/:key", async (req) => {
+  app.put("/platform/flags/:key", { config: { care: "open" } }, async (req) => {
     const { key } = z.object({ key: z.enum(["maintenance_mode", "signup_open", "log_retention_days", "trial_days"]) }).parse(req.params);
     const input = z.object({ enabled: z.boolean(), value: z.record(z.string(), z.unknown()).nullable().optional() }).parse(req.body);
     if (key === "log_retention_days" && !(Number(input.value?.["days"]) >= 1 && Number(input.value?.["days"]) <= 365)) throw httpError(400, "Keep logs for 1 to 365 days");
@@ -302,14 +302,14 @@ export default async function platformOpsRoutes(app: FastifyInstance, { db }: { 
 
   // ── banners for hospitals ──
   app.get("/platform/announcements", async () => db.announcement.findMany({ orderBy: { createdAt: "desc" }, take: 100 }));
-  app.post("/platform/announcements", async (req, reply) => {
+  app.post("/platform/announcements", { config: { care: "open" } }, async (req, reply) => {
     const input = z.object({ title: z.string().trim().min(3).max(100), body: z.string().trim().min(3).max(600), severity: z.enum(["INFO", "WARNING", "CRITICAL"]).default("INFO"), allTenants: z.boolean().default(true), tenantIds: z.array(z.string().uuid()).max(500).default([]), startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().nullable().optional() }).parse(req.body);
     if (!input.allTenants && input.tenantIds.length === 0) throw httpError(400, "Choose who should see it");
     const a = await db.announcement.create({ data: { ...input, createdBy: platformUser(req).sub } });
     await operatorAudit(db, req, "announcement.create", { type: "announcement", id: a.id, meta: { title: a.title, severity: a.severity, all: a.allTenants, hospitals: a.tenantIds.length } });
     return reply.code(201).send(a);
   });
-  app.delete("/platform/announcements/:id", async (req) => {
+  app.delete("/platform/announcements/:id", { config: { care: "open" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     await db.announcement.delete({ where: { id } });
     await operatorAudit(db, req, "announcement.delete", { type: "announcement", id });

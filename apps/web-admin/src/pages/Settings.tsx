@@ -11,9 +11,11 @@ import Doctors from './settings/Doctors'
 import Policies from './settings/Policies'
 import Roles from './settings/Roles'
 import Abdm from './settings/Abdm'
+import { listModules, type ModuleUse } from '../components/AccountNotices'
 import TeamDirectory from '../components/TeamDirectory'
 import { fmtDate, rupees } from '../lib/format'
 import ChangePassword from './ChangePassword'
+import Records from './settings/Records'
 
 function Team() {
   return <TeamDirectory />
@@ -28,12 +30,13 @@ interface Subscription {
   usage: { month: string; patientsAdded: number; messagesSent: number; estimate: { subtotalPaise: number; gstPaise: number; totalPaise: number } }
   onlinePayments: boolean
   invoices: { id: string; invoiceNo: string; periodStart: string; totalPaise: number; status: 'DUE' | 'PAID' | 'VOID'; dueDate: string }[]
-  plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[] }[]
+  plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[]; wouldLock: ModuleUse[] }[]
 }
 
 function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
   const qc = useQueryClient()
-  const change = useMutation({ mutationFn: (planCode: string) => api('/subscription/plan', { method: 'POST', body: JSON.stringify({ planCode }) }), onSuccess: () => { for (const k of ['subscription']) qc.invalidateQueries({ queryKey: [k] }) } })
+  const change = useMutation({ mutationFn: (planCode: string) => api('/subscription/plan', { method: 'POST', body: JSON.stringify({ planCode }) }), onSuccess: () => { for (const k of ['subscription', 'account-notices']) qc.invalidateQueries({ queryKey: [k] }); window.dispatchEvent(new Event('hms:refresh-me')) } })
+  const choose = (p: Subscription['plans'][number]) => { if (p.wouldLock.length === 0 || confirm(`${p.label} does not include modules you use: ${listModules(p.wouldLock)}.\n\nTheir records stay open and care under way can be finished, but nothing new can be started there. Switch anyway?`)) change.mutate(p.code) }
   return (
     <div>
       <div className="grid gap-4 md:grid-cols-3">
@@ -48,7 +51,8 @@ function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
                 {p.features.filter((f) => f !== 'cards').map((f) => <li key={f}>{({ pharmacy: 'Pharmacy', lab: 'Laboratory', messaging: `SMS and WhatsApp (${p.messageQuota} a month free)`, multi_branch: 'Multiple branches', api: 'API access' } as Record<string, string>)[f]}</li>)}
                 <li>Health cards, appointments, billing, patient app</li>
               </ul>
-              {current ? <p className="mt-4 text-sm font-semibold text-brand-700">Your plan</p> : <Button className="mt-4 w-full" variant="ghost" disabled={!canChange || change.isPending} onClick={() => change.mutate(p.code)}>Switch to {p.label}</Button>}
+              {p.wouldLock.length > 0 && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 ring-1 ring-amber-200">{current && s.status !== 'TRIAL' ? 'Read only for you now' : 'Would become read only for you'}: {listModules(p.wouldLock)}</p>}
+              {current ? <p className="mt-4 text-sm font-semibold text-brand-700">Your plan</p> : <Button className="mt-4 w-full" variant="ghost" disabled={!canChange || change.isPending} onClick={() => choose(p)}>Switch to {p.label}</Button>}
             </div>
           )
         })}
@@ -130,6 +134,7 @@ const TABS = [
   { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
   { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
+  { k: 'records', label: 'Download records', perm: 'patients:export' },
   { k: 'profile', label: 'Hospital profile', perm: 'settings:write' },
 ] as const
 
@@ -149,7 +154,7 @@ export default function Settings() {
           ))}
         </div>
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
+      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }

@@ -8,7 +8,7 @@ import { api } from '../lib/api'
 import OrgAnalytics from '../components/OrgAnalytics'
 import { fmtDate, rupees } from '../lib/format'
 
-interface Detail { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; usage: { patientsAdded: number; messagesSent: number }; platformInvoices: { id: string; invoiceNo: string; totalPaise: number; status: string; dueDate: string }[] }
+interface Detail { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; billingGraceReason: string | null; handoverUntil: string | null; inCare: { admitted: number; emergency: number }; overdue: { count: number; paise: number; since: string; locksOn: string } | null; usage: { patientsAdded: number; messagesSent: number }; platformInvoices: { id: string; invoiceNo: string; totalPaise: number; status: string; dueDate: string }[] }
 interface Feat { key: string; label: string; description: string; group: string; plan: boolean; override: boolean | null; effective: boolean; reason: string | null; setBy: string | null; setAt: string | null }
 interface Feats { features: Feat[]; limits: { maxSeats: number | null; maxBranches: number | null; notes: string | null; planSeats: number | null } }
 interface User { identityId: string; name: string | null; phone: string; roles: string[]; activeSessions: number; lastSignIn: string | null; mustChangePassword: boolean }
@@ -17,6 +17,57 @@ interface Act { id: string; action: string; entityType: string | null; createdAt
 const TONE = { TRIAL: 'bg-sky-100 text-sky-700', ACTIVE: 'bg-brand-100 text-brand-700', SUSPENDED: 'bg-red-100 text-red-600', CLOSED: 'bg-stone-200 text-stone-600' } as const
 const PLAN = { PAY_PER_PATIENT: 'Pay per patient', STARTER: 'Starter', UNLIMITED: 'Unlimited' } as Record<string, string>
 const TABS = ['Overview', 'Analytics', 'Organization', 'Agreements', 'Features', 'Limits', 'Users', 'Activity', 'Billing'] as const
+
+const ymd = (days: number) => new Date(Date.now() + 5.5 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10)
+
+/** Switching a hospital on, giving it more time, suspending and closing it. Each says what it does to patients before it is done. */
+function AccountActions({ d, patch, pending }: { d: Detail; patch: (body: Record<string, unknown>) => void; pending: boolean }) {
+  const [open, setOpen] = useState<null | 'grace' | 'suspend' | 'close' | 'handover'>(null)
+  const [reason, setReason] = useState('')
+  const [date, setDate] = useState(ymd(7))
+  const [moved, setMoved] = useState(false)
+  const here = d.inCare.admitted + d.inCare.emergency
+  const off = d.status === 'SUSPENDED' || d.status === 'CLOSED'
+  const show = (k: typeof open, days = 7) => { setOpen(open === k ? null : k); setReason(''); setMoved(false); setDate(ymd(days)) }
+  return (
+    <div className="space-y-3">
+      {d.overdue && <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-900 ring-1 ring-amber-200"><b>{rupees(d.overdue.paise)} overdue</b> since {fmtDate(d.overdue.since)}.{!off && <> New work locks on {fmtDate(d.overdue.locksOn)}.</>}</p>}
+      {d.billingGraceUntil && <p className="rounded-xl bg-sky-50 px-3 py-2 text-sky-900 ring-1 ring-sky-200"><b>More time given until {fmtDate(d.billingGraceUntil)}.</b> {d.billingGraceReason}</p>}
+      {d.handoverUntil && <p className="rounded-xl bg-surface px-3 py-2 ring-1 ring-line">The organization admin can sign in to download the records until <b>{fmtDate(d.handoverUntil)}</b>.</p>}
+      <p className="text-muted">In its care now: {d.inCare.admitted} admitted, {d.inCare.emergency} in emergency.</p>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="ghost" disabled={pending} onClick={() => patch({ extendTrialDays: 14 })}>Extend trial 14 days</Button>
+        {off && <Button disabled={pending} onClick={() => (d.overdue ? show('grace') : patch({ status: 'ACTIVE' }))}>Reactivate</Button>}
+        {!off && d.overdue && <Button variant="ghost" onClick={() => show('grace')}>Give more time to pay</Button>}
+        {!off && <Button variant="ghost" onClick={() => show('suspend')}>Suspend</Button>}
+        {d.status === 'CLOSED' ? <Button variant="ghost" onClick={() => show('handover', 30)}>Change hand-over date</Button> : <Button variant="ghost" onClick={() => show('close', 90)}>Close account</Button>}
+      </div>
+      {open === 'grace' && (
+        <form className="space-y-3 rounded-2xl p-4 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); patch({ ...(off ? { status: 'ACTIVE' } : {}), graceUntil: date, graceReason: reason }) }}>
+          <p>The invoice stays due. The account works normally up to and including this date, then locks again if it is still unpaid.</p>
+          <Field label="Pay by"><input type="date" required className={inputCls} min={ymd(0)} max={ymd(30)} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="Reason (kept in the audit trail)"><input required minLength={3} maxLength={200} className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Payment promised by their accounts team" /></Field>
+          <Button type="submit" disabled={pending || reason.trim().length < 3}>{off ? 'Reactivate until this date' : 'Give until this date'}</Button>
+        </form>
+      )}
+      {open === 'suspend' && (
+        <form className="space-y-3 rounded-2xl p-4 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); patch({ status: 'SUSPENDED', suspendedReason: reason }) }}>
+          <p>New registrations, appointments and planned admissions stop at once. Staff can still read everything, take emergencies and finish the care of the {here} patient{here === 1 ? '' : 's'} they have.</p>
+          <Field label="Reason (required)"><input required maxLength={200} className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+          <Button type="submit" disabled={pending || !reason.trim()}>Suspend</Button>
+        </form>
+      )}
+      {(open === 'close' || open === 'handover') && (
+        <form className="space-y-3 rounded-2xl p-4 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); patch(open === 'close' ? { status: 'CLOSED', handoverUntil: date, ...(here > 0 ? { closeWithPatients: moved } : {}) } : { handoverUntil: date }) }}>
+          <p>{open === 'close' ? 'Staff can no longer sign in, and nothing more can be recorded, not even for patients in a bed. ' : ''}Only the organization admin can sign in, to read and download the records, up to and including this date.</p>
+          <Field label="Records available until"><input type="date" required className={inputCls} min={ymd(0)} max={ymd(365)} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          {open === 'close' && here > 0 && <label className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-red-800 ring-1 ring-red-200"><input type="checkbox" className="mt-1" checked={moved} onChange={(e) => setMoved(e.target.checked)} /><span>{d.inCare.admitted} admitted and {d.inCare.emergency} in emergency. The hospital has confirmed that their care is now recorded elsewhere. If it has not, suspend the account instead.</span></label>}
+          <Button type="submit" disabled={pending || (open === 'close' && here > 0 && !moved)}>{open === 'close' ? 'Close account' : 'Save the date'}</Button>
+        </form>
+      )}
+    </div>
+  )
+}
 
 function FeaturesTab({ id }: { id: string }) {
   const qc = useQueryClient()
@@ -33,7 +84,7 @@ function FeaturesTab({ id }: { id: string }) {
   const n = Object.keys(draft).length
   return (
     <div className="space-y-6">
-      <p className="text-sm text-muted">Each switch decides what this hospital's staff can see and use. “Plan default” follows their plan; On or Off overrides it for this account only. Hidden features also stop working at the server, not just in the menu.</p>
+      <p className="text-sm text-muted">Each switch decides what this hospital's staff can see and use. “Plan default” follows their plan; On or Off overrides it for this account only. Switching a module off stops new work in it, at the server as well as in the menu. What it already holds stays readable, and staff can finish the care under way.</p>
       {groups.map((g) => (
         <section key={g}>
           <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-muted">{g}</h3>
@@ -189,7 +240,6 @@ export default function HospitalDetail() {
   const qc = useQueryClient()
   const [qs] = useSearchParams()
   const [tab, setTab] = useState<(typeof TABS)[number]>(TABS.find((t) => t === qs.get('tab')) ?? 'Overview')
-  const [reason, setReason] = useState('')
   const { data } = useQuery({ queryKey: ['hospital', id], queryFn: () => api<Detail>(`/platform/tenants/${id}`) })
   const patch = useMutation({
     mutationFn: (body: Record<string, unknown>) => api(`/platform/tenants/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
@@ -215,12 +265,7 @@ export default function HospitalDetail() {
           <Field label="Plan"><Select value={data.planCode as 'STARTER'} onChange={(v) => patch.mutate({ planCode: v })} options={Object.entries(PLAN).map(([value, label]) => ({ value: value as 'STARTER', label }))} /></Field>
           {data.trialEndsAt && <p className="text-muted">Trial {new Date(data.trialEndsAt) > new Date() ? 'ends' : 'ended'} {fmtDate(data.trialEndsAt)}</p>}
           {data.suspendedReason && <p className="text-red-600">Suspended: {data.suspendedReason}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="ghost" onClick={() => patch.mutate({ extendTrialDays: 14 })}>Extend trial 14 days</Button>
-            {data.status === 'SUSPENDED' ? <Button onClick={() => patch.mutate({ status: 'ACTIVE' })}>Reactivate</Button> : <Button variant="ghost" disabled={!reason.trim()} onClick={() => patch.mutate({ status: 'SUSPENDED', suspendedReason: reason })}>Suspend</Button>}
-            {data.status !== 'CLOSED' && <Button variant="ghost" onClick={() => confirm('Close this account?') && patch.mutate({ status: 'CLOSED' })}>Close account</Button>}
-          </div>
-          {data.status !== 'SUSPENDED' && <input className={inputCls} placeholder="Reason for suspending (required)" value={reason} onChange={(e) => setReason(e.target.value)} />}
+          <AccountActions key={`${data.status}${data.billingGraceUntil}${data.handoverUntil}`} d={data} patch={patch.mutate} pending={patch.isPending} />
           {patch.error && <p className="text-red-600">{(patch.error as Error).message}</p>}
         </div>
       )}

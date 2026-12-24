@@ -3,8 +3,8 @@ import { z } from "zod";
 import { generateOtp, hashOtp, hashPassword, passwordProblem, primaryRole, safeEqualHex, verifyPassword, type Role } from "@hms/auth";
 import { loginInput, otpRequestInput, otpVerifyInput, signupInput } from "@hms/contracts";
 import { TRIAL_DAYS } from "@hms/billing-core";
-import { featuresOf, tenantInfo } from "../gates";
 import { platformFlags } from "../flags";
+import { moduleAccess } from "../moduleUse";
 import { accountHint, logEvent } from "../syslog";
 import { provisionTenant } from "../provision";
 import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
@@ -19,23 +19,26 @@ import { httpError } from "../util";
 
 const clientOf = (b: unknown): "web" | "mobile" => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");
 
-export const tenantView = (features: string[], t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }) => ({
-  id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, features,
+export const tenantView = (m: { features: string[]; readOnlyFeatures: string[] }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
+  id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, handoverUntil: t.handoverUntil, ...m,
 });
+
+/** After an account closes, only its organization admin can still get in, only to read and download, and only until the hand-over date. */
+const handoverOpen = (t: { status: string; handoverUntil: Date | null }, roles: string[]) => roles.includes("OWNER") && !!t.handoverUntil && t.handoverUntil > new Date();
 
 export default async function authRoutes(app: FastifyInstance, { db, secret, provider }: { db: PrismaClient; secret: string; provider: MessageProvider }) {
   const staffSession = async (reply: FastifyReply, identityId: string, tenantId: string, client: "web" | "mobile", familyId?: string) => {
     const identity = await db.identity.findUniqueOrThrow({ where: { id: identityId } });
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const roles = (await db.tenantMembership.findMany({ where: { identityId, tenantId } })).map((m) => m.role as Role);
-    if (roles.length === 0 || tenant.status === "CLOSED") throw httpError(403, "No active hospital for this account");
+    if (roles.length === 0 || (tenant.status === "CLOSED" && !handoverOpen(tenant, roles))) throw httpError(403, "No active hospital for this account");
     const role = primaryRole(roles);
     const s = await startSession(app, db, reply, { identityId, kind: "staff", tenantId, roles, client, familyId, claims: { kind: "staff", sub: identityId, tid: tenantId, role, roles } });
     const claims = { kind: "staff" as const, sub: identityId, tid: tenantId, role, roles };
     return {
       ...s,
       user: { id: identity.id, name: identity.fullName, role, roles },
-      tenant: tenantView(featuresOf(await tenantInfo(db, tenantId)), tenant),
+      tenant: tenantView(await moduleAccess(db, tenantId), tenant),
       permissions: await permissionsFor(tenantId, roles, identityId),
       branches: await branchesFor(claims),
       mustChangePassword: identity.mustChangePassword,
@@ -44,7 +47,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
   };
 
   // ── hospital staff: email (or phone) + password ──
-  app.post("/auth/login", { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/auth/login", { config: { care: "open", rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (req, reply) => {
     const input = loginInput.parse(req.body);
     const identity = await db.identity.findFirst({
       where: input.email ? { email: input.email } : { phone: input.phone },
@@ -58,8 +61,8 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     }
 
     const byTenant = new Map<string, { tenantId: string; name: string; roles: Role[] }>();
-    for (const m of identity.memberships.filter((x) => x.tenant.status !== "CLOSED")) {
-      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.name, roles: [] };
+    for (const m of identity.memberships.filter((x) => x.tenant.status !== "CLOSED" || handoverOpen(x.tenant, [x.role]))) {
+      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.status === "CLOSED" ? `${m.tenant.name} (closed, records only)` : m.tenant.name, roles: [] };
       e.roles.push(m.role as Role);
       byTenant.set(m.tenantId, e);
     }
@@ -74,7 +77,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     return staffSession(reply, identity.id, choices[0]!.tenantId, clientOf(req.body));
   });
 
-  app.post("/auth/login/mfa", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/auth/login/mfa", { config: { care: "open", rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
     const { challenge, code } = z.object({ challenge: z.string().min(20).max(2000), code: z.string().trim().min(6).max(14) }).parse(req.body);
     let t: { kind?: string; sub?: string; tid?: string; client?: "web" | "mobile" };
     try { t = app.jwt.verify(challenge); } catch { return reply.code(401).send({ error: "That sign-in has expired. Start again." }); }
@@ -114,13 +117,13 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     reply.clearCookie(cookieName, { path: "/" });
     return { ok: true };
   };
-  app.post("/auth/refresh", refresh("staff"));
-  app.post("/auth/logout", logout(COOKIE));
-  app.post("/auth/platform/refresh", refresh("platform"));
-  app.post("/auth/platform/logout", logout(PLATFORM_COOKIE));
+  app.post("/auth/refresh", { config: { care: "open" } }, refresh("staff"));
+  app.post("/auth/logout", { config: { care: "open" } }, logout(COOKIE));
+  app.post("/auth/platform/refresh", { config: { care: "open" } }, refresh("platform"));
+  app.post("/auth/platform/logout", { config: { care: "open" } }, logout(PLATFORM_COOKIE));
 
   // Changing the password signs out every other session and starts a fresh one.
-  app.post("/auth/change-password", async (req, reply) => {
+  app.post("/auth/change-password", { config: { care: "open" } }, async (req, reply) => {
     try { await req.jwtVerify(); } catch { return reply.code(401).send({ error: "Unauthorized" }); }
     if (req.user.kind === "patient") return reply.code(403).send({ error: "Forbidden" });
     const { currentPassword, newPassword } = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().max(128) }).parse(req.body);
@@ -143,7 +146,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
     return { ...s, user: { id: identityId, name: admin.identity.fullName, role: "PLATFORM" }, mustChangePassword: admin.identity.mustChangePassword };
   };
 
-  app.post("/auth/platform/login", async (req, reply) => {
+  app.post("/auth/platform/login", { config: { care: "open" } }, async (req, reply) => {
     const { email, phone, password } = z.object({
       email: z.string().trim().email().toLowerCase().optional(),
       phone: z.string().regex(/^\d{10}$/).optional(),
@@ -160,7 +163,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
   });
 
   // ── hospital self-signup: 30-day free trial with every feature ──
-  app.post("/signup", { config: { rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (req, reply) => {
+  app.post("/signup", { config: { care: "open", rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const input = signupInput.parse(req.body);
     if (!(await platformFlags(db)).get("signup_open")?.enabled) throw httpError(403, "New sign-ups are paused for now. Please contact Swasthya.");
     if (!(await consumeOtp(input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
@@ -187,7 +190,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
   });
 
   // ── patients: phone OTP ──
-  app.post("/patient/otp/request", { config: { rateLimit: { max: 8, timeWindow: "10 minutes" } } }, async (req, reply) => {
+  app.post("/patient/otp/request", { config: { care: "open", rateLimit: { max: 8, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const { phone } = otpRequestInput.parse(req.body);
     const recent = await db.otpChallenge.count({ where: { phone, createdAt: { gt: new Date(Date.now() - 10 * 60_000) } } });
     if (recent >= 3) return reply.code(429).send({ error: "Too many codes requested. Try again in a few minutes." });
@@ -214,7 +217,7 @@ export default async function authRoutes(app: FastifyInstance, { db, secret, pro
   };
   app.decorate("consumeOtp", consumeOtp);
 
-  app.post("/patient/otp/verify", async (req, reply) => {
+  app.post("/patient/otp/verify", { config: { care: "open" } }, async (req, reply) => {
     const { phone, code } = otpVerifyInput.parse(req.body);
     if (!(await consumeOtp(phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
     const identity = await db.identity.upsert({ where: { phone }, update: {}, create: { phone } });

@@ -1,0 +1,42 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { admin, appDb, makeApp } from "./helpers";
+
+type App = Awaited<ReturnType<typeof makeApp>>;
+let app: App;
+before(async () => { app = await makeApp(); });
+after(async () => { await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
+
+const list = (want: (c: App["routeCare"][number]) => boolean) => app.routeCare.filter(want).map((r) => `${r.method} ${r.url}`).sort();
+const writes = (r: App["routeCare"][number]) => r.method !== "GET";
+
+/** See src/care.ts for what each class means. A new route must declare one, next to the route, before this passes. */
+describe("what a plan or an unpaid invoice may block", () => {
+  it("every route that changes something declares its class", () => {
+    assert.ok(app.routeCare.length > 200, "the routes are all listed");
+    assert.deepEqual(list((r) => writes(r) && r.care === undefined), [], "add config: { care: ... } to these routes");
+    assert.deepEqual(list((r) => writes(r) && r.care === "commercial"), [], "commercial is only for reading a business report");
+  });
+
+  it("only business reports can be closed for reading; anyone adding one has to add it here too", () => {
+    assert.deepEqual(list((r) => !writes(r) && r.care !== undefined), [
+      "GET /analytics/executive", "GET /analytics/report", "GET /attendance", "GET /attendance/me", "GET /exports/:report", "GET /exports/reports", "GET /exports/runs", "GET /exports/runs/:id/download",
+      "GET /exports/schedules/list", "GET /feedback", "GET /goods-receipts", "GET /insurance/payers", "GET /insurance/summary", "GET /leave", "GET /payouts/shares", "GET /payouts/statement",
+      "GET /pharmacy/reorder-suggestions", "GET /pharmacy/reports/sales", "GET /pharmacy/reports/stock-value", "GET /pos/shifts", "GET /purchase-orders", "GET /purchase-orders/:id", "GET /roster",
+      "GET /suppliers", "GET /suppliers/:id/ledger",
+    ]);
+    assert.ok(app.routeCare.every((r) => writes(r) || r.care === undefined || r.care === "commercial"));
+  });
+
+  it("the routes that finish a patient's care always work, and what starts something new does not", () => {
+    const care = new Map(app.routeCare.map((r) => [`${r.method} ${r.url}`, r.care]));
+    for (const r of ["POST /er/visits", "PATCH /er/visits/:id", "POST /er/visits/:id/act", "PUT /appointments/:id/vitals", "PUT /appointments/:id/consultation", "POST /appointments/:id/consultation/complete", "PUT /patients/:id/clinical-profile",
+      "POST /ipd/admissions/:id/notes", "POST /ipd/admissions/:id/transfer", "POST /ipd/admissions/:id/discharge", "PATCH /ipd/beds/:id", "POST /ot/surgeries/:id/act", "POST /lab/orders/:id/collect", "PUT /lab/orders/:id/results", "POST /lab/orders/:id/release", "POST /invoices/:id/payments"])
+      assert.equal(care.get(r), "always", r);
+    for (const r of ["POST /ipd/wards", "POST /ot/theatres", "POST /appointments", "POST /team", "POST /lab/tests", "POST /medicines", "POST /patients/import", "POST /messages"]) assert.equal(care.get(r), "normal", r);
+    // These depend on whether the patient is already in the hospital's care; tests/continuity.test.ts proves both answers.
+    assert.deepEqual(list((r) => typeof r.care === "function"), ["PATCH /appointments/:id", "POST /appointments/:id/lab-orders", "POST /ipd/admissions", "POST /lab/orders", "POST /ot/surgeries", "POST /patients", "POST /patients/:id/advances", "POST /patients/:id/documents", "POST /pharmacy/dispense", "POST /pos/sales"]);
+    // Nothing that hospital staff do may claim to be outside the gates.
+    assert.deepEqual(list((r) => r.care === "open" && !/^\/(auth|platform|patient|public|webhooks)\//.test(r.url)), ["POST /abdm/v1.0/care-contexts/discover", "POST /signup"]);
+  });
+});

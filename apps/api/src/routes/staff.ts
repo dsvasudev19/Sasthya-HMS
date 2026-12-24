@@ -4,6 +4,7 @@ import {
   addMemberInput, createAppointmentInput, createPatientInput, issueCardInput, renewCardInput, updateAppointmentStatusInput,
 } from "@hms/contracts";
 import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { securityState } from "../security";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
@@ -13,7 +14,7 @@ import { consultationInvoice, createInvoice, voidIfUnpaid } from "../billing";
 import { addMonths, applyCoverage, coverageFor, newCardNo, releaseCoverage } from "../cards";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { confirmAppointment } from "../notify";
-import { featuresOf, tenantInfo } from "../gates";
+import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
 import { patientPatchInput } from "@hms/contracts";
 
@@ -52,7 +53,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return {
       user: { id: identity.id, name: identity.fullName, role: staff(req).role, roles: staff(req).roles },
-      tenant: tenantView(featuresOf(await tenantInfo(db, tenant.id)), tenant),
+      tenant: tenantView(await moduleAccess(db, tenant.id), tenant),
       permissions: await permissionsFor(tenant.id, staff(req).roles, staff(req).sub),
       branches: await branchesFor(staff(req)),
       mustChangePassword: identity.mustChangePassword,
@@ -89,20 +90,27 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     });
   });
 
-  app.patch("/patients/:id", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.patch("/patients/:id", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = patientPatchInput.parse(req.body);
     return withTenant(db, staff(req).tid, (tx) => tx.patient.update({ where: { id }, data: input }));
   });
 
-  app.post("/patients", { preHandler: staffGuard("patients:write") }, async (req, reply) => {
-    const input = createPatientInput.parse(req.body);
+  app.post("/patients", { config: { care: registrationCare }, preHandler: staffGuard("patients:write") }, async (req, reply) => {
+    const { erVisitId, ...input } = createPatientInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const prefix = tenant.slug.slice(0, 3).toUpperCase();
     const patient = await withTenant(db, tenantId, async (tx) => {
       const n = await nextSeq(tx, tenantId, "patient");
-      return tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input } });
+      const p = await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input } });
+      if (erVisitId) {
+        // Someone who arrived unidentified: the visit gets its patient in the same step, and only once.
+        if (!hasPermission(req, "er:write")) throw httpError(403, "Forbidden");
+        const linked = await tx.erVisit.updateMany({ where: { id: erVisitId, patientId: null, status: { in: OPEN_ER }, ...inScope(req) }, data: { patientId: p.id, patientLabel: p.fullName } });
+        if (linked.count !== 1) throw httpError(409, "That emergency visit is closed or already has a patient record");
+      }
+      return p;
     });
     return reply.code(201).send(patient);
   });
@@ -116,7 +124,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     );
   });
 
-  app.post("/appointments", { preHandler: staffGuard("appointments:write") }, async (req, reply) => {
+  app.post("/appointments", { config: { care: "normal" }, preHandler: staffGuard("appointments:write") }, async (req, reply) => {
     const input = createAppointmentInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -130,7 +138,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return reply.code(201).send(created);
   });
 
-  app.patch("/appointments/:id", { preHandler: staffGuard("appointments:write") }, async (req) => {
+  app.patch("/appointments/:id", { config: { care: visitStatusCare }, preHandler: staffGuard("appointments:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { status } = updateAppointmentStatusInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -201,7 +209,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return withTenant(db, staff(req).tid, (tx) => cardView(tx, staff(req).tid, id));
   });
 
-  app.post("/cards", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const input = issueCardInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -238,7 +246,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   // Renewal: no card fee again, only the plan price. The new period starts when the current one ends.
-  app.post("/cards/:id/renew", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/renew", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { paymentMethod } = renewCardInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -263,7 +271,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return reply.code(201).send(view);
   });
 
-  app.post("/cards/:id/members", { preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/members", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { patientId } = addMemberInput.parse(req.body);
     const tenantId = staff(req).tid;

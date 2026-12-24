@@ -32,7 +32,7 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
-  app.post("/messages", { preHandler: staffGuard("messages:write") }, async (req, reply) => {
+  app.post("/messages", { config: { care: "normal" }, preHandler: staffGuard("messages:write") }, async (req, reply) => {
     const { patientId, text } = manualMessageInput.parse(req.body);
     const tenantId = staff(req).tid;
     const ok = await withTenant(db, tenantId, (tx) => enqueueManual(tx, { tenantId, patientId, text }));
@@ -40,7 +40,7 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
     return reply.code(202).send({ queued: true });
   });
 
-  app.post("/messages/:id/retry", { preHandler: staffGuard("messages:write") }, async (req) => {
+  app.post("/messages/:id/retry", { config: { care: "normal" }, preHandler: staffGuard("messages:write") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const m = await tx.message.findUnique({ where: { id } });
@@ -53,7 +53,7 @@ export default async function messagesRoutes(app: FastifyInstance, { db }: { db:
   app.get("/settings/messaging", { preHandler: staffGuard("messages:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => getSettings(tx, staff(req).tid)),
   );
-  app.put("/settings/messaging", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.put("/settings/messaging", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = messagingSettingsInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {

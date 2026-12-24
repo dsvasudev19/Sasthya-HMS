@@ -87,7 +87,8 @@ describe("signup and trial", () => {
     assert.ok(r.trialsEnded >= 1, "the worker moves the trial to active billing");
     clearTenantCache();
     assert.equal((await call(body.token, "POST", "/patients", { fullName: "Allowed Again" })).status, 201);
-    assert.equal((await call(body.token, "GET", "/medicines")).status, 402, "but pay-per-patient has no pharmacy");
+    assert.equal((await call(body.token, "GET", "/medicines")).status, 200, "what the pharmacy already holds stays readable");
+    assert.equal((await call(body.token, "POST", "/medicines", { name: "New Medicine" })).status, 402, "but pay-per-patient has no pharmacy");
   });
 });
 
@@ -101,7 +102,8 @@ describe("plans and seats", () => {
     const w = await addStaff(T, "OWNER", "Owner");
     const owner = await staffToken(app, w.phone);
     for (const url of ["/medicines", "/lab/tests", "/messages"]) {
-      const r = await call(owner, "GET", url);
+      assert.equal((await call(owner, "GET", url)).status, 200, `${url} stays readable`);
+      const r = await call(owner, "POST", url, {});
       assert.equal(r.status, 402, `${url} needs a higher plan`);
       assert.equal(r.body.code, "UPGRADE");
     }
@@ -114,7 +116,7 @@ describe("plans and seats", () => {
     await setTenant(T.tenantId, { planCode: "STARTER" });
     clearTenantCache();
     assert.equal((await call(owner, "POST", "/team", { phone: newPhone(), fullName: "Fourth Person", roles: ["NURSE"] })).status, 201);
-    assert.equal((await call(owner, "GET", "/medicines")).status, 200);
+    assert.equal((await call(owner, "POST", "/medicines", {})).status, 400, "the module is open again, so the form itself is checked");
     const down = await call(owner, "POST", "/subscription/plan", { planCode: "PAY_PER_PATIENT" });
     assert.equal(down.status, 409, "cannot downgrade below the number of staff");
   });

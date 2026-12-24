@@ -40,7 +40,10 @@ export async function generateInvoices(db: PrismaClient, label: string, now = ne
   return { created };
 }
 
-/** Trial expiry, suspension for unpaid invoices and reactivation once they are paid. */
+/**
+ * Trial expiry, suspension for unpaid invoices and reactivation once they are paid.
+ * A hospital an operator has given more time is left alone until that moment, then follows the normal rule again.
+ */
 export async function enforceBilling(db: PrismaClient, now = new Date(), onlyTenants?: string[]): Promise<{ trialsEnded: number; suspended: number; reactivated: number }> {
   const scope = onlyTenants ? { id: { in: onlyTenants } } : {};
   const trials = await db.tenant.updateMany({ where: { status: "TRIAL", trialEndsAt: { lte: now }, ...scope }, data: { status: "ACTIVE" } });
@@ -48,11 +51,17 @@ export async function enforceBilling(db: PrismaClient, now = new Date(), onlyTen
   const cutoff = new Date(now.getTime() - GRACE_DAYS * 86_400_000);
   const overdue = await db.platformInvoice.findMany({ where: { status: "DUE", dueDate: { lt: cutoff }, ...(onlyTenants ? { tenantId: { in: onlyTenants } } : {}) }, select: { tenantId: true } });
   const overdueIds = [...new Set(overdue.map((o) => o.tenantId))];
-  const sus = overdueIds.length ? await db.tenant.updateMany({ where: { id: { in: overdueIds }, status: "ACTIVE" }, data: { status: "SUSPENDED", suspendedReason: "unpaid_invoice" } }) : { count: 0 };
+  // The extra time is checked in the same statement that suspends, so an operator reactivating at this very moment is never overruled.
+  const sus = overdueIds.length ? await db.tenant.updateMany({
+    where: { id: { in: overdueIds }, status: "ACTIVE", OR: [{ billingGraceUntil: null }, { billingGraceUntil: { lte: now } }] },
+    data: { status: "SUSPENDED", suspendedReason: "unpaid_invoice", billingGraceUntil: null, billingGraceReason: null },
+  }) : { count: 0 };
 
   const suspended = await db.tenant.findMany({ where: { status: "SUSPENDED", suspendedReason: "unpaid_invoice", ...scope }, select: { id: true } });
   const free = suspended.filter((s) => !overdueIds.includes(s.id)).map((s) => s.id);
   const back = free.length ? await db.tenant.updateMany({ where: { id: { in: free } }, data: { status: "ACTIVE", suspendedReason: null } }) : { count: 0 };
+  // Once nothing is owed the extra time has done its job; the next invoice starts afresh.
+  await db.tenant.updateMany({ where: { billingGraceUntil: { not: null }, platformInvoices: { none: { status: "DUE" } }, ...scope }, data: { billingGraceUntil: null, billingGraceReason: null } });
   return { trialsEnded: trials.count, suspended: sus.count, reactivated: back.count };
 }
 

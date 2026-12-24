@@ -73,7 +73,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
     return rows.map((r) => ({ ...r, assigneeName: r.assignedTo ? names.get(r.assignedTo) ?? null : null, creatorName: names.get(r.createdBy) ?? null, overdue: r.status === "OPEN" && !!r.dueAt && r.dueAt < new Date() }));
   });
 
-  app.post("/tasks", { preHandler: staffGuard("patients:read") }, async (req, reply) => {
+  app.post("/tasks", { config: { care: "normal" }, preHandler: staffGuard("patients:read") }, async (req, reply) => {
     const input = taskInput.parse(req.body);
     const tenantId = staff(req).tid;
     const t = await tenantInfo(db, tenantId);
@@ -89,7 +89,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
     return reply.code(201).send(task);
   });
 
-  app.patch("/tasks/:id", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.patch("/tasks/:id", { config: { care: "continue" }, preHandler: staffGuard("patients:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = taskPatch.parse(req.body);
     const tenantId = staff(req).tid;

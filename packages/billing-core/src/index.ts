@@ -52,6 +52,16 @@ export const TRIAL_DAYS = 30;
 /** A hospital with an invoice overdue by more than this is suspended (read-only). */
 export const GRACE_DAYS = 7;
 export const INVOICE_DUE_DAYS = 10;
+/** The most extra time an operator can give for an overdue invoice in one go. Giving more takes a new, recorded decision. */
+export const MAX_GRACE_DAYS = 30;
+/** How long a closed hospital's organization admin can still sign in to download its records, unless the operator sets another date. */
+export const HANDOVER_DAYS = 90;
+export const MAX_HANDOVER_DAYS = 365;
+/** Hospitals are warned this many days before a trial ends. */
+export const TRIAL_WARNING_DAYS = 7;
+
+/** When an unpaid invoice locks the account: the due date plus the standard grace, or later if the operator gave more time. */
+export const lockDate = (dueDate: Date, graceUntil?: Date | null) => new Date(Math.max(dueDate.getTime() + GRACE_DAYS * 86_400_000, graceUntil?.getTime() ?? 0));
 
 export const hasFeature = (plan: PlanCode, f: Feature) => PLANS[plan].features.includes(f);
 export const seatLimit = (plan: PlanCode, override?: number | null) => override ?? PLANS[plan].seats;

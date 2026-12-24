@@ -7,13 +7,11 @@ import { buildPrescription } from "./rx";
 import { ensureTeleSession } from "./tele";
 import { joinWindow, teleJoinUrl } from "../tele";
 import type { FileStore } from "../storage";
-import { featuresOf, tenantInfo } from "../gates";
-import type { Feature } from "@hms/billing-core";
 import { httpError } from "../util";
 
 const both = z.object({ tenantId: z.string().uuid(), id: z.string().uuid() });
 
-/** What a patient can reach about their own care from the app: files, prescriptions, and their video room. */
+/** What a patient can reach about their own care from the app: files, prescriptions, and their video room. It is theirs, so the hospital's plan with Swasthya never hides it. */
 export default async function patientClinicalRoutes(app: FastifyInstance, { db, store }: { db: PrismaClient; store: FileStore }) {
   const link = async (req: Parameters<typeof patient>[0], tenantId: string) => {
     const l = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId } } });
@@ -21,13 +19,8 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     return l;
   };
 
-  const needs = async (tenantId: string, f: Feature) => { if (!featuresOf(await tenantInfo(db, tenantId)).includes(f)) throw httpError(403, "This is not available at this hospital"); };
-  const enabled = async (tenantId: string, f: Feature) => featuresOf(await tenantInfo(db, tenantId)).includes(f);
-
   app.get("/patient/documents", { preHandler: patientGuard }, async (req) => {
     const links = (await db.patientLink.findMany({ where: { identityId: patient(req).sub }, include: { tenant: true } }));
-    const allowed = await Promise.all(links.map((l) => enabled(l.tenantId, "documents")));
-    links.splice(0, links.length, ...links.filter((_, i) => allowed[i]));
     const lists = await Promise.all(links.map((l) => withTenant(db, l.tenantId, async (tx) => {
       const rows = await tx.patientDocument.findMany({ where: { patientId: l.patientId, removedAt: null, visibleToPatient: true }, select: { id: true, kind: true, title: true, fileName: true, mimeType: true, sizeBytes: true, createdAt: true }, orderBy: { createdAt: "desc" }, take: 100 });
       return rows.map((r) => ({ ...r, hospital: { id: l.tenantId, name: l.tenant.name } }));
@@ -64,13 +57,13 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
     app.jwt.sign({ kind: "dl", what, tid: tenantId, rid: id, sub: patient(req).sub } as never, { expiresIn: "2m" });
   const base = (req: { headers: Record<string, unknown>; protocol: string }) => `${req.protocol}://${String(req.headers["host"])}`;
 
-  app.post("/patient/prescriptions/:tenantId/:id/link", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/prescriptions/:tenantId/:id/link", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
     const l = await link(req, tenantId);
     await withTenant(db, tenantId, async (tx) => { if (!(await tx.consultation.findFirst({ where: { id, patientId: l.patientId, completedAt: { not: null } } }))) throw httpError(404, "Prescription not found"); });
     return { url: `${base(req)}/dl/${sign(req, "rx", tenantId, id)}` };
   });
-  app.post("/patient/documents/:tenantId/:id/link", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/documents/:tenantId/:id/link", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
     const l = await link(req, tenantId);
     await withTenant(db, tenantId, async (tx) => { if (!(await tx.patientDocument.findFirst({ where: { id, patientId: l.patientId, removedAt: null, visibleToPatient: true } }))) throw httpError(404, "Document not found"); });
@@ -102,9 +95,8 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   });
 
   // The patient taps Join: they wait in the room (shown to the doctor as "waiting") until the doctor opens it.
-  app.post("/patient/appointments/:tenantId/:id/tele/join", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/appointments/:tenantId/:id/tele/join", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = both.parse(req.params);
-    await needs(tenantId, "tele");
     const l = await link(req, tenantId);
     const me = await db.patientLink.findUniqueOrThrow({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId } }, include: { identity: true } });
     return withTenant(db, tenantId, async (tx) => {

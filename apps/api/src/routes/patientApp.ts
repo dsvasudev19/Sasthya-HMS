@@ -65,7 +65,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
   });
 
   // Register at a hospital, or connect to the record the front desk already created for this phone number.
-  app.post("/patient/hospitals/:tenantId/join", { preHandler: patientGuard }, async (req, reply) => {
+  app.post("/patient/hospitals/:tenantId/join", { config: { care: "open" }, preHandler: patientGuard }, async (req, reply) => {
     const { tenantId } = z.object({ tenantId: z.string().uuid() }).parse(req.params);
     const input = joinHospitalInput.parse(req.body);
     const identity = await db.identity.findUniqueOrThrow({ where: { id: patient(req).sub } });
@@ -115,13 +115,15 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     return lists.flat().sort((a, b) => a.scheduledAt.getTime() - b.scheduledAt.getTime());
   });
 
-  app.post("/patient/appointments", { preHandler: patientGuard }, async (req, reply) => {
+  app.post("/patient/appointments", { config: { care: "open" }, preHandler: patientGuard }, async (req, reply) => {
     const input = patientBookingInput.parse(req.body);
     if (input.scheduledAt.getTime() < Date.now() - 5 * 60_000) throw httpError(400, "Choose a time in the future");
     const link = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId: input.tenantId } } });
     if (!link) throw httpError(403, "Register with this hospital first");
     if (input.doctorId && !(await listDoctors(db, input.tenantId)).some((d) => d.id === input.doctorId && d.active)) throw httpError(404, "Doctor not found");
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: input.tenantId } });
+    // A hospital that cannot check a new patient in must not promise them a time.
+    if (!bookable.some((s) => s === tenant.status)) throw httpError(409, "This hospital is not taking online bookings right now. Please call them.");
     const created = await withTenant(db, input.tenantId, async (tx) => {
       const branch = input.branchId ? await tx.branch.findFirst({ where: { id: input.branchId, active: true } }) : await tx.branch.findFirst({ where: { isMain: true } });
       if (!branch) throw httpError(404, "Branch not found");
@@ -136,7 +138,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     return reply.code(201).send(created);
   });
 
-  app.post("/patient/appointments/:tenantId/:id/cancel", { preHandler: patientGuard }, async (req) => {
+  app.post("/patient/appointments/:tenantId/:id/cancel", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { tenantId, id } = z.object({ tenantId: z.string().uuid(), id: z.string().uuid() }).parse(req.params);
     const link = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId } } });
     if (!link) throw httpError(403, "Not allowed");
@@ -149,7 +151,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
   });
 
   // A patient pays their own bill online from the app.
-  app.post("/patient/invoices/:tenantId/:id/payment-link", { preHandler: patientGuard }, async (req, reply) => {
+  app.post("/patient/invoices/:tenantId/:id/payment-link", { config: { care: "open" }, preHandler: patientGuard }, async (req, reply) => {
     if (!gateway) throw httpError(503, "Online payments are not available at this hospital yet");
     const { tenantId, id } = z.object({ tenantId: z.string().uuid(), id: z.string().uuid() }).parse(req.params);
     const link = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId } }, include: { tenant: true } });
@@ -215,7 +217,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
   });
 
   // Language for automated messages, applied to the patient's record at every linked hospital.
-  app.patch("/patient/language", { preHandler: patientGuard }, async (req) => {
+  app.patch("/patient/language", { config: { care: "open" }, preHandler: patientGuard }, async (req) => {
     const { language } = z.object({ language: languageSchema }).parse(req.body);
     const links = await db.patientLink.findMany({ where: { identityId: patient(req).sub } });
     await Promise.all(links.map((l) => withTenant(db, l.tenantId, (tx) => tx.patient.update({ where: { id: l.patientId }, data: { language } }))));

@@ -87,7 +87,8 @@ describe("feature switches and limits", () => {
     assert.equal((await call(owner, "GET", `/patients/${p.id}/documents`)).status, 200);
     assert.equal((await call(op, "PUT", `/platform/tenants/${T.tenantId}/features`, { changes: [{ feature: "documents", enabled: false }] })).status, 400, "a reason is required");
     assert.equal((await call(op, "PUT", `/platform/tenants/${T.tenantId}/features`, { changes: [{ feature: "documents", enabled: false }], reason: "Not on their contract" })).status, 200);
-    const blocked = await call(owner, "GET", `/patients/${p.id}/documents`);
+    assert.equal((await call(owner, "GET", `/patients/${p.id}/documents`)).status, 200, "what is on file stays readable");
+    const blocked = await call(owner, "POST", `/patients/${p.id}/documents`);
     assert.equal(blocked.status, 403);
     assert.equal(blocked.body.code, "DISABLED");
     const view = (await call(op, "GET", `/platform/tenants/${T.tenantId}/features`)).body;
@@ -106,9 +107,9 @@ describe("feature switches and limits", () => {
     const row = await admin.identity.findFirstOrThrow({ where: { memberships: { some: { tenantId: t.tenant.id } } } }); phones.push(row.phone);
     keep(t.tenant.id, row.id);
     const tok = (await app.inject({ method: "POST", url: "/auth/login", payload: { phone: row.phone, password: t.owner.temporaryPassword } })).json().token as string;
-    assert.equal((await call(tok, "GET", "/medicines")).status, 402, "pay-per-patient has no pharmacy");
+    assert.equal((await call(tok, "POST", "/medicines", {})).status, 402, "pay-per-patient has no pharmacy");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/features`, { changes: [{ feature: "pharmacy", enabled: true }], reason: "Pilot" });
-    assert.equal((await call(tok, "GET", "/medicines")).status, 200);
+    assert.equal((await call(tok, "POST", "/medicines", {})).status, 400, "the module is open, so the form itself is checked");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/limits`, { maxSeats: 2, maxBranches: 1 });
     assert.equal((await call(tok, "POST", "/team", { fullName: "Second Person", phone: newPhone(), roles: ["RECEPTIONIST"] })).status, 201);
     assert.equal((await call(tok, "POST", "/team", { fullName: "Third Person", phone: newPhone(), roles: ["RECEPTIONIST"] })).status, 402, "the ceiling is two");

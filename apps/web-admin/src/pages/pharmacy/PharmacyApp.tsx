@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, LayoutD
 import { useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import { AccountBanner, ModuleNotice } from '../../components/AccountNotices'
 import { BranchSwitcher } from '../../components/Layout'
 import ThemeToggle from '../../components/ThemeToggle'
 import { Avatar, navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
@@ -18,25 +19,26 @@ import Returns from './Returns'
 import Suppliers from './Suppliers'
 import Transfers from './Transfers'
 
-const NAV: { to: string; label: string; icon: ReactNode; perm: string }[] = [
+/** `trade` pages buy, move or report on stock, so they need the module itself. The others stay open for patients and records. */
+const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: boolean }[] = [
   { to: '', label: 'Dashboard', icon: <LayoutDashboard size={18} />, perm: 'pharmacy:read' },
   { to: 'pos', label: 'Point of sale', icon: <ShoppingCart size={18} />, perm: 'pharmacy:pos' },
   { to: 'credit', label: 'Credit', icon: <HandCoins size={18} />, perm: 'pharmacy:pos' },
   { to: 'inventory', label: 'Inventory', icon: <Package size={18} />, perm: 'pharmacy:read' },
-  { to: 'purchases', label: 'Purchases', icon: <ClipboardList size={18} />, perm: 'pharmacy:purchase' },
-  { to: 'suppliers', label: 'Suppliers', icon: <Truck size={18} />, perm: 'pharmacy:purchase' },
+  { to: 'purchases', label: 'Purchases', icon: <ClipboardList size={18} />, perm: 'pharmacy:purchase', trade: true },
+  { to: 'suppliers', label: 'Suppliers', icon: <Truck size={18} />, perm: 'pharmacy:purchase', trade: true },
   { to: 'returns', label: 'Returns', icon: <RotateCcw size={18} />, perm: 'pharmacy:returns' },
-  { to: 'transfers', label: 'Transfers', icon: <ArrowRightLeft size={18} />, perm: 'pharmacy:transfer' },
-  { to: 'reports', label: 'Reports', icon: <BarChart3 size={18} />, perm: 'pharmacy:reports' },
+  { to: 'transfers', label: 'Transfers', icon: <ArrowRightLeft size={18} />, perm: 'pharmacy:transfer', trade: true },
+  { to: 'reports', label: 'Reports', icon: <BarChart3 size={18} />, perm: 'pharmacy:reports', trade: true },
 ]
 
 /** The pharmacy has its own full-screen workspace: counter, stock, buying, returns and reports in one place. */
 export default function PharmacyApp() {
-  const { me, can, logout, hasFeature } = useAuth()
+  const { me, can, logout, hasFeature, isReadOnly } = useAuth()
   const [closing, setClosing] = useState(false)
   const shift = useQuery({ queryKey: ['pos-shift'], queryFn: () => api<ShiftState>('/pos/shift'), enabled: can('pharmacy:pos') })
-  const items = NAV.filter((n) => can(n.perm))
-  if (!hasFeature('pharmacy')) return <Navigate to="/settings?tab=subscription" replace />
+  const items = NAV.filter((n) => can(n.perm) && (!n.trade || hasFeature('pharmacy')))
+  if (!hasFeature('pharmacy') && !isReadOnly('pharmacy')) return <Navigate to="/settings?tab=subscription" replace />
   if (items.length === 0) return <Navigate to="/" replace />
 
   return (
@@ -56,6 +58,8 @@ export default function PharmacyApp() {
             : <NavLink to="/" className={() => navLinkCls(false)}><ArrowLeft size={18} /> Back to hospital</NavLink>}
         </aside>
         <main className="flex min-w-0 flex-1 flex-col bg-white px-4 pb-0 pt-3 sm:px-5">
+          <AccountBanner />
+          <ModuleNotice feature="pharmacy" />
           <header className="mb-4 flex shrink-0 flex-wrap items-center gap-3 border-b border-line pb-3">
             <NavLink to="/" className="rounded-full p-2 text-muted hover:bg-surface lg:hidden" aria-label="Back to hospital"><ArrowLeft size={18} /></NavLink>
             <div className="mr-auto min-w-0"><p className="truncate text-sm font-semibold">{me?.tenant.name}</p><p className="text-xs text-muted">Pharmacy workspace</p></div>

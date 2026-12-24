@@ -37,7 +37,8 @@ describe("inpatient care", () => {
   });
 
   it("is off for a hospital that does not have the feature", async () => {
-    assert.equal((await call(other, "GET", "/ipd/overview")).status, 402);
+    assert.equal((await call(other, "POST", "/ipd/wards", { name: "Not Included", kind: "GENERAL", dailyRatePaise: 0 })).status, 402);
+    assert.deepEqual((await call(other, "GET", "/ipd/overview")).body.wards, [], "reading is never blocked; there is simply nothing there");
   });
 
   it("lets a ward manager set up wards, and only that permission", async () => {
@@ -87,7 +88,7 @@ describe("inpatient care", () => {
     assert.equal(d.notes.length, 2);
     assert.equal(d.notes[0].kind, "ROUND", "newest first");
     assert.equal(d.stays.length, 1);
-    assert.equal((await call(other, "GET", `/ipd/admissions/${id}`)).status, 402);
+    assert.equal((await call(other, "GET", `/ipd/admissions/${id}`)).status, 404, "not this hospital's patient");
   });
 
   it("transfers to another bed, frees the old one for cleaning, and keeps the stay history", async () => {

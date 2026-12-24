@@ -52,7 +52,7 @@ export default async function setupRoutes(app: FastifyInstance, { db, messagingL
     dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     language: z.enum(["en", "hi"]).optional(),
   });
-  app.post("/patients/import", { preHandler: [featureGate(db, "imports"), staffGuard("patients:write")] }, async (req) => {
+  app.post("/patients/import", { config: { care: "normal" }, preHandler: [featureGate(db, "imports"), staffGuard("patients:write")] }, async (req) => {
     const { rows, dryRun } = z.object({ rows: z.array(z.record(z.string(), z.unknown())).min(1).max(500), dryRun: z.boolean().default(false) }).parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase();

@@ -38,7 +38,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     };
   });
 
-  app.post("/er/visits", write, async (req, reply) => {
+  app.post("/er/visits", { ...write, config: { care: "always" } }, async (req, reply) => {
     const i = z.object({
       patientId: z.string().uuid().optional(), patientLabel: z.string().trim().min(2).max(120).optional(), complaint: z.string().trim().min(2).max(300), triage: z.number().int().min(1).max(5),
       arrivalMode: z.enum(["WALK_IN", "AMBULANCE", "POLICE", "REFERRED"]).default("WALK_IN"), vitals: vitals.optional(), notes: z.string().trim().max(1000).optional(),
@@ -56,7 +56,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     return reply.code(201).send(v);
   });
 
-  app.patch("/er/visits/:id", write, async (req) => {
+  app.patch("/er/visits/:id", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ triage: z.number().int().min(1).max(5).optional(), vitals: vitals.optional(), notes: z.string().trim().max(1000).optional(), patientId: z.string().uuid().optional(), doctorId: z.string().uuid().optional() }).parse(req.body);
     const tenantId = staff(req).tid;
@@ -71,7 +71,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     });
   });
 
-  app.post("/er/visits/:id/act", write, async (req) => {
+  app.post("/er/visits/:id/act", { ...write, config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ action: z.enum(["see", "observe", "discharge", "refer", "lwbs", "death", "admit"]), doctorId: z.string().uuid().optional(), admissionId: z.string().uuid().optional(), notes: z.string().trim().max(1000).optional() }).parse(req.body);
     const tenantId = staff(req).tid;

@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth'
 import { Kpi } from '../components/charts'
+import NewPatientModal from '../components/NewPatientModal'
 import PatientSearch from '../components/PatientSearch'
 import Select from '../components/Select'
 import { Button, Field, inputCls, Modal } from '../components/ui'
@@ -171,6 +172,7 @@ function RegisterModal({ onClose }: { onClose: () => void }) {
 }
 
 function ErAdmitModal({ v, onClose }: { v: Visit; onClose: () => void }) {
+  const { can } = useAuth()
   const qc = useQueryClient()
   const nav = useNavigate()
   const [patient, setPatient] = useState<PatientRow | null>(
@@ -181,6 +183,7 @@ function ErAdmitModal({ v, onClose }: { v: Visit; onClose: () => void }) {
   const [provisional, setProvisional] = useState(v.complaint)
   const [expected, setExpected] = useState('')
   const [admittedAdmId, setAdmittedAdmId] = useState<string | null>(null)
+  const [registering, setRegistering] = useState(false)
 
   const wardsQuery = useQuery({ queryKey: ['ipd', 'overview-admit'], queryFn: () => api<{ wards: Ward[] }>('/ipd/overview') })
   const doctorsQuery = useQuery({ queryKey: ['doctors'], queryFn: () => api<Doctor[]>('/doctors') })
@@ -198,6 +201,9 @@ function ErAdmitModal({ v, onClose }: { v: Visit; onClose: () => void }) {
       const targetPatientId = patient?.id ?? v.patientId
       if (!targetPatientId) throw new Error('Patient record is required before admission to IPD')
       
+      // An arrival that was unidentified gets its patient first, so the visit and the admission are about the same person.
+      if (!v.patientId) await api(`/er/visits/${v.id}`, { method: 'PATCH', body: JSON.stringify({ patientId: targetPatientId }) })
+
       // Step 1: Create IPD Admission
       const adm = await api<{ id: string }>('/ipd/admissions', {
         method: 'POST',
@@ -254,6 +260,9 @@ function ErAdmitModal({ v, onClose }: { v: Visit; onClose: () => void }) {
     )
   }
 
+  // Registering from here links the new record to the visit; the form then carries on with it.
+  if (registering) return <NewPatientModal erVisitId={v.id} onClose={() => setRegistering(false)} onCreated={(p) => { setPatient(p); qc.invalidateQueries({ queryKey: ['er'] }) }} />
+
   const ok = (patient?.id || v.patientId) && bedId && doctorId && provisional.trim().length >= 3
 
   return (
@@ -264,6 +273,7 @@ function ErAdmitModal({ v, onClose }: { v: Visit; onClose: () => void }) {
             <p className="font-semibold">⚠️ Link Registered Patient Record</p>
             <p className="text-xs text-amber-800 mt-0.5 mb-2">This emergency arrival was registered without an official patient file. Link or search their patient profile before admitting:</p>
             <PatientSearch value={patient} onChange={setPatient} />
+            {!patient && can('patients:write') && <button type="button" className="mt-2 rounded-lg text-sm font-semibold underline hover:text-amber-950" onClick={() => setRegistering(true)}>No record yet? Register this patient</button>}
           </div>
         )}
 
@@ -394,8 +404,10 @@ function ErTreatmentModal({ v, onClose }: { v: Visit; onClose: () => void }) {
 }
 
 function ErIdentifyModal({ v, onClose }: { v: Visit; onClose: () => void }) {
+  const { can } = useAuth()
   const qc = useQueryClient()
   const [patient, setPatient] = useState<PatientRow | null>(null)
+  const [registering, setRegistering] = useState(false)
   const link = useMutation({
     mutationFn: () =>
       api(`/er/visits/${v.id}`, {
@@ -408,6 +420,7 @@ function ErIdentifyModal({ v, onClose }: { v: Visit; onClose: () => void }) {
     },
   })
 
+  if (registering) return <NewPatientModal erVisitId={v.id} onClose={onClose} onCreated={() => qc.invalidateQueries({ queryKey: ['er'] })} />
   return (
     <Modal title={`Identify Patient: ${v.patientLabel}`} onClose={onClose}>
       <div className="space-y-4">
@@ -419,6 +432,7 @@ function ErIdentifyModal({ v, onClose }: { v: Visit; onClose: () => void }) {
         <Button className="w-full font-bold" disabled={!patient || link.isPending} onClick={() => link.mutate()}>
           Link Patient File
         </Button>
+        {can('patients:write') && <Button variant="ghost" className="w-full" onClick={() => setRegistering(true)}>No record yet? Register this patient</Button>}
       </div>
     </Modal>
   )

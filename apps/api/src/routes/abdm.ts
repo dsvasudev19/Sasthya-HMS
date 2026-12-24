@@ -23,14 +23,14 @@ const abhaView = (p: Patient) => ({ id: p.id, abhaNumber: p.abhaNumber, abhaAddr
 /** ABHA capture, the visit export and the hospital's ABDM settings. What the national gateway itself calls is in abdmGateway.ts. */
 export default async function abdmRoutes(app: FastifyInstance, { db, secret, gatewayAvailable }: { db: PrismaClient; secret: string; gatewayAvailable: boolean }) {
   // ── ABHA, as the patient gave it ──
-  app.put("/patients/:id/abha", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.put("/patients/:id/abha", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = abhaInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => abhaView(await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, ...input, source: "patient_page" })));
   });
 
-  app.delete("/patients/:id/abha", { preHandler: staffGuard("patients:write") }, async (req) => {
+  app.delete("/patients/:id/abha", { config: { care: "normal" }, preHandler: staffGuard("patients:write") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => abhaView(await recordAbha(tx, { tenantId, actorId: staff(req).sub, patientId: id, abhaNumber: null, abhaAddress: null, source: "patient_page" })));
@@ -73,7 +73,7 @@ export default async function abdmRoutes(app: FastifyInstance, { db, secret, gat
     return configView(await withTenant(db, tenantId, (tx) => tx.abdmFacilityConfig.findUnique({ where: { tenantId } })));
   });
 
-  app.put("/abdm/facility-config", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.put("/abdm/facility-config", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const { clientSecret, ...plain } = configInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
