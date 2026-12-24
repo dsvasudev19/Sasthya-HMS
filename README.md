@@ -1,250 +1,232 @@
 # Swasthya HMS
 
-Affordable hospital management for rural and small hospitals: appointments, OPD, pharmacy, lab, billing, health cards,
-a patient app and a staff app. Hospitals and independent doctors are the **tenants**.
+Software for clinics and small to middle-sized hospitals in India: appointments and queue, doctor's notes and prescriptions, laboratory, pharmacy, billing with GST, wards, emergency, operation theatre, insurance claims, health cards, staff duty, a staff phone app and a patient phone app. Several hospitals can use one installation; each sees only its own data.
 
-Design document: see the proposal (multi-tenant, shared tables with `tenant_id` + PostgreSQL row-level security).
+> **Before you use it with real patients**, read [docs/GO-LIVE.md](docs/GO-LIVE.md) and [Known limits](#known-limits). No hospital has run on it for a month yet, and nobody outside the project has examined it.
 
-## Layout
+| Read this | For |
+|---|---|
+| [docs/GO-LIVE.md](docs/GO-LIVE.md) | The owner: every step from hosting to the first week |
+| [docs/USER-GUIDE.md](docs/USER-GUIDE.md) | Staff: how to do the daily work at each desk |
+| [docs/DEMO.md](docs/DEMO.md) | Showing it with a made-up hospital |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), [docs/OPERATIONS.md](docs/OPERATIONS.md) | Whoever runs the server |
+| [docs/COMPLIANCE.md](docs/COMPLIANCE.md), [docs/legal-templates](docs/legal-templates) | Laws, data, limits of the safety checks; drafts for your lawyer |
+| [docs/SECURITY.md](docs/SECURITY.md) | Reporting a security problem |
 
-| Path | What |
-| --- | --- |
-| `apps/api` | Fastify + TypeScript API (tenant-scoped via `withTenant`) |
-| `apps/worker` | Background worker: queues reminders and delivers the message outbox with retries |
-| `apps/web-admin` | React + Vite + Tailwind: hospital dashboard |
-| `apps/web-platform` | React + Vite + Tailwind: Swasthya operator console (hospitals, plans, invoices) |
-| `apps/mobile-staff` | Expo (React Native): live queue, check-in, health card QR scan |
-| `apps/mobile-patient` | Expo (React Native): phone OTP login, book, live queue token, health cards |
-| `packages/db` | Prisma schema, SQL migrations, tenant-scoped client, seed, DB policy check |
-| `packages/notifications` | SMS/WhatsApp providers, English and Hindi templates, outbox, reminder scheduler |
-| `packages/billing-core` | Plans, feature flags, GST maths, platform invoice computation, payment gateway (Razorpay) |
-| `packages/ui-web` | Shared web components (custom Select, popover, modal) and the design tokens |
-| `packages/auth` | Password hashing, OTP helpers, token claims, role permissions |
-| `packages/contracts` | Zod schemas shared by API and clients |
-| `packages/ui-native` | Shared React Native components and theme |
-| `packages/mobile-core` | Shared mobile API client and secure token storage |
-| `infra/postgres` | One-time role + database bootstrap |
+- [Quick start on your own computer](#quick-start-on-your-own-computer)
+- [Commands](#commands) · [Tests](#tests) · [How it is built](#how-it-is-built)
+- [What it does](#what-it-does) · [What needs an account or a server of your own](#what-needs-an-account-or-a-server-of-your-own)
+- [Settings](#settings) · [Known limits](#known-limits)
 
-## First-time setup
+## Quick start on your own computer
 
-```bash
+You need, on Linux, macOS or Windows, and an internet connection for the first installation (packages, and Prisma's database program):
+
+| | Version | Get it |
+|---|---|---|
+| Node.js | 22 or newer | [nodejs.org](https://nodejs.org/) |
+| pnpm | 12 | `npm install --global pnpm@12.10.0` |
+| PostgreSQL | 16 or newer, server and `psql` | Ubuntu: `sudo apt install postgresql`. macOS: `brew install postgresql@16`, then start it as it says. Windows: the installer from [postgresql.org](https://www.postgresql.org/download/), then add its `bin` folder to the PATH |
+
+Instead of a PostgreSQL server you can use Docker: `docker run --name hms-db -e POSTGRES_PASSWORD=postgres -p 5432:5432 -d postgres:16`. The `psql` program is still needed on your computer.
+
+**1. Get the code**
+
+```sh
+git clone <address of this repository> hms
+cd hms
 pnpm install
-pnpm db:bootstrap        # creates roles hms_migrator / hms_app, empty DB swasthya_hms, writes packages/db/.env
-grep DATABASE_URL= packages/db/.env > apps/api/.env   # app-role URL for the API (see apps/api/.env.example)
-pnpm db:migrate:dev      # applies migrations (platform + hms schemas)
-PLATFORM_ADMIN_EMAIL=you@example.com pnpm db:seed   # creates the platform operator and prints a one-time password (set PLATFORM_ADMIN_PASSWORD to choose it)
-pnpm db:check            # asserts: nothing in public, RLS forced on every hms table, app role cannot bypass RLS, and the migrations build everything schema.prisma declares
-pnpm dev                 # api :4000, web-admin :5173, web-platform :5174
-pnpm test                # API tests: tenant isolation, health cards, patient app (needs the local database)
-pnpm mobile:staff        # Expo dev server (staff app); pnpm mobile:patient for the patient app
 ```
 
-Mobile apps call `http://localhost:4000` (iOS simulator, web) or `http://10.0.2.2:4000` (Android emulator). Set
-`EXPO_PUBLIC_API_URL` to point at another API. In development the OTP is returned by the API and auto-filled;
-the API sends it through the configured messaging provider (see Messaging).
+**2. Make the database.** `db:bootstrap` signs in as PostgreSQL's administrator, makes three database users and an empty database, and writes the settings files with new passwords.
 
-## Health cards
+Linux and macOS:
 
-Hospitals sell individual (₹200 card + ₹2,000 for 6 months) and family (₹500 + ₹8,000, up to 5 members) cards. A running
-plan covers 3 in-person and 2 tele-consultations per member; coverage is applied at check-in and returned if the visit is
-cancelled. Renewal costs only the plan price. Prices and limits are rows in `hms.health_card_plans`, editable per hospital.
+```sh
+export PGHOST=localhost PGUSER=postgres PGPASSWORD=<the password of the postgres user>
+pnpm db:bootstrap
+```
 
-## Database rules
+Windows (PowerShell):
 
-- Nothing lives in `public`. Global data is in `platform`, tenant data in `hms`, extensions in `ext`.
-- **Every schema change is a SQL migration**: edit `packages/db/prisma/schema.prisma`, run
-  `pnpm db:migrate:new <name>`, review/edit the SQL (RLS, grants), commit it, then `pnpm db:migrate:dev`.
-  Production uses `pnpm db:migrate:deploy`. Never use `prisma db push` or hand-written DDL.
-- Every table in `hms` needs `tenant_id uuid NOT NULL`, `@@unique([tenantId, id])`, and RLS (enable + force +
-  `tenant_isolation` policy). `pnpm db:check` fails otherwise.
-- The API connects as `hms_app` (DML only, no BYPASSRLS) and runs every request inside `withTenant(db, tenantId, fn)`.
-- Migrations run as `hms_migrator`.
+```powershell
+$env:PGHOST="localhost"; $env:PGUSER="postgres"; $env:PGPASSWORD="<the password you gave the installer>"
+pnpm db:bootstrap
+```
 
-## Billing
+On Ubuntu the `postgres` user has no password at first: `sudo -u postgres psql -c '\password'`. With Homebrew your own user is the administrator: leave the first line out.
 
-- Check-in creates the visit's invoice from the hospital's price list (`hms.fee_items`; defaults ₹200 in person, ₹150 tele).
-  A card-covered visit shows the fee with a full discount ("Covered by health card") and is marked paid at ₹0.
-- Issuing or renewing a health card creates a paid invoice (card fee + plan price, or plan price only).
-- Payments are atomic and append-only: the app role cannot edit or delete payments or daily closings, and two cashiers
-  cannot overpay an invoice. Invoices cannot be deleted; an unpaid one can be voided by an owner or admin.
-- Invoice, patient and daily token numbers come from race-free per-tenant counters (`hms.counters`).
-- The owner or an admin closes each day by entering counted cash; the system stores the difference against expected cash.
-- Not built yet: refunds, online UPI collection through a payment gateway, GST invoices.
+**3. Fill it and start**
 
-## Clinical, pharmacy and lab
+```sh
+pnpm db:generate            # the database client
+pnpm db:migrate:deploy      # all tables
+pnpm db:seed:demo           # a made-up hospital; two to four minutes; prints the sign-ins once
+pnpm dev                    # everything, until you press Ctrl C
+```
 
-- **Consultation:** a nurse records vitals; the doctor writes complaints, diagnosis, prescription (from the pharmacy catalogue or free
-  text), orders lab tests and completes the visit. Completed notes are locked. Completed prescriptions appear at the pharmacy counter.
-- **Pharmacy:** medicines with batches and expiry. Dispensing is first-expiry-first-out, never sells expired stock, and row locks stop
-  two counters selling the same last units. Every change is in an append-only stock ledger. Alerts for low stock, expiring and expired batches.
-- **Lab:** tests with reference and critical ranges. Results are flagged (low, high, critical). A report is released to the patient only
-  when its bill is paid, unless an owner or admin overrides (audited). Released reports and prescriptions show in the patient app.
-- Roles: owner, admin, doctor, nurse, receptionist, pharmacist, lab technician, each with its own permissions (`packages/auth`).
+Open <http://localhost:5173> and sign in with one of the printed names, for example `owner@demo.invalid`.
 
-## Access control: roles, personal exceptions and policies
+**The operator console** (for whoever runs several hospitals) is at <http://localhost:5174>. Make its first user:
 
-Everything is configured per hospital in Settings, nothing is fixed in code except the list of things the product can do (the permission catalogue).
+```sh
+PLATFORM_ADMIN_EMAIL=you@example.org pnpm db:seed
+```
 
-- **Roles.** Built-in roles (owner, admin, doctor, nurse, reception, pharmacist, lab technician, pharmacy cashier) are starting points; add your own
-  and edit any of them. Nobody can hand out a permission they do not hold themselves.
-- **Personal exceptions.** On top of roles, a person can be given a permission for a number of days (covering a colleague's leave) or have one taken
-  away (no billing for this nurse). Revokes win over grants, expired grants stop working by themselves, the owner's access cannot be cut and nobody can
-  edit their own. The Team tab's shield button shows exactly what a person can do and why (which role, which grant, which revoke).
-- **Policies.** Rules that block an action even when a role allows it: a discount cap, refunds above an amount, no stock write-offs at night, a freeze during
-  a festival week. A rule can need all of its conditions or any one of them, can exclude roles ("everyone except the owner"), can run only between two dates,
-  and can be tried out in the simulator for any moment in time before it is switched on. Conditions can look at amount, discount, quantity, hour, weekday,
-  date, branch, the person and their roles.
-- **Every change is audited** (Audit trail page): who changed which role, policy, exception, team role or branch, with before and after.
-- Menus, buttons and the mobile apps all follow the permissions the server resolves; the server enforces them regardless.
+In PowerShell: `$env:PLATFORM_ADMIN_EMAIL="you@example.org"; pnpm db:seed`. The password is printed once, and the second step at sign-in needs an authenticator app.
 
-## Pharmacy bills and booking
+**A hospital of your own** instead of the made-up one: <http://localhost:5173/signup>. It asks for a code sent to your phone. To see the code on a development computer, put `AUTH_DEV_CODES=true` into `apps/api/.env` and start again.
 
-- **Pharmacy bills.** A sale prints as a GST tax invoice (A4: HSN, batch, expiry, MRP, tax split by rate, amount in words, drug licence number from
-  Settings, Hospital profile) or as an 80 mm thermal receipt. The counter prints its own bill (`/pos/sales/:id/receipt.pdf?format=thermal|a4`)
-  without needing billing access, and can print automatically after every sale.
-- **Booking into real slots.** Staff and patients book a doctor's free slots (taken, past and leave times do not appear); staff with the override
-  permission may book outside the schedule. The Appointments page has a day calendar with a column per doctor and clickable free slots, and a list view.
-  The patient app picks a branch, a doctor and a real slot.
+**The phone apps:** `pnpm mobile:staff` or `pnpm mobile:patient`, then press `w` for the browser, or scan the code with Expo Go. On a real phone set `EXPO_PUBLIC_API_URL` to your computer's address in the same network, for example `http://192.168.1.20:4000`.
 
-## Pharmacy extras and appearance
+**If something does not start**
 
-- **Strips and loose units.** A medicine has a pack size and a pack name ("strip of 10"). Stock and price are per unit; the counter sells a whole strip or
-  loose tablets per line, and stock shows as "12 strips + 3".
-- **Customer credit.** Link a registered customer at the counter and pay less than the total to leave a balance. The Credit page lists who owes what and for
-  how long, and a payment is spread over their oldest bills first.
-- **Bulk import.** Inventory, Import takes a CSV (template included; column names are matched loosely, MM/YY expiries work, rupees are converted). It checks every
-  row first, shows what would be added or updated and which rows have problems, then imports in chunks. Opening stock goes into the branch being viewed.
-- **Dark mode** (sun/moon button, follows the device until you choose) and image thumbnails for scanned documents.
-- Not included: reading handwriting from scans (OCR). Scanned prescriptions are stored and shown as images; typing the prescription is the supported digital path.
+| You see | Do |
+|---|---|
+| `psql could not be started` | PostgreSQL's `bin` folder is not on the PATH |
+| `password authentication failed for user "hms_app"` | The users were made earlier with other passwords. Use the old `packages/db/.env`, or on an empty computer drop the users and start again |
+| `Port 4000 / 5173 / 5174 is in use` | Something else runs there. The web pages expect the API on 4000 |
+| The API names a setting and stops | It checks them all at the start. See [Settings](#settings) |
 
-## Scan-first operations and onboarding
+## Commands
 
-- **Scan anything, anywhere.** A handheld scanner (it types fast and presses Enter) or the camera works on every screen with nothing to configure. The same
-  code does the obvious thing: a **token slip** or **patient wristband** or **health card** checks the patient in and raises the bill; a **sample label** marks the
-  sample collected; a **bill barcode** opens the bill; a **prescription QR** loads it into the pharmacy counter; a **medicine barcode** sells it at the counter or adds a
-  line at goods receipt. A short sound and a result card say what happened; walk-ins and "which appointment?" are one tap.
-- **Front desk page** keeps the cursor in the scan box, shows who is expected and waiting, and prints the token slip.
-- **Print-outs that scan back:** token slip, patient card and 2x1 inch sample labels (Code 128, readable by cheap 1D scanners).
-- **Search from anywhere:** `Ctrl K` or `/` opens one box for patients (name, phone, number), bills, lab orders, medicines, documents, pages and actions; typing or scanning a code works there too.
-- **Go-live checklist** on the dashboard, computed from the hospital's own data, plus spreadsheet import for patients and medicines. See `docs/GO-LIVE.md` for what is
-  built, what you must configure, and what has not been proven yet.
+| | |
+|---|---|
+| `pnpm dev` | API on 4000, hospital screens on 5173, operator console on 5174, and the worker |
+| `pnpm verify` | Everything that is checked on each change: database, settings, licences, types, lint, tests, builds, known weaknesses. One run shows all failures |
+| `pnpm build` | Production files. Then `pnpm start:api` and `pnpm start:worker`; the web pages are in `apps/web-*/dist` |
+| `pnpm typecheck`, `pnpm lint` | Only that |
+| `pnpm db:migrate:deploy` | Applies database changes that are missing |
+| `pnpm db:migrate:new <name>` | A new change: edit `packages/db/prisma/schema.prisma`, run this, read and correct the SQL, then `pnpm db:migrate:dev` |
+| `pnpm db:check` | Every hospital table is separated by the database, and the database is what the schema says |
+| `pnpm db:seed:demo`, `pnpm db:reset:demo` | Loads the made-up hospital; removes it, and only it |
+| `pnpm db:seed` | Makes or changes the first operator |
+| `pnpm --filter @hms/notifications templates` | Prints every text message, for DLT registration |
+| `pnpm notices` | Writes the list of other people's packages and their licences |
+| `node scripts/audit.mjs` | Known weaknesses in the packages we ship |
 
-## Dashboard pages
+## Tests
 
-Dashboard (live queue, takings, what needs attention, my tasks), Reports and analytics (revenue, visits, patients, clinical, lab, by branch, CSV), Tasks (with
-suggestions found in your data), Audit trail, the notification bell, Documents, Tele-consultations, Pharmacy workspace.
+`pnpm test` runs the API tests side by side, each lane on its own throwaway database, then the tests of the packages and phone apps. It needs the database of the quick start. `pnpm test ipd money` runs only the files with those words in their names; `TEST_LANES=2 pnpm test` uses less of the computer.
 
-## Medical record, documents and tele-consultation
+- `apps/api/tests`: the API against a real PostgreSQL, in the same database role as in production. `upgrade.test.ts` takes a hospital with data through every database change since the first release. `permissions-matrix.test.ts` and `scope-sweep.test.ts` go through every route. `modules.test.ts` checks that each plan names only modules that exist and that a module which is off is refused by the server.
+- `packages/*/src`: calculations (GST, safety checks, passwords, times).
+- `apps/mobile-*`, `packages/mobile-core`: what the phone apps do without a network. `pnpm --filter @hms/mobile-staff test` runs one.
+- `infra/backup`: `node --test infra/backup/backup.test.mjs`.
 
-- **Full history on every visit.** The consultation screen shows the patient's whole record beside the notes: allergies and long-term
-  conditions first (red when there is an allergy), then every visit with its prescription, lab results, medicines bought at the
-  pharmacy and every scanned file, plus vitals charted across visits. `GET /patients/:id/history`. Looking at a record is audited.
-- **Two ways to get a prescription into the record.** A nurse scans the paper one (camera in the web app or the staff mobile app;
-  several pages; it is attached to today's visit and the doctor sees it at once), or the doctor writes it digitally, signs off and
-  prints it. Signing numbers it (`RX-MAIN-2026-00001`), freezes it and adds a QR code. The PDF is `GET /consultations/:id/prescription.pdf`
-  and the QR opens `/verify/:tenantId/:code`, where a pharmacist can confirm it is genuine (no diagnosis or contact details shown).
-- **Documents.** PDF, JPEG, PNG or WebP up to 10 MB, judged by content rather than file name. Files are encrypted at rest
-  (AES-256-GCM) and only ever served through the API after a permission check, never from a public URL. The same scan uploaded twice is stored once.
-  Records are never hard-deleted: "removing" hides a file, needs a reason and is audited; the app role has no DELETE on the table.
-  Patients see files marked visible, and their prescriptions, in the patient app; phones open them through a two-minute single-file link.
-- **Tele-consultation.** A tele appointment gets a private video room with an unguessable name. The patient taps Join in the app (open
-  from 15 minutes before) and waits; the doctor sees "patient is waiting", starts the call from the consultation screen, the patient is
-  sent an SMS once, and the visit continues as a normal consultation with notes and prescription beside the video. Video uses Jitsi:
-  set `TELE_BASE_URL` to your own server and `TELE_JWT_APP_ID` / `TELE_JWT_SECRET` to sign join links so only invited people enter and only
-  the doctor moderates. Without them it uses the public meet.jit.si, which is fine for trying it out only.
-- **Production settings.** `DOCUMENTS_KEY` (64 hex characters, `openssl rand -hex 32`) is required when `NODE_ENV=production`; the API
-  refuses to start without it. `DOCUMENTS_DIR` sets where files live (back it up with the database; swap `src/storage.ts` for object
-  storage when you outgrow one disk). `PUBLIC_WEB_URL` is the address the prescription QR points at. If the web app is served with a
-  Content-Security-Policy, allow `frame-src` for your video host and `camera`/`microphone` in the Permissions-Policy.
-- Permissions: `documents:read`, `documents:write`, `tele:conduct` (doctors), all editable per role.
+There are no automatic tests that click through the web screens.
 
-## Messaging
+## How it is built
 
-- Messages are queued in the same transaction as the event that causes them (booking, report release) and delivered by `apps/worker`
-  with retries (1 min, 5 min, 30 min, then marked failed; failed messages can be retried from the Messages page).
-- Automatic messages: booking confirmation, one appointment reminder within 24 h, follow-up reminder, health card expiry (last 7 days),
-  lab report ready. Each can be switched off per hospital. Patients can opt out of reminders. Messages use the patient's language
-  (English or Hindi).
-- Providers: `MESSAGING_PROVIDER=console` prints messages (development only). `MESSAGING_PROVIDER=webhook` posts each message as JSON
-  to `MESSAGING_WEBHOOK_URL` with `MESSAGING_WEBHOOK_TOKEN`; put a small adapter for your SMS/WhatsApp vendor behind it (DLT template
-  ids and vendor credentials live there). The API refuses to start in production with the console provider.
-- Set `DATABASE_URL` in `apps/worker/.env` (app role). Apps never hold the owner-role (migrator) credentials.
+TypeScript everywhere, in one repository (pnpm and Turborepo).
 
-## Plans, signup and the operator console
+| Folder | What |
+|---|---|
+| `apps/api` | The server: Fastify, one file for each area in `src/routes` |
+| `apps/worker` | Work in the background: messages, reminders, invoices, reports, reminding of critical results |
+| `apps/web-admin` | The hospital's screens: React, Vite, Tailwind |
+| `apps/web-platform` | The operator console |
+| `apps/mobile-staff`, `apps/mobile-patient` | Phone apps: Expo |
+| `packages/db` | Database schema, changes, the client that keeps hospitals apart |
+| `packages/auth`, `packages/billing-core`, `packages/clinical-safety` | Roles and passwords; plans, GST, payment gateway; checks on prescriptions |
+| `packages/notifications`, `packages/ops`, `packages/contracts` | Messages; logs, health and settings checks; the shape of every request |
+| `packages/ui-web`, `packages/ui-native`, `packages/mobile-core` | Shared parts of screens and phone apps |
+| `infra` | Docker, web server, backups, monitoring |
 
-- **Plans** (`packages/billing-core`): Pay per patient (₹200 for each new patient, once, up to 3 staff, health cards and the core flow),
-  Starter (₹10,000 a month, 10 staff, pharmacy, lab, messaging with 500 free messages), Unlimited (₹20,000 a month, unlimited staff,
-  2,000 messages). All before 18% GST. Messages above the quota are billed at ₹0.25.
-- **Self-signup** at `/signup` (phone OTP): a 30-day trial with every feature, a clinic owner is also its doctor, default card plans,
-  fee list and lab tests are created. When the trial ends the hospital moves to billing on the plan it chose.
-- **Feature gates and seats** are enforced by the API (HTTP 402 with `code: UPGRADE`), and the sidebar shows locked modules.
-- **Monthly invoices** are generated by the worker (hourly check, idempotent), due in 10 days. A hospital 7 days past due becomes
-  read-only (reads work, writes return 402) and is reactivated the moment the operator records the payment.
-- **Operator console** (`apps/web-platform`, port 5174): overview (MRR, patients, messages, outstanding), hospitals (change plan,
-  extend trial, suspend, close), invoices (generate, record payment, void, run dunning). Operators sign in at `/auth/platform/login`;
-  operator accounts are made by `pnpm db:seed`. They can only be created with the owner database role (never through the app).
+**Rules that keep hospitals apart**
 
-## Security notes
+- Every table in the schema `hms` carries `tenant_id` and a row-level policy that the server cannot switch off. `pnpm db:check` fails without it.
+- The API signs in to the database as `hms_app`, which can neither change tables nor pass the policy, and runs every request inside `withTenant(db, tenantId, …)`.
+- Database changes run as `hms_migrator`. Its password is never given to the API or the worker.
+- A database change is a new SQL file. One that was released is never edited.
 
-- Web sessions: a 15-minute access token held in memory, plus a 30-day rotating refresh token in an httpOnly SameSite=Strict cookie.
-  Using an old refresh token revokes the whole session family. Cookie requests need the `x-requested-with` header (CSRF).
-  Mobile apps keep both tokens in the OS secure store. Hospital and operator sessions use different cookies.
-- Passwords are scrypt hashed. Staff accounts are created by an owner or admin with a temporary password shown once; the person must
-  change it at first sign-in. Owners can hold several roles (for example owner and doctor).
-- The apps connect as `hms_app` (no DDL, no BYPASSRLS); only the migration job and seeds hold owner credentials.
+**Rules for money**
 
-## Money
+- Amounts are whole paise. Payments, refunds, stock movements and day closings are only ever added.
+- What is due on a bill = total − credits − paid.
+- A stay has one final bill. What a department noted and nobody billed is listed under Billing, "Care given, not billed".
+- A request that changes something may carry an `Idempotency-Key`. Sent again with the same key within 7 days, it gives the first answer and changes nothing.
 
-- **Refunds** (owner or admin, with a reason, capped at what was paid) are append-only and reduce the day's collections and expected cash.
-- **GST**: prices are tax-inclusive. Medicines carry 0, 5, 12, 18 or 28%; receipts show the CGST/SGST split as a tax invoice once the
-  hospital adds its GSTIN under Settings, Hospital profile. Add a UPI id there to print a payment QR on every bill.
-- **Online payments** (optional): set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET` in `apps/api/.env`, and point a
-  Razorpay webhook for `payment_link.paid` at `POST /webhooks/razorpay`. Staff can create a payment link or SMS it, and patients can pay from
-  the app. Webhooks are signature-checked, idempotent, and an overpayment is flagged instead of booked. This is written from Razorpay's
-  documented API; test it against their sandbox before going live.
+## What it does
 
-## Operator console (`apps/web-platform`)
+- **Front desk.** Booking into real free times, walk-ins, check-in by scanning a slip, card or wristband, queue and a screen for the waiting room, patient records with search, joining double records.
+- **Doctor.** History beside the notes, readings over time, prescription with allergy and same-ingredient checks before signing, a PDF with a code that shows it is genuine, laboratory orders.
+- **Laboratory.** Samples with labels, results with ranges and critical limits, alerts until someone answers, second person to release, corrected reports with both versions kept.
+- **Pharmacy.** Counter with scanner, first-expiry-first-out, purchases, returns, transfers, credit, shifts, Schedule H1 register, GST bills.
+- **Wards, emergency, theatre.** Beds, chart, rounds, orders, discharge summary; five-level board; theatre list without double bookings.
+- **Money.** Price list, bills, credit notes, deposits, refunds, discounts with approval, packages, day closing, GST summary, insurance claims followed by hand, companies' monthly statements.
+- **Management.** Roles, personal exceptions, rules, branches, audit trail, reports, spreadsheets, attendance, leave, roster, doctors' shares, tasks, feedback.
+- **Phone apps.** Staff: queue, check-in, readings, orders. Patient: booking, queue number, prescriptions, released reports, bills.
+- **Operator console.** Hospitals, plans and switches, invoices to hospitals, system health, logs, announcements.
 
-The platform operator manages every hospital from one place.
+**Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
 
-- **Onboard** a hospital, clinic or pharmacy: name, type, plan, trial or active, owner's name and mobile number, features and staff limit. The owner's temporary password is shown once.
-- **Feature switches** per hospital (Hospitals → a hospital → Features): Plan default, On or Off, with a required reason. Off features disappear from the hospital's menu and are refused by the API (`403 DISABLED`). Plan-locked features answer `402 UPGRADE`.
-- **Limits**: staff accounts and branches per hospital.
-- **Users**: reset a password or sign someone out everywhere; **Activity** shows the hospital's own audit trail.
-- **System logs**: live-tailing, filterable by level, source, status, hospital or request id, with a 24-hour chart and failing routes. Request bodies and headers are never stored. Retention is set in System.
-- **Operator audit**: an append-only record of every change made from the console.
-- **Announcements**: banners shown to all or chosen hospitals, with a time window.
-- **System**: health snapshot, **maintenance mode** (reads and sign-in continue; writes return `503`), open sign-ups, trial length and log retention.
+## What needs an account or a server of your own
 
-## Inpatient care (IPD)
+Off until you set it up. The screens say so where it matters.
 
-Switched on per organization as the **Inpatient care** feature (included in Unlimited, or enabled by the operator).
+| | Needs | Without it |
+|---|---|---|
+| Text messages | Gupshup account and DLT registration, or a gateway of your own | No reminders; patients cannot sign in to the app by phone |
+| WhatsApp | A gateway of your own that speaks to WhatsApp | Not available |
+| Email | An SMTP server | Invitations and password links are handed over on the screen |
+| Online payment | Razorpay account | Cash, UPI at the desk by QR code, card machine |
+| Video visits | Your own Jitsi server (in development the public one is used) | Not offered |
+| Phone notifications | expo.dev project, `PUSH_PROVIDER=expo` | The apps show news when they are opened |
 
-- **Wards and beds** with a daily rate per ward. Statuses: free, occupied, being cleaned, out of service. Only an admission can occupy a bed.
-- **Admit, transfer, discharge.** The database guarantees one bed per patient and one patient per bed, even when two staff click at once. Each bed a patient has used is kept as a stay with the rate at that time, so a transfer never rewrites history.
-- **Nursing chart:** vitals (validated ranges), notes, doctor's rounds and orders. Entries are append-only.
-- **Discharge:** a structured summary, a PDF the patient takes home, and a bill raised from the stays (24-hour blocks with a two-hour grace, minimum one day) plus any extra charges, with optional payment at the desk.
-- Permissions: `ipd:read`, `ipd:write` (admit, notes, transfer, discharge), `ipd:manage` (set up wards).
+**GST.** Enter the GSTIN in the hospital profile, and decide the GST category of every item in the price list and of every medicine before the first bill. "Not decided" adds no GST.
 
-## Executive overview
+## Settings
 
-`/executive` (permission `executive:read`): billing and collections against the same days last month, visits, new patients, bed occupancy and average stay, doctor-wise and branch-wise billing, discounts, refunds, voids, cash that did not tally, and ageing of dues. A short list of plain-language flags at the top says what needs a decision.
+The files to copy, with an explanation of each line: `apps/api/.env.example`, `apps/worker/.env.example`, `packages/db/.env.example`; with Docker only `infra/compose/.env.example`. The API and the worker check them when they start and name everything that is missing or unsafe. `pnpm check:env` checks that no setting is missing in this table.
 
-## ABDM readiness
+**P** = needed in production.
 
-Patients can carry an **ABHA number** (14 digits, unique per hospital) and **ABHA address**. Scanning an ABHA number finds the patient. This is *capture only*: connecting to the ABDM gateway (HIP/HIU, consent manager, record linking) needs the organization's registration with NHA and is not built.
+| Setting | Read by | What it is |
+|---|---|---|
+| `DATABASE_URL` **P** | API, worker | The database, as the user `hms_app` |
+| `DATABASE_DIRECT_URL` | API, worker | The same without PgBouncer, if you use it |
+| `JWT_SECRET` **P** | API | 32 or more random characters; the same on every API server |
+| `PORT`, `HOST` | API | Default 4000 on all addresses |
+| `CORS_ORIGINS` **P** | API | The addresses that staff and operators open, with commas |
+| `PUBLIC_WEB_URL` **P** | API, worker | Where staff open the program; used in links and codes |
+| `TRUST_PROXY` **P** | API | How many proxies stand in front, usually 1; `false` when none |
+| `AUTH_DEV_CODES` | API | `true` shows sign-in codes in the answer. Development only; refused in production |
+| `API_BODY_LIMIT`, `SHUTDOWN_DELAY_MS` | API | Largest request; how long to go on answering after a stop signal |
+| `DOCUMENTS_KEY` **P**, `DOCUMENTS_KEYS` | API | Key for patients' files, 64 hex characters. **Lose it and the files are lost.** The second is for changing the key |
+| `DOCUMENTS_STORE`, `DOCUMENTS_DIR` | API | `disk` (default) or `s3`; the folder |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_VIRTUAL_HOST` | API | The bucket, with `s3` |
+| `REDIS_URL` | API | Optional: counts requests there instead of in PostgreSQL |
+| `MESSAGING_PROVIDER` **P** | API, worker | `console` (prints, development only), `gupshup` or `webhook` |
+| `MESSAGING_WEBHOOK_URL`, `MESSAGING_WEBHOOK_TOKEN`, `MESSAGING_EMAIL` | API, worker | Your own gateway; the last says that it takes email too |
+| `GUPSHUP_USER_ID`, `GUPSHUP_PASSWORD`, `GUPSHUP_URL`, `SMS_SENDER_ID`, `SMS_DLT_ENTITY_ID`, `SMS_DLT_TEMPLATES` | API, worker | SMS through Gupshup with your DLT numbers |
+| `MESSAGE_REPORTS_TOKEN` | API | Secret in the address for delivery reports |
+| `SMTP_URL`, `SMTP_FROM` | API, worker | Email |
+| `PUSH_PROVIDER`, `EXPO_ACCESS_TOKEN` | API, worker | `expo` switches phone notifications on |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | API | Online payment; all three or none. Webhook address: `/webhooks/razorpay` |
+| `TELE_BASE_URL`, `TELE_JWT_APP_ID`, `TELE_JWT_SECRET` | API | Your Jitsi server and the key that signs its links |
+| `LOG_LEVEL`, `METRICS_PORT`, `METRICS_HOST`, `METRICS_TOKEN`, `HMS_VERSION` | API, worker | Logs, numbers for monitoring, the version shown |
+| `WORKER_CONCURRENCY` | worker | How many hospitals at the same time |
+| `DB_POOL_MAX`, `DB_STATEMENT_TIMEOUT_MS`, `DB_LOCK_TIMEOUT_MS`, `DB_TRANSACTION_MS`, `DB_TRANSACTION_WAIT_MS`, `DB_IDLE_TRANSACTION_MS`, `DB_CONNECT_TIMEOUT_MS`, `DB_CONNECTION_LIFETIME_S`, `DB_IDLE_CLIENT_MS` | API, worker | Database connections of one process |
+| `ALLOW_DEMO`, `DEMO_PASSWORD` | demonstration | `yes` allows the made-up hospital on a production server that is only for showing; one password for everybody |
+| `MIGRATOR_DATABASE_URL`, `SHADOW_DATABASE_URL` | `packages/db` | The owner of the tables; a scratch database for new changes |
+| `PLATFORM_ADMIN_EMAIL`, `PLATFORM_ADMIN_PHONE`, `PLATFORM_ADMIN_NAME`, `PLATFORM_ADMIN_PASSWORD`, `PLATFORM_ADMIN_RESET_SECOND_STEP` | `pnpm db:seed` | The first operator. Without a password one is made and printed; `true` in the last lets an operator set up the second step again |
+| `BACKUP_KEY` **P**, `BACKUP_KEY_FILE`, `BACKUP_DATABASE_URL`, `BACKUP_DIR`, `BACKUP_WORK_DIR`, `BACKUP_AT`, `BACKUP_KEEP_DAYS`, `BACKUP_KEEP_WEEKS`, `BACKUP_KEEP_MONTHS`, `BACKUP_COPY_COMMAND` | backup | Key, place, time and how long to keep. **Without the key no backup can be opened** |
+| `RESTORE_DATABASE_URL`, `RESTORE_JOBS` | restore | Where to restore; how many at once |
+| `EXPO_PUBLIC_API_URL`, `EXPO_PUBLIC_EAS_PROJECT_ID`, `APP_LINK_HOST` | building the phone apps | The server's https address, needed; the project for notifications; the web address whose links open the app |
+| `TEST_LANES`, `SHARD`, `VOLUME_SCALE`, `VOLUME_CLINICS`, `VOLUME_LOGINS`, `SEED_REMOTE_IS_NOT_PRODUCTION`, `LOAD_REMOTE_IS_NOT_PRODUCTION` | tests and measuring | See the first lines of each program |
 
-## Chairman's pack
+Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE`, `POSTGRES_PASSWORD`, `MIGRATOR_DB_PASSWORD`, `APP_DB_PASSWORD`, `BACKUP_DB_PASSWORD`, `BACKUP_FOLDER`, `TELE_ORIGIN`, `OPERATOR_EMAIL`, `OPERATOR_PHONE`, `GRAFANA_PASSWORD`, `API_DB_POOL_MAX`, `REGISTRY`, `POSTGRES_IMAGE`, `CADDY_IMAGE`, `PROMETHEUS_IMAGE`, `GRAFANA_IMAGE`.
 
-Each of these is a switchable feature per organization (Unlimited plan, or enabled by the operator), with its own permissions.
+## Known limits
 
-- **Insurance and TPA** (`insurance`): payers with credit terms, patient policies, claims through pre-authorisation, submission, queries, approval and settlement. A settlement posts an `INSURANCE` payment to the bill; a part payment keeps the claim open; amounts the insurer disallowed stay on the patient's bill. Every step is on an append-only trail. The summary shows what each insurer owes, what is overdue against their credit period, rejection rate and days to pay.
-- **Operation theatres** (`ot`): theatre schedule; a booking that clashes on theatre, surgeon or anaesthetist is refused, even with two people booking at once. Start, complete (outcome required), postpone and cancel (reason required). Utilisation, on-time starts and average duration.
-- **Emergency** (`emergency`): five-level triage board, sickest first, wait targets per level with breaches flagged, unidentified patients, arrival mode, door-to-doctor time, left-without-being-seen rate, and a link to the inpatient admission.
-- **Staff** (`workforce`): roster, attendance (rostered against signed in, late and absent), leave with approval, and **doctor revenue share**: a rate per doctor and source, applied to money actually received in the month less refunds; a finished month can be approved and then marked paid.
-- **Patient feedback** (`feedback`, on every plan): a no-sign-in link sent after discharge or on request, one answer per link, NPS overall, by week and by doctor, and the unhappiest comments first.
-- **Exports and scheduled reports**: CSV that opens in Excel for collections, a GST sales register (taxable value and GST split), doctor share, unpaid bills and claims. Cells that could be read as spreadsheet formulas are neutralised. Reports can be scheduled daily, weekly or monthly and are waiting in the Exports page. Every download is audited.
-- **Two-step sign-in**: authenticator-app codes (TOTP) and recovery codes for any staff member. After the password the server issues a five-minute ticket that is useless as an access token; a code works once; five wrong codes lock the second step for ten minutes. The organization admin can **require** it for everyone (people who have not set it up are held at a setup screen), and can reset someone who lost their phone. The platform operator can also reset it.
-- **Executive overview** now includes insurer receivables, theatre use, emergency waits, satisfaction and staff on duty, with flags for each.
+- **Safety checks** cover recorded allergies, the same ingredient twice, and pairs of medicines that your own clinicians enter. There is no interaction database and no check of doses, age, pregnancy or kidneys. Rules, ranges and critical limits need a clinician's review ([docs/COMPLIANCE.md](docs/COMPLIANCE.md)).
+- **ABDM:** ABHA numbers can be written down. There is no connection.
+- **Not in this version:** radiology, ICU charts, blood bank, diet kitchen, ambulance, payroll, equipment, medical coding, e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
+- **Without a network** the staff app keeps some entries until later. The web screens do not work.
+- **Tried only with stand-ins or on paper:** Razorpay, Gupshup, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
+- **Languages:** the screens are in English; messages to patients in English and Hindi.
 
-Not built: single sign-on, e-mailed delivery of scheduled reports (they are produced in the app), and the ABDM gateway.
+## Licence
+
+The owner has not chosen a licence yet. Until then all rights are reserved: ask before you copy or use this code. Packages of others and their licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

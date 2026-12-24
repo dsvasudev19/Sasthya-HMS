@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { enqueue } from "@hms/notifications";
+import { enqueue, messagingOn } from "@hms/notifications";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
@@ -19,14 +19,14 @@ export default async function feedbackRoutes(app: FastifyInstance, { db }: { db:
   app.post("/feedback/requests", { config: { care: "normal" }, preHandler: [gate, staffGuard("messages:write")] }, async (req, reply) => {
     const i = z.object({ patientId: z.string().uuid(), context: z.enum(["VISIT", "ADMISSION", "OTHER"]).default("VISIT"), doctorId: z.string().uuid().optional(), send: z.boolean().default(true) }).parse(req.body);
     const tenantId = staff(req).tid;
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     if (i.doctorId && !(await listDoctors(db, tenantId)).some((d) => d.id === i.doctorId)) throw httpError(404, "Doctor not found");
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.patient.findFirst({ where: { id: i.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       const token = randomBytes(12).toString("base64url");
       const f = await tx.feedback.create({ data: { tenantId, branchId: req.access!.branchId, patientId: i.patientId, token, context: i.context, doctorId: i.doctorId } });
       const url = `${publicUrl()}/f/${tenantId}/${token}`;
-      const sent = i.send ? await enqueue(tx, { tenantId, patientId: i.patientId, template: "FEEDBACK", dedupeKey: `feedback:${f.id}`, vars: () => ({ hospital: tenant.name, link: url }) }) : false;
+      const sent = i.send && (await messagingOn(tx, tenant)) ? await enqueue(tx, { tenantId, patientId: i.patientId, template: "FEEDBACK", dedupeKey: `feedback:${f.id}`, vars: () => ({ hospital: tenant.name, link: url }) }) : false;
       return { id: f.id, url, sent };
     }));
   });

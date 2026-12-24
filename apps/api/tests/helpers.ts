@@ -26,8 +26,8 @@ export const provider = new ConsoleProvider();
 export const APP_SECRET = "test-secret-test-secret-test-secret-1234";
 
 /** `devCodes` returns one-time codes in the answer. Operators in these tests sign in with a password alone unless a test is about their second step. */
-export async function makeApp(o: { abdm?: AbdmGateway; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
-  return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, provider: o.provider ?? provider, store: testStore, rateLimit: false, systemLog: false, logger: false, messagingLive: o.messagingLive, devCodes: o.devCodes ?? true, operatorSecondStep: o.operatorSecondStep ?? false });
+export async function makeApp(o: { abdm?: AbdmGateway; video?: boolean; messagingLive?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; provider?: MessageProvider } = {}) {
+  return buildApp(appDb, { jwtSecret: APP_SECRET, abdm: o.abdm, video: o.video, provider: o.provider ?? provider, store: testStore, rateLimit: false, systemLog: false, logger: false, messagingLive: o.messagingLive, devCodes: o.devCodes ?? true, operatorSecondStep: o.operatorSecondStep ?? false });
 }
 
 export interface Fixture {

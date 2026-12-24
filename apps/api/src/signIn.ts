@@ -9,9 +9,14 @@ import { DEFAULT_IDLE_MINUTES, handoverOpen, issue, startSession, type Client } 
 import { clearHits, limit, RULES, throttleKey, unhit } from "./throttle";
 import { httpError } from "./util";
 
+declare module "fastify" {
+  /** What this installation is connected to. Without one of these the screens say so, instead of offering something that cannot happen. */
+  interface FastifyInstance { services: { messages: boolean; email: boolean; /** Notifications on phones. */ push: boolean; payments: boolean; video: boolean; /** False with an SMS service that sends only registered texts: a message written by hand cannot go by SMS there. */ freeText: boolean } }
+}
+
 export const clientOf = (b: unknown): Client => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");
 
-export const tenantView = (m: { features: string[]; readOnlyFeatures: string[] }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
+export const tenantView = (m: { features: string[]; readOnlyFeatures: string[]; demo: boolean }, t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null; handoverUntil: Date | null }) => ({
   id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, handoverUntil: t.handoverUntil, ...m,
 });
 
@@ -36,6 +41,7 @@ export function signInKit(app: FastifyInstance, db: PrismaClient) {
       ...issue(app, reply, claims, client, s.refreshToken),
       user: { id: identity.id, name: mine.find((m) => m.displayName)?.displayName ?? identity.fullName, role, roles, signInAs: identity.email ?? identity.phone },
       tenant: tenantView(await moduleAccess(db, tenantId), tenant),
+      services: app.services,
       permissions: await permissionsFor(tenantId, roles, identityId),
       branches: await branchesFor(claims),
       mustChangePassword: identity.mustChangePassword,

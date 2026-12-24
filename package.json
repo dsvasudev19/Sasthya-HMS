@@ -22,7 +22,9 @@
     "verify": "node scripts/verify.mjs",
     "start:api": "pnpm --filter @hms/api start",
     "start:worker": "pnpm --filter @hms/worker start",
-    "db:seed:demo": "pnpm --filter @hms/db seed:demo"
+    "db:seed:demo": "pnpm --filter @hms/api demo load",
+    "db:reset:demo": "pnpm --filter @hms/api demo reset",
+    "notices": "node scripts/notices.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

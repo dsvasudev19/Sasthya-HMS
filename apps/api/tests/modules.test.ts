@@ -1,0 +1,161 @@
+// What a plan names is what the product has: every feature code leads to real routes the server guards, to a page in the menu, and to nothing that is not built.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { FEATURE_CATALOG, PLANS, resolveFeatures, type Feature } from "@hms/billing-core";
+import { PERMISSION_CATALOG } from "@hms/auth";
+import { scheduleReminders } from "@hms/notifications";
+import { clearTenantCache } from "../src/gates";
+import { videoReady } from "../src/tele";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
+
+type Method = "POST" | "PUT" | "PATCH";
+const NONE = "00000000-0000-4000-8000-000000000000";
+const later = new Date(Date.now() + 26 * 3_600_000).toISOString();
+/** For each module: how a hospital starts something in it, and the page it is worked on. The body is what a person would send; only the module may refuse it. */
+const MODULES: Record<Feature, { page: string | null; starts: [Method, string, object][] }> = {
+  cards: { page: "/cards", starts: [["POST", "/cards", {}], ["POST", `/cards/${NONE}/renew`, {}], ["POST", `/cards/${NONE}/members`, {}]] },
+  pharmacy: { page: "/pharmacy", starts: [["POST", "/medicines", {}], ["POST", "/pharmacy/receipts", {}], ["POST", "/pharmacy/dispense", {}], ["POST", "/pos/shifts/open", {}], ["POST", "/pos/sales", {}], ["POST", "/pos/safety-check", {}], ["POST", "/suppliers", {}], ["POST", "/purchase-orders", {}], ["POST", "/goods-receipts", {}], ["POST", "/pharmacy/transfers", {}]] },
+  lab: { page: "/lab", starts: [["POST", "/lab/tests", {}], ["POST", "/lab/orders", {}], ["PATCH", "/lab/settings", {}], ["POST", `/appointments/${NONE}/lab-orders`, {}]] },
+  messaging: { page: "/messages", starts: [["POST", "/messages", {}], ["PUT", "/settings/messaging", {}]] },
+  multi_branch: { page: null, starts: [["POST", "/branches", { code: "EAST", name: "East" }]] },
+  documents: { page: "/documents", starts: [["POST", `/patients/${NONE}/documents`, {}], ["PATCH", `/documents/${NONE}`, {}]] },
+  tele: { page: "/consultations", starts: [["POST", "/appointments", { patientId: NONE, scheduledAt: later, channel: "TELE" }], ["POST", `/appointments/${NONE}/tele/start`, {}]] },
+  tasks: { page: "/tasks", starts: [["POST", "/tasks", {}], ["PATCH", `/tasks/${NONE}`, {}]] },
+  reports: { page: "/reports", starts: [["POST", "/exports/schedules", {}]] },
+  scan: { page: "/checkin", starts: [["POST", "/scan", { code: "MEDICINE-123" }]] },
+  imports: { page: null, starts: [["POST", "/patients/import", {}], ["POST", "/medicines/import", {}]] },
+  ipd: { page: "/ipd", starts: [["POST", "/ipd/wards", {}], ["POST", "/ipd/admissions", {}], ["PATCH", `/ipd/beds/${NONE}`, {}]] },
+  insurance: { page: "/insurance", starts: [["POST", "/insurance/payers", {}], ["POST", "/insurance/claims", {}], ["POST", "/companies", {}], ["POST", `/invoices/${NONE}/company`, {}]] },
+  ot: { page: "/theatre", starts: [["POST", "/ot/theatres", {}], ["POST", "/ot/surgeries", {}]] },
+  emergency: { page: "/emergency", starts: [["POST", "/er/visits", { complaint: "Fever", triage: 3, patientLabel: "Someone" }]] },
+  workforce: { page: "/staff", starts: [["POST", "/roster/shifts", {}], ["POST", "/attendance/punch", {}], ["POST", "/leave", {}], ["PUT", "/payouts/shares", {}]] },
+  feedback: { page: "/feedback", starts: [["POST", "/feedback/requests", {}]] },
+};
+const KEYS = FEATURE_CATALOG.map((f) => f.key);
+const web = (f: string) => readFileSync(path.join(import.meta.dirname, "../../web-admin/src", f), "utf8");
+
+let T: Fixture, app: Awaited<ReturnType<typeof makeApp>>, owner = "", noVideo: Awaited<ReturnType<typeof makeApp>>;
+const phones: string[] = [];
+const ask = async (method: Method | "GET", url: string, payload?: object, token = owner, on = app) => { const r = await on.inject({ method, url, headers: auth(token), payload }); return { status: r.statusCode, body: String(r.headers["content-type"]).includes("json") ? r.json() : r.body }; };
+const flip = async (feature: string, enabled: boolean) => { await admin.tenantFeatureOverride.upsert({ where: { tenantId_feature: { tenantId: T.tenantId, feature } }, update: { enabled }, create: { tenantId: T.tenantId, feature, enabled, setBy: T.doctor.id } }); clearTenantCache(T.tenantId); };
+
+before(async () => {
+  app = await makeApp(); noVideo = await makeApp({ video: false });
+  T = await makeTenant("modules");
+  await admin.tenant.update({ where: { id: T.tenantId }, data: { planCode: "UNLIMITED" } });
+  owner = await staffToken(app, (await addStaff(T, "OWNER", "Module Owner")).phone);
+});
+after(async () => { await cleanupTenant(T); await cleanupIdentities(phones); await app.close(); await noVideo.close(); await admin.$disconnect(); await appDb.$disconnect(); });
+
+describe("what a plan names", () => {
+  it("has a line here for every feature code, and no plan names another", () => {
+    assert.deepEqual(Object.keys(MODULES).sort(), [...KEYS].sort());
+    for (const p of Object.values(PLANS)) for (const f of p.features) assert.ok(KEYS.includes(f), `${p.code} sells ${f}`);
+    assert.deepEqual(KEYS.filter((k) => !PLANS.UNLIMITED.features.includes(k)), [], "the largest plan and the trial have everything there is");
+  });
+
+  it("leads to routes that exist", () => {
+    const have = new Set(app.routeCare.map((r) => `${r.method} ${r.url.replace(/:\w+/g, ":")}`));
+    for (const [key, m] of Object.entries(MODULES)) for (const [method, url] of m.starts) assert.ok(have.has(`${method} ${url.replaceAll(NONE, ":")}`), `${key}: ${method} ${url}`);
+  });
+
+  it("leads to a page in the menu, and the menu names no other feature", () => {
+    const layout = web("components/Layout.tsx"), routes = web("App.tsx");
+    for (const [key, m] of Object.entries(MODULES)) if (m.page) {
+      assert.ok(new RegExp(`to: '${m.page}'[^\\n]*feature: '${key}'`).test(layout), `${key} is in the menu`);
+      assert.ok(new RegExp(`path="${m.page.slice(1)}(/\\*)?"`).test(routes), `${m.page} opens a page`);
+    }
+    for (const [, f] of layout.matchAll(/feature: '(\w+)'/g)) assert.ok(KEYS.includes(f as Feature), f);
+  });
+
+  it("promises nothing that is not built, in the catalogue, the permissions and the menu", () => {
+    const words = [...FEATURE_CATALOG.flatMap((f) => [f.key, f.label, f.description]), ...PERMISSION_CATALOG.flatMap((p) => [p.key, p.label]), ...[...web("components/Layout.tsx").matchAll(/label: '([^']+)'/g)].map((m) => m[1]!), web("pages/Signup.tsx"), web("pages/Soon.tsx")].join("\n");
+    for (const later of [/radiolog/i, /\bicu\b/i, /blood bank/i, /\bdiet/i, /ambulance/i, /payroll/i, /medical records? department|\bMRD\b/i, /whatsapp/i, /API access/i, /roadmap|coming soon/i, /complian|certified|HIPAA|NABH/i]) assert.doesNotMatch(words, later);
+  });
+
+  it("ignores a switch kept from an earlier version", () => {
+    assert.ok(!resolveFeatures("STARTER", { api: true, radiology: true }).some((f) => ["api", "radiology"].includes(f)));
+  });
+});
+
+describe("a module that is not switched on", () => {
+  for (const key of KEYS) it(`is refused by the server and left out of the menu: ${key}`, async () => {
+    await flip(key, false);
+    try {
+      const me = (await ask("GET", "/me")).body.tenant;
+      assert.ok(!me.features.includes(key) && !me.readOnlyFeatures.includes(key), "hidden, because it holds nothing");
+      for (const [method, url, body] of MODULES[key].starts) {
+        const r = await ask(method, url, body);
+        assert.ok([402, 403].includes(r.status) && ["DISABLED", "UPGRADE"].includes(r.body.code) && r.body.feature === key, `${method} ${url}: ${r.status} ${JSON.stringify(r.body)}`);
+      }
+    } finally { await flip(key, true); }
+    for (const [method, url, body] of MODULES[key].starts) if (key !== "multi_branch") assert.notEqual((await ask(method, url, body)).body?.feature, key, `${method} ${url} is open again`);
+  });
+
+  it("counts opening a closed branch like adding one", async () => {
+    const b = (await ask("POST", "/branches", { code: "WEST", name: "West" })).body;
+    assert.equal((await ask("PATCH", `/branches/${b.id}`, { active: false })).status, 200);
+    await flip("multi_branch", false);
+    try {
+      assert.equal((await ask("PATCH", `/branches/${b.id}`, { active: true })).status, 402);
+      assert.equal((await ask("PATCH", `/branches/${b.id}`, { name: "West end" })).status, 200, "the rest can still be changed");
+    } finally { await flip("multi_branch", true); }
+  });
+
+  it("sends nothing to patients when messaging is off, and says a link did not go out", async () => {
+    const p = (await ask("POST", "/patients", { fullName: "Meena Module", phone: newPhone() })).body, count = () => admin.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${T.tenantId}, true)`; return tx.message.count(); });
+    const book = (hours: number) => ask("POST", "/appointments", { patientId: p.id, scheduledAt: new Date(Date.now() + hours * 3_600_000).toISOString(), channel: "IN_PERSON" });
+    await flip("messaging", false);
+    try {
+      assert.equal((await book(30)).status, 201);
+      await scheduleReminders(appDb, new Date(Date.now() + 10 * 3_600_000), [T.tenantId]);
+      const f = await ask("POST", "/feedback/requests", { patientId: p.id });
+      assert.deepEqual([f.status, f.body.sent], [201, false]);
+      assert.equal(await count(), 0);
+    } finally { await flip("messaging", true); }
+    assert.equal((await book(31)).status, 201);
+    assert.equal(await count(), 1, "and again when it is on");
+  });
+});
+
+describe("what needs an outside service", () => {
+  it("is reported by the server, so that a screen can say it is missing", async () => {
+    assert.deepEqual((await ask("GET", "/me")).body.services, { messages: false, email: false, push: false, payments: false, video: true, freeText: true });
+    const setup = (await ask("GET", "/setup/status")).body.steps.find((s: { key: string }) => s.key === "messages");
+    assert.match(setup.detail, /No SMS service is connected/);
+  });
+
+  it("a video visit cannot be booked or started without a video server", async () => {
+    const p = (await ask("POST", "/patients", { fullName: "Vani Video", phone: newPhone() })).body;
+    const visit = { patientId: p.id, scheduledAt: new Date(Date.now() + 5 * 60_000).toISOString(), channel: "TELE" };
+    const refused = await ask("POST", "/appointments", visit, owner, noVideo);
+    assert.deepEqual([refused.status, refused.body.code], [409, "VIDEO_NOT_SET_UP"]);
+    const booked = await ask("POST", "/appointments", visit);
+    assert.equal(booked.status, 201);
+    const doctor = await staffToken(app, T.doctor.phone);
+    assert.equal((await ask("POST", `/appointments/${booked.body.id}/tele/start`, {}, doctor, noVideo)).body.code, "VIDEO_NOT_SET_UP");
+    assert.equal((await ask("POST", `/appointments/${booked.body.id}/tele/start`, {}, doctor)).status, 200);
+    const phone = p.phone as string; phones.push(phone);
+    const me = await patientToken(app, phone);
+    assert.equal((await ask("POST", `/patient/appointments/${T.tenantId}/${booked.body.id}/tele/join`, {}, me, noVideo)).status, 409);
+    await flip("tele", false);
+    try { assert.equal((await ask("POST", "/patient/appointments", { tenantId: T.tenantId, scheduledAt: later, channel: "TELE" }, me)).status === 201, false, "nor from the patient's phone"); } finally { await flip("tele", true); }
+  });
+
+  it("the public video service counts as none for a real hospital", () => {
+    const live = { NODE_ENV: "production" };
+    assert.equal(videoReady(live), false);
+    assert.equal(videoReady({ ...live, TELE_BASE_URL: "" }), false);
+    assert.equal(videoReady({ ...live, TELE_BASE_URL: "https://meet.jit.si/" }), false);
+    assert.equal(videoReady({ ...live, TELE_BASE_URL: "https://video.example.org" }), true);
+    assert.equal(videoReady({ NODE_ENV: "development" }), true);
+  });
+
+  it("an online payment link needs the payment gateway", async () => {
+    const r = await ask("POST", `/invoices/${NONE}/payment-link`, {});
+    assert.equal(r.status, 503);
+    assert.match(r.body.error, /not set up/);
+  });
+});

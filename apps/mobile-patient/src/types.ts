@@ -5,7 +5,7 @@ export type Relation = 'SELF' | 'SPOUSE' | 'CHILD' | 'PARENT' | 'SIBLING' | 'OTH
 export interface Who { id: string; name: string; relation: Relation }
 export interface Member extends Who { patientNo: string; via: 'SELF' | 'PHONE' | 'HOSPITAL' | 'REGISTERED' }
 export interface Hospital { tenantId: string; name: string; phone: string | null; patientId: string; patientNo: string; takes: { bookings: boolean; files: boolean; video: boolean; feedback: boolean; payments: boolean }; people: Member[] }
-export interface Me { identity: { id: string; phone: string | null; name: string | null }; hospitals: Hospital[]; language: 'en' | 'hi' | null; reminderOptOut: boolean; renewSession: boolean }
+export interface Me { identity: { id: string; phone: string | null; name: string | null }; hospitals: Hospital[]; language: 'en' | 'hi' | null; reminderOptOut: boolean; /** False where the hospital's system cannot send notifications to phones. */ notifications?: boolean; renewSession: boolean }
 export interface Listed { patientId: string; name: string; askYear: boolean }
 
 export type Status = 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'

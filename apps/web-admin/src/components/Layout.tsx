@@ -50,7 +50,7 @@ const groups: { title: string; items: { to: string; label: string; icon: ReactNo
     items: [
       { to: '/billing', label: 'Billing', icon: <Receipt size={18} /> },
       { to: '/packages', label: 'Packages', icon: <Package size={18} /> },
-      { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} /> },
+      { to: '/cards', label: 'Health cards', icon: <ClipboardList size={18} />, feature: 'cards' },
       { to: '/insurance', label: 'Insurance', icon: <Landmark size={18} />, feature: 'insurance' },
     ],
   },

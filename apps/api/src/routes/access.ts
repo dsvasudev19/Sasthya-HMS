@@ -3,9 +3,9 @@ import { z } from "zod";
 import { ALL_PERMISSIONS, PERMISSION_CATALOG, POLICY_ATTRIBUTES, can, deniedBy, expandPermissions, type Policy } from "@hms/auth";
 import { auditQuery, branchInput, branchPatch, overrideInput, policyInput, policySimulateInput, roleInput, rolePatch } from "@hms/contracts";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
-import { withTenant, type PrismaClient } from "@hms/db";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { clearAuthzCache, istParts, toPolicy } from "../authz";
-import { featuresOf, tenantInfo } from "../gates";
+import { featuresOf, tenantInfo, type Info } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { httpError } from "../util";
 
@@ -226,12 +226,17 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     withTenant(db, staff(req).tid, (tx) => tx.branch.findMany({ orderBy: [{ isMain: "desc" }, { name: "asc" }] })),
   );
 
+  const roomForBranch = async (tx: TenantTx, t: Info) => {
+    if ((await tx.branch.count({ where: { active: true } })) < (t.maxBranches ?? (featuresOf(t).includes("multi_branch") ? Infinity : 1))) return;
+    if (t.maxBranches !== null) throw httpError(402, `Your account covers ${t.maxBranches} ${t.maxBranches === 1 ? "branch" : "branches"}. Contact Swasthya support to add more.`, { code: "UPGRADE", feature: "multi_branch" });
+    throw httpError(402, "Your plan covers one branch. Upgrade to Unlimited to add more.", { code: "UPGRADE", feature: "multi_branch" });
+  };
   app.post("/branches", { config: { care: "normal" }, preHandler: staffGuard("branches:manage") }, async (req, reply) => {
     const input = branchInput.parse(req.body);
     const tenantId = staff(req).tid;
     const t = await tenantInfo(db, tenantId);
     const created = await withTenant(db, tenantId, async (tx) => {
-      if ((await tx.branch.count({ where: { active: true } })) >= (t.maxBranches ?? (featuresOf(t).includes("multi_branch") ? Infinity : 1))) throw Object.assign(httpError(402, "Your plan covers one branch. Upgrade to Unlimited to add more.", { code: "UPGRADE", feature: "multi_branch" }));
+      await roomForBranch(tx, t);
       if (await tx.branch.findUnique({ where: { tenantId_code: { tenantId, code: input.code } } })) throw httpError(409, "A branch with that code already exists");
       if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.create({ data: { tenantId, ...input } });
@@ -248,6 +253,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
       const branch = await tx.branch.findUnique({ where: { tenantId_id: { tenantId, id } } });
       if (!branch) throw httpError(404, "Branch not found");
       if (branch.isMain && (input.active === false || (input.code && input.code !== "MAIN"))) throw httpError(409, "The main branch cannot be deactivated or renamed to another code");
+      if (input.active && !branch.active) await roomForBranch(tx, await tenantInfo(db, tenantId)); // opening one again counts like adding one
       if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries, id: { not: id } } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.update({ where: { id }, data: input });
     });

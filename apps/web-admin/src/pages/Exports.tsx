@@ -18,7 +18,7 @@ const FREQ = { DAILY: 'Every morning, for yesterday', WEEKLY: 'Every Monday, for
 export default function Exports() {
   const ask = useAsk()
   const qc = useQueryClient()
-  const { can } = useAuth()
+  const { can, me } = useAuth()
   const everyBranch = can('branches:all')
   const { data: reports = [] } = useQuery({ queryKey: ['export-reports'], queryFn: () => api<Rep[]>('/exports/reports') })
   const { data: scheds = [] } = useQuery({ queryKey: ['export-scheds'], queryFn: () => api<Sched[]>('/exports/schedules/list'), enabled: everyBranch })
@@ -45,7 +45,7 @@ export default function Exports() {
       {everyBranch && <div className="grid gap-6 lg:grid-cols-2">
         <section className="space-y-3 rounded-2xl p-5 ring-1 ring-line"><h2 className="font-semibold">Scheduled reports</h2>
           <div className="grid gap-2 sm:grid-cols-3"><input className={inputCls} placeholder="Name" value={ns.name} onChange={(e) => setNs({ ...ns, name: e.target.value })} /><Select value={ns.report || rep} ariaLabel="Report" onChange={(report) => setNs({ ...ns, report })} options={reports.map((r) => ({ value: r.key, label: r.label }))} /><Select value={ns.frequency} onChange={(frequency) => setNs({ ...ns, frequency })} options={Object.entries(FREQ).map(([value, l]) => ({ value, label: l }))} /></div>
-          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand-700" checked={ns.notifyEmail} onChange={(e) => setNs({ ...ns, notifyEmail: e.target.checked })} /> Email me when it is ready</label>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-brand-700" disabled={me?.services?.email === false} checked={ns.notifyEmail} onChange={(e) => setNs({ ...ns, notifyEmail: e.target.checked })} /> {me?.services?.email === false ? 'Email me when it is ready (no email service is connected here)' : 'Email me when it is ready'}</label>
           {create.error && <p className="text-sm text-red-600">{(create.error as Error).message}</p>}<Button variant="ghost" disabled={ns.name.trim().length < 2} onClick={() => create.mutate()}>Add schedule</Button>
           <ul className="divide-y divide-line text-sm">{scheds.filter((s) => s.active).map((s) => <li key={s.id} className="flex items-center gap-2 py-2.5"><div className="mr-auto"><p className="font-semibold">{s.name}</p><p className="text-xs text-muted">{label(s.report)} · {FREQ[s.frequency]}{s.lastRunAt ? ` · last ${fmtDate(s.lastRunAt)}` : ''}{s.notifyEmail ? ' · tells you by email' : ''}</p></div><Button variant="ghost" onClick={() => run.mutate(s.id)}>Run now</Button><button aria-label="Stop" className="text-muted hover:text-red-600" onClick={() => void ask({ title: `Stop “${s.name}”?`, body: 'Reports already made stay in the list.', yes: 'Stop it', danger: true }).then((v) => v !== null && stop.mutate(s.id))}><Trash2 size={16} /></button></li>)}{scheds.filter((s) => s.active).length === 0 && <li className="py-4 text-center text-muted">Nothing scheduled.</li>}</ul></section>
         <section className="space-y-3 rounded-2xl p-5 ring-1 ring-line"><h2 className="font-semibold">Ready to download</h2>

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { holdVisit } from "../locks";
 import { patient, patientGuard } from "../guards";
+import { markDemoPaper } from "../demo";
 import { featuresOf, tenantInfo } from "../gates";
 import { labReport } from "../labReport";
 import { eachHospital, mayOpen, mySelf, patientWrites } from "../patientAccess";
@@ -12,7 +13,7 @@ import { inUse } from "../patients";
 import { limit, throttleKey } from "../throttle";
 import { audit, KIND_TITLE, readUpload, uploadLimits } from "./documents";
 import { buildPrescription } from "./rx";
-import { ensureTeleSession } from "./tele";
+import { assertVideoServer, ensureTeleSession } from "./tele";
 import { joinWindow, teleJoinUrl } from "../tele";
 import type { FileStore } from "../storage";
 import { httpError } from "../util";
@@ -40,6 +41,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
   };
   const send = async (reply: FastifyReply, me: string, tenantId: string, what: What, id: string) => {
     const self = await mySelf(db, me, tenantId);
+    if ((await tenantInfo(db, tenantId)).demo) markDemoPaper();
     const of = await withTenant(db, tenantId, (tx) => check(tx, me, self.patientId, what, id));
     if (what === "lab") { const r = await labReport(db, tenantId, { id, patientId: of, status: "RELEASED" }, false); return inline(reply, "application/pdf", `lab-report-${r.orderNo}.pdf`, r.pdf); }
     if (what === "bill") { const b = await patientBillPdf(db, tenantId, id); return inline(reply, "application/pdf", `${b.name}.pdf`, b.pdf); }
@@ -112,6 +114,7 @@ export default async function patientClinicalRoutes(app: FastifyInstance, { db, 
 
   // The patient taps Join: they wait in the room (shown to the doctor as "waiting") until the doctor opens it.
   app.post("/patient/appointments/:tenantId/:id/tele/join", { config: { care: "open" }, preHandler: writes }, async (req) => {
+    assertVideoServer(app);
     const { tenantId, id } = both.parse(req.params);
     const me = patient(req).sub, self = await mySelf(db, me, tenantId);
     return withTenant(db, tenantId, async (tx) => {

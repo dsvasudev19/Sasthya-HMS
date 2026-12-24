@@ -199,7 +199,7 @@ export default function TeamDirectory() {
             />
           </div>
           <span className="text-xs text-muted">
-            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({seats.limit >= 1000 ? 'no limit' : `${seats.used} of ${seats.limit} in use`})
+            <b>{members.length}</b> staff account{members.length === 1 ? '' : 's'}{seats.invited > 0 && <>, <b>{seats.invited}</b> invited</>} ({`${seats.used} of ${seats.limit} in use`})
           </span>
         </div>
 

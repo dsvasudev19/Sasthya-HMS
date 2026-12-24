@@ -44,7 +44,7 @@ export default function System() {
       <section className="max-w-2xl space-y-4 text-sm">
         <div className="flex items-center justify-between rounded-2xl p-5 ring-1 ring-line"><div><h2 className="font-semibold">Open sign-ups</h2><p className="text-muted">Lets anyone create a hospital account from the public sign-up page. Off means onboarding is only by you.</p></div>
           <Button variant={get('signup_open')?.enabled ? 'primary' : 'ghost'} onClick={() => put.mutate({ key: 'signup_open', enabled: !get('signup_open')?.enabled })}>{get('signup_open')?.enabled ? 'Open' : 'Closed'}</Button></div>
-        {([['trial_days', 'Free trial length (days)', 30], ['log_retention_days', 'Keep system logs for (days)', 30]] as const).map(([key, label, def]) => (
+        {([['trial_days', 'Free trial length (days)', 30], ['log_retention_days', 'Keep system logs for (days)', 180]] as const).map(([key, label, def]) => (
           <div key={key} className="flex items-center justify-between gap-3 rounded-2xl p-5 ring-1 ring-line"><label htmlFor={key} className="font-semibold">{label}</label>
             <div className="flex gap-2"><input id={key} className={`${inputCls} !w-24`} inputMode="numeric" value={days[key] ?? String(get(key)?.value?.days ?? def)} onChange={(e) => setDays({ ...days, [key]: e.target.value.replace(/\D/g, '') })} /><Button variant="ghost" disabled={days[key] === undefined} onClick={() => put.mutate({ key, enabled: true, value: { days: Number(days[key]) } }, { onSuccess: () => setDays(({ [key]: _, ...r }) => r) })}>Save</Button></div></div>
         ))}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { hospital, type Hospital } from "./moneyKit";
+import { hospital, IN_ORDER, offBooks, type Hospital } from "./moneyKit";
 
 let h: Hospital;
 before(async () => { h = await hospital("props"); });
@@ -9,21 +9,9 @@ after(async () => { await h.done(); });
 /** A small repeatable random number generator, so a failing run can be run again: the seed is in the message. */
 const rng = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
-/** Everything that has to be true of a hospital's money and stock at any moment. */
 async function holds(when: string) {
-  const off = await h.raw(async (tx) => ({
-    bills: await tx.$queryRaw`SELECT i.invoice_no, i.total_paise, i.paid_paise, i.credited_paise, i.refunded_paise, i.status::text FROM hms.invoices i WHERE i.tenant_id = ${h.T.tenantId}::uuid AND NOT (
-        i.paid_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments p WHERE p.invoice_id = i.id) AND i.refunded_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.refunds r WHERE r.invoice_id = i.id)
-        AND i.paid_paise + i.credited_paise <= i.total_paise AND i.refunded_paise <= i.paid_paise AND i.paid_paise >= 0
-        AND (i.status <> 'VOID' OR i.paid_paise = 0) AND (i.status NOT IN ('UNPAID', 'PARTIAL') OR i.paid_paise + i.credited_paise < i.total_paise) AND (i.status <> 'PAID' OR i.paid_paise + i.credited_paise = i.total_paise))`,
-    deposits: await tx.$queryRaw`SELECT a.receipt_no FROM hms.patient_advances a WHERE a.tenant_id = ${h.T.tenantId}::uuid AND NOT (a.balance_paise = a.amount_paise - a.applied_paise - a.refunded_paise AND a.balance_paise >= 0
-        AND a.applied_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_allocations l WHERE l.advance_id = a.id) AND a.refunded_paise = (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_refunds x WHERE x.advance_id = a.id))`,
-    // What a bill took from deposits: payments of that kind less refunds that went back.
-    links: await tx.$queryRaw`SELECT i.invoice_no FROM hms.invoices i WHERE i.tenant_id = ${h.T.tenantId}::uuid AND (SELECT COALESCE(sum(amount_paise), 0) FROM hms.advance_allocations l WHERE l.invoice_id = i.id)
-        <> (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments p WHERE p.invoice_id = i.id AND p.kind = 'ADVANCE') - (SELECT COALESCE(sum(amount_paise), 0) FROM hms.refunds r WHERE r.invoice_id = i.id AND r.kind = 'TO_ADVANCE')`,
-  }));
-  assert.deepEqual(off, { bills: [], deposits: [], links: [] }, when);
-  await h.ledgerHolds();
+  const off = await h.raw((tx) => offBooks(tx, h.T.tenantId));
+  assert.deepEqual(off, IN_ORDER, when);
 }
 
 describe("whatever people do, in whatever order", () => {

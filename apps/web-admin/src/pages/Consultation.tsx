@@ -158,7 +158,7 @@ export default function Consultation() {
       {!locked && isDoctor && (
         <div className="rounded-2xl border border-brand-200 bg-brand-50/60 p-4 shadow-sm print:hidden">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-brand-800 mb-2">
-            <Sparkles size={14} className="text-brand-600" /> One-Click Clinical Note Templates:
+            <Sparkles size={14} className="text-brand-600" /> Ready texts, to be corrected for this patient:
           </div>
           <div className="flex flex-wrap gap-2">
             {CLINICAL_TEMPLATES.map((tmpl) => (
@@ -198,17 +198,17 @@ export default function Consultation() {
 
           <section className="space-y-4 rounded-2xl p-5 ring-1 ring-line">
             <Field label="Complaints"><textarea className={`${inputCls} min-h-20`} disabled={locked || !isDoctor} value={complaints} onChange={(e) => setComplaints(e.target.value)} placeholder="Patient complaints, symptoms, duration..." /></Field>
-            <Field label="Diagnosis (ICD-10 / Clinical)">
+            <Field label="Diagnosis">
               <div className="space-y-2">
                 <textarea className={`${inputCls} min-h-16`} disabled={locked || !isDoctor} value={diagnosis} onChange={(e) => setDiagnosis(e.target.value)} placeholder="e.g. Essential hypertension (I10), Acute pharyngitis (J02.9)..." />
                 {!locked && isDoctor && (
                   <div className="rounded-xl border border-line bg-surface p-2.5 print:hidden">
                     <div className="flex items-center justify-between text-xs font-semibold text-muted mb-1.5">
-                      <span className="flex items-center gap-1 text-slate-700"><BookOpen size={13} className="text-brand-700" /> Standard ICD-10 Diagnosis Codes:</span>
+                      <span className="flex items-center gap-1 text-slate-700"><BookOpen size={13} className="text-brand-700" /> Common diagnoses (a short list, not the whole of ICD-10)</span>
                       <input
                         value={icdQuery}
                         onChange={(e) => setIcdQuery(e.target.value)}
-                        placeholder="Search ICD-10 code/condition..."
+                        placeholder="Search this list"
                         className="rounded-lg border border-line bg-white px-2 py-0.5 text-xs outline-none focus:border-brand-500 w-48"
                       />
                     </div>

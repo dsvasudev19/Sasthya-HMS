@@ -19,6 +19,7 @@ import { confirmAppointment, forgetReminder } from "../notify";
 import { eachHospital, knowsPerson, listed, mayOpen, mySelf, patientWrites, peopleAt, registeredUnder, who, askYear } from "../patientAccess";
 import { possibleDuplicates } from "../patients";
 import { joinWindow } from "../tele";
+import { assertVideo } from "./tele";
 import { httpError } from "../util";
 
 const bookable = ["ACTIVE", "TRIAL"] as const;
@@ -102,13 +103,14 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       return {
         tenantId: h.tenant.id, name: h.tenant.name, phone, patientId: h.ids[0]!, patientNo: h.people[0]!.patientNo,
         // What this hospital takes through the app right now, so that nothing is offered that it would refuse.
-        takes: { bookings: open, files: open && features.includes("documents"), video: open && features.includes("tele"), feedback: open && features.includes("feedback"), payments: !!gateway },
+        takes: { bookings: open, files: open && features.includes("documents"), video: open && app.services.video && features.includes("tele"), feedback: open && features.includes("feedback"), payments: !!gateway },
         people: h.people.map((p) => ({ ...who(p), patientNo: p.patientNo, via: p.via })),
       };
     }));
     const session = await db.session.findUnique({ where: { id: req.user.sid }, select: { expiresAt: true } });
     return {
       identity: { id: identity.id, phone: identity.phone, name: identity.fullName }, hospitals,
+      notifications: app.services.push,
       language: at[0]?.self?.language ?? null, reminderOptOut: at.some((x) => x.self?.reminderOptOut),
       // Worth renewing: a week of it has gone by.
       renewSession: !!session && session.expiresAt.getTime() - Date.now() < 23 * 86_400_000,
@@ -187,6 +189,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     const tenant = link.tenant;
     // A hospital that cannot check a new patient in must not promise them a time.
     if (!bookable.some((s) => s === tenant.status)) throw httpError(409, "This hospital is not taking online bookings right now. Please call them.");
+    if (input.channel === "TELE") await assertVideo(app, db, input.tenantId);
     const patientId = input.patientId ?? link.patientId;
     const created = await withTenant(db, input.tenantId, (tx) => onceFromPhone(tx, req, "PATIENT_BOOKING", {}, async () => {
       if (!(await mayOpen(tx, me, link.patientId, patientId))) throw httpError(403, "Add this person to your family first");

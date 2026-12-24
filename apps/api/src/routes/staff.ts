@@ -26,6 +26,8 @@ import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDupli
 import { endAccessByOldPhone } from "../patientAccess";
 import { confirmAppointment } from "../notify";
 import { moduleAccess } from "../moduleUse";
+import { featureGate } from "../gates";
+import { assertVideo } from "./tele";
 import { tenantView } from "./auth";
 import { patientPatchInput } from "@hms/contracts";
 
@@ -65,6 +67,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return {
       user: { id: identity.id, name: identity.memberships[0]?.displayName ?? identity.fullName, role: staff(req).role, roles: staff(req).roles, signInAs: identity.email ?? identity.phone },
       tenant: tenantView(await moduleAccess(db, tenant.id), tenant),
+      services: app.services,
       permissions: await permissionsFor(tenant.id, staff(req).roles, staff(req).sub),
       branches: await branchesFor(staff(req)),
       mustChangePassword: identity.mustChangePassword,
@@ -187,6 +190,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     if (backdated) await need(req, "appointments:backdate");
     else if (when) throw httpError(400, when.code === "PAST" && may(req, "appointments:backdate") ? `${when.message} To enter a visit that has already happened, say why.` : when.message, { code: when.code === "PAST" ? "TIME_PASSED" : "TOO_FAR_AHEAD" });
     if (input.doctorId && !(await listDoctors(db, tenantId)).some((d) => d.id === input.doctorId && d.active)) throw httpError(404, "Doctor not found");
+    if (input.channel === "TELE") await assertVideo(app, db, tenantId);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
     const created = await withTenant(db, tenantId, async (tx) => {
       const { branchId, branchCode } = req.access!;
@@ -240,7 +244,8 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return { total: list.length, completed: list.filter((a) => a.status === "COMPLETED").length, appointments: list };
   });
 
-  // ── health cards ──
+  // ── health cards ── a card already sold keeps covering visits when the module is switched off; it cannot be sold or renewed then
+  const cards = featureGate(db, "cards");
   app.get("/card-plans", { preHandler: staffGuard("cards:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.healthCardPlan.findMany({ where: { active: true }, orderBy: { planPricePaise: "asc" } })),
   );
@@ -282,7 +287,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     return withTenant(db, staff(req).tid, (tx) => cardView(tx, staff(req).tid, id));
   });
 
-  app.post("/cards", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards", { config: { care: "normal" }, preHandler: [cards, staffGuard("cards:write")] }, async (req, reply) => {
     const input = issueCardInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
@@ -318,7 +323,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   // Renewal: no card fee again, only the plan price. The new period starts when the current one ends.
-  app.post("/cards/:id/renew", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/renew", { config: { care: "normal" }, preHandler: [cards, staffGuard("cards:write")] }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { paymentMethod } = renewCardInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -343,7 +348,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     });
   });
 
-  app.post("/cards/:id/members", { config: { care: "normal" }, preHandler: staffGuard("cards:write") }, async (req, reply) => {
+  app.post("/cards/:id/members", { config: { care: "normal" }, preHandler: [cards, staffGuard("cards:write")] }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { patientId } = addMemberInput.parse(req.body);
     const tenantId = staff(req).tid;

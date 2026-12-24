@@ -23,7 +23,7 @@ const hm = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'n
  */
 export default function NewAppointmentModal({ onClose, initialPatient = null, initialChannel = 'IN_PERSON', initialDoctorId = '', initialWhen }: { onClose: () => void; initialPatient?: PatientRow | null; initialChannel?: 'IN_PERSON' | 'TELE'; initialDoctorId?: string; initialWhen?: Date }) {
   const qc = useQueryClient()
-  const { can, branchId } = useAuth()
+  const { can, branchId, hasFeature, me } = useAuth()
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
   const [doctorId, setDoctorId] = useState(initialDoctorId)
   const [date, setDate] = useState(initialWhen ? dateOf(initialWhen) : dateOf(new Date()))
@@ -60,7 +60,7 @@ export default function NewAppointmentModal({ onClose, initialPatient = null, in
           <Field label="Doctor">
             <Select value={doctorId} onChange={(v) => { setDoctorId(v); setSlot(null) }} placeholder="Any available doctor" options={[{ value: '', label: 'Any available doctor' }, ...(doctors.data ?? []).map((d) => ({ value: d.id, label: d.name ?? 'Doctor', hint: d.specialty ?? (d.hasProfile ? undefined : 'No fixed schedule') }))]} />
           </Field>
-          <Field label="Visit type"><Select value={channel} onChange={setChannel} options={[{ value: 'IN_PERSON', label: 'In person' }, { value: 'TELE', label: 'Tele-consultation' }]} /></Field>
+          <Field label="Visit type"><Select value={channel} onChange={setChannel} options={[{ value: 'IN_PERSON', label: 'In person' }, ...(hasFeature('tele') && me?.services?.video !== false ? [{ value: 'TELE' as const, label: 'Video visit' }] : [])]} /></Field>
         </div>
 
         {scheduled ? (

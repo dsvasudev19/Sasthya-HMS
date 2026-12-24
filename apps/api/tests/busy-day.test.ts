@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, before, describe, it } from "node:test";
 import { openLabOrders } from "../src/lab";
-import { plainFont } from "../src/paper";
+import { plainFont } from "../src/fonts";
 import { hospital, type Hospital } from "./moneyKit";
 
 // What a hospital with thousands of records asks for all day: answered by the database, not by reading everything, and with the same answer.

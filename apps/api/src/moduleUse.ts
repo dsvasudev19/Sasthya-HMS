@@ -4,7 +4,7 @@ import { featuresOf, tenantInfo } from "./gates";
 
 export interface ModuleUse { feature: Feature; label: string; /** It holds records, so it must stay readable. */ holdsRecords: boolean; /** Patients with something unfinished in it right now. */ activePatients: number }
 
-const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging"];
+const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "cards"];
 
 /** The modules that keep patient records, whether this hospital has any in them, and how many patients are in the middle of something there. */
 export async function moduleUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]> {
@@ -27,17 +27,24 @@ export async function moduleUse(db: PrismaClient, tenantId: string): Promise<Mod
     EXISTS (SELECT 1 FROM hms.tasks) AS tasks,
     (SELECT count(DISTINCT patient_id)::int FROM hms.tasks WHERE status = 'OPEN') AS tasks_n,
     EXISTS (SELECT 1 FROM hms.documents WHERE removed_at IS NULL) AS documents,
-    EXISTS (SELECT 1 FROM hms.messages) AS messaging`);
+    EXISTS (SELECT 1 FROM hms.messages) AS messaging,
+    EXISTS (SELECT 1 FROM hms.health_cards) AS cards`);
   return RECORD_MODULES.map((feature) => ({
     feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r![feature], activePatients: Number(r![`${feature}_n`] ?? 0),
   }));
 }
 
+/** Whether a module holds anything of this hospital's. One that keeps no records of its own always counts as used. */
+export async function everUsed(db: PrismaClient, tenantId: string, feature: Feature): Promise<boolean> {
+  if (feature === "workforce") return withTenant(db, tenantId, async (tx) => (await tx.attendance.count({ take: 1 })) + (await tx.leaveRequest.count({ take: 1 })) + (await tx.doctorPayout.count({ take: 1 })) > 0);
+  return !RECORD_MODULES.includes(feature) || (await moduleUse(db, tenantId)).some((u) => u.feature === feature && u.holdsRecords);
+}
+
 /** What this hospital can use now, and what it can no longer add to but must still be able to open. */
-export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[] }> {
-  const features = featuresOf(await tenantInfo(db, tenantId));
+export async function moduleAccess(db: PrismaClient, tenantId: string): Promise<{ features: Feature[]; readOnlyFeatures: Feature[]; demo: boolean }> {
+  const t = await tenantInfo(db, tenantId), features = featuresOf(t);
   const use = RECORD_MODULES.every((f) => features.includes(f)) ? [] : await moduleUse(db, tenantId);
-  return { features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
+  return { demo: t.demo, features, readOnlyFeatures: use.filter((u) => u.holdsRecords && !features.includes(u.feature)).map((u) => u.feature) };
 }
 
 /** Modules in use that a plan would lock, with the patients in the middle of something there: what an owner must know before a trial ends or a plan changes. */

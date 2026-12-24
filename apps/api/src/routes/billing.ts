@@ -3,8 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { closingInput, createInvoiceInput, profileInput, refundInput, voidInput } from "@hms/contracts";
 import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
-import { enqueue } from "@hms/notifications";
-import { effectivePlan, hasFeature } from "@hms/billing-core";
+import { enqueue, messagingOn } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { adjustPatientAdvance, createInvoice, createPatientAdvance, dueOn, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
@@ -319,8 +318,8 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     });
     return once(db, req, reply, 201, async (tx) => {
       let sms = false;
-      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueue(tx, { tenantId: tenant.id, patientId: inv.patientId, template: "PAYMENT_LINK", dedupeKey: `pay-link:${randomUUID()}`, vars: () => ({ hospital: tenant.name, billNo: inv.invoiceNo, amount: (amountPaise / 100).toFixed(2), link: url }) });
-      return { url, amountPaise, smsQueued: sms };
+      if (sendSms && inv.patientId && (await messagingOn(tx, tenant))) sms = await enqueue(tx, { tenantId: tenant.id, patientId: inv.patientId, template: "PAYMENT_LINK", dedupeKey: `pay-link:${randomUUID()}`, vars: () => ({ hospital: tenant.name, billNo: inv.invoiceNo, amount: (amountPaise / 100).toFixed(2), link: url }) });
+      return { url, amountPaise, smsAsked: sendSms, smsQueued: sms };
     });
   });
 

@@ -35,7 +35,7 @@ redis?.on("error", (err) => log.warn({ err }, "redis"));
 
 const app = await buildApp(db, {
   jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
-  devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"] }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
+  push: env["PUSH_PROVIDER"] === "expo", devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"] }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
 });
 const inside = env["METRICS_PORT"] ? internalServer({ metrics, ready: readiness(db, store, closing), token: env["METRICS_TOKEN"] }).listen(Number(env["METRICS_PORT"]), env["METRICS_HOST"] ?? "127.0.0.1") : null;
 

@@ -27,6 +27,11 @@ const STILL_WORKS = 'Every record stays open. You can still take emergencies, tr
 
 /** The state of the hospital's Swasthya account. Everyone sees what they can and cannot do; the people who run the hospital are also told in good time what is coming. */
 export function AccountBanner() {
+  const { me } = useAuth()
+  return <>{me?.tenant.demo && <Notice tone="amber" icon={<AlertTriangle size={17} />}><b>Demonstration hospital.</b> Every person, number, result and bill here is made up. Do not enter anything about a real patient.</Notice>}<AccountState /></>
+}
+
+function AccountState() {
   const { me, can } = useAuth()
   const t = me?.tenant
   const runs = can('team:manage')
@@ -64,6 +69,7 @@ const HOW: Record<string, string> = {
   documents: 'Files on record can be opened and corrected, and files can be added for a patient who is here now.',
   insurance: 'Claims already open can be followed through to settlement. New claims need the module.',
   tele: 'Video visits already booked can go ahead.',
+  cards: 'Cards already sold keep covering visits until they end. New cards and renewals need the module.',
   tasks: 'Open tasks can be finished. New ones need the module.',
 }
 

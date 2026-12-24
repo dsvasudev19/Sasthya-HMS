@@ -25,9 +25,9 @@ export function Alerts() {
 }
 type PushState = Awaited<ReturnType<Core['push']['status']>>
 function AskPush() {
-  const [s, setS] = useState<PushState | null>(null), act = useAction()
+  const { me } = useMe(), [s, setS] = useState<PushState | null>(null), act = useAction()
   useEffect(() => { void core.push.status().then(setS) }, [])
-  if (s !== 'not-asked') return null
+  if (s !== 'not-asked' || me.services?.push === false) return null
   return <Note tone="info" action={{ label: 'Turn on notifications', onPress: () => void act.run(async () => { await core.push.register(true); setS(await core.push.status()) }) }}>This phone can tell you about critical results and new tasks. Messages never name the patient on a locked screen.</Note>
 }
 
@@ -52,7 +52,7 @@ export function Me({ lock }: { lock: { state: { on: boolean; possible: boolean }
       <LinkRow icon="shield-checkmark" title="Two-step sign-in" sub={me.security?.mfaEnabled ? 'On' : 'Off'} onPress={() => nav.open({ at: 'second-step' })} />
       <LinkRow icon="phone-portrait" title="Signed-in phones and computers" sub="End the sign-in on a lost phone" onPress={() => nav.open({ at: 'phones' })} />
       <LinkRow icon="key" title="Change password" onPress={() => nav.open({ at: 'password' })} />
-      {push === 'off' ? <Note tone="info">Notifications are switched off for this app in the phone settings. The Alerts tab shows everything all the same.</Note> : push === 'not-asked' ? <Button small kind="ghost" title="Turn on notifications" onPress={() => void core.push.register(true).then(async () => setPush(await core.push.status()))} /> : null}
+      {me.services?.push === false ? <Note tone="info">Notifications are not connected for this hospital, so this phone stays silent. Open the Alerts tab to see critical results and new tasks.</Note> : push === 'off' ? <Note tone="info">Notifications are switched off for this app in the phone settings. The Alerts tab shows everything all the same.</Note> : push === 'not-asked' ? <Button small kind="ghost" title="Turn on notifications" onPress={() => void core.push.register(true).then(async () => setPush(await core.push.status()))} /> : null}
       <Button title="Sign out" kind="ghost" icon="log-out" onPress={() => setLeaving(true)} />
       <Muted>{`Working at another of your hospitals? Sign out, then sign in again and choose it.${me.idleMinutes ? ` Left unused for ${me.idleMinutes >= 120 ? `${Math.round(me.idleMinutes / 60)} hours` : `${me.idleMinutes} minutes`}, you are signed out by itself.` : ''}`}</Muted>
       {leaving ? <Confirm title="Sign out?" yes={entries.length ? 'Sign out anyway' : 'Sign out'} no="Stay" danger={entries.length > 0} busy={!!act.busy} onYes={() => void act.run(signOut)} onNo={() => setLeaving(false)}>{entries.length ? `${plural(entries.length, 'entry has', 'entries have')} not been sent. ${entries.length === 1 ? 'It stays' : 'They stay'} locked on this phone and only ${entries.length === 1 ? 'goes' : 'go'} when you sign in here again, within 24 hours.` : 'Lists saved on this phone are removed.'}</Confirm> : null}

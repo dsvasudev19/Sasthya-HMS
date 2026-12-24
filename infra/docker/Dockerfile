@@ -59,7 +59,7 @@ HEALTHCHECK --interval=30s --timeout=3s CMD ["wget", "-q", "-O", "/dev/null", "h
 
 FROM web AS web-admin
 # The video consultation opens inside the page: name the address of your Jitsi server here. The camera is also used to scan codes.
-ENV FRAME_ORIGIN="https://meet.jit.si" CAMERA="(self \"https://meet.jit.si\")"
+ENV FRAME_ORIGIN="" CAMERA="(self)"
 COPY --from=build /src/apps/web-admin/dist /usr/share/nginx/html
 
 FROM web AS web-platform

@@ -604,7 +604,7 @@ export default function Workforce() {
             <p className="text-2xl font-bold text-ink">
               {stats.totalStaff}{' '}
               <span className="text-xs font-normal text-muted">
-                / {stats.seatsLimit >= 1000 ? 'Unlimited' : `${stats.seatsLimit} seats`}
+                of {stats.seatsLimit.toLocaleString('en-IN')} allowed
               </span>
             </p>
           </div>

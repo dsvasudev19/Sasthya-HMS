@@ -1,5 +1,5 @@
-import PDFDocument from "pdfkit";
 import { anyScript } from "./anyScript";
+import PDFDocument from "./pdfDoc";
 import type { StayAccount } from "./ipdBill";
 
 const rupees = (paise: number) => `Rs ${(paise / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

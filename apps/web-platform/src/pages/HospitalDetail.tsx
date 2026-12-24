@@ -265,7 +265,7 @@ function AgreementsTab({ id }: { id: string }) {
       <div className="flex items-center justify-between"><p className="text-muted">Signed agreements are a permanent record. A renewal or amendment is added as a new entry.</p><Button variant="ghost" onClick={() => setOpen(!open)}>Record agreement</Button></div>
       {open && (
         <div className="grid gap-3 rounded-2xl p-5 ring-1 ring-line sm:grid-cols-2">
-          <Field label="Type"><Select value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={[{ value: 'MSA', label: 'Master Services Agreement' }, { value: 'DPA', label: 'Data Processing Agreement' }, { value: 'ORDER_FORM', label: 'Order Form' }, { value: 'BAA', label: 'Business Associate Agreement' }, { value: 'OTHER', label: 'Other' }]} /></Field>
+          <Field label="Type"><Select value={f.kind} onChange={(kind) => setF({ ...f, kind })} options={[{ value: 'MSA', label: 'Master Services Agreement' }, { value: 'DPA', label: 'Data Processing Agreement' }, { value: 'ORDER_FORM', label: 'Order Form' }, { value: 'OTHER', label: 'Other' }]} /></Field>
           <Field label="Version"><input className={inputCls} value={f.version} onChange={(e) => setF({ ...f, version: e.target.value })} /></Field>
           <Field label="Signed by"><input className={inputCls} value={f.signedByName} onChange={(e) => setF({ ...f, signedByName: e.target.value })} /></Field>
           <Field label="Designation"><input className={inputCls} value={f.signedByTitle} onChange={(e) => setF({ ...f, signedByTitle: e.target.value })} /></Field>

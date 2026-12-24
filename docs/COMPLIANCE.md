@@ -1,135 +1,131 @@
-# Healthcare Regulatory Compliance Architecture & Roadmap
+# Laws and rules: what the software does, and what stays with the hospital
 
-This document outlines the healthcare regulatory compliance architecture, statutory requirements, implementation status, and operational guidelines for the **Swasthya HMS** platform.
+Written from the code on 24 December 2026. It is not legal advice, and it is not a certificate: nobody outside this project has examined the software against any law, standard or scheme. Each line under "in the software" names the file that does it and the test that shows it. If you change the code, change this page.
 
----
+- [How it protects patient records](#how-it-protects-patient-records)
+- [Data protection: DPDP Act 2023 and Rules 2025](#data-protection-dpdp-act-2023-and-rules-2025)
+- [Video visits: Telemedicine Practice Guidelines 2020](#video-visits-telemedicine-practice-guidelines-2020)
+- [Medicines: Drugs Rules 1945](#medicines-drugs-rules-1945)
+- [GST and accounts](#gst-and-accounts)
+- [Security incidents and logs: CERT-In directions 2022](#security-incidents-and-logs-cert-in-directions-2022)
+- [ABDM and ABHA](#abdm-and-abha)
+- [Limits of the safety checks](#limits-of-the-safety-checks)
+- [What is stored, where, for how long, and who sees it](#what-is-stored-where-for-how-long-and-who-sees-it)
+- [What nobody should claim](#what-nobody-should-claim)
 
-## 1. Regulatory Frameworks & Applicability
+Paths below start at `apps/api/` unless they say otherwise.
 
-Swasthya HMS is designed to support clinical establishments, hospitals, nursing homes, diagnostic laboratories, and pharmacies. The platform adheres to the following primary regulatory frameworks:
+## How it protects patient records
 
-| Regulation / Standard | Jurisdiction | Governing Body | Core Focus |
+| In the software | Where | Shown by |
+|---|---|---|
+| Hospitals are kept apart by the database itself (row-level security, forced on every hospital table), not only by the program | `packages/db/prisma/migrations`, `packages/db/scripts/check-db-policy.ts` | `tests/isolation.test.ts`, `pnpm db:check` |
+| Each person has their own sign-in and only the permissions of their role, plus personal exceptions | `packages/auth`, `src/authz.ts` | `tests/permissions-matrix.test.ts`, `tests/scope-sweep.test.ts` |
+| People see the part of a record their work needs. The front desk does not read clinical notes | `src/authz.ts` | `tests/access-steps.test.ts` |
+| Second step at sign-in with an authenticator app. The hospital can require it for everyone; for operators it is always required | `src/mfa.ts`, `src/routes/mfa.ts` | `tests/credentials.test.ts`, `tests/chairman.test.ts` |
+| The screen locks after 15 minutes without use (phones: 12 hours). The hospital can change both, and the server ends the session as well | `src/session.ts`, `src/security.ts` | `tests/sessions.test.ts` |
+| Access ends within seconds when a person is removed or their role changes | `src/session.ts` | `tests/sessions.test.ts` |
+| Passwords are stored as scrypt hashes; wrong guesses are slowed down and locked | `packages/auth`, `src/throttle.ts` | `tests/credentials.test.ts` |
+| Patients' files are encrypted before they are written (AES-256-GCM), each bound to its own name | `src/storage.ts` | `tests/storage.test.ts` |
+| Backups are encrypted, and the newest is restored and checked every week | `infra/backup` | `infra/backup/backup.test.mjs` |
+| Opening a record, a document or a report is written to an audit trail that the program's own database role can neither change nor delete | `audit_logs`, `src/util.ts` | `tests/access-steps.test.ts`, `pnpm db:check` |
+| Signed notes, released reports, ward notes, payments and stock movements are corrected by a new entry, never overwritten | migrations (`REVOKE UPDATE, DELETE`) | `tests/lab-safety.test.ts`, `tests/clinical-records.test.ts`, `tests/money.test.ts` |
+
+"Signing" a prescription or a report means that a person with that right closed it under their own sign-in. The code on a prescription lets a pharmacist check that it came from here. **Neither is an electronic signature** under the Information Technology Act 2000: print and sign by hand where the law or the receiver asks for a signature.
+
+Not in the software: encryption of the database's own disk (switch on disk encryption on the server), single sign-on, limits by network address, an emergency override that opens records outside a person's role, and any outside security test. Have one done before large numbers of real patients are entered.
+
+## Data protection: DPDP Act 2023 and Rules 2025
+
+**Dates.** The Rules (G.S.R. 846(E)) were notified on 13 November 2025 and start in steps: the Data Protection Board at once; consent managers one year later (13 November 2026); notice, security, breach reporting, retention, patients' rights and children's data (rules 3, 5 to 16, 22, 23) eighteen months after publication, which falls in the middle of **May 2027**. The matching sections of the Act start with them. Shortening this to twelve months was proposed in 2026; we found no notification that did it. Until then section 43A of the Information Technology Act 2000 and its 2011 rules apply. Check the Gazette before you rely on any of this.
+Sources: [Press Information Bureau, November 2025](https://pib.gov.in/PressReleasePage.aspx?PRID=2190655), [PIB explainer](https://static.pib.gov.in/WriteReadData/specificdocs/documents/2025/nov/doc20251117695301.pdf), [text of rule 1](https://dpdpa.com/dpdparules/rule1.html).
+
+**Who is who.** The hospital decides why patient data is collected, so it is the data fiduciary. Whoever runs this software for the hospital is its data processor, and the two need a written contract (a draft is in `docs/legal-templates`).
+
+| Subject | In the software | Left to the hospital |
+|---|---|---|
+| Notice to patients | Nothing. No notice is shown or recorded by the program | Write it (draft in `docs/legal-templates`), give it at registration, in the languages your patients read. Signed forms can be scanned into the record as type "Consent" |
+| Consent, and other grounds | Patients can stop reminders. Nothing else about consent is recorded in fields of its own | Decide with your lawyer which uses need consent and which rest on another ground, such as a medical emergency |
+| Correcting data | Staff correct details; the audit trail keeps who and when. Patients can ask from the app (`src/routes/patientFamily.ts`, `tests/requests.test.ts`) | Answer requests in time. The Rules set at most 90 days |
+| Copy of their data | Patients with the app see visits, prescriptions, released reports, bills and files. For one patient at the desk: print the record's parts | Hand over a copy when asked |
+| Erasure | **There is no erase function.** Records are never deleted, because hospitals must keep them. Files can be hidden, with a reason | Decide how long you keep records, and answer requests. To erase after that time, plan it with whoever runs the server |
+| Breach | Security events are logged and visible to the operator. Nothing is reported by the program itself | Tell the affected people and the Board as the Rules say, and CERT-In within 6 hours (below) |
+| Children | A child's record is kept under a parent's phone number. The program does not verify that the person is the parent | Check who brings the child. The Rules have an exception for health care; ask your lawyer how it fits |
+| Security | The table above | Hosting, computers, printers, paper, and who gets which role |
+| Where it is stored | Wherever you install it | Choose a place in India unless your lawyer agrees to another |
+
+## Video visits: Telemedicine Practice Guidelines 2020
+
+Source: [Telemedicine Practice Guidelines, 25 March 2020](https://covid19dashboard.mohfw.gov.in/pdf/Telemedicine.pdf).
+
+In the software: the doctor's name, qualification and registration number are printed on the prescription when they are entered in the doctor's profile (`src/pdf.ts`, `src/routes/rx.ts`); the visit, times, notes and prescription are kept like any other (`tests/clinical-records.test.ts`); only the booked patient and doctor can enter the room, and only near the booked time (`src/tele.ts`). Video visits stay off until a video server of your own is named (`tests/modules.test.ts`).
+
+Left to the doctor: confirming who the patient is, and their age; recording explicit consent when the doctor, not the patient, starts the visit; deciding whether video is enough; and **which medicines may be prescribed**. The guidelines forbid Schedule X medicines and narcotic and psychotropic substances by telemedicine and limit others by list (O, A, B). **The program does not check those lists.** Calls are not recorded.
+
+## Medicines: Drugs Rules 1945
+
+In the software (`src/rule65.ts`, `src/registers.ts`, `src/pharmBill.ts`, `tests/gst.test.ts`, `tests/stock-returns.test.ts`): each medicine can be marked Schedule H, H1 or X; an H1 or X medicine is not sold without the prescriber's and patient's particulars that rule 65 asks for; the Schedule H1 register and the prescription register are read straight from the sales, so they cannot differ from the bills; bills carry the licence number, batch, expiry and maker; expired stock cannot be sold.
+
+Left to the pharmacy: marking each medicine with its right schedule; a registered pharmacist at the counter; keeping the second copy of a Schedule X prescription for two years and the H1 register for three; separate registers under the narcotics law, **which the program does not make**; and the licence itself.
+
+## GST and accounts
+
+In the software (`packages/billing-core/src/gst.ts`, `src/tax.ts`, `src/gstReports.ts`, `tests/gst.test.ts`, `tests/one-bill.test.ts`): a tax invoice, bill of supply or plain receipt, by your registration and by what is on the bill; numbers without gaps in each financial year; credit notes; CGST, SGST and IGST; HSN and SAC codes; a summary to prepare returns from. **An item whose GST is "Not decided" is billed without GST**, and the bill and reports say so.
+
+Left to the hospital: the category and rate of every item, with your accountant, before the first bill; filing returns; keeping books for the time section 36 of the CGST Act sets (72 months from the due date of the yearly return). The program does not make e-invoices (IRN) or e-way bills and does not connect to the GST portal. It refuses cash of ₹2 lakh or more from one person in a day (section 269ST of the Income-tax Act 1961; `tests/money-controls.test.ts`).
+
+## Security incidents and logs: CERT-In directions 2022
+
+Source: [CERT-In directions of 28 April 2022](https://www.cert-in.org.in/PDF/CERT-In_Directions_70B_28.04.2022.pdf) and [its FAQ](https://www.cert-in.org.in/PDF/FAQs_on_CyberSecurityDirections_May2022.pdf).
+
+| The directions ask | In the software | Left to you |
+|---|---|---|
+| Report listed incidents within 6 hours of noticing them | Nothing is reported by itself. Operator console, System logs shows refused sign-ins, limits reached and errors | Decide who reports, day and night. incident@cert-in.org.in and the form are on [cert-in.org.in](https://www.cert-in.org.in/) |
+| Keep logs of your systems for 180 days, available in India | The program's own security log is kept 180 days unless an operator changes it (`src/syslog.ts`, `tests/platform-ops.test.ts`). The audit trail is never deleted | Logs of the server, the proxy, the firewall and Docker: keep 180 days outside the machine that makes them |
+| Clocks in step with NIC or NPL time | Uses the server's clock | Set the server's time service |
+| A contact person for CERT-In | Nothing | Name one |
+
+## ABDM and ABHA
+
+**Not connected.** Staff can write down a patient's ABHA number and address as the patient gives them; both are marked as not verified, always (`src/abha.ts`, `tests/abdm.test.ts`). One visit can be downloaded as a FHIR file that has not been validated against the ABDM profiles. The code holds the beginning of a gateway connection, but the program has no gateway configured and those addresses do not exist in a running system. Linking needs the hospital's registration with the National Health Authority, their sandbox tests and more work. Do not advertise it.
+
+## Limits of the safety checks
+
+The checks help a careful person. They do not replace one.
+
+- **Allergies.** Compares the medicine's ingredient with the recorded allergy, with a small list of related medicines (`packages/clinical-safety/src/reference.ts`). It stops penicillins for a penicillin allergy, for instance. An allergy typed in unusual words, or an ingredient the medicine list does not hold, can only be asked about, not checked.
+- **Medicines that do not go together.** **There is no interaction database.** Only pairs that your own clinicians enter under Settings, Medicine safety are checked.
+- **The same ingredient twice** is found within the prescription and those still running here, not in what another hospital prescribed.
+- **Not checked at all:** dose, age, weight, pregnancy, kidneys and liver.
+- **Laboratory.** Ranges and critical limits come ready filled as a start. **Your pathologist must review and set them** before the first report. Critical results alert the doctor and go on alerting until someone says what was done; that needs the background worker running, and does not replace the telephone.
+- **Ready texts for notes** on the consultation screen fill in typical complaints, a diagnosis and advice, with things such as "denies chest pain" that nobody has asked yet. The doctor has to correct every line before completing the visit.
+- Rules, lists and ready texts were written by programmers from public sources. No clinician has approved them on behalf of this project. A qualified person at the hospital has to, and `docs/GO-LIVE.md` has the step.
+
+## What is stored, where, for how long, and who sees it
+
+For the hospital's own register of data, and for patients who ask.
+
+| What | Where | How long | Who sees it |
 |---|---|---|---|
-| **HIPAA** (Health Insurance Portability & Accountability Act) | United States / International Benchmark | HHS / OCR | Security Rule (Administrative, Physical, Technical safeguards), Privacy Rule (ePHI handling, Minimum Necessary), Breach Notification. |
-| **ABDM** (Ayushman Bharat Digital Mission) | India | National Health Authority (NHA) | Digital health ecosystem: ABHA generation, HFR/HPR registries, FHIR R4 data exchange, HIP/HIU consent flow (M1, M2, M3). |
-| **DPDP Act 2023** (Digital Personal Data Protection Act) | India | Data Protection Board of India | Data Fiduciary obligations, itemized notice & consent, data principal rights (access, correction, erasure), DPO appointment. |
-| **MoHFW EHR Standards (2016)** | India | Ministry of Health & Family Welfare | Electronic health record interoperability, SNOMED-CT, LOINC, ICD-10/11, clinical record retention periods. |
-| **Telemedicine Practice Guidelines (2020)** | India | National Medical Commission (NMC) | Patient consent protocols, RMP validation, drug scheduling classifications, digital prescription signing. |
-| **Clinical Establishments Act & State Rules** | India | State Health Authorities | Clinical governance, pricing transparency, medical record maintenance. |
+| Name, age, gender, phone, address, ABHA if given | Database | Not deleted by the program | Staff whose role reads patients |
+| Visits, notes, prescriptions, readings, results, ward and theatre notes | Database | Not deleted; corrected by new entries | Doctors, nurses, and others only the part their role opens |
+| Scans, reports and photos | Encrypted files on the server's disk or in your bucket | Not deleted; can be hidden | By kind of paper and role |
+| Bills, payments, insurance, stock | Database | Not deleted | Desk, accounts, pharmacy, insurance desk, management |
+| Who opened or changed what | Audit trail | Not deleted | People with the audit permission |
+| Text messages: number, words, delivery | Database, and your SMS company | Not deleted here; ask the company | People with the messages permission |
+| Phone notifications | Only that something is waiting, through Expo, Apple and Google, if switched on | Their terms | The person's phone |
+| Online payments | Razorpay keeps card and UPI details; here only the amount and reference | Their terms | Desk and accounts |
+| Video | Your own video server; not recorded | Not kept | The two people in the call |
+| Security log: address, browser, what was refused | Database | 180 days, set by the operator | The operator |
+| Ended sign-in sessions | Database | 90 days | The person, and administrators |
+| Backups | Encrypted, where you put them | 14 days, then weekly for 8 weeks, then monthly for 12 months | Whoever holds the key |
 
----
+**The operator** (whoever runs the server for several hospitals) sees each hospital's name, plan, staff list, counts and audit trail in the console, not patients' records. Whoever has the server's own passwords could read the database. Say so in your contract, and limit who that is.
 
-## 2. Technical Safeguards & Implementation Status
+**Taking your data away.** Settings, Download records gives every table about patients as spreadsheets, and each stored file can be downloaded (`src/patientExport.ts`, `tests/continuity.test.ts`). When an account is closed, the organization's owner can still sign in, read and download until the date the operator set. The program does not delete a closed hospital's data by itself: agree in the contract who does it, when, and how it is confirmed, backups included.
 
-### A. Access Control & Identity Security (HIPAA § 164.312(a)(1), DPDP § 8)
-- **Unique User Credentials**: Every staff member, clinician, and operator has a unique identity. No shared accounts.
-- **Strong Credential Hashing**: Password hashing using Scrypt with cryptographic salt (`@hms/auth`).
-- **Two-Factor Authentication (MFA / 2FA)**: Time-based One-Time Passwords (TOTP RFC 6238) supported for all accounts, with tenant-level enforcement policies (`require_2fa` in `tenant_security`).
-- **Workstation Auto-Logoff (HIPAA § 164.312(a)(2)(iii))**:
-  - Web admin and platform portals enforce an automatic 15-minute inactivity timeout.
-  - Active event listeners (`mousemove`, `keydown`, `scroll`, `touchstart`) detect idle workstations and terminate sessions, redirecting to login with a compliance notice.
-- **Emergency Access / Break-Glass Mode (HIPAA § 164.312(a)(2)(ii))**:
-  - In life-threatening emergencies, clinician access can be temporarily elevated with mandatory justification recorded into the immutable audit trail.
+**How long to keep records.** The program sets no period. The medical council's 2002 regulations ask for at least three years for inpatients from the start of treatment, and copies within 72 hours of a request (regulations 1.3.1 and 1.3.2, [National Medical Commission](https://www.nmc.org.in/rules-regulations/code-of-medical-ethics-regulations-2002/)). State rules, insurance, police cases and children's cases can ask for longer. Ask your lawyer.
 
-### B. Audit Controls & Accountability (HIPAA § 164.312(b), MoHFW EHR § 4)
-- **Immutable Audit Trails**:
-  - Hospital-level audit logs (`hms.audit_logs`) and platform operator audit logs (`platform.platform_audit`).
-  - Database-enforced append-only guarantee: `REVOKE UPDATE, DELETE ON "hms"."audit_logs" FROM "hms_app";`
-- **Logged Actions**:
-  - Medical records viewed, consultations created/edited.
-  - Diagnostic test releases, scanned document downloads.
-  - Signed prescription prints and QR verifications.
-  - Financial transactions, fee modifications, and patient data exports.
+## What nobody should claim
 
-### C. Data Encryption & Transmission Security (HIPAA § 164.312(e), DPDP § 8)
-- **Data at Rest**:
-  - Patient clinical documents, scans, and attachments are stored encrypted using AES-256-GCM (`LocalFileStore` with 256-bit symmetric key).
-  - Database volume encryption (LUKS / AWS EBS KMS / GCP CMEK).
-- **Data in Transit**:
-  - Enforced TLS 1.3 across all HTTP endpoints with HTTP Strict Transport Security (HSTS).
-  - WebSockets / WebRTC teleconsultation connections encrypted via DTLS-SRTP.
-
-### D. Multi-Tenancy & Data Isolation (HIPAA § 164.308, DPDP)
-- **PostgreSQL Row-Level Security (RLS)**:
-  - Every tenant's data in the `hms` schema is guarded by PostgreSQL RLS policies (`current_setting('app.tenant_id')`).
-  - The application database user (`hms_app`) cannot bypass RLS. Cross-tenant leakage is prevented at the kernel/database layer.
-
----
-
-## 3. ABDM (Ayushman Bharat Digital Mission) Compliance
-
-Swasthya HMS aligns with the National Health Authority (NHA) ABDM architecture across three milestones:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        ABDM COMPLIANCE PHASES                          │
-├─────────────────────┬──────────────────────────┬───────────────────────┤
-│    MILESTONE 1      │       MILESTONE 2        │      MILESTONE 3      │
-│  ABHA Creation &    │   HFR & HPR Registries   │ FHIR Health Exchange  │
-│    Verification     │   HIP/HIU Record Linking │  & Consent Gateway    │
-├─────────────────────┼──────────────────────────┼───────────────────────┤
-│ • 14-digit ABHA No  │ • Hospital HFR Mapping   │ • Consent Artifacts   │
-│ • ABHA Address      │ • Doctor HPR Mapping     │ • FHIR R4 Bundles:    │
-│   (name@abdm)       │ • Patient Discovery      │   - OP Consultation   │
-│ • OTP Verification  │ • Link Care Context      │   - Diagnostic Report │
-│ • Demographics sync │ • Care Context Notify    │   - Discharge Summary │
-└─────────────────────┴──────────────────────────┴───────────────────────┘
-```
-
-1. **Milestone 1 (M1) - ABHA Number & Address**:
-   - `patients.abha_number` (14-digit format: `12-3456-7890-1234`) and `patients.abha_address` (`name@abdm`) are captured and validated during patient registration and check-in.
-   - OTP validation interfaces connect to the ABDM gateway.
-2. **Milestone 2 (M2) - HFR & HPR Registration**:
-   - Hospital legal profile stores National Health Facility Registry (HFR) identifier.
-   - Doctor profiles store National Healthcare Professional Registry (HPR) identifier and state medical council registration numbers.
-3. **Milestone 3 (M3) - Standard FHIR R4 Health Data Exchange**:
-   - Diagnostic reports, prescriptions, and discharge summaries formatted as HL7 FHIR Release 4 bundles adhering to NRCeS (National Resource Centre for EHR Standards) profiles.
-
----
-
-## 4. DPDP Act 2023 & GDPR Compliance
-
-### Notice & Itemized Consent
-- When registering patients, an explicit Privacy Notice must be presented informing the patient of:
-  - Categories of personal data collected (demographics, vital signs, clinical notes, diagnostic imaging).
-  - Specific purposes (clinical treatment, electronic prescription delivery, statutory billing).
-  - Data Fiduciary contact and designated Grievance Redressal / Data Protection Officer (DPO).
-- Notice is provided in English and local regional languages.
-
-### Medical Record Retention vs. Right to Erasure
-Under the DPDP Act and GDPR, individuals have a "Right to Erasure" (deletion of personal data). **However, in healthcare, statutory clinical retention laws take precedence**:
-- **Statutory Retention Schedule (MoHFW EHR Standards & NMC Regulations)**:
-  - **Adult Outpatient Records (OPD)**: Minimum **3 years** from visit date.
-  - **Adult Inpatient Records (IPD), Operation Notes, & Discharge Summaries**: Minimum **10 years** (recommended permanent digital archive).
-  - **Medico-Legal Cases (MLC)**: Permanent / until court disposal.
-  - **Pediatric Records**: Retained until the child turns **21 years** (age of majority 18 + 3 years statutory limitation period).
-- **Technical Implementation**:
-  - Patient deletion requests execute anonymization / pseudonymization of non-clinical data, while clinical records are marked as "ARCHIVED / LEGAL_HOLD" with restricted access, strictly complying with medical regulations.
-
----
-
-## 5. Telemedicine Practice Guidelines (2020) Compliance
-
-- **Consent**:
-  - Patient-initiated video/audio consultation is deemed implied consent for telemedicine.
-  - Clinician-initiated teleconsultation requires explicit verbal/written consent recorded in the consultation notes.
-- **Clinician Identification**:
-  - The doctor's full name, medical qualification, and State/National Medical Council Registration Number are mandatorily printed on electronic prescriptions generated from tele-consultations.
-- **Drug Scheduling Compliance**:
-  - Prescriptions strictly observe List O (over-the-counter), List A (first consult safe medications), and prohibited List X (narcotics/psychotropics under NDPS Act, prohibited via telemedicine).
-
----
-
-## 6. Going-Live Compliance Checklist for Hospital Administrators
-
-Before welcoming real patients into the production environment, the hospital administrator and IT compliance team must verify:
-
-- [ ] **Hospital Registrations on Record**: Enter Clinical Establishment Act registration number, Drug Licence (for in-house pharmacy), and GSTIN in Organization Settings.
-- [ ] **MFA Enforcement**: Enable "Require 2FA" in Security Settings for all accounts handling sensitive ePHI.
-- [ ] **HTTPS & Certificates**: Ensure all traffic is encrypted with TLS 1.3; reverse proxy headers (`X-Forwarded-For`, `Strict-Transport-Security`) configured.
-- [ ] **Document Storage Encryption**: Verify `DOCUMENTS_KEY` is a 64-hex AES key stored securely in environment secrets and not committed to code.
-- [ ] **Data Processing Agreement (DPA)**: Countersign the DPA and MSA agreements generated during organization onboarding.
-- [ ] **Designate Privacy & Grievance Officer**: Provide name, email, and phone number on patient receipts and patient portal terms.
-- [ ] **Daily Backups & Disaster Recovery**: Verify automated PostgreSQL backups (WAL-E / pgBackRest) with tested recovery procedure.
-- [ ] **Workstation Hygiene**: Ensure all desk terminals use supported modern browsers, enforce automatic screen lock, and restrict USB mass storage.
-
+Do not say, in a brochure, on a call or in a tender, that the software is "compliant" with or "certified" under any law or standard, that it is "ready" for ABDM or for hospital accreditation, that it meets the United States' HIPAA, that it checks drug interactions, or that it has passed a security test. Say what it does, and point to this page.

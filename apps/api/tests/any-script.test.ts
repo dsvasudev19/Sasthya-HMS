@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import PDFDocument from "pdfkit";
-import { anyScript, plainSigns } from "../src/anyScript";
+import { anyScript } from "../src/anyScript";
+import { plainSigns } from "../src/fonts";
 import { prescriptionPdf, sampleLabelsPdf, type RxData } from "../src/pdf";
 import { barcodePng } from "../src/codes";
 

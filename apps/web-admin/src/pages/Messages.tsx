@@ -4,14 +4,14 @@ import { Plus, RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAuth } from '../auth'
 import PatientSearch from '../components/PatientSearch'
-import { Empty, Load, LoadError, Loading, Problem } from '../components/States'
+import { Empty, Load, LoadError, Loading, Notice, Problem } from '../components/States'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { useOlder } from '../lib/older'
 import type { MessageRow, MessagingSettings, PatientRow } from '../lib/types'
 
 const BADGE = { SENT: 'bg-brand-50 text-brand-700 ring-1 ring-brand-200', DELIVERED: 'bg-brand-100 text-brand-800', QUEUED: 'bg-sky-100 text-sky-700', FAILED: 'bg-red-100 text-red-600', SKIPPED: 'bg-stone-200 text-stone-600' } as const
-const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', MANUAL: 'Manual message' }
+const LABEL: Record<string, string> = { APPOINTMENT_CONFIRMED: 'Booking confirmation', APPOINTMENT_REMINDER: 'Appointment reminder', FOLLOWUP_REMINDER: 'Follow-up reminder', CARD_EXPIRY: 'Card expiry', REPORT_READY: 'Report ready', TELE_READY: 'Video visit started', MANUAL: 'Written by staff' }
 const AUTO: { key: Exclude<keyof MessagingSettings, 'quietFrom' | 'quietTo' | 'freeText'>; title: string; hint: string }[] = [
   { key: 'appointmentConfirmed', title: 'Booking confirmation', hint: 'Sent right after an appointment is booked.' },
   { key: 'appointmentReminder', title: 'Appointment reminder', hint: 'One reminder within 24 hours of the visit. Skipped for same-day bookings.' },
@@ -80,7 +80,7 @@ function SendModal({ onClose }: { onClose: () => void }) {
 }
 
 export default function Messages() {
-  const { can } = useAuth()
+  const { can, me } = useAuth()
   const qc = useQueryClient()
   const [tab, setTab] = useState<'log' | 'auto'>('log')
   const [status, setStatus] = useState('')
@@ -98,6 +98,7 @@ export default function Messages() {
         </div>
         {tab === 'log' && can('messages:write') && settings.data?.freeText && <Button className="ml-auto" onClick={() => setSending(true)}><Plus size={18} /> New message</Button>}
       </div>
+      {me?.services?.messages === false && <div className="mb-4"><Notice title="No SMS service is connected">Messages are kept in this list, but no patient receives them. Whoever runs this installation connects a service.</Notice></div>}
       {tab === 'auto' ? <Settings /> : (
         <>
           {usage.data && <p className="mb-4 text-sm text-muted">This month: <b className="text-ink">{usage.data.sent}</b> sent{usage.data.delivered > 0 && <>, {usage.data.delivered} confirmed as delivered</>}{usage.data.queued > 0 && <>, {usage.data.queued} waiting</>}{usage.data.failed > 0 && <>, <span className="font-semibold text-red-600">{usage.data.failed} failed</span></>}</p>}

@@ -1,5 +1,5 @@
-import PDFDocument from "pdfkit";
 import { anyScript } from "./anyScript";
+import PDFDocument from "./pdfDoc";
 import { rupeesInWords } from "./taxPdf";
 
 const rs = (p: number) => `Rs ${(p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
