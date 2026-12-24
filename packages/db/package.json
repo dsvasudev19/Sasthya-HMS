@@ -33,6 +33,7 @@
     ".": "./src/index.ts",
     "./defaults": "./src/defaults.ts",
     "./platform-billing": "./src/platform-billing.ts",
-    "./access": "./src/access.ts"
+    "./access": "./src/access.ts",
+    "./lab": "./src/lab.ts"
   }
 }
