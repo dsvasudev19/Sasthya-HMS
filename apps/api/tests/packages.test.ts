@@ -135,9 +135,13 @@ describe("using a package", () => {
     const s = (await sell(pid, p)).body;
     assert.equal((await call(adm, "POST", "/pos/shifts/open", { openingCashPaise: 0 })).status, 201);
     const buy = (qty: number, paid: number, o: object = {}) => call(adm, "POST", "/pos/sales", { patientId: pid, items: [{ medicineId: m.id, qty }], packageSaleId: s.id, payments: paid ? [{ method: "CASH", amountPaise: paid }] : [], ...o });
+    const offered = (token: string, patientId = pid) => call(token, "GET", `/pos/patients/${patientId}/packages`);
+    assert.deepEqual((await offered(adm)).body.map((x: { id: string; leftPaise: number }) => [x.id, x.leftPaise]), [[s.id, 15_000]]);
+    assert.equal((await offered(nurse)).status, 403); assert.equal((await offered(other)).status !== 200 || (await offered(other)).body.length === 0, true, "another hospital sees nothing");
     const one = await buy(10, 0); assert.equal(one.status, 201, JSON.stringify(one.body)); assert.equal(one.body.invoice.totalPaise, 0);
     const two = await buy(10, 5_000); assert.equal(two.status, 201); assert.equal(two.body.invoice.totalPaise, 5_000, "5,000 paise was left");
     assert.match((await buy(1, 0)).body.error, /used up/);
+    assert.deepEqual((await offered(adm)).body, [], "nothing left to offer");
     assert.equal((await buy(1, 1_000, { patientId: await newP("Not Theirs") })).status, 409, "another patient's package");
     assert.equal((await call(rec, "GET", `/package-sales/${s.id}`)).body.items[0].usedPaise, 15_000);
     const lines = (await call(adm, "GET", `/pos/sales/${one.body.saleId}`)).body.lines;

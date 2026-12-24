@@ -144,6 +144,12 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   // The counter prints its own bill: a cashier needs this without needing access to billing.
+  // Packages this customer bought that still include medicines, for the counter to offer.
+  app.get("/pos/patients/:id/packages", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const rows = await withTenant(db, staff(req).tid, (tx) => tx.patientPackage.findMany({ where: { patientId: id, ...inScope(req), status: "ACTIVE", expiresOn: { gte: new Date(`${todayIst()}T00:00:00Z`) }, items: { some: { kind: "MEDICINE" } } }, include: { items: { where: { kind: "MEDICINE" } } }, orderBy: { expiresOn: "asc" } }));
+    return rows.filter((s) => !s.branchIds.length || s.branchIds.includes(req.access!.branchId)).map((s) => ({ id: s.id, saleNo: s.saleNo, name: s.name, leftPaise: s.items.reduce((a, i) => a + i.limitPaise! - i.usedPaise, 0) })).filter((s) => s.leftPaise > 0);
+  });
   app.get("/pos/sales/:id/receipt.pdf", { preHandler: staffGuard("pharmacy:pos") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { format } = z.object({ format: z.enum(["a4", "thermal"]).default("thermal") }).parse(req.query);
