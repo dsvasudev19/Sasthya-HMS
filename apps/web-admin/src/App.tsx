@@ -23,7 +23,9 @@ import Emergency from './pages/Emergency'
 import Exports from './pages/Exports'
 import Feedback from './pages/Feedback'
 import GiveFeedback from './pages/GiveFeedback'
-import Insurance from './pages/Insurance'
+import ClaimPage from './pages/insurance/ClaimPage'
+import CompanyPage from './pages/insurance/CompanyPage'
+import Insurance from './pages/insurance/Insurance'
 import Security from './pages/Security'
 import Theatre from './pages/Theatre'
 import Workforce from './pages/Workforce'
@@ -74,6 +76,8 @@ export default function App() {
               <Route path="checkin" element={<CheckIn />} />
               <Route path="reports" element={<Reports />} />
               <Route path="insurance" element={<Insurance />} />
+              <Route path="insurance/claims/:id" element={<ClaimPage />} />
+              <Route path="insurance/companies/:id" element={<CompanyPage />} />
               <Route path="theatre" element={<Theatre />} />
               <Route path="emergency" element={<Emergency />} />
               <Route path="staff" element={<Workforce />} />

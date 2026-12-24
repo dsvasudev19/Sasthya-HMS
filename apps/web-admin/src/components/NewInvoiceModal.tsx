@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { useAuth } from '../auth'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
 import type { FeeItem, InvoiceDetail, PatientRow } from '../lib/types'
+import { ShareFields, useShare } from './CompanyShare'
 import PatientSearch from './PatientSearch'
 import Select from './Select'
 import { Button, Field, inputCls, Modal } from './ui'
 
-interface Line { description: string; quantity: string; price: string }
+interface Line { description: string; quantity: string; price: string; /** kept while the line is still the price-list item, so an agreed price can be found */ feeItemId?: string }
 
 const PAYMENT_OPTIONS = [
   { value: 'CASH', label: 'Cash' },
@@ -23,6 +25,8 @@ type PayOption = (typeof PAYMENT_OPTIONS)[number]['value']
 
 export default function NewInvoiceModal({ onClose, onCreated, initialPatient = null }: { onClose: () => void; onCreated: (id: string) => void; initialPatient?: PatientRow | null }) {
   const qc = useQueryClient()
+  const { can, canStart } = useAuth()
+  const [toCompany, setToCompany] = useState(false)
   const [patient, setPatient] = useState<PatientRow | null>(initialPatient)
   const [lines, setLines] = useState<Line[]>([{ description: '', quantity: '1', price: '' }])
   const [discount, setDiscount] = useState('')
@@ -37,28 +41,38 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
     setLines((ls) => {
       const emptyIdx = ls.findIndex((l) => !l.description && !l.price)
       if (emptyIdx >= 0) {
-        return ls.map((l, j) => (j === emptyIdx ? { description: f.name, quantity: '1', price: String(f.pricePaise / 100) } : l))
+        return ls.map((l, j) => (j === emptyIdx ? { description: f.name, quantity: '1', price: String(f.pricePaise / 100), feeItemId: f.id } : l))
       }
-      return [...ls, { description: f.name, quantity: '1', price: String(f.pricePaise / 100) }]
+      return [...ls, { description: f.name, quantity: '1', price: String(f.pricePaise / 100), feeItemId: f.id }]
     })
   }
 
+  // A company's bill uses the prices agreed with it, so the server prices the lines before anything is split.
+  const items = lines.filter((l) => l.description && l.price).map((l) => ({ description: l.description, quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: Math.round(Number(l.price) * 100), feeItemId: l.feeItemId }))
+  const [companyId, setCompanyId] = useState('')
+  const quote = useQuery({ queryKey: ['company-quote', companyId, items], queryFn: () => api<{ lines: { agreed: boolean }[]; totalPaise: number }>(`/companies/${companyId}/quote`, { method: 'POST', body: JSON.stringify({ lines: items }) }), enabled: toCompany && !!companyId && items.length > 0, placeholderData: (d) => d })
+  const quoted = quote.data?.totalPaise ?? subtotal
+  const share = useShare(patient?.id, quoted, toCompany)
+  if (share.f.accountId !== companyId) setCompanyId(share.f.accountId)
+
   const create = useMutation({
-    mutationFn: () =>
-      api<InvoiceDetail>('/invoices', {
+    mutationFn: () => toCompany
+      ? api<{ invoiceId: string }>(`/companies/${companyId}/bills`, { method: 'POST', body: JSON.stringify({ patientId: patient!.id, lines: items, ...share.body, payment: method !== 'NONE' ? { method } : undefined }) }).then((r) => ({ id: r.invoiceId }))
+      : api<InvoiceDetail>('/invoices', {
         method: 'POST',
         body: JSON.stringify({
           patientId: patient!.id,
-          lines: lines.filter((l) => l.description && l.price).map((l) => ({ description: l.description, quantity: Math.max(1, Number(l.quantity || 1)), unitPaise: Math.round(Number(l.price) * 100) })),
+          lines: items.map(({ feeItemId: _f, ...l }) => l),
           discountPaise: disc,
           payment: method !== 'NONE' ? { method } : undefined,
         }),
       }),
-    onSuccess: (inv) => { qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['collections'] }); onCreated(inv.id) },
+    onSuccess: (inv) => { qc.invalidateQueries({ queryKey: ['invoices'] }); qc.invalidateQueries({ queryKey: ['collections'] }); qc.invalidateQueries({ queryKey: ['companies'] }); onCreated(inv.id) },
   })
   const set = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)))
   const submit = (e: FormEvent) => { e.preventDefault(); create.mutate() }
-  const valid = !!patient && lines.some((l) => l.description && Number(l.price) > 0)
+  const valid = !!patient && lines.some((l) => l.description && Number(l.price) > 0) && (!toCompany || (share.ready && !quote.isFetching && !quote.error))
+  const due = toCompany ? quoted - share.sharePaise : subtotal - disc
 
   return (
     <Modal title="New bill" onClose={onClose}>
@@ -89,22 +103,26 @@ export default function NewInvoiceModal({ onClose, onCreated, initialPatient = n
           <p className="text-sm font-medium">Items</p>
           {lines.map((l, i) => (
             <div key={i} className="flex gap-2">
-              <input className={`${inputCls} flex-1`} placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value })} />
-              <input className={`${inputCls} w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
-              <input className={`${inputCls} w-24`} inputMode="decimal" placeholder="₹" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
+              <input className={`${inputCls} flex-1`} placeholder="Description" value={l.description} onChange={(e) => set(i, { description: e.target.value, feeItemId: undefined })} />
+              <input className={`${inputCls} !w-16`} inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value.replace(/\D/g, '') })} aria-label="Quantity" />
+              <input className={`${inputCls} !w-28`} inputMode="decimal" placeholder="₹" value={l.price} onChange={(e) => set(i, { price: e.target.value.replace(/[^\d.]/g, '') })} aria-label="Price" />
               {lines.length > 1 && <button type="button" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="px-1 text-muted hover:text-red-600" aria-label="Remove"><Trash2 size={16} /></button>}
             </div>
           ))}
           <button type="button" onClick={() => setLines((ls) => [...ls, { description: '', quantity: '1', price: '' }])} className="inline-flex items-center gap-1 text-sm font-semibold text-brand-700"><Plus size={14} /> Add item</button>
         </div>
+        {patient && can('insurance:read') && canStart('insurance') && <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="size-4" checked={toCompany} onChange={(e) => { create.reset(); setToCompany(e.target.checked) }} />A company pays for this patient</label>}
+        {toCompany && patient && <ShareFields s={share} totalPaise={quoted} error={create.error} />}
+        {toCompany && companyId && quote.data?.lines.some((l) => l.agreed) && <p className="text-sm text-muted">With the prices agreed with this company the bill is {rupees(quoted)}{quoted !== subtotal ? `, not ${rupees(subtotal)}` : ''}.</p>}
+        {quote.error && <p role="alert" className="text-sm text-red-600">{quote.error.message}</p>}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>
-          <Field label="Collect now">
+          {!toCompany && <Field label="Discount (₹)"><input className={inputCls} inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ''))} /></Field>}
+          <Field label={toCompany ? 'Patient’s part' : 'Collect now'}>
             <Select value={method} onChange={setMethod} options={[...PAYMENT_OPTIONS]} />
           </Field>
         </div>
         {create.error && <p className="text-sm text-red-600">{(create.error as Error).message}</p>}
-        <Button type="submit" className="w-full" disabled={!valid || create.isPending}>{method !== 'NONE' ? `Collect ${rupees(subtotal - disc)}` : `Create bill for ${rupees(subtotal - disc)}`}</Button>
+        <Button type="submit" className="w-full" disabled={!valid || create.isPending}>{create.isPending ? 'Saving…' : toCompany && due <= 0 ? `Create bill for ${rupees(quoted)}` : method !== 'NONE' ? `Collect ${rupees(due)}` : `Create bill for ${rupees(toCompany ? quoted : due)}`}</Button>
       </form>
     </Modal>
   )

@@ -95,6 +95,13 @@ export interface InvoiceDetail extends InvoiceRow {
   hospital: { legalName: string; address: string; phone: string; gstin: string; upiVpa: string }
   taxBreakup: { gstPercent: number; taxablePaise: number; cgstPaise: number; sgstPaise: number }[]
   gatewayEnabled: boolean
+  /** Who else pays. The patient owes patientDuePaise, never the company's part. */
+  payers: {
+    company: { chargeId: string; accountId: string; name: string; sharePaise: number; receivedPaise: number; duePaise: number; statement: { id: string; no: string } | null } | null
+    claim: { id: string; claimNo: string; payer: string; status: string; payTo: 'HOSPITAL' | 'PATIENT' } | null
+    credits: { id: string; kind: string; amountPaise: number; reason: string; reference: string | null; createdAt: string }[]
+    patientDuePaise: number
+  }
   refunds: { id: string; amountPaise: number; method: 'CASH' | 'UPI' | 'CARD'; reason: string; createdAt: string }[]
   note: string | null
   patient: (NonNullable<InvoiceRow['patient']> & { phone: string | null }) | null
