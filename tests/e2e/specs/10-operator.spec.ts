@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join, setUpSecondStep } from "../pages/account";
 import { findHospital, invoicesPage, onboard, payInvoice } from "../pages/console";
-import { apiAs, desk, dialog, look, noTroubles, ok, operator, OPS, settled, signIn, sql, type Client } from "../pages/kit";
+import { apiAs, desk, dialog, look, noTroubles, ok, operator, OPS, pick, settled, signIn, sql, type Client } from "../pages/kit";
 
 // The operator: takes on a hospital, bills it, and what happens when it does not pay. Whatever happens, patients already in care are looked after.
 test.describe.serial("operator", () => {
@@ -32,6 +32,24 @@ test.describe.serial("operator", () => {
     patient = await ok(api("POST", "/patients", { fullName: "Suresh Sample", ageYears: 60 }));
     const visit = await ok(api("POST", "/appointments", { patientId: patient.id, scheduledAt: new Date().toISOString() }));
     bill = (await ok(api("PATCH", `/appointments/${visit.id}`, { status: "CHECKED_IN" }))).invoice;
+  });
+
+  test("switches an optional module on for this one hospital, which saw nothing of it before", async () => {
+    const menu = owner.getByRole("navigation").first().getByRole("link", { name: /^blood bank$/i });
+    await owner.goto("/"); await settled(owner);
+    await expect(menu).toHaveCount(0);
+    expect((await api("GET", "/blood/setup")).status).toBeGreaterThanOrEqual(402);
+    await findHospital(ops, NAME);
+    await ops.getByRole("tab", { name: /^modules/i }).click();
+    const row = ops.getByRole("row", { name: /^blood bank/i });
+    await expect(row).toContainText("Not included");
+    await pick(row, /^blood bank/i, /on for them/i);
+    await look(ops, "modules of a hospital");
+    await ops.getByRole("button", { name: /save the changes/i }).click();
+    await dialog(ops).getByRole("textbox").first().fill("They opened a blood storage centre");
+    await dialog(ops).getByRole("button", { name: /save the changes/i }).click();
+    await expect(ops.getByText(/modules changed/i).first()).toBeVisible();
+    await expect(async () => { await owner.reload(); await settled(owner); await expect(menu).toBeVisible({ timeout: 1_000 }); }).toPass({ timeout: 20_000 });
   });
 
   test("bills the month, and suspends for an invoice nobody paid", async () => {
