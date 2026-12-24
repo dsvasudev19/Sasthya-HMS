@@ -49,6 +49,7 @@ before(async () => {
   id.doctorLeave = (await make(`/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(300), toDate: day(301) })).id;
   const book = async (p: string, extra: object = {}) => (await make("/appointments", { patientId: p, doctorId: T.doctor.id, scheduledAt: new Date(Date.now() + 60_000 * (extra as { m?: number }).m!).toISOString(), channel: (extra as { channel?: string }).channel })).id as string;
   id.appointment = await book(id.patient, { m: 1 }); id.tele = await book(id.patient, { m: 2, channel: "TELE" });
+  id.booked = await book(id.patient2, { m: 60 });
   await call(boss, "PATCH", `/appointments/${id.appointment}`, { status: "CHECKED_IN" }, branchB);
   const saved = await call(doctor, "PUT", `/appointments/${id.appointment}/consultation`, { diagnosis: "Cold", items: [{ name: "Rest", quantity: 1 }] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body)); id.consultation = saved.body.id;
@@ -130,6 +131,7 @@ before(async () => {
   id.message = await inTenant(T, async (tx) => (await tx.message.create({ data: { tenantId: T.tenantId, patientId: id.patient, toPhone: "7000000000", template: "MANUAL", body: "Hello", status: "FAILED", dedupeKey: "sweep" } })).id);
   id.task = (await make("/tasks", { title: "Ring the lab" })).id;
   id.rule = (await make("/safety/rules", { a: "Warfarin", b: "Aspirin", severity: "SERIOUS", advice: "Watch for bleeding", source: "Hospital formulary" }, doctor)).id;
+  id.display = (await make("/waiting-displays", { name: "Ground floor" })).display.id;
   id.role = (await make("/roles", { key: "SPARE", name: "Spare", permissions: ["patients:read"] })).id;
   id.policy = (await make("/policies", { name: "Night refunds", permission: "billing:refund", conditions: [{ attr: "amountPaise", op: "gt", value: 99_999_999 }], message: "Ask first" })).id;
   id.schedule = (await make("/exports/schedules", { name: "Daily", report: "COLLECTIONS", frequency: "DAILY" })).id;
@@ -181,6 +183,7 @@ const rows: Row[] = [
   ["GET /patients/:id/app-access", "patient", "hospital"], ["DELETE /patients/:id/app-access/:linkId", "patient,familyLink", "hospital", () => ({ reason: "Phone number changed" })], ["POST /patient-requests/:id/decide", "request", "hospital", () => ({ approve: true, answer: "Collect it at the desk" })],
   // visits
   ["PATCH /appointments/:id", "tele", "branch", () => ({ status: "CHECKED_IN" })], ["GET /appointments/:id/slip.pdf", "appointment", "branch"], ["GET /appointments/:id/tele", "tele", "branch"],
+  ["POST /appointments/:id/call", "appointment", "branch", () => ({ anyDoctor: true })], ["POST /appointments/:id/move", "booked", "branch", () => ({ scheduledAt: new Date(Date.now() + 90 * 60_000).toISOString() })],
   ["GET /appointments/:id/consultation", "appointment", "branch"], ["PUT /appointments/:id/vitals", "appointment", "branch", () => ({ pulse: 80 })], ["POST /appointments/:id/safety-check", "appointment", "branch", () => ({ items: [] })],
   ["PUT /appointments/:id/consultation", "appointment", "branch", () => ({ diagnosis: "Cold" })], ["POST /appointments/:id/lab-orders", "appointment", "branch", () => ({ testIds: [id.labTest] })], ["POST /appointments/:id/consultation/complete", "appointment", "branch", () => ({})],
   ["POST /appointments/:id/tele/start", "tele", "branch", () => ({}), "doctor"], ["POST /appointments/:id/tele/end", "tele", "branch", () => ({}), "doctor"],
@@ -234,6 +237,7 @@ const rows: Row[] = [
   ["DELETE /roster/shifts/:id", "rosterShift", "branch"], ["POST /leave/:id/decide", "leave", "hospital", () => ({ approve: true })], ["POST /leave/:id/cancel", "leave", "hospital", () => ({}), "doctor"], ["POST /payouts/:id/pay", "payout", "hospital", () => ({ reference: "UTR-1" })],
   ["PUT /doctor-profiles/:id", "profile", "hospital", () => ({ displayName: "Dr Sweep" })], ["PUT /doctor-profiles/:id/schedule", "profile", "hospital", () => ({ branchId: branchB, slots: [] })], ["POST /doctor-profiles/:id/leaves", "profile", "hospital", () => ({ fromDate: day(310), toDate: day(311) })], ["DELETE /doctor-leaves/:id", "doctorLeave", "hospital"],
   ["PATCH /tasks/:id", "task", "branch", () => ({ status: "DONE" })], ["POST /messages/:id/retry", "message", "hospital", () => ({})], ["PATCH /safety/rules/:id", "rule", "hospital", () => ({ active: false })], ["POST /safety/rules/:id/review", "rule", "hospital", () => ({})],
+  ["PATCH /waiting-displays/:id", "display", "branch", () => ({ name: "First floor" })], ["DELETE /waiting-displays/:id", "display", "branch"],
   ["PATCH /roles/:id", "role", "hospital", () => ({ name: "Spare role" })], ["DELETE /roles/:id", "role", "hospital"], ["PUT /policies/:id", "policy", "hospital", () => ({ name: "Night refunds", permission: "billing:refund", conditions: [], message: "Ask first", enabled: false })], ["DELETE /policies/:id", "policy", "hospital"],
   ["PATCH /branches/:id", "branch", "hospital", () => ({ name: "Branch Bee" })], ["GET /team/:id/access", "staff", "hospital"], ["PATCH /team/:id", "staff", "hospital", () => ({ fullName: "Desk Sweep" })], ["PUT /team/:id/roles", "staff", "hospital", () => ({ roles: ["RECEPTIONIST"] })], ["PUT /team/:id/branches", "staff", "hospital", () => ({ branchIds: [branchB] })],
   ["PUT /team/:id/paused", "staff", "hospital", () => ({ paused: false })], ["POST /team/invites/:id/renew", "invite", "hospital", () => ({})], ["DELETE /team/invites/:id", "invite", "hospital"],
@@ -296,6 +300,7 @@ describe("a record is found only where it belongs", () => {
     const theatre = { theatreId: id.theatre, patientId: id.patient, procedure: "Suturing", surgeonId: T.doctor.id, start: at, end: new Date(Date.now() + DAY + 3_600_000).toISOString() };
     const forms: [string, string, object][] = [
       ["POST", "/appointments", { patientId: foreign.patient, scheduledAt: at }], ["POST", "/appointments", { patientId: id.patient, doctorId: foreign.doctor, scheduledAt: at }],
+      ["POST", "/desk/arrivals", { patientId: foreign.patient, doctorId: null }], ["POST", "/desk/arrivals", { patientId: id.patient, doctorId: foreign.doctor }], ["POST", "/desk/call-next", { doctorId: foreign.doctor }], ["POST", "/waiting-displays", { name: "Hall", doctorIds: [foreign.doctor] }],
       ["POST", "/cards", { planId: foreign.plan, ownerPatientId: id.patient3, paymentMethod: "CASH" }], ["POST", "/cards", { planId: (await call(boss, "GET", "/card-plans")).body[0].id, ownerPatientId: foreign.patient, paymentMethod: "CASH" }], ["POST", `/cards/${id.card}/members`, { patientId: foreign.patient }],
       ["POST", "/invoices", { patientId: foreign.patient, lines: [{ description: "x", unitPaise: 1 }] }], ["POST", "/lab/orders", { patientId: foreign.patient, testIds: [id.labTest] }], ["POST", "/lab/orders", { patientId: id.patient, testIds: [foreign.labTest] }],
       ["POST", "/ipd/admissions", { patientId: foreign.patient, bedId: id.bed3, doctorId: T.doctor.id, reason: "Fever" }], ["POST", "/ipd/admissions", { patientId: id.patient, bedId: foreign.bed, doctorId: T.doctor.id, reason: "Fever" }], ["POST", "/ipd/admissions", { patientId: id.patient, bedId: id.bed3, doctorId: foreign.doctor, reason: "Fever" }],

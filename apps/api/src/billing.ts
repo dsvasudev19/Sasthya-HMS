@@ -153,6 +153,14 @@ export async function voidIfUnpaid(tx: TenantTx, where: { appointmentId: string;
 /** The tax treatment set on a price list item. */
 export const feeTax = (f: { taxCategory: string; gstPercent: number; sacCode: string | null } | null | undefined) => (f && f.taxCategory !== "UNSPECIFIED" ? { taxCategory: f.taxCategory as TaxCategory, gstPercent: f.gstPercent, hsnSac: f.sacCode } : {});
 
+/** What a consultation costs: the doctor's own fee, or the hospital's for that kind of visit. */
+export async function consultationFee(tx: TenantTx, o: { tenantId: string; doctorId?: string | null; channel: "IN_PERSON" | "TELE" }) {
+  const code = o.channel === "TELE" ? "CONSULT_TELE" : "CONSULT_IN_PERSON";
+  const fee = await tx.feeItem.findUnique({ where: { tenantId_code: { tenantId: o.tenantId, code } } });
+  const doctor = o.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId: o.tenantId, identityId: o.doctorId } } }) : null;
+  return { fee, doctor, price: (o.channel === "TELE" ? doctor?.feeTelePaise : doctor?.feeInPersonPaise) ?? fee?.pricePaise ?? 0 };
+}
+
 /** Consultation invoice created at check-in. A card-covered visit shows the fee with a full discount. */
 export async function consultationInvoice(
   tx: TenantTx,
@@ -161,12 +169,7 @@ export async function consultationInvoice(
 ) {
   const existing = await tx.invoice.findFirst({ where: { appointmentId: a.id } });
   if (existing) return existing;
-  const code = a.channel === "TELE" ? "CONSULT_TELE" : "CONSULT_IN_PERSON";
-  const fee = await tx.feeItem.findUnique({ where: { tenantId_code: { tenantId: a.tenantId, code } } });
-  // A doctor with their own fee overrides the hospital's default for the visit type.
-  const doctor = a.doctorId ? await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId: a.tenantId, identityId: a.doctorId } } }) : null;
-  const own = a.channel === "TELE" ? doctor?.feeTelePaise : doctor?.feeInPersonPaise;
-  const price = own ?? fee?.pricePaise ?? 0;
+  const { fee, doctor, price } = await consultationFee(tx, a);
   // A package that includes this kind of visit covers it, unless a health card already did.
   const included = fee && !opts.feeWaived ? await cover(tx, { patientId: a.patientId, branchId: a.branchId, kind: "FEE", ref: fee.id, quantity: 1 }) : [];
   await recordUse(tx, a.tenantId, opts.createdBy, included, { appointmentId: a.id });

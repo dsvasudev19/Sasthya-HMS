@@ -1,9 +1,10 @@
 import type { FastifyRequest } from "fastify";
-import type { Patient, TenantTx } from "@hms/db";
+import { nextSeq, type Patient, type TenantTx } from "@hms/db";
 import { hasPermission } from "./authz";
 import { staff } from "./guards";
 import type { Before } from "./older";
 import { findByKey } from "./search";
+import { httpError } from "./util";
 
 /** Leaves out records that were joined with another one. */
 export const inUse = { mergedIntoId: null } as const;
@@ -83,4 +84,18 @@ export async function possibleDuplicates(tx: TenantTx, n: Newcomer, except?: str
   const rows = await tx.patient.findMany({ where: { ...inUse, OR: where, ...(except ? { NOT: { id: except } } : {}) }, select: { ...patientBrief, createdAt: true }, take: 200 });
   return rows.filter((r) => similarName(r.fullName, n.fullName) && !(n.gender && r.gender && n.gender !== r.gender)
     && (r.phone === n.phone && n.phone ? !birthsDiffer(r, { dateOfBirth: born, dobEstimated: !!n.dobEstimated }) : born !== null && r.dateOfBirth?.getTime() === born.getTime() && !r.dobEstimated && !n.dobEstimated)).slice(0, 5);
+}
+
+/**
+ * Makes a patient record, unless someone who may be the same person is already registered: then the desk is shown who, and decides. Two desks registering the
+ * same person at once take turns on the phone number, so the second one sees the first one's record.
+ */
+export async function registerPatient(tx: TenantTx, o: { tenantId: string; prefix: string; by: string; person: { fullName: string; phone?: string; gender?: "FEMALE" | "MALE" | "OTHER" }; birth: { dateOfBirth?: Date | null; dobEstimated?: boolean }; notDuplicate: boolean }): Promise<Patient> {
+  if (o.person.phone) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`patient:${o.tenantId}:${o.person.phone}`}, 0))`;
+  const similar = o.notDuplicate ? [] : await possibleDuplicates(tx, { ...o.person, ...o.birth });
+  if (similar.length) throw httpError(409, `${similar.length === 1 ? "A patient with a similar name is" : "Patients with a similar name are"} already registered. Check before you make another record.`, { code: "POSSIBLE_DUPLICATE", patients: similar });
+  const n = await nextSeq(tx, o.tenantId, "patient");
+  const p = await tx.patient.create({ data: { tenantId: o.tenantId, patientNo: `${o.prefix}-${String(n).padStart(6, "0")}`, ...o.person, ...o.birth } });
+  await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "patient.create", entity: "patient", entityId: p.id, meta: o.notDuplicate ? { saidNotDuplicate: true } : {} } });
+  return p;
 }

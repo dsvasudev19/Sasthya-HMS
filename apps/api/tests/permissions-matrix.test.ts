@@ -29,13 +29,14 @@ const HAS: Record<string, string> = {
 
 const ROUTES: Record<string, string> = {
   // What everyone on the staff does for themselves, whatever their role.
-  "signed-in": "GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status",
+  "signed-in": "GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace",
   "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf",
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, PATCH /patients/:id, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
   "patients:export": "GET /exports/patient-data, GET /exports/patient-data/:set",
-  "appointments:read": "GET /appointments, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule",
-  "appointments:write": "POST /appointments, PATCH /appointments/:id",
+  "appointments:read": "GET /appointments, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule, GET /calendar",
+  "appointments:write": "POST /appointments, PATCH /appointments/:id, POST /appointments/:id/move, GET /desk/patient, POST /desk/arrivals",
+  "clinical:write|vitals:write|appointments:write": "POST /desk/call-next, POST /appointments/:id/call",
   "tele:conduct": "POST /appointments/:id/tele/start, POST /appointments/:id/tele/end",
   "clinical:read": "GET /appointments/:id/consultation, GET /patients/:id/consultations, GET /patients/:id/history, GET /safety/rules, GET /consultations/:id/prescription.pdf",
   "clinical:read & abdm:write": "GET /consultations/:id/fhir",
@@ -98,7 +99,7 @@ const ROUTES: Record<string, string> = {
   "roster:manage": "POST /roster/shifts, DELETE /roster/shifts/:id, POST /leave/:id/decide",
   "payouts:read": "GET /payouts/shares, GET /payouts/statement",
   "payouts:manage": "PUT /payouts/shares, POST /payouts/approve, POST /payouts/:id/pay",
-  "settings:write": "PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config",
+  "settings:write": "PUT /settings/messaging, PUT /settings/profile, PUT /settings/charging, PATCH /lab/settings, PUT /abdm/facility-config, PUT /settings/waiting-room, GET /waiting-displays, POST /waiting-displays, PATCH /waiting-displays/:id, DELETE /waiting-displays/:id",
   "abdm:read": "GET /abdm/facility-config",
   "team:manage": "GET /permissions, GET /roles, GET /team/:id/access, GET /team, POST /team, PUT /team/:id/roles, DELETE /team/:id, PUT /team/:id/branches, POST /team/:id/reset-password, PATCH /team/:id, GET /team/stats, POST /team/invites/:id/renew, DELETE /team/invites/:id, PUT /team/:id/paused, GET /subscription, GET /subscription/notices, GET /subscription/invoices/:id/pdf, GET /analytics/organization",
   "roles:manage": "POST /roles, PATCH /roles/:id, DELETE /roles/:id, POST /team/:id/overrides, DELETE /team/:id/overrides/:oid",

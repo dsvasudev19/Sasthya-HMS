@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   addMemberInput, bookingTimeProblem, createAppointmentInput, createPatientInput, issueCardInput, mergeInput, readBirth, renewCardInput, updateAppointmentStatusInput,
 } from "@hms/contracts";
-import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
@@ -21,13 +21,13 @@ import { bookTele } from "../charges";
 import { listDoctors } from "../doctorList";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { mergePatients, mergePreview } from "../merge";
-import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDuplicates } from "../patients";
-import { confirmAppointment } from "../notify";
+import { inUse, noteView, patientBrief, patientFor, patientSearch, possibleDuplicates, registerPatient } from "../patients";
+import { confirmAppointment, forgetReminder } from "../notify";
 import { moduleAccess } from "../moduleUse";
 import { tenantView } from "./auth";
 import { patientPatchInput } from "@hms/contracts";
 
-const appointmentInclude = {
+export const appointmentInclude = {
   branch: { select: { id: true, code: true, name: true } },
   patient: { select: patientBrief },
   doctor: { select: { id: true, fullName: true } },
@@ -39,6 +39,9 @@ const TRANSITIONS: Record<string, string[]> = {
   CHECKED_IN: ["IN_PROGRESS", "CANCELLED"],
   IN_PROGRESS: ["COMPLETED"],
 };
+const IS: Record<string, string> = { SCHEDULED: "has not been checked in yet", CHECKED_IN: "is waiting for the doctor", IN_PROGRESS: "is with the doctor", COMPLETED: "has already been seen", CANCELLED: "had this visit cancelled", NO_SHOW: "was marked as not having come" };
+const DONE: Record<string, string> = { CHECKED_IN: "checked in", IN_PROGRESS: "called in", COMPLETED: "completed", CANCELLED: "cancelled", NO_SHOW: "marked as a no-show" };
+const notPossible = (from: string, to: string) => `This patient ${IS[from]}, so the visit cannot be ${DONE[to]}.`;
 
 
 async function cardView(tx: TenantTx, tenantId: string, cardId: string) {
@@ -128,17 +131,11 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     // Someone who arrived unidentified in the emergency department: linking the visit needs what registering an arrival needs.
     if (erVisitId) await need(req, "er:write");
     const patient = await withTenant(db, tenantId, async (tx) => {
-      // Two desks registering the same person at once: one waits, and then sees the other's record.
-      if (input.phone) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`patient:${tenantId}:${input.phone}`}, 0))`;
-      const similar = notDuplicate ? [] : await possibleDuplicates(tx, { ...input, ...birth });
-      if (similar.length) throw httpError(409, `${similar.length === 1 ? "A patient with a similar name is" : "Patients with a similar name are"} already registered. Check before you make another record.`, { code: "POSSIBLE_DUPLICATE", patients: similar });
-      const n = await nextSeq(tx, tenantId, "patient");
-      const p = await tx.patient.create({ data: { tenantId, patientNo: `${prefix}-${String(n).padStart(6, "0")}`, ...input, ...birth } });
+      const p = await registerPatient(tx, { tenantId, prefix, by: staff(req).sub, person: input, birth, notDuplicate });
       if (erVisitId) {
         const linked = await tx.erVisit.updateMany({ where: { id: erVisitId, patientId: null, status: { in: OPEN_ER }, ...inScope(req) }, data: { patientId: p.id, patientLabel: p.fullName } });
         if (linked.count !== 1) throw httpError(409, "That emergency visit is closed or already has a patient record");
       }
-      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "patient.create", entity: "patient", entityId: p.id, meta: notDuplicate ? { saidNotDuplicate: true } : {} } });
       return p;
     });
     return reply.code(201).send(patientFor(req, patient));
@@ -208,7 +205,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       // Kept on a phone since another day: the patient has long gone home, and a bill made now would be for a visit nobody can confirm.
       if (at && istDateOf(at) !== todayIst()) throw httpError(409, "This was entered on another day, so it was not saved. Check the visit and enter it at the desk.", { code: "TOO_OLD" });
       if (appt.status === status) throw httpError(409, status === "CHECKED_IN" ? "This patient is already checked in" : `This visit is already ${status.toLowerCase().replace("_", " ")}`, { code: "ALREADY" });
-      if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, `Cannot move from ${appt.status} to ${status}`);
+      if (!TRANSITIONS[appt.status]?.includes(status)) throw httpError(409, notPossible(appt.status, status), { code: "NOT_POSSIBLE" });
       // Closing the visit locks the doctor's note. One that has been started must be signed first, or the prescription in it never reaches the patient.
       if (status === "COMPLETED" && (await tx.consultation.count({ where: { appointmentId: id, completedAt: null, OR: [{ items: { some: {} } }, ...(["complaints", "diagnosis", "advice"] as const).map((k) => ({ [k]: { not: null, notIn: [""] } }))] } }))) throw httpError(409, "The doctor's note for this visit is not signed yet. The doctor completes the visit from the consultation screen.", { code: "NOTE_OPEN" });
       let feeWaived = appt.feeWaived, moneyHeld = false;
@@ -218,6 +215,7 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
         await releaseUses(tx, { appointmentId: appt.id }, staff(req).sub, "The visit did not happen");
         feeWaived = false;
         // An invoice with money already taken stays open for a manual refund; an unpaid one is voided.
+        await forgetReminder(tx, appt);
         moneyHeld = !(await voidIfUnpaid(tx, { appointmentId: appt.id, by: staff(req).sub, reason: status === "NO_SHOW" ? "Patient did not come" : "Visit cancelled" }));
       }
       const done = await tx.appointment.update({ where: { id }, data: { status, feeWaived }, include: appointmentInclude });

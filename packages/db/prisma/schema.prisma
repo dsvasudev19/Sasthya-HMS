@@ -186,6 +186,7 @@ model Tenant {
   deviceEntries          DeviceEntry[]
   familyLinks            FamilyLink[]
   patientRequests        PatientRequest[]
+  waitingDisplays        WaitingDisplay[]
 
   @@map("tenants")
   @@schema("platform")
@@ -389,6 +390,10 @@ model Appointment {
   feeWaived      Boolean           @default(false) @map("fee_waived")
   // Why it was entered for a time that had already passed.
   backdateReason String?           @map("backdate_reason")
+  // Set by the database (stamp_visit) when the status changes; empty on visits from before it was kept.
+  checkedInAt    DateTime?         @map("checked_in_at") @db.Timestamptz(3)
+  // When the patient was last called in. Calling again moves it, and the waiting-room screen announces the token once more.
+  calledAt       DateTime?         @map("called_at") @db.Timestamptz(3)
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1924,6 +1929,7 @@ model Branch {
 
   tenant            Tenant             @relation(fields: [tenantId], references: [id])
   appointments      Appointment[]
+  waitingDisplays   WaitingDisplay[]
   invoices          Invoice[]
   dailyClosings     DailyClosing[]
   stockBatches      StockBatch[]
@@ -4440,5 +4446,30 @@ model PackageUse {
   @@index([tenantId, labOrderId])
   @@index([tenantId, appointmentId])
   @@map("package_uses")
+  @@schema("hms")
+}
+
+/// A screen in a waiting room, opened with its own link. It shows token numbers and needs no staff sign-in. Only a hash of the link's secret is kept.
+model WaitingDisplay {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  branchId   String    @map("branch_id") @db.Uuid
+  name       String
+  // Only these doctors' patients are shown. Empty: everyone's.
+  doctorIds  String[]  @default([]) @map("doctor_ids") @db.Uuid
+  language   String    @default("BOTH") // EN, HI, BOTH
+  tokenHash  String    @map("token_hash")
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  endedAt    DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy    String?   @map("ended_by") @db.Uuid
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  branch Branch @relation(fields: [tenantId, branchId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, tokenHash])
+  @@map("waiting_displays")
   @@schema("hms")
 }

@@ -97,6 +97,7 @@ export async function cleanupTenant(f: Fixture) {
   await admin.tenantSecurity.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
+    await tx.waitingDisplay.deleteMany();
     await tx.abdmGatewayRequest.deleteMany();
     await tx.abdmConsentArtifact.deleteMany();
     await tx.abdmCareContext.deleteMany();
