@@ -205,6 +205,30 @@ importers:
       '@fontsource/noto-sans':
         specifier: 5.3.1
         version: 5.3.1
+      '@fontsource/noto-sans-bengali':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-gujarati':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-gurmukhi':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-kannada':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-malayalam':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-oriya':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-tamil':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-telugu':
+        specifier: 5.3.1
+        version: 5.3.1
       '@hms/auth':
         specifier: workspace:*
         version: link:../../packages/auth
@@ -1815,6 +1839,30 @@ packages:
 
   '@fontsource-variable/plus-jakarta-sans@5.3.0':
     resolution: {integrity: sha512-/l/4r0yyWK9JzAlmA0LiYgGgmJe/Gswt4jTJEzr5QhJfwMbvJZDmYWyW0M4X7yCK69BajMVlV/Lx8g7WDc1+sw==}
+
+  '@fontsource/noto-sans-bengali@5.3.1':
+    resolution: {integrity: sha512-9KoQXdtIILSdY0nj3aGKQm7cA+u63uQWyvDmNt7Ce75B1jszNlW3e4xmu8SHe07cJ2SqqYV0ZCN8GtsZJ4Lgow==}
+
+  '@fontsource/noto-sans-gujarati@5.3.1':
+    resolution: {integrity: sha512-0f1Xfmeg1MQqzKYT0vGDFBiWs9YnxhxlcKZN5hwgl2l8HIuJ+/RfILgCwkrWKNVPOHpBPggpKR3NSouwR45l9g==}
+
+  '@fontsource/noto-sans-gurmukhi@5.3.1':
+    resolution: {integrity: sha512-xOAzM+e7Tnv1HtQDuWt1+usDxtIAdit/Wa+g4LIh4JOAb9rATuNG/KVV9H/wJUNqQUDK5FNgf3tAmltCSIVgNw==}
+
+  '@fontsource/noto-sans-kannada@5.3.1':
+    resolution: {integrity: sha512-eSk6C85Ig7WDotLH62/ouet+QEdIUuv7CQo7dM3r63TJsNc43LI0rLbt4UG4vFi9KEKsWaBBwiPWEOaC1P1wfg==}
+
+  '@fontsource/noto-sans-malayalam@5.3.1':
+    resolution: {integrity: sha512-4paRxgjDv77NMeDuT4/5PPh7cxRMVU3dkT9GQo0MOKWNf8t7keF721vDEsxwV6HjP2kPstmsLJOYeaxJ3H83Zw==}
+
+  '@fontsource/noto-sans-oriya@5.3.1':
+    resolution: {integrity: sha512-+I3D/aZH3E/iZJSdBs07wddDRZj6ghIdilu/HIwhvh/8ryIoFxdtrH/SulH4/8/8eoNoUtmVIzKBMRjToy0Zsw==}
+
+  '@fontsource/noto-sans-tamil@5.3.1':
+    resolution: {integrity: sha512-cAXcviqqdgi8I1dtS8ijIyPN+69aDfVZFthQKUuq8J7KyLSwfmIzy3e24Kz28hHPs5iv6wL2GQkZMuiqSOzZCA==}
+
+  '@fontsource/noto-sans-telugu@5.3.1':
+    resolution: {integrity: sha512-Pt7YnSesEVAEU7X1o+vpfP3FbaHiKtr9Gk+AWKLyXuze3tbneovBmVLReFmJx7SpvqKRt3M+jt64O+jiLzLBVA==}
 
   '@fontsource/noto-sans@5.3.1':
     resolution: {integrity: sha512-jCGTbYXOPiAZJXQdxQU9DXhjBxLyfd4htSC8rcy0S7KQg0jsHQ7XfCasA4Uoth4ehDe4r+dhSpFb+Jy7ZRoohA==}
@@ -6720,6 +6768,22 @@ snapshots:
   '@fontsource-variable/inter@5.3.0': {}
 
   '@fontsource-variable/plus-jakarta-sans@5.3.0': {}
+
+  '@fontsource/noto-sans-bengali@5.3.1': {}
+
+  '@fontsource/noto-sans-gujarati@5.3.1': {}
+
+  '@fontsource/noto-sans-gurmukhi@5.3.1': {}
+
+  '@fontsource/noto-sans-kannada@5.3.1': {}
+
+  '@fontsource/noto-sans-malayalam@5.3.1': {}
+
+  '@fontsource/noto-sans-oriya@5.3.1': {}
+
+  '@fontsource/noto-sans-tamil@5.3.1': {}
+
+  '@fontsource/noto-sans-telugu@5.3.1': {}
 
   '@fontsource/noto-sans@5.3.1': {}
 
