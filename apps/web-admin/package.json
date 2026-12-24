@@ -17,6 +17,7 @@
     "@hms/ui-web": "workspace:*",
     "@tanstack/react-query": "^5.104.2",
     "clsx": "^2.1.1",
+    "dicom-parser": "1.8.21",
     "jsqr": "^1.4.0",
     "lucide-react": "^1.56.0",
     "qrcode.react": "^4.2.0",

@@ -160,6 +160,9 @@ importers:
       bwip-js:
         specifier: ^4.11.4
         version: 4.11.4
+      dicom-parser:
+        specifier: 1.8.21
+        version: 1.8.21
       fastify:
         specifier: ^5.12.7
         version: 5.12.7
@@ -310,6 +313,9 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
+      dicom-parser:
+        specifier: 1.8.21
+        version: 1.8.21
       jsqr:
         specifier: ^1.4.0
         version: 1.4.0
@@ -2974,6 +2980,9 @@ packages:
 
   dfa@1.2.0:
     resolution: {integrity: sha512-ED3jP8saaweFTjeGX8HQPjeC1YYyZs98jGNZx6IiBvxW7JG5v492kamAQB3m2wop07CvU/RQmzcKr6bgcC5D/Q==}
+
+  dicom-parser@1.8.21:
+    resolution: {integrity: sha512-lYCweHQDsC8UFpXErPlg86Px2A8bay0HiUY+wzoG3xv5GzgqVHU3lziwSc/Gzn7VV7y2KeP072SzCviuOoU02w==}
 
   dijkstrajs@1.0.3:
     resolution: {integrity: sha512-qiSlmBq9+BCdCA/L46dw8Uy93mloxsPSbwnm5yrKn2vMPiy8KyAskTF6zuV/j5BMsmOGZDPs7KjU+mjb670kfA==}
@@ -8328,6 +8337,8 @@ snapshots:
   detect-libc@2.1.2: {}
 
   dfa@1.2.0: {}
+
+  dicom-parser@1.8.21: {}
 
   dijkstrajs@1.0.3: {}
 

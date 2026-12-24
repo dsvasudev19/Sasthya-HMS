@@ -1,11 +1,13 @@
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
-export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback";
+export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "api" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "radiology" | "records";
 
 /** Every switchable feature, for the operator's console. `group` only organises the list. */
 export const FEATURE_CATALOG: { key: Feature; label: string; description: string; group: "Clinical" | "Operations" | "Growth" }[] = [
   { key: "cards", label: "Health cards", description: "Subscription health cards with covered visits", group: "Growth" },
   { key: "pharmacy", label: "Pharmacy and POS", description: "Medicine catalogue, stock, counter sales, purchasing, returns", group: "Operations" },
   { key: "lab", label: "Laboratory", description: "Test orders, sample collection, results and reports", group: "Clinical" },
+  { key: "radiology", label: "Radiology", description: "Scan orders, slots, reports, images and the PC-PNDT Form F record", group: "Clinical" },
+  { key: "records", label: "Medical records", description: "Case file completion, coding, medico-legal, birth and death registers, and record statistics", group: "Clinical" },
   { key: "messaging", label: "SMS and WhatsApp", description: "Appointment confirmations, reminders and report alerts", group: "Growth" },
   { key: "multi_branch", label: "Multiple branches", description: "More than one branch with per-branch scoping", group: "Operations" },
   { key: "api", label: "API access", description: "Integrations with other software", group: "Growth" },
@@ -41,7 +43,7 @@ export interface Plan {
 export const PLANS: Record<PlanCode, Plan> = {
   PAY_PER_PATIENT: { code: "PAY_PER_PATIENT", label: "Pay per patient", monthlyPaise: 0, perPatientPaise: 20_000, seats: 3, messageQuota: 0, features: ["cards", ...COMMON] },
   STARTER: { code: "STARTER", label: "Starter", monthlyPaise: 1_000_000, perPatientPaise: 0, seats: 10, messageQuota: 500, features: ["cards", "pharmacy", "lab", "messaging", ...COMMON] },
-  UNLIMITED: { code: "UNLIMITED", label: "Unlimited", monthlyPaise: 2_000_000, perPatientPaise: 0, seats: 1000, messageQuota: 2000, features: ["cards", "pharmacy", "lab", "messaging", "multi_branch", "api", "ipd", "insurance", "ot", "emergency", "workforce", ...COMMON] },
+  UNLIMITED: { code: "UNLIMITED", label: "Unlimited", monthlyPaise: 2_000_000, perPatientPaise: 0, seats: 1000, messageQuota: 2000, features: ["cards", "pharmacy", "lab", "messaging", "multi_branch", "api", "ipd", "insurance", "ot", "emergency", "workforce", "radiology", "records", ...COMMON] },
 };
 
 /** Cost passed through for each message beyond the plan quota: Rs 0.25. */

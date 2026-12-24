@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+export * from "./imaging";
+export * from "./diagnosisCodes";
+export * from "./records";
+
 export const genderSchema = z.enum(["FEMALE", "MALE", "OTHER"]);
 
 // ── dates ──
