@@ -291,12 +291,19 @@ model Tenant {
   icuDevices             IcuDevice[]
   icuDeviceBeds          IcuDeviceBed[]
   icuDeviceReadings      IcuDeviceReading[]
-  whatsappConsents WhatsappConsent[]
-  documentLinks DocumentLink[]
-  summarySubscribers SummarySubscriber[]
-  summarySends SummarySend[]
-  accountingExports AccountingExport[]
-  payerShareMoves PayerShareMove[]
+  whatsappConsents       WhatsappConsent[]
+  documentLinks          DocumentLink[]
+  summarySubscribers     SummarySubscriber[]
+  summarySends           SummarySend[]
+  accountingExports      AccountingExport[]
+  payerShareMoves        PayerShareMove[]
+  labMachines            LabMachine[]
+  labMachineCodes        LabMachineCode[]
+  labMachineResults      LabMachineResult[]
+  labControls            LabControl[]
+  labControlTargets      LabControlTarget[]
+  labControlResults      LabControlResult[]
+  labQcNotes             LabQcNote[]
 
   @@map("tenants")
   @@schema("platform")
@@ -480,8 +487,8 @@ model Patient {
   outsideRecords      AbdmExternalRecord[]
   profileShares       AbdmProfileShare[]
   abhaSessions        AbdmAbhaSession[]
-  whatsappConsents  WhatsappConsent[]
-  documentLinks     DocumentLink[]
+  whatsappConsents    WhatsappConsent[]
+  documentLinks       DocumentLink[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -1475,6 +1482,8 @@ model LabTest {
   critLow         Decimal?   @map("crit_low") @db.Decimal(12, 3)
   critHigh        Decimal?   @map("crit_high") @db.Decimal(12, 3)
   turnaroundHours Int?       @default(4) @map("turnaround_hours")
+  // A change from the last result by more than this is pointed out. Set by the hospital.
+  deltaPercent    Int?       @map("delta_percent")
   active          Boolean    @default(true)
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1484,6 +1493,8 @@ model LabTest {
   ranges           LabTestRange[]
   packageItems     CarePackageItem[]
   soldPackageItems PatientPackageItem[]
+  machineCodes     LabMachineCode[]
+  controlTargets   LabControlTarget[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -1516,16 +1527,17 @@ model LabOrder {
   cancelledBy     String?        @map("cancelled_by") @db.Uuid
   cancelReason    String?        @map("cancel_reason")
 
-  tenant       Tenant              @relation(fields: [tenantId], references: [id])
-  branch       Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  consultation Consultation?       @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  invoice      Invoice?            @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
-  items        LabOrderItem[]
-  revisions    LabResultRevision[]
-  versions     LabReportVersion[]
-  alerts       LabResultAlert[]
-  packageUses  PackageUse[]
+  tenant         Tenant              @relation(fields: [tenantId], references: [id])
+  branch         Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient        Patient             @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  consultation   Consultation?       @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  invoice        Invoice?            @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  items          LabOrderItem[]
+  revisions      LabResultRevision[]
+  versions       LabReportVersion[]
+  alerts         LabResultAlert[]
+  packageUses    PackageUse[]
+  machineResults LabMachineResult[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, orderNo])
@@ -1577,6 +1589,7 @@ model LabOrderItem {
   outsideDocument PatientDocument?    @relation(fields: [tenantId, outsideDocumentId], references: [tenantId, id])
   revisions       LabResultRevision[]
   alerts          LabResultAlert[]
+  machineResults  LabMachineResult[]
 
   @@unique([tenantId, id])
   @@index([tenantId, orderId])
@@ -2248,7 +2261,11 @@ model Branch {
   births              BirthEntry[]
   deaths              DeathEntry[]
   icuDevices          IcuDevice[]
-  payerShareMoves PayerShareMove[]
+  payerShareMoves     PayerShareMove[]
+  labMachines         LabMachine[]
+  labMachineResults   LabMachineResult[]
+  labControls         LabControl[]
+  labQcNotes          LabQcNote[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -3070,39 +3087,39 @@ model Admission {
   /// OPEN, PENDING (discharged, final bill not raised), BILLED or NOTHING_TO_BILL.
   billStatus           String          @default("OPEN") @map("bill_status")
 
-  tenant           Tenant               @relation(fields: [tenantId], references: [id])
-  branch           Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient          Patient              @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  bed              Bed?                 @relation(fields: [tenantId, bedId], references: [tenantId, id])
-  stays            BedStay[]
-  notes            AdmissionNote[]
-  claims           Claim[]
-  surgeries        Surgery[]
-  erVisit          ErVisit[]
-  packageSales     PatientPackage[]
-  packageUses      PackageUse[]
-  charges          AdmissionCharge[]
-  advances         PatientAdvance[]
-  observationPlans ObservationPlan[]
-  alerts           DeteriorationAlert[]
-  medicineOrders   MedicineOrder[]
-  fluids           FluidEntry[]
-  handovers        ShiftHandover[]
-  dischargePlan    DischargePlan?
-  overrides        SafetyOverride[]
+  tenant            Tenant               @relation(fields: [tenantId], references: [id])
+  branch            Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient           Patient              @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  bed               Bed?                 @relation(fields: [tenantId, bedId], references: [tenantId, id])
+  stays             BedStay[]
+  notes             AdmissionNote[]
+  claims            Claim[]
+  surgeries         Surgery[]
+  erVisit           ErVisit[]
+  packageSales      PatientPackage[]
+  packageUses       PackageUse[]
+  charges           AdmissionCharge[]
+  advances          PatientAdvance[]
+  observationPlans  ObservationPlan[]
+  alerts            DeteriorationAlert[]
+  medicineOrders    MedicineOrder[]
+  fluids            FluidEntry[]
+  handovers         ShiftHandover[]
+  dischargePlan     DischargePlan?
+  overrides         SafetyOverride[]
   // optional modules
-  bloodRequests    BloodRequest[]
-  dietOrders       DietOrder[]
-  dietServings     DietServing[]
-  dietNotes        DietNote[]
-  imagingOrders    ImagingOrder[]
-  diagnoses        Diagnosis[]
-  proceduresDone   ProcedureDone[]
-  recordFiles      RecordFile[]
-  recordReleases   RecordRelease[]
-  mlcCases         MlcCase[]
-  births           BirthEntry[]
-  deaths           DeathEntry[]
+  bloodRequests     BloodRequest[]
+  dietOrders        DietOrder[]
+  dietServings      DietServing[]
+  dietNotes         DietNote[]
+  imagingOrders     ImagingOrder[]
+  diagnoses         Diagnosis[]
+  proceduresDone    ProcedureDone[]
+  recordFiles       RecordFile[]
+  recordReleases    RecordRelease[]
+  mlcCases          MlcCase[]
+  births            BirthEntry[]
+  deaths            DeathEntry[]
   icuReadings       IcuReading[]
   icuLimits         IcuLimit[]
   icuInfusions      IcuInfusion[]
@@ -8014,5 +8031,201 @@ model PayerShareMove {
   @@index([tenantId, date])
   @@index([tenantId, invoiceId])
   @@map("payer_share_moves")
+  @@schema("hms")
+}
+
+/// An analyser that sends its results through a gateway. Only a hash of its key is kept.
+model LabMachine {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  branchId   String    @map("branch_id") @db.Uuid
+  name       String
+  model      String?
+  protocol   String // HL7, ASTM
+  labelField String    @default("OBR-3") @map("label_field")
+  keyHash    String    @map("key_hash")
+  lastSeenAt DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  problem    String?
+  problemAt  DateTime? @map("problem_at") @db.Timestamptz(3)
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  endedAt    DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy    String?   @map("ended_by") @db.Uuid
+
+  tenant  Tenant             @relation(fields: [tenantId], references: [id])
+  branch  Branch             @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  codes   LabMachineCode[]
+  results LabMachineResult[]
+  targets LabControlTarget[]
+  notes   LabQcNote[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, keyHash])
+  @@map("lab_machines")
+  @@schema("hms")
+}
+
+/// What a code of a machine means here. Without a test and not ignored: somebody still has to say.
+model LabMachineCode {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  machineId String    @map("machine_id") @db.Uuid
+  code      String
+  seenName  String?   @map("seen_name")
+  seenUnit  String?   @map("seen_unit")
+  seenAt    DateTime? @map("seen_at") @db.Timestamptz(3)
+  testId    String?   @map("test_id") @db.Uuid
+  unit      String?
+  factor    Decimal?  @db.Decimal(16, 8)
+  ignored   Boolean   @default(false)
+  setBy     String?   @map("set_by") @db.Uuid
+  setAt     DateTime? @map("set_at") @db.Timestamptz(3)
+
+  tenant  Tenant     @relation(fields: [tenantId], references: [id])
+  machine LabMachine @relation(fields: [tenantId, machineId], references: [tenantId, id])
+  test    LabTest?   @relation(fields: [tenantId, testId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, machineId, code])
+  @@map("lab_machine_codes")
+  @@schema("hms")
+}
+
+/// What a machine sent for one tube. No result of a patient until a person accepts it.
+model LabMachineResult {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  machineId       String    @map("machine_id") @db.Uuid
+  branchId        String    @map("branch_id") @db.Uuid
+  label           String
+  control         Boolean   @default(false)
+  code            String
+  rawValue        String    @map("raw_value")
+  rawUnit         String?   @map("raw_unit")
+  rawFlags        String?   @map("raw_flags")
+  note            String?
+  observedAt      DateTime? @map("observed_at") @db.Timestamptz(3)
+  receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  fingerprint     String
+  status          String // WAITING, ACCEPTED, REPEAT, REPLACED, EXCEPTION, DISMISSED, CONTROL
+  why             String?
+  orderId         String?   @map("order_id") @db.Uuid
+  itemId          String?   @map("item_id") @db.Uuid
+  resultValue     Decimal?  @map("result_value") @db.Decimal(12, 3)
+  resultText      String?   @map("result_text")
+  controlResultId String?   @map("control_result_id") @db.Uuid
+  decidedBy       String?   @map("decided_by") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(3)
+  reason          String?
+  revision        Int?
+
+  tenant        Tenant            @relation(fields: [tenantId], references: [id])
+  machine       LabMachine        @relation(fields: [tenantId, machineId], references: [tenantId, id])
+  branch        Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  order         LabOrder?         @relation(fields: [tenantId, orderId], references: [tenantId, id])
+  item          LabOrderItem?     @relation(fields: [tenantId, itemId], references: [tenantId, id])
+  controlResult LabControlResult? @relation(fields: [tenantId, controlResultId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, machineId, fingerprint])
+  @@index([tenantId, orderId])
+  @@index([tenantId, branchId, status, receivedAt])
+  @@map("lab_machine_results")
+  @@schema("hms")
+}
+
+/// A control material in use: one lot at one level.
+model LabControl {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  branchId  String    @map("branch_id") @db.Uuid
+  name      String
+  level     String
+  lot       String
+  expiresOn DateTime  @map("expires_on") @db.Date
+  label     String?
+  createdBy String    @map("created_by") @db.Uuid
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy   String?   @map("ended_by") @db.Uuid
+
+  tenant  Tenant             @relation(fields: [tenantId], references: [id])
+  branch  Branch             @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  targets LabControlTarget[]
+
+  @@unique([tenantId, id])
+  @@map("lab_controls")
+  @@schema("hms")
+}
+
+/// Mean and SD of one material for one test, on one machine or by hand. Ended, never edited.
+model LabControlTarget {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  controlId String    @map("control_id") @db.Uuid
+  testId    String    @map("test_id") @db.Uuid
+  machineId String?   @map("machine_id") @db.Uuid
+  mean      Decimal   @db.Decimal(14, 4)
+  sd        Decimal   @db.Decimal(14, 4)
+  setBy     String    @map("set_by") @db.Uuid
+  setAt     DateTime  @default(now()) @map("set_at") @db.Timestamptz(3)
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  tenant  Tenant             @relation(fields: [tenantId], references: [id])
+  control LabControl         @relation(fields: [tenantId, controlId], references: [tenantId, id])
+  test    LabTest            @relation(fields: [tenantId, testId], references: [tenantId, id])
+  machine LabMachine?        @relation(fields: [tenantId, machineId], references: [tenantId, id])
+  results LabControlResult[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, testId])
+  @@map("lab_control_targets")
+  @@schema("hms")
+}
+
+/// One value measured on a control, with what the rules said of it.
+model LabControlResult {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  tenantId        String    @map("tenant_id") @db.Uuid
+  targetId        String    @map("target_id") @db.Uuid
+  value           Decimal   @db.Decimal(14, 4)
+  measuredAt      DateTime  @map("measured_at") @db.Timestamptz(3)
+  rules           String[]  @default([])
+  outcome         String // OK, WARNING, REJECTED
+  enteredBy       String?   @map("entered_by") @db.Uuid
+  enteredAt       DateTime  @default(now()) @map("entered_at") @db.Timestamptz(3)
+  action          String?
+  actionBy        String?   @map("action_by") @db.Uuid
+  actionAt        DateTime? @map("action_at") @db.Timestamptz(3)
+  withdrawnBy     String?   @map("withdrawn_by") @db.Uuid
+  withdrawnAt     DateTime? @map("withdrawn_at") @db.Timestamptz(3)
+  withdrawnReason String?   @map("withdrawn_reason")
+
+  tenant         Tenant             @relation(fields: [tenantId], references: [id])
+  target         LabControlTarget   @relation(fields: [tenantId, targetId], references: [tenantId, id])
+  machineResults LabMachineResult[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, targetId, measuredAt])
+  @@map("lab_control_results")
+  @@schema("hms")
+}
+
+model LabQcNote {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  machineId String?  @map("machine_id") @db.Uuid
+  text      String
+  writtenBy String   @map("written_by") @db.Uuid
+  writtenAt DateTime @default(now()) @map("written_at") @db.Timestamptz(3)
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id])
+  branch  Branch      @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  machine LabMachine? @relation(fields: [tenantId, machineId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, branchId, writtenAt])
+  @@map("lab_qc_notes")
   @@schema("hms")
 }

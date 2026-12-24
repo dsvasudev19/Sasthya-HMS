@@ -17,13 +17,15 @@ import { useOlder } from '../lib/older'
 import { useScan, useScanner } from '../lib/scan'
 import type { LabOrder } from '../lib/types'
 import Catalog from './lab/Catalog'
+import Machines, { type MachineList } from './lab/Machines'
 import NewOrderModal from './lab/NewOrderModal'
 import OrderModal from './lab/OrderModal'
+import QualityControl from './lab/QualityControl'
 import Rules from './lab/Rules'
 import { ORDER_STATUS, STATUS_WORD } from './lab/status'
 
 type Status = LabOrder['status']
-type Tab = 'collect' | 'result' | 'verify' | 'orders' | 'alerts' | 'catalog' | 'rules'
+type Tab = 'collect' | 'result' | 'verify' | 'orders' | 'alerts' | 'qc' | 'machines' | 'catalog' | 'rules'
 const WORK: Partial<Record<Tab, { status: Status; act: string; none: string }>> = {
   collect: { status: 'ORDERED', act: 'Take sample', none: 'Nobody is waiting to give a sample.' },
   result: { status: 'COLLECTED', act: 'Enter results', none: 'No sample is waiting for its results.' },
@@ -78,15 +80,16 @@ function Orders({ tab, onOpen }: { tab: Tab; onOpen: (id: string) => void }) {
 
 export default function Lab() {
   const [params, setParams] = useSearchParams()
-  const { can } = useAuth()
+  const { can, me } = useAuth()
   const { openCamera } = useScan()
   // The front desk follows orders and hands over reports; the values and the alerts about them are not part of its work.
   const results = can('clinical:read', 'lab:write', 'lab:verify'), canWrite = can('lab:write'), canVerify = can('lab:verify')
   const stats = useQuery({ queryKey: ['lab-stats'], queryFn: () => api<Stats>('/lab/stats'), refetchInterval: 10_000, placeholderData: keepPreviousData })
-  const s = stats.data
+  const s = stats.data, analysers = !!me?.tenant && [...me.tenant.features, ...me.tenant.readOnlyFeatures].includes('lab_machines') && can('lab:machines', 'lab:write', 'lab:verify')
+  const machines = useQuery({ queryKey: ['lab-machines'], queryFn: () => api<MachineList>('/lab/machines'), enabled: analysers, refetchInterval: 30_000 })
   const tabs: { key: Tab; label: string; count?: number; alert?: boolean }[] = [
     { key: 'collect', label: 'To collect', count: s?.ordered }, { key: 'result', label: 'To result', count: s?.collected }, { key: 'verify', label: 'To verify', count: s?.resulted }, { key: 'orders', label: 'All orders' },
-    ...(results ? [{ key: 'alerts' as const, label: 'Critical and corrected', count: s?.critical, alert: true }] : []), { key: 'catalog', label: 'Tests and prices' }, { key: 'rules', label: 'Rules' },
+    ...(results ? [{ key: 'alerts' as const, label: 'Critical and corrected', count: s?.critical, alert: true }] : []), ...(can('lab:write', 'lab:verify', 'lab:qc') ? [{ key: 'qc' as const, label: 'Quality control' }] : []), ...(analysers ? [{ key: 'machines' as const, label: 'Analysers', count: machines.data?.exceptions, alert: true }] : []), { key: 'catalog', label: 'Tests and prices' }, { key: 'rules', label: 'Rules' },
   ]
   const usual: Tab = canWrite ? 'collect' : canVerify ? 'verify' : 'orders'
   const tab = tabs.find((t) => t.key === params.get('tab'))?.key ?? usual
@@ -110,7 +113,7 @@ export default function Lab() {
         {canWrite && <Button variant="ghost" onClick={() => openCamera()}><ScanLine size={16} /> Scan a label</Button>}
         {canWrite && <Button onClick={() => setAdding(true)}><Plus size={16} /> New order</Button>}
       </PageHeader>
-      {s && tab !== 'catalog' && tab !== 'rules' && (
+      {s && !['catalog', 'rules', 'qc', 'machines'].includes(tab) && (
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           {results && <Kpi label="Critical, nobody told yet" value={s.critical} tone={s.critical ? 'alert' : 'plain'} sub={s.critical ? 'Tell the doctor now' : 'None waiting'} onClick={() => { setAlertView('open'); setTab('alerts') }} />}
           <Kpi label="Late" value={s.late} tone={s.late ? 'warn' : 'plain'} sub="Past the time the test should take" onClick={() => setTab(tab === 'result' ? 'verify' : 'result')} />
@@ -119,7 +122,7 @@ export default function Lab() {
         </div>
       )}
       <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>
-      {tab === 'catalog' ? <Catalog /> : tab === 'rules' ? <Rules /> : tab === 'alerts' ? (
+      {tab === 'qc' ? <QualityControl /> : tab === 'machines' ? <Machines onOpen={open} /> : tab === 'catalog' ? <Catalog /> : tab === 'rules' ? <Rules /> : tab === 'alerts' ? (
         <div className="space-y-4">
           <div className="w-52"><Select ariaLabel="Which alerts" value={alertView} onChange={setAlertView} options={[{ value: 'open', label: 'Still waiting' }, { value: 'recent', label: 'The last 7 days' }]} /></div>
           <LabAlerts full view={alertView} onOpenOrder={open} />

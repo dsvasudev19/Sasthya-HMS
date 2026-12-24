@@ -14,7 +14,7 @@ let folder: string, server: http.Server, url: string, status = 200, reply = "{}"
 const open: { stop: () => Promise<void> }[] = [], sockets: net.Socket[] = [];
 const until = async (ok: () => boolean, what: string) => { for (let i = 0; i < 300; i++) { if (ok()) return; await new Promise((r) => setTimeout(r, 10)); } assert.fail(what); };
 const machine = async (c: Partial<MachineConfig>, to = url) => { const m = new Machine({ name: "Chem 1", protocol: "ASTM", key: KEY, listen: 0, ...c }, { server: to, folder, host: "127.0.0.1", log: (_n, w) => logs.push(w), retryMs: 20 }); open.push(m); return { m, port: await m.start() }; };
-const connect = async (port: number) => { const s = net.connect(port, "127.0.0.1"); sockets.push(s); await new Promise((r) => s.once("connect", r)); return s; };
+const connect = async (port: number) => { const s = net.connect(port, "127.0.0.1"); s.on("error", () => {}); sockets.push(s); await new Promise((r) => s.once("connect", r)); return s; };
 /** The analyser's end of an ASTM line. */
 const analyser = async (port: number) => { const s = await connect(port), heard: string[] = [], sent: boolean[] = [], link = new AstmLink({ write: (b) => void s.write(b), message: (b) => { heard.push(decode(b)); return true; }, sent: (ok) => sent.push(ok) }); s.on("data", (d) => link.data(d)); return { link, heard, sent }; };
 const files = (kind: "waiting" | "refused", name = "chem-1") => readdirSync(path.join(folder, name, kind));

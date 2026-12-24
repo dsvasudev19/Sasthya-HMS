@@ -247,6 +247,13 @@ export async function cleanupTenant(f: Fixture) {
     await tx.pushMessage.deleteMany();
     await tx.tenantSetting.deleteMany();
     await tx.labResultAlert.deleteMany();
+    await tx.labMachineResult.deleteMany();
+    await tx.labControlResult.deleteMany();
+    await tx.labControlTarget.deleteMany();
+    await tx.labControl.deleteMany();
+    await tx.labMachineCode.deleteMany();
+    await tx.labQcNote.deleteMany();
+    await tx.labMachine.deleteMany();
     await tx.labResultRevision.deleteMany();
     await tx.labReportVersion.deleteMany();
     await tx.labTestRange.deleteMany();

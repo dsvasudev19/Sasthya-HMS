@@ -466,6 +466,8 @@ const labTestFields = z.object({
   critLow: decimal.optional().nullable(),
   critHigh: decimal.optional().nullable(),
   turnaroundHours: z.number().int().min(1).max(168),
+  /** A change from the last result by more than this many per cent is pointed out while results are entered. */
+  deltaPercent: z.number().int().min(1).max(1000).optional().nullable(),
 });
 export const labTestInput = labTestFields.extend({ sampleType: labTestFields.shape.sampleType.default("BLOOD"), turnaroundHours: labTestFields.shape.turnaroundHours.default(4) });
 // Built from the fields without their defaults: changing a price must not reset the sample type.
@@ -502,6 +504,8 @@ const labResultRow = z.object({
   expectedRevision: z.number().int().min(0).optional(),
   /** Why an existing value is changed. */
   reason: z.string().trim().max(300).optional(),
+  /** The value of an analyser that this row was filled in with, as the person saw it. */
+  machineResultId: z.string().uuid().optional(),
 });
 export type LabResultRow = z.infer<typeof labResultRow>;
 export const labResultsInput = z.object({
@@ -512,7 +516,7 @@ export const labResultsInput = z.object({
 /** A test that another laboratory does for this one. */
 export const labOutsideInput = z.object({ itemIds: z.array(z.string().uuid()).min(1).max(60), lab: z.string().trim().min(2, "Write the name of the laboratory").max(100), sentAt: z.coerce.date().optional() });
 export const labOutsideBackInput = z.object({ itemIds: z.array(z.string().uuid()).min(1).max(60), documentId: z.string().uuid().optional(), receivedAt: z.coerce.date().optional() });
-export const labAmendInput = z.object({ results: z.array(labResultRow.omit({ reason: true })).min(1).max(30), reason: z.string().trim().min(3, "Say why the report is amended").max(300) });
+export const labAmendInput = z.object({ results: z.array(labResultRow.omit({ reason: true, machineResultId: true })).min(1).max(30), reason: z.string().trim().min(3, "Say why the report is amended").max(300) });
 export const releaseInput = z.object({
   force: z.boolean().default(false),
   /** The revision of each result as the verifier saw it, so nobody releases a value that changed under them. */
@@ -526,7 +530,7 @@ export const labPhoneInput = z.object({
   readBack: z.boolean(),
   note: z.string().trim().max(500).optional(),
 });
-export const labSettingsPatch = z.object({ allowSameVerifier: z.boolean().optional(), criticalEscalateMinutes: z.number().int().min(5).max(1440).optional() });
+export const labSettingsPatch = z.object({ allowSameVerifier: z.boolean().optional(), criticalEscalateMinutes: z.number().int().min(5).max(1440).optional(), qcBlocksRelease: z.boolean().optional(), qcValidHours: z.number().int().min(1).max(168).optional(), qcRunMinutes: z.number().int().min(1).max(720).optional() });
 
 // ── messaging ──
 export const messagingSettingsInput = z.object({

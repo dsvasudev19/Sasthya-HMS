@@ -272,9 +272,15 @@ export interface LabOrder {
   notice?: { status: string; createdAt: string; sentAt: string | null } | null
 }
 export interface LabPrevious { itemId: string; value: string | null; numeric: boolean; unit: string | null; flag: LabFlag | null; at: string; orderNo: string }
+/** What stands beside the entry form: values of an analyser that nobody has accepted, and what is wrong with the controls. */
+export interface LabBench {
+  fromMachine: { id: string; itemId: string; machine: string; value: string; rawValue: string; rawUnit: string | null; rawFlags: string | null; note: string | null; observedAt: string | null; receivedAt: string }[]
+  deltas: { itemId: string; percent: number }[]
+  qc: { itemId: string; testName: string; state: 'FAILED' | 'MISSING'; words: string; holds: boolean }[]; qcBlocksRelease: boolean
+}
 export type LabVerification = 'SECOND_PERSON' | 'SAME_PERSON' | 'AMENDER' | 'NOT_RECORDED'
 export interface LabRange extends LabLimits { id: string; sex: 'MALE' | 'FEMALE' | 'OTHER' | null; ageUnit: 'DAYS' | 'MONTHS' | 'YEARS'; ageFrom: number | null; ageTo: number | null }
-export interface LabSettings { allowSameVerifier: boolean; criticalEscalateMinutes: number; verifiers: { id: string; name: string | null }[] }
+export interface LabSettings { allowSameVerifier: boolean; criticalEscalateMinutes: number; qcBlocksRelease: boolean; qcValidHours: number; qcRunMinutes: number; verifiers: { id: string; name: string | null }[] }
 interface LabSeen { value: string | null; flag: LabFlag | null; reason: string | null; kind: string; at: string }
 export interface LabAlert {
   id: string; kind: 'CRITICAL' | 'CHANGED'; status: 'OPEN' | 'ACKNOWLEDGED' | 'SUPERSEDED'; raisedAt: string; raisedByName: string | null
@@ -289,6 +295,7 @@ export interface LabTest extends LabLimits {
   id: string
   code: string
   name: string
+  deltaPercent?: number | null
   department?: string | null
   sampleType: string
   method?: string | null

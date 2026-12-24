@@ -1,21 +1,18 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { hashToken, newRefreshToken } from "@hms/auth";
+import { newRefreshToken } from "@hms/auth";
 import { FIELD } from "@hms/clinical-safety/icu";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
-import { platformFlags } from "../flags";
-import { featureGate, moduleOn } from "../gates";
+import { featureGate } from "../gates";
+import { deviceAtDoor, HL7_TYPES, takesText } from "../deviceDoor";
 import { staff, staffGuard } from "../guards";
 import { intensiveBeds } from "../icu/beds";
 import { DEVICE_FIELDS, factorOf, receive, unitsFor, type Incoming } from "../icu/devices";
 import { ackFor, Hl7Error, parseOru, type Oru } from "@hms/device-messages/hl7";
-import { limit, throttleKey, type Rule } from "../throttle";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-/** A gateway that sends every few seconds is fine; one that has gone wild is not. */
-const PER_DEVICE: Rule = { max: 120, windowS: 60, blockS: 60 }, WRONG_KEYS: Rule = { max: 30, windowS: 600, blockS: 600 };
 const mapping = z.record(z.string().trim().min(1).max(80), z.object({ field: z.string().refine((f) => !!FIELD.get(f)?.device, "A device cannot send this reading"), unit: z.string().trim().max(20).optional() }).refine((m) => !m.unit || factorOf(m.field, m.unit) !== null, "That unit does not fit this reading")).refine((m) => Object.keys(m).length <= 100, "Too many codes");
 const input = z.object({ name: z.string().trim().min(2).max(60), kind: z.enum(["MONITOR", "VENTILATOR", "OTHER"]), keepMinutes: z.union([z.literal(1), z.literal(5), z.literal(15), z.literal(30), z.literal(60)]).default(15), mapping: mapping.default({}) });
 
@@ -87,18 +84,11 @@ export default async function icuDeviceRoutes(app: FastifyInstance, { db }: { db
 
   // ── what the gateway sends to ──
   await app.register(async (own) => {
-    for (const type of ["application/hl7-v2", "application/hl7-v2+er7", "x-application/hl7-v2+er7"]) own.addContentTypeParser(type, { parseAs: "string", bodyLimit: 256 * 1024 }, (_req, body, done) => done(null, body));
+    takesText(own, 256 * 1024, HL7_TYPES);
     const json = z.object({ messageId: z.string().max(100).optional(), bed: z.string().max(40).optional(), patientNo: z.string().max(40).optional(), readings: z.array(z.object({ code: z.string().min(1).max(80), value: z.union([z.number(), z.string().max(40)]), unit: z.string().max(20).default(""), at: z.string().datetime({ offset: true }) })).min(1).max(500) });
     own.post("/webhooks/icu-readings", { bodyLimit: 256 * 1024, config: { care: "open" } }, async (req, reply: FastifyReply) => {
       reply.header("cache-control", "no-store");
-      const key = /^Device ([0-9a-f-]{36})\.([\w-]{20,100})$/i.exec(req.headers.authorization ?? ""), tenantId = z.string().uuid().safeParse(key?.[1]).data?.toLowerCase();
-      const tenant = tenantId ? await db.tenant.findUnique({ where: { id: tenantId }, select: { status: true } }) : null;
-      const d = tenantId && tenant && tenant.status !== "CLOSED" ? await withTenant(db, tenantId, (tx) => tx.icuDevice.findUnique({ where: { tenantId_keyHash: { tenantId, keyHash: hashToken(key![2]!) } } })) : null;
-      if (!d || d.endedAt) { await limit(db, throttleKey("icu-key", req.ip), WRONG_KEYS); throw httpError(401, "This key is not known or has ended"); }
-      await limit(db, throttleKey("icu-device", d.id), PER_DEVICE, "Too many messages");
-      const maint = (await platformFlags(db)).get("maintenance_mode");
-      if (maint?.enabled) throw httpError(503, "Maintenance. Send this again later.", { code: "MAINTENANCE" });
-      if (!(await moduleOn(db, d.tenantId, "icu"))) throw httpError(403, "The intensive care module is not switched on for this hospital", { code: "DISABLED" });
+      const d = await deviceAtDoor(db, req, { kind: "icu", feature: "icu", off: "The intensive care module is not switched on for this hospital", find: (tx, tenantId, keyHash) => tx.icuDevice.findUnique({ where: { tenantId_keyHash: { tenantId, keyHash } } }) });
       const hl7 = typeof req.body === "string";
       let oru: Oru | null = null, m: Incoming;
       const say = (status: number, code: "AA" | "AE" | "AR", words: string) => reply.code(status).header("content-type", "application/hl7-v2; charset=utf-8").send(ackFor(oru, code, words));

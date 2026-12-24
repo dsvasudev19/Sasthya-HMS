@@ -22,12 +22,18 @@ export const drName = (n: string) => `Dr ${n.replace(/^Dr\.?\s+/i, '')}`
 
 /** Everything on screen that shows a result, an alert or a count of either. */
 export const refreshLab = (qc: ReturnType<typeof useQueryClient>) => {
-  for (const k of ['lab-orders', 'lab-stats', 'lab-alerts', 'lab-history', 'consult', 'patient-history', 'inbox', 'task-suggestions', 'invoices', 'collections']) void qc.invalidateQueries({ queryKey: [k] })
+  for (const k of ['lab-orders', 'lab-stats', 'lab-alerts', 'lab-history', 'lab-bench', 'lab-machines', 'consult', 'patient-history', 'inbox', 'task-suggestions', 'invoices', 'collections']) void qc.invalidateQueries({ queryKey: [k] })
 }
 
 const num = (v: string | number | null | undefined) => (v === null || v === undefined || v === '' ? null : Number(v))
 /** The mark a number would get, by the limits copied onto the order. The server marks it again when it is saved. */
 export const flagOf = (value: number, i: LabLimits) => labFlagFor(value, { refLow: num(i.refLow), refHigh: num(i.refHigh), critLow: num(i.critLow), critHigh: num(i.critHigh) })
+
+/** How far a number moved from the last one, in per cent of the last. Null where there is nothing to compare. */
+export const moved = (now: string, last?: { value: string | null; numeric: boolean; unit: string | null }, unit?: string | null) => {
+  const a = Number(last?.value), b = Number(now)
+  return !last?.numeric || (last.unit ?? '') !== (unit ?? '') || now.trim() === '' || !Number.isFinite(b) || !a ? null : Math.round(((b - a) / Math.abs(a)) * 100)
+}
 
 const span = (ms: number) => { const m = Math.max(0, Math.round(ms / 60_000)), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 1 ? 'less than a minute' : m < 60 ? `${m} min` : h < 24 ? `${h} h${m % 60 && h < 6 ? ` ${m % 60} min` : ''}` : `${d} day${d === 1 ? '' : 's'}` }
 /** Where the order stands against the time its slowest test is meant to take, counted from when the sample was taken. */
