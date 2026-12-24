@@ -48,6 +48,27 @@ export async function allocateFefo(tx: TenantTx, o: { branchId: string; medicine
   return picks;
 }
 
+/**
+ * Takes what was handed over during an internet cut out of the very batches it came from. The goods have left, so a count that says there were fewer is what is
+ * wrong: the batch is corrected by the difference, written in the ledger, and reported for somebody to look at the shelf.
+ */
+export async function takeAsSold(tx: TenantTx, o: { tenantId: string; branchId: string; by: string; no: string; medicine: { id: string; name: string; strength: string | null; pricePaise: number }; batches: { batchId: string; qty: number }[] }) {
+  const picks: Pick[] = [], shortages: { medicineId: string; medicine: string; batchId: string; batchNo: string; short: number }[] = [];
+  const rows = await tx.$queryRaw<{ id: string; batch_no: string; qty_on_hand: number; cost_paise: number | null }[]>`
+    SELECT id, batch_no, qty_on_hand, cost_paise FROM hms.stock_batches WHERE branch_id = ${o.branchId}::uuid AND medicine_id = ${o.medicine.id}::uuid AND id = ANY(${o.batches.map((b) => b.batchId)}::uuid[]) ORDER BY expiry_date, received_at FOR UPDATE`;
+  if (rows.length !== new Set(o.batches.map((b) => b.batchId)).size) throw httpError(409, `The batch of ${o.medicine.name} is not in this branch's stock`, { code: "BATCH_UNKNOWN", medicineId: o.medicine.id });
+  for (const b of rows) {
+    const qty = o.batches.filter((x) => x.batchId === b.id).reduce((n, x) => n + x.qty, 0), short = Math.max(0, qty - b.qty_on_hand);
+    await tx.$executeRaw`UPDATE hms.stock_batches SET qty_on_hand = qty_on_hand - ${qty - short} WHERE id = ${b.id}::uuid`;
+    if (short > 0) {
+      await tx.stockMovement.create({ data: { tenantId: o.tenantId, branchId: o.branchId, medicineId: o.medicine.id, batchId: b.id, type: "ADJUSTMENT", qty: short, refType: "offline", note: `${o.no}: ${short} more handed over in an internet cut than the count said`, createdBy: o.by } });
+      shortages.push({ medicineId: o.medicine.id, medicine: [o.medicine.name, o.medicine.strength].filter(Boolean).join(" "), batchId: b.id, batchNo: b.batch_no, short });
+    }
+    picks.push({ medicineId: o.medicine.id, batchId: b.id, qty, unitPaise: o.medicine.pricePaise, costPaise: b.cost_paise });
+  }
+  return { picks, shortages };
+}
+
 /** Adds stock to a batch (creating it if new) and writes the ledger row. */
 export async function receiveBatch(
   tx: TenantTx,

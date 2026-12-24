@@ -304,6 +304,9 @@ model Tenant {
   labControlTargets      LabControlTarget[]
   labControlResults      LabControlResult[]
   labQcNotes             LabQcNote[]
+  offlineComputers OfflineComputer[]
+  offlinePeople    OfflinePerson[]
+  offlineEntries   OfflineEntry[]
 
   @@map("tenants")
   @@schema("platform")
@@ -489,6 +492,7 @@ model Patient {
   abhaSessions        AbdmAbhaSession[]
   whatsappConsents    WhatsappConsent[]
   documentLinks       DocumentLink[]
+  offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -557,6 +561,8 @@ model Appointment {
   calledAt       DateTime?         @map("called_at") @db.Timestamptz(3)
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  // On the slip that was printed during an internet cut.
+  provisionalNo  String?           @map("provisional_no")
 
   tenant       Tenant            @relation(fields: [tenantId], references: [id])
   usage        BenefitUsage?
@@ -569,11 +575,13 @@ model Appointment {
   doctor       Identity?         @relation(fields: [doctorId], references: [id])
   branch       Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
   packageUses  PackageUse[]
+  offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
   @@index([tenantId, branchId, scheduledAt])
   @@index([tenantId, doctorId, scheduledAt])
   @@index([tenantId, patientId, scheduledAt])
+  @@index([tenantId, provisionalNo])
   @@map("appointments")
   @@schema("hms")
 }
@@ -869,6 +877,9 @@ model Invoice {
   agreedPaise        Int           @default(0) @map("agreed_paise") // of the discount: a health card or a package, not decided at the desk
   voidedBy           String?       @map("voided_by") @db.Uuid
   voidReason         String?       @map("void_reason")
+  // On the paper given during an internet cut, and when the sale or visit really was. The bill itself was made when the connection came back.
+  provisionalNo      String?       @map("provisional_no")
+  occurredAt         DateTime?     @map("occurred_at") @db.Timestamptz(3)
 
   tenant           Tenant              @relation(fields: [tenantId], references: [id])
   branch           Branch              @relation(fields: [tenantId, branchId], references: [tenantId, id])
@@ -896,6 +907,7 @@ model Invoice {
   ambulanceTrips   AmbulanceTrip[]
   imagingOrders    ImagingOrder[]
   payerShareMoves  PayerShareMove[]
+  offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceNo])
@@ -903,6 +915,7 @@ model Invoice {
   @@index([tenantId, branchId, createdAt])
   @@index([tenantId, patientId])
   @@index([appointmentId])
+  @@index([tenantId, provisionalNo])
   @@map("invoices")
   @@schema("hms")
 }
@@ -1398,6 +1411,7 @@ model Dispense {
   lines        DispenseLine[]
   returns      SaleReturn[]
   overrides    SafetyOverride[]
+  offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceId])
@@ -2266,6 +2280,8 @@ model Branch {
   labMachineResults   LabMachineResult[]
   labControls         LabControl[]
   labQcNotes          LabQcNote[]
+  offlineComputers OfflineComputer[]
+  offlineEntries   OfflineEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -8227,5 +8243,96 @@ model LabQcNote {
   @@unique([tenantId, id])
   @@index([tenantId, branchId, writtenAt])
   @@map("lab_qc_notes")
+  @@schema("hms")
+}
+
+/// A computer kept ready for an internet cut (docs/OFFLINE.md). Its key can hand in sealed records and nothing else.
+model OfflineComputer {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  code          String // the middle of its provisional numbers, never given out twice
+  label         String
+  keyHash       String    @map("key_hash")
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastContactAt DateTime? @map("last_contact_at") @db.Timestamptz(3)
+  waiting       Int       @default(0)
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz(3)
+  endedBy       String?   @map("ended_by") @db.Uuid
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  branch  Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  people  OfflinePerson[]
+  entries OfflineEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@unique([tenantId, keyHash])
+  @@map("offline_computers")
+  @@schema("hms")
+}
+
+/// One person on one such computer, with the key that seals what is stored there for them.
+model OfflinePerson {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  computerId   String    @map("computer_id") @db.Uuid
+  identityId   String    @map("identity_id") @db.Uuid
+  sealedKey    String    @map("sealed_key")
+  sessionId    String?   @map("session_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastFilledAt DateTime? @map("last_filled_at") @db.Timestamptz(3)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  computer OfflineComputer @relation(fields: [tenantId, computerId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, computerId, identityId])
+  @@map("offline_people")
+  @@schema("hms")
+}
+
+/// Everything entered in a cut, as it was entered, and what became of it.
+model OfflineEntry {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  clientId      String    @map("client_id") @db.Uuid
+  computerId    String    @map("computer_id") @db.Uuid
+  branchId      String    @map("branch_id") @db.Uuid
+  actorId       String    @map("actor_id") @db.Uuid
+  kind          String // ARRIVAL, VITALS, SALE
+  localNo       String    @map("local_no")
+  capturedAt    DateTime  @map("captured_at") @db.Timestamptz(3)
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  payload       Json
+  fingerprint   String
+  status        String // DONE, LOOK (done, somebody has to look), HELD (nothing made yet), DISMISSED
+  reason        String?
+  message       String?
+  detail        Json?
+  choices       Json?
+  patientId     String?   @map("patient_id") @db.Uuid
+  appointmentId String?   @map("appointment_id") @db.Uuid
+  invoiceId     String?   @map("invoice_id") @db.Uuid
+  dispenseId    String?   @map("dispense_id") @db.Uuid
+  settledBy     String?   @map("settled_by") @db.Uuid
+  settledAt     DateTime? @map("settled_at") @db.Timestamptz(3)
+  settledNote   String?   @map("settled_note")
+
+  tenant      Tenant          @relation(fields: [tenantId], references: [id])
+  computer    OfflineComputer @relation(fields: [tenantId, computerId], references: [tenantId, id])
+  branch      Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient     Patient?        @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  appointment Appointment?    @relation(fields: [tenantId, appointmentId], references: [tenantId, id])
+  invoice     Invoice?        @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  dispense    Dispense?       @relation(fields: [tenantId, dispenseId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, clientId])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, localNo])
+  @@index([tenantId, patientId])
+  @@map("offline_entries")
   @@schema("hms")
 }

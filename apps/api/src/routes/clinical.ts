@@ -12,27 +12,11 @@ import { noteView } from "../patients";
 import { IN_ORDER, runningMedicines } from "../safety";
 import { once } from "../idempotency";
 import { httpError, prefixOf } from "../util";
-import { amendNote, assertPressure, readNote, saveDraft, signNote } from "../visitNote";
+import { assertEditable, ensureConsultation, loadAppointment, saveVitals } from "../vitals";
+import { amendNote, readNote, saveDraft, signNote } from "../visitNote";
 
 const idParam = z.object({ id: z.string().uuid() });
 
-async function loadAppointment(tx: TenantTx, id: string, branchIds: string[]) {
-  const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: true, doctor: { select: { id: true, fullName: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } } } });
-  if (!a) throw httpError(404, "Appointment not found");
-  return a;
-}
-
-/** The consultation can be edited while the patient is checked in or in the room, and until it is completed. */
-function assertEditable(status: string, completedAt: Date | null | undefined) {
-  if (!["CHECKED_IN", "IN_PROGRESS"].includes(status)) throw httpError(409, "The patient must be checked in");
-  if (completedAt) throw httpError(409, "This consultation is already completed");
-}
-
-async function ensureConsultation(tx: TenantTx, tenantId: string, a: { id: string; patientId: string; status: string }, doctorId?: string) {
-  const existing = await tx.consultation.findUnique({ where: { tenantId_appointmentId: { tenantId, appointmentId: a.id } } });
-  if (existing) return existing;
-  return tx.consultation.create({ data: { tenantId, appointmentId: a.id, patientId: a.patientId, doctorId } });
-}
 
 export default async function clinicalRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   app.get("/appointments/:id/consultation", { preHandler: staffGuard("clinical:read") }, async (req) => {
@@ -78,20 +62,7 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
       const find = (cid: string) => readNote(tx, cid);
-      return onceFromPhone(tx, req, "VISIT_VITALS", { recordedAt: at }, async () => {
-        const taken = recordedAt(at) ?? new Date();
-        await holdVisit(tx, id);
-        const appt = await loadAppointment(tx, id, req.access!.branchIds);
-        await ensureConsultation(tx, tenantId, appt);
-        const c = await tx.consultation.findUniqueOrThrow({ where: { tenantId_appointmentId: { tenantId, appointmentId: id } } });
-        assertEditable(appt.status, c.completedAt);
-        const older = at && c.vitalsAt && c.vitalsAt > taken;
-        const clash = older ? Object.keys(vitals).filter((k) => (c.vitals as Record<string, unknown> | null)?.[k] !== undefined && (c.vitals as Record<string, unknown>)[k] !== vitals[k as keyof typeof vitals]) : [];
-        if (clash.length && !replaceNewer) throw httpError(409, "Newer vitals were saved for this visit while your phone was offline. Yours were not saved over them.", { code: "NEWER_READINGS", saved: c.vitals, savedAt: c.vitalsAt, yours: vitals, yoursAt: taken });
-        const u = await tx.consultation.update({ where: { id: c.id }, data: { vitals: { ...((c.vitals as object | null) ?? {}), ...vitals }, vitalsAt: older && !replaceNewer ? c.vitalsAt : taken, vitalsBy: staff(req).sub } });
-        assertPressure(u.vitals);
-        return readNote(tx, c.id);
-      }, find);
+      return onceFromPhone(tx, req, "VISIT_VITALS", { recordedAt: at }, () => saveVitals(tx, { tenantId, visitId: id, branchIds: req.access!.branchIds, vitals, at, replaceNewer, by: staff(req).sub }), find);
     });
   });
 

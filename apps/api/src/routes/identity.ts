@@ -166,13 +166,13 @@ export default async function identityRoutes(app: FastifyInstance, d: AuthDeps) 
   });
   app.delete("/auth/sessions/:id", { preHandler: accountGuard, config: { care: "open" } }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const r = await endSessions(db, { id, identityId: me(req).sub }, "signed_out");
+    const r = await endSessions(db, { id, identityId: me(req).sub }, "ended_by_person");
     if (r.count === 0) throw httpError(404, "That sign-in has already ended");
     return { ended: 1 };
   });
   app.post("/auth/sessions/end", { preHandler: accountGuard, config: { care: "open" } }, async (req) => {
     const { others } = z.object({ others: z.boolean().default(true) }).parse(req.body ?? {});
-    const r = await endSessions(db, { identityId: me(req).sub, ...(others ? { exceptId: me(req).sid } : {}) }, "signed_out");
+    const r = await endSessions(db, { identityId: me(req).sub, ...(others ? { exceptId: me(req).sid } : {}) }, "ended_by_person");
     logEvent({ level: "SECURITY", source: "auth", message: others ? "Signed out everywhere else" : "Signed out everywhere", identityId: me(req).sub, tenantId: tidOf(req), ip: req.ip });
     return { ended: r.count };
   });

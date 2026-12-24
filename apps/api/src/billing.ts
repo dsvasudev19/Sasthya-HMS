@@ -46,12 +46,18 @@ export interface NewInvoice {
   discountApprovedBy?: string;
   /** The counter shift whose drawer the money goes into. */
   shiftId?: string;
+  /** Made after an internet cut: the number on the paper the customer got, and when it was. The money counts towards that day while it is open. */
+  provisional?: Provisional;
   note?: string;
   createdBy?: string;
   /** One payment (amount defaults to the whole total) or several, for a split tender. */
   payment?: { method: Method; amountPaise?: number; reference?: string };
   payments?: { method: Method; amountPaise: number; reference?: string }[];
 }
+
+/** What a bill keeps of the paper that was given during an internet cut (offlineEntries.ts). */
+export interface Provisional { no: string; at: Date }
+const dayOf = (at: Date) => new Date(new Date(at.getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10));
 
 /** Creates an invoice with a gap-free number and optionally takes payment in the same transaction. */
 export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
@@ -81,6 +87,8 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
       taxPaise: doc.taxPaise,
       note: inv.note,
       createdBy: inv.createdBy,
+      provisionalNo: inv.provisional?.no,
+      occurredAt: inv.provisional?.at,
       agreedPaise: Math.min(discount, inv.agreedPaise ?? 0),
       discountReason: discount > 0 ? inv.discountReason!.trim() : null,
       discountApprovedBy: discount > 0 ? inv.discountApprovedBy : null,
@@ -93,12 +101,13 @@ export async function createInvoice(tx: TenantTx, inv: NewInvoice) {
     const pays = inv.payments ?? (inv.payment ? [{ ...inv.payment, amountPaise: inv.payment.amountPaise ?? total }] : []);
     const sum = pays.reduce((a, p) => a + p.amountPaise, 0);
     if (sum > total) throw httpError(400, "Payments add up to more than the total");
-    for (const p of pays) await recordPayment(tx, inv.tenantId, created.id, { method: p.method, amountPaise: p.amountPaise, reference: p.reference, receivedBy: inv.createdBy, shiftId: inv.shiftId });
+    for (const p of pays) await recordPayment(tx, inv.tenantId, created.id, { method: p.method, amountPaise: p.amountPaise, reference: p.reference, receivedBy: inv.createdBy, shiftId: inv.shiftId, takenAt: inv.provisional?.at });
   }
   return { ...(await tx.invoice.findUniqueOrThrow({ where: { id: created.id }, include: invoiceInclude })), taxWarnings: doc.warnings };
 }
 
 export interface NewPayment {
+  /** When it was taken, if that was earlier than now. The database moves it on to the next open day when that day is closed (post_on_open_day). */ takenAt?: Date;
   amountPaise: number; method: Method; reference?: string; receivedBy?: string; externalId?: string; shiftId?: string;
   /** An insurer or a company paid: the patient gets no receipt for it. */ fromPayer?: boolean;
   /** This money is a deposit being used: it was counted on the day the deposit was received, so it is not money of today. */
@@ -127,7 +136,7 @@ export async function recordPayment(tx: TenantTx, tenantId: string, invoiceId: s
   if (at.patientId && !p.fromPayer) await sendReceipt(tx, { tenantId, invoiceId, by: p.receivedBy });
   return tx.payment.create({
     data: {
-      tenantId, invoiceId, branchId: at.branchId, amountPaise: p.amountPaise, receivedBy: p.receivedBy, externalId: p.externalId, shiftId: p.shiftId,
+      tenantId, invoiceId, branchId: at.branchId, amountPaise: p.amountPaise, receivedBy: p.receivedBy, externalId: p.externalId, shiftId: p.shiftId, ...(p.takenAt ? { businessDate: dayOf(p.takenAt) } : {}),
       ...(p.fromAdvance ? { kind: "ADVANCE", method: "ADVANCE" as const, reference: p.fromAdvance.receiptNo } : { method: p.method, reference: p.reference, chequeStatus: p.method === "CHEQUE" ? "PENDING" : undefined }),
     },
   });
@@ -309,6 +318,7 @@ export async function createPatientAdvance(
     receivedBy?: string;
     /** Id from the payment gateway, for online money kept as a deposit. */
     externalId?: string;
+    takenAt?: Date;
   }
 ) {
   await lockPatientMoney(tx, adv.tenantId, adv.patientId);
@@ -332,6 +342,7 @@ export async function createPatientAdvance(
       receivedBy: adv.receivedBy,
       externalId: adv.externalId,
       chequeStatus: adv.method === "CHEQUE" ? "PENDING" : undefined,
+      ...(adv.takenAt ? { businessDate: dayOf(adv.takenAt) } : {}),
     },
     include: {
       patient: { select: { id: true, fullName: true, patientNo: true, phone: true } },

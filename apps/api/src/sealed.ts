@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 /** What a sealed value is for. Each purpose has its own key, so a value sealed for one can never be opened as another. */
-export type SealPurpose = "mfa-secret" | "abdm-client-secret" | "payroll-account" | "pacs-secret" | "abdm-link-token" | "abdm-transfer-key" | "abdm-record" | "abdm-profile" | "abdm-session";
+export type SealPurpose = "mfa-secret" | "abdm-client-secret" | "payroll-account" | "pacs-secret" | "abdm-link-token" | "abdm-transfer-key" | "abdm-record" | "abdm-profile" | "abdm-session" | "offline-store";
 
 const key = (appSecret: string, purpose: SealPurpose) => createHash("sha256").update(`${purpose}:${appSecret}`).digest();
 
