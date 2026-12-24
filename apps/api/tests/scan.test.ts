@@ -1,3 +1,4 @@
+import { dayRange, todayIst } from "../src/guards";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { slipCode } from "../src/codes";
@@ -15,7 +16,9 @@ const call = async (token: string, method: "GET" | "POST", url: string, payload?
 };
 const scan = (token: string, code: string, extra: object = {}) => call(token, "POST", "/scan", { code, ...extra });
 const newPatient = async (name: string, phone = newPhone()) => (await call(rec, "POST", "/patients", { fullName: name, phone })).body as { id: string; patientNo: string; phone: string };
-const book = async (patientId: string, at = HOUR) => (await call(rec, "POST", "/appointments", { patientId, scheduledAt: new Date(Date.now() + at).toISOString() })).body as { id: string; tokenNo: number };
+/** Later today, even when this runs in the last hour of the day. */
+const later = (at: number) => { const now = Date.now(), left = dayRange(todayIst()).to.getTime() - now - 1000; return new Date(now + Math.min(at, (left * at) / (2 * HOUR))).toISOString(); };
+const book = async (patientId: string, at = HOUR) => (await call(rec, "POST", "/appointments", { patientId, scheduledAt: later(at) })).body as { id: string; tokenNo: number };
 
 before(async () => {
   app = await makeApp();
