@@ -13,7 +13,7 @@ import { Button, Field, inputCls, Modal } from './ui'
 interface Item { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity?: number; qty?: number }
 type Ev =
   | { type: 'VISIT'; at: string; id: string; completed: boolean; channel: 'IN_PERSON' | 'TELE'; branch: string; doctor: string | null; complaints: string | null; diagnosis: string | null; advice: string | null; vitals: Record<string, number> | null; followUpOn: string | null; rxNo: string | null; items: Item[] }
-  | { type: 'LAB'; at: string; id: string; orderNo: string; status: string; items: { testName: string; result: string | null; unit: string | null; refRange: string | null; flag: string | null }[] }
+  | { type: 'LAB'; at: string; id: string; orderNo: string; status: string; version: number; amendments: { version: number; at: string; reason: string; changes: { testName: string; from: string; to: string }[] }[]; items: { testName: string; result: string | null; unit: string | null; refRange: string | null; flag: string | null }[] }
   | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] }
   | ({ type: 'DOCUMENT'; at: string } & DocRow)
 interface History {
@@ -142,8 +142,9 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             )
             if (e.type === 'LAB') return (
               <li key={`l${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
-                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold ring-1 ring-line">{e.status.toLowerCase()}</span></div>
-                <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'pending'} {i.unit ?? ''}</span></li>)}</ul>
+                <div className="flex items-center gap-2 text-sm"><FlaskConical size={15} className="text-sky-700" /><b>{fmtDate(e.at)}</b><span className="text-xs text-muted">Lab {e.orderNo}</span><span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold ring-1 ring-line">{e.status !== 'RELEASED' && e.items.some((i) => i.result !== null) ? 'provisional, not verified' : e.version > 1 ? `amended, version ${e.version}` : e.status.toLowerCase()}</span></div>
+                <ul className="mt-2 space-y-0.5 text-xs">{e.items.map((i, k) => <li key={k} className="flex justify-between gap-3"><span>{i.testName}</span><span className={i.flag ? FLAG_CLS[i.flag] : 'text-muted'}>{i.result ?? 'pending'} {i.unit ?? ''}{i.result !== null && !i.flag && <span className="ml-1 text-muted">(not auto-flagged)</span>}</span></li>)}</ul>
+                {e.amendments.map((a) => <p key={a.version} className="mt-2 text-xs text-red-700">Version {a.version}, {fmtDate(a.at)}: {a.changes.map((c) => `${c.testName} was ${c.from}, corrected to ${c.to}`).join('; ')}. Reason: {a.reason}</p>)}
               </li>
             )
             if (e.type === 'DISPENSE') return (

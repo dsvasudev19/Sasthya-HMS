@@ -149,15 +149,21 @@ export interface RxItem {
   quantity: number
   available?: number | null
 }
-export interface LabItem {
+export type LabFlag = 'NORMAL' | 'LOW' | 'HIGH' | 'CRITICAL_LOW' | 'CRITICAL_HIGH'
+export interface LabLimits { refLow: string | null; refHigh: string | null; critLow: string | null; critHigh: string | null }
+export interface LabItem extends LabLimits {
   id: string
+  /** The history entry the value came from; 0 when nothing has been entered. Sent back with a change, so nobody overwrites a value they have not seen. */
+  revision: number
+  rangeLabel: string | null
+  resultedBy: string | null
   testName: string
   unit: string | null
   refRange: string | null
   pricePaise: number
   resultText: string | null
   resultValue: string | null
-  flag: 'NORMAL' | 'LOW' | 'HIGH' | 'CRITICAL_LOW' | 'CRITICAL_HIGH' | null
+  flag: LabFlag | null
   notes: string | null
   method?: string | null
   sampleBarcode?: string | null
@@ -176,8 +182,26 @@ export interface LabOrder {
   patient: { id: string; fullName: string; patientNo: string; phone: string | null; dateOfBirth: string | null; gender: string | null }
   invoice: { id: string; invoiceNo: string; status: InvoiceStatus; totalPaise: number; paidPaise: number } | null
   items: LabItem[]
+  /** 0 until released; more than 1 means the report was amended. */
+  reportVersion: number
+  verification: LabVerification | null
+  versions: { version: number; reason: string | null; verification: LabVerification; issuedAt: string }[]
+  cancelReason: string | null
 }
-export interface LabTest {
+export type LabVerification = 'SECOND_PERSON' | 'SAME_PERSON' | 'AMENDER' | 'NOT_RECORDED'
+export interface LabRange extends LabLimits { id: string; sex: 'MALE' | 'FEMALE' | 'OTHER' | null; ageUnit: 'DAYS' | 'MONTHS' | 'YEARS'; ageFrom: number | null; ageTo: number | null }
+export interface LabSettings { allowSameVerifier: boolean; criticalEscalateMinutes: number; verifiers: { id: string; name: string | null }[] }
+interface LabSeen { value: string | null; flag: LabFlag | null; reason: string | null; kind: string; at: string }
+export interface LabAlert {
+  id: string; kind: 'CRITICAL' | 'CHANGED'; status: 'OPEN' | 'ACKNOWLEDGED' | 'SUPERSEDED'; raisedAt: string; raisedByName: string | null
+  mine: boolean; escalated: boolean; escalateMinutes: number; noDoctor: boolean; withdrawn: boolean
+  patient: { id: string; fullName: string; patientNo: string }; order: { id: string; orderNo: string; status: LabOrder['status'] }; branchName: string
+  testName: string; value: string | null; flag: LabFlag | null; refRange: string | null; reason: string | null; previous: LabSeen | null; current: LabSeen | null
+  doctorName: string | null; admissionDoctorName: string | null
+  acknowledged: { at: string; byName: string | null; via: 'SCREEN' | 'PHONE'; action: string; informedName: string | null; informedAt: string | null } | null
+  supersededAt: string | null; canAcknowledge: boolean; canRecordCall: boolean
+}
+export interface LabTest extends LabLimits {
   id: string
   code: string
   name: string
@@ -186,10 +210,7 @@ export interface LabTest {
   method?: string | null
   pricePaise: number
   unit: string | null
-  refLow: string | null
-  refHigh: string | null
-  critLow?: string | null
-  critHigh?: string | null
+  ranges: LabRange[]
   turnaroundHours?: number | null
   active?: boolean
 }

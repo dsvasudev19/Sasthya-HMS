@@ -4,6 +4,7 @@ import { ArrowLeft, CheckCheck, FileText, HeartPulse, LogOut, Plus, Printer, Rep
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
+import LabAlerts from '../../components/LabAlerts'
 import PatientRecord from '../../components/PatientRecord'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
@@ -150,6 +151,7 @@ export default function AdmissionDetail() {
         {open && can('ipd:write') && <><Button variant="ghost" onClick={() => setMode('transfer')}><Repeat2 size={15} /> Move bed</Button><Button onClick={() => setMode('discharge')}><LogOut size={15} /> Discharge</Button></>}
         {!open && <><Button variant="ghost" onClick={() => openFile(`/ipd/admissions/${a.id}/summary.pdf`)}><FileText size={15} /> Discharge summary</Button>{a.invoiceId && <Link to="/billing" className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold text-brand-700 ring-1 ring-line"><Printer size={15} /> Bill</Link>}</>}
       </div>
+      {can('lab:read') && <LabAlerts patientId={a.patient.id} />}
       <div className="flex gap-1 border-b border-line">{([['care', 'Care'], ['record', 'Full medical record']] as const).map(([k, l]) => <button key={k} onClick={() => setTab(k)} className={clsx('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium', tab === k ? 'border-brand-600 text-brand-700' : 'border-transparent text-muted hover:text-ink')}>{l}</button>)}</div>
       {tab === 'record' ? <PatientRecord patientId={a.patient.id} /> : (
         <div className="grid gap-5 lg:grid-cols-[1fr_20rem]">

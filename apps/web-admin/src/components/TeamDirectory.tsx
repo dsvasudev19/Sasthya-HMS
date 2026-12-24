@@ -233,7 +233,7 @@ export default function TeamDirectory() {
 
       <div className="flex flex-wrap items-center gap-1.5 pt-1">
         <span className="mr-1 text-xs font-semibold text-muted">Role filter:</span>
-        {['ALL', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'LAB_TECH', 'ADMIN', 'OWNER'].map((rf) => (
+        {['ALL', 'DOCTOR', 'NURSE', 'RECEPTIONIST', 'PHARMACIST', 'PATHOLOGIST', 'LAB_TECH', 'ADMIN', 'OWNER'].map((rf) => (
           <button
             key={rf}
             onClick={() => setRoleFilter(rf)}
