@@ -29,6 +29,11 @@ export const MOVES: Record<Action, Partial<Record<ClaimStatus, ClaimStatus[]>>> 
   close: { DRAFT: ["CLOSED"], PREAUTH_PENDING: ["CLOSED"], PREAUTH_QUERY: ["CLOSED"], PREAUTH_APPROVED: ["CLOSED"], PREAUTH_REJECTED: ["CLOSED"], ENHANCEMENT_PENDING: ["CLOSED"], ENHANCEMENT_QUERY: ["CLOSED"], SUBMITTED: ["CLOSED"], QUERY: ["CLOSED"], REJECTED: ["CLOSED"] },
 };
 export const nextActions = (status: string): Action[] => ACTIONS.filter((a) => MOVES[a][status as ClaimStatus]);
+/** How each step reads on the claim's timeline. */
+export const DONE: Record<Action, string> = {
+  approve_preauth: "Pre-authorisation approved", reject_preauth: "Pre-authorisation refused", retry_preauth: "Pre-authorisation asked again", enhance: "More was asked for", query: "Insurer raised a query", respond: "Query answered", to_reimbursement: "Changed to reimbursement", submit: "Claim sent", approve: "Claim approved", reject: "Claim rejected",
+  settle: "Money received", finish_short: "Insurer will pay no more", resubmit: "Claim sent again", appeal: "Appeal filed", appeal_allow: "Appeal allowed", appeal_refuse: "Appeal refused", close: "Claim closed",
+};
 export const words = (s: string) => s.toLowerCase().replace(/_/g, " ");
 
 type Claim = Awaited<ReturnType<typeof lockClaim>>;

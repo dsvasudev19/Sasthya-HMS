@@ -3,7 +3,7 @@ import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, hasPermission, inScope } from "../authz";
 import {
-  ACTIONS, addDeductions, checkPolicy, checklistOf, contestable, dayOf, decideDeduction, estimate, lockClaim, missingPapers, MOVES, nextActions, nextClaimNo, policyRoom, policyState, receivable, recoverDeductions,
+  ACTIONS, DONE, addDeductions, checkPolicy, checklistOf, contestable, dayOf, decideDeduction, estimate, lockClaim, missingPapers, MOVES, nextActions, nextClaimNo, policyRoom, policyState, receivable, recoverDeductions,
   settleClaim, stageOf, stillDue, today, undecided, words, type ChecklistItem, type ClaimStatus, type Stage,
 } from "../claims";
 import { cleanRef, CLAIM_OVER, lockInvoice, rupees } from "../credits";
@@ -233,7 +233,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
       if (!c) throw httpError(404, "Claim not found");
       const room = c.policy ? await policyRoom(tx, c.policy, { except: c.id }) : null;
       const finalBill = c.invoice ?? (c.admission?.invoiceId ? await tx.invoice.findUnique({ where: { id: c.admission.invoiceId }, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, createdAt: true, lines: { select: { description: true, amountPaise: true } } } }) : null);
-      return { c, room, finalBill, contestablePaise: await contestable(tx, id) };
+      return { c, room, allRoom: c.policy ? await policyRoom(tx, c.policy) : null, finalBill, contestablePaise: await contestable(tx, id) };
     });
     const { c } = r;
     const who = await names([c.createdBy, c.overrideBy, c.admission?.doctorId, ...c.events.map((e) => e.byId), ...c.queries.flatMap((q) => [q.raisedBy, q.answeredBy]), ...c.documents.map((d) => d.addedBy), ...c.deductions.map((d) => d.decidedBy), ...c.settlements.map((s) => s.byId), ...c.appeals.map((a) => a.filedBy)]);
@@ -243,7 +243,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     return {
       ...view({ ...row, admission, deductions, queries: queries.filter((q) => !q.answeredAt) } as Row), patient, payer: { ...payer, checklist: checklistOf(payer) }, branch, createdByName: who(c.createdBy), overrideByName: who(c.overrideBy),
       admission: admission ? { id: admission.id, admissionNo: admission.admissionNo, status: admission.status, admittedAt: admission.admittedAt, dischargedAt: admission.dischargedAt, doctor: who(admission.doctorId), reason: admission.reason, room: admission.stays.map((s) => `${s.wardName}, bed ${s.bedCode}`).join(" → "), roomRatePaise: roomRate } : null,
-      policy: policy ? { ...policy, state: policyState(policy, c.serviceDate), room: r.room } : null, invoice: r.finalBill, contestablePaise: r.contestablePaise,
+      policy: policy ? { ...policy, state: policyState(policy, c.serviceDate), room: r.allRoom } : null, invoice: r.finalBill, contestablePaise: r.contestablePaise,
       estimate: policy ? estimate(policy, (r.finalBill?.totalPaise ?? 0) || c.preauthRequestedPaise, r.room?.leftPaise ?? null) : null,
       roomOverLimit: !!policy?.roomRentLimitPaise && roomRate > policy.roomRentLimitPaise ? { ratePaise: roomRate, limitPaise: policy.roomRentLimitPaise } : null,
       checklist: checklistOf(payer).map((i) => ({ ...i, done: have.has(i.key) })),
@@ -441,7 +441,7 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
         }
       }
       const updated = await tx.claim.update({ where: { id }, data: { ...data, status: to } }).catch((e) => dup(e, "A claim is already open for that invoice"));
-      await tx.claimEvent.create({ data: { tenantId, claimId: id, status: to, amountPaise: amount ?? null, note: [words(i.action), note].filter(Boolean).join(": "), byId: by } });
+      await tx.claimEvent.create({ data: { tenantId, claimId: id, status: to, amountPaise: amount ?? null, note: [DONE[i.action], note, ...(i.reasons ?? []).map((r) => `${rupees(r.amountPaise)} not paid, ${r.reason}`)].filter(Boolean).join(": ").slice(0, 1000), byId: by } });
       return view(updated);
     });
   });
