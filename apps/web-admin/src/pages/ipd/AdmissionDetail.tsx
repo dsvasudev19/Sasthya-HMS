@@ -16,6 +16,7 @@ import { api, openFile } from '../../lib/api'
 import { ageText, fmtDate, fmtTime, rupees } from '../../lib/format'
 import type { PatientRow } from '../../lib/types'
 import NewClaim from '../insurance/NewClaim'
+import OnStay from '../modules/OnStay'
 import AccountPanel, { FinalBillModal } from './Account'
 import { dayNo, dr, dueText, DUE_TONE, how, inWords, LEVEL, minutesFrom, post, refreshStay, ScoreBox, vitalsLine, when, type Adm } from './care'
 import Discharge, { outcomeName } from './Discharge'
@@ -84,6 +85,7 @@ function Stay({ a }: { a: Adm }) {
         <Problem error={pdf.error} />
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface px-4 py-3 md:grid-cols-4"><Fact label="Bed">{a.bed ? `${a.bed.ward}, ${a.bed.code}` : 'None'}</Fact><Fact label="Doctor">{dr(a.doctorName)}</Fact><Fact label="Admitted">{fmtDate(a.admittedAt)}, {fmtTime(a.admittedAt)}</Fact>{open ? <Fact label="Expected to leave">{a.expectedDischargeOn ? fmtDate(a.expectedDischargeOn) : 'Not set'}</Fact> : <Fact label="Left">{a.dischargedAt ? `${fmtDate(a.dischargedAt)}, ${fmtTime(a.dischargedAt)}` : '-'}</Fact>}</dl>
         <AllergyLine className="text-sm" status={a.patient.allergyStatus} allergies={a.patient.allergies} />
+        <OnStay admissionId={a.id} patient={a.patient} open={open} />
         {open && w?.alert && <AlertBar a={a} alert={w.alert} points={latest?.score?.points} />}
         {clinical && obs.error && !obs.data && <Problem error={obs.error} retry={() => void obs.refetch()} />}
         {can('lab:read') && <LabAlerts patientId={a.patient.id} />}

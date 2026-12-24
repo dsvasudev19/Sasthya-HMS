@@ -13,6 +13,7 @@ import { inUse } from "../patients";
 import { openLabOrders } from "../lab";
 import { wardInbox } from "../wardInbox";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
+import { moduleInbox } from "../moduleInbox";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -177,6 +178,7 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
         const late = await tx.claimQuery.count({ where: { answeredAt: null, dueOn: { lt: new Date(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)) }, claim: { branchId: { in: ids } } } });
         if (late) alerts.push({ key: "claim-queries", severity: "warning", title: `${late} insurer quer${late > 1 ? "ies are" : "y is"} past the reply date`, detail: "A claim can be closed by the insurer if it is not answered.", href: "/insurance?stage=queries", count: late });
       }
+      alerts.push(...(await moduleInbox(tx, req)));
       const overdue = await tx.task.count({ where: { status: "OPEN", assignedTo: me, dueAt: { lt: new Date() } } });
       if (overdue) alerts.push({ key: "tasks-overdue", severity: "warning", title: `${overdue} overdue task${overdue > 1 ? "s" : ""}`, detail: "Assigned to you and past their due time.", href: "/tasks", count: overdue });
       const todo = await tx.task.count({ where: { status: "OPEN", assignedTo: me } });

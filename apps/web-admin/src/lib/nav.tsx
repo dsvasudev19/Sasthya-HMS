@@ -1,10 +1,10 @@
-import { BarChart3, BedDouble, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, FileText, FlaskConical, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ScanLine, Scissors, Settings as SettingsIcon, Shield, Siren, Star, Tv, UserCog, Users, Video } from 'lucide-react'
+import { Ambulance, BarChart3, BedDouble, Building2, CalendarCheck, CheckSquare, ClipboardList, Download, Droplet, FileText, FlaskConical, Gauge, Inbox, Landmark, LayoutGrid, Lock, MessageCircle, Package, Pill, Receipt, ReceiptIndianRupee, ScanLine, Scissors, Settings as SettingsIcon, Shield, Siren, Star, Tv, UserCog, Users, UtensilsCrossed, Video, WalletCards } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useAuth } from '../auth'
 import { listedAs } from './access'
 import { viewsFor } from './workspace'
 
-export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean }
+export interface Page { to: string; label: string; icon: ReactNode; feature?: string; /** Other words people look for it by. */ words?: string; /** Reached from the person's own menu and by searching, not from the side. */ aside?: boolean; /** Only for a hospital with more than one branch. */ group?: boolean; /** In no plan (OPTIONAL_FEATURES): never offered where it is off. */ optional?: boolean }
 /** What a pharmacy on its own uses outside its own workspace. */
 export const PHARMACY_PAGES = ['/staff', '/settings', '/security']
 /** Every page of the app, once. The menu and the search box are both made from this list, so a page cannot be in one and missing from the other. */
@@ -23,8 +23,13 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/ipd', label: 'Inpatients', icon: <BedDouble size={18} />, feature: 'ipd', words: 'ipd wards beds admission discharge' },
     { to: '/theatre', label: 'Operation theatre', icon: <Scissors size={18} />, feature: 'ot', words: 'ot surgery operation' },
     { to: '/lab', label: 'Laboratory', icon: <FlaskConical size={18} />, feature: 'lab', words: 'tests samples results reports' },
+    { to: '/blood', label: 'Blood bank', icon: <Droplet size={18} />, feature: 'blood_bank', optional: true, words: 'transfusion donors cross-match bags' },
     { to: '/pharmacy', label: 'Pharmacy', icon: <Pill size={18} />, feature: 'pharmacy', words: 'medicines stock counter' },
     { to: '/documents', label: 'Documents', icon: <FileText size={18} />, feature: 'documents', words: 'files scans papers' },
+  ] },
+  { title: 'Hospital services', items: [
+    { to: '/diet', label: 'Diet', icon: <UtensilsCrossed size={18} />, feature: 'diet', optional: true, words: 'kitchen meals food nil by mouth nbm' },
+    { to: '/ambulance', label: 'Ambulance', icon: <Ambulance size={18} />, feature: 'ambulance', optional: true, words: 'vehicle driver trip call' },
   ] },
   { title: 'Money', items: [
     { to: '/billing', label: 'Billing', icon: <Receipt size={18} />, words: 'bills invoices payments collections refund day close' },
@@ -37,12 +42,14 @@ const GROUPS: { title: string; items: Page[] }[] = [
     { to: '/reports', label: 'Reports', icon: <BarChart3 size={18} />, feature: 'reports', words: 'analytics figures' },
     { to: '/exports', label: 'Exports', icon: <Download size={18} />, feature: 'reports', words: 'download spreadsheet excel gst' },
     { to: '/staff', label: 'Staff', icon: <UserCog size={18} />, words: 'people team access roles sign-ins roster attendance leave shifts payouts' },
+    { to: '/payroll', label: 'Payroll', icon: <WalletCards size={18} />, feature: 'payroll', optional: true, words: 'salary wages pf esi tds' },
     { to: '/messages', label: 'Messages', icon: <MessageCircle size={18} />, feature: 'messaging', words: 'sms texts reminders' },
     { to: '/feedback', label: 'Feedback', icon: <Star size={18} />, feature: 'feedback', words: 'ratings' },
     { to: '/queue-display', label: 'Waiting-room screens', icon: <Tv size={18} />, words: 'tv queue token display' },
     { to: '/organization', label: 'Branches', icon: <Building2 size={18} />, words: 'organization compare branches side by side', group: true },
     { to: '/audit', label: 'Audit trail', icon: <Shield size={18} />, words: 'log history who' },
     { to: '/settings', label: 'Settings', icon: <SettingsIcon size={18} />, words: 'hospital profile logo doctors hours price list gst branches licence safety plan subscription' },
+    { to: '/payslips', label: 'My payslips', icon: <ReceiptIndianRupee size={18} />, feature: 'payroll', optional: true, words: 'salary slip', aside: true },
     { to: '/security', label: 'My sign-in', icon: <Lock size={18} />, words: 'password security two-step devices sessions', aside: true },
   ] },
 ]

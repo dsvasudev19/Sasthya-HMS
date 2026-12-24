@@ -85,6 +85,10 @@ import { videoService } from "./tele";
 import { configureSyslog, noteError, registerRequestLogging } from "./syslog";
 import patientAppRoutes from "./routes/patientApp";
 import staffRoutes from "./routes/staff";
+import ambulanceRoutes from "./routes/ambulance";
+import bloodRoutes from "./routes/blood";
+import dietRoutes from "./routes/diet";
+import payrollRoutes from "./routes/payroll";
 
 export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmGateway | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: { gupshup?: string; webhook?: string }; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
@@ -216,5 +220,10 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(teleRoutes, { db });
   await app.register(patientClinicalRoutes, { db, store });
   await app.register(patientFamilyRoutes, { db, secret: opts.jwtSecret });
+  // Optional modules, each off until Swasthya switches it on for a hospital.
+  await app.register(bloodRoutes, { db });
+  await app.register(dietRoutes, { db });
+  await app.register(ambulanceRoutes, { db });
+  await app.register(payrollRoutes, { db, secret: opts.jwtSecret });
   return app;
 }

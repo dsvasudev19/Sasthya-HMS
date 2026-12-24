@@ -13,6 +13,7 @@ import { Button, PageHeader, rowCls, RowMenu, SearchBox, Table, toast, Toolbar, 
 import { api } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
 import { dr, post } from '../ipd/care'
+import { OnTheWay } from '../modules/Ambulance'
 import { ArrivalModal, IdentifyModal, TriageModal, useUnknown } from './Arrival'
 import { cameHow, isOpen, LEVEL, LevelTile, readingsLine, refreshEr, STATUS, type Board, type OnBoard, type Visit } from './er'
 import { AdmitFromEr, LeaveModal, StartModal, type Leaving } from './Leave'
@@ -87,6 +88,7 @@ export default function Emergency() {
       <PageHeader title="Emergency" sub="Sickest first. The board renews itself every 10 seconds.">
         {w && <><Button variant="ghost" disabled={unknown.isPending} onClick={() => unknown.mutate(key, { onSuccess: () => setKey(crypto.randomUUID()) })}><HelpCircle size={16} /> {unknown.isPending ? 'Adding…' : 'Unknown patient'}</Button><Button onClick={() => setArriving(true)}><Plus size={16} /> New arrival</Button></>}
       </PageHeader>
+      <OnTheWay />
       <div className="mb-4"><Tabs value={view} onChange={(k) => setParams(k === 'now' ? {} : { view: k })} tabs={[{ key: 'now', label: 'Here now', count: b?.visits.length }, { key: 'earlier', label: 'Earlier visits' }]} /></div>
       {view === 'earlier' ? <Earlier /> : !b ? <Load q={q} what="The emergency board" /> : (
         <div className="space-y-6">

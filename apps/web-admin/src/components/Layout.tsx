@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { BookOpen, Building2, HeartPulse, KeyRound, Lock, LogOut, Menu, Search, Type } from 'lucide-react'
+import { BookOpen, Building2, HeartPulse, KeyRound, Lock, LogOut, Menu, ReceiptIndianRupee, Search, Type } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router-dom'
@@ -72,7 +72,7 @@ export function BranchSwitcher({ className }: { className?: string }) {
 const itemCls = 'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm outline-none hover:bg-surface focus-visible:bg-surface'
 /** The person who is signed in, and what is about them rather than about the hospital: their sign-in, how the screen looks, locking and leaving. */
 export function PersonMenu() {
-  const { me, logout, lock } = useAuth(), ask = useAsk(), unsure = useOrphans()
+  const { me, logout, lock, hasFeature, isReadOnly } = useAuth(), ask = useAsk(), unsure = useOrphans()
   // A payment that got no answer can only be settled by the person who sent it, on this screen.
   const signOut = async () => { if (unsure.length === 0 || (await ask({ title: 'Sign out now?', body: 'Something you saved was not confirmed yet. Settle it first with the notice at the top of the page, or check the bill after you sign in again.', yes: 'Sign out', danger: true })) !== null) { moneyUser(''); await logout() } }
   const [open, setOpen] = useState(false)
@@ -93,6 +93,7 @@ export function PersonMenu() {
           <div className="px-3 pb-2 pt-1.5"><p className="truncate text-sm font-semibold">{me?.user.name}</p><p className="truncate text-xs text-muted">{roles}</p>{me?.user.signInAs && <p className="truncate text-xs text-muted">Signs in as {me.user.signInAs}</p>}</div>
           <div className="border-t border-line pt-1">
             <Link role="menuitem" to="/security" onClick={close} className={itemCls}><KeyRound size={17} className="text-muted" />My sign-in and password</Link>
+            {(hasFeature('payroll') || isReadOnly('payroll')) && <Link role="menuitem" to="/payslips" onClick={close} className={itemCls}><ReceiptIndianRupee size={17} className="text-muted" />My payslips</Link>}
             <ThemeItem className={itemCls} />
             <button type="button" role="menuitemcheckbox" aria-checked={large} onClick={() => setLarge(!large)} className={itemCls}><Type size={17} className="text-muted" /><span className="flex-1">Larger text</span><span className="text-xs text-muted">{large ? 'On' : 'Off'}</span></button>
           </div>

@@ -6,6 +6,7 @@ import { useAuth } from '../../auth'
 import { Button, RowMenu } from '../../components/ui'
 import { rupees } from '../../lib/format'
 import { KINDS, risk, useBed, type Bed, type InBed, type Ward } from './wards'
+import { NbmOnBed, useNbm } from '../modules/OnStay'
 import { dayNo, dr, dueText, ScoreBox, unansweredFor, when } from './care'
 
 /** The patients to look at first, whatever ward they are in. Nothing is drawn when nobody stands out. */
@@ -33,7 +34,7 @@ export function Watchlist({ wards }: { wards: Ward[] }) {
 
 const Line = ({ tone, icon, children }: { tone: 'late' | 'due' | 'calm'; icon: ReactNode; children: ReactNode }) => <span className={clsx('flex items-center gap-1.5 text-xs', tone === 'late' ? 'font-semibold text-red-700' : tone === 'due' ? 'font-medium text-amber-800' : 'text-muted')}>{icon}<span className="truncate">{children}</span></span>
 
-function Patient({ b, a }: { b: Bed; a: InBed }) {
+function Patient({ b, a, nbm }: { b: Bed; a: InBed; nbm: ReturnType<ReturnType<typeof useNbm>> }) {
   const c = a.care, over = a.expectedDischargeOn && a.expectedDischargeOn.slice(0, 10) < new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)
   return (
     <Link to={`/ipd/${a.id}`} className={clsx('flex min-h-36 flex-col gap-1 rounded-2xl bg-white p-3.5 text-sm outline-none ring-1 transition hover:shadow-md focus-visible:ring-4 focus-visible:ring-brand-200', c?.alert ? (c.alert.level === 4 || c.alert.overdue ? 'ring-2 ring-red-600' : 'ring-2 ring-amber-500') : 'ring-line')}>
@@ -41,6 +42,7 @@ function Patient({ b, a }: { b: Bed; a: InBed }) {
       <span className="-mt-1 truncate text-[15px] font-semibold">{a.patientName}</span>
       <span className="truncate text-xs text-muted">Day {dayNo(a.admittedAt)} · {dr(a.doctorName)}</span>
       <span className="mt-auto space-y-1 pt-1">
+        <NbmOnBed row={nbm} />
         {a.allergies.length > 0 && <Line tone="late" icon={<AlertTriangle size={13} className="shrink-0" />}>Allergic: {a.allergies.join(', ')}</Line>}
         {c && c.due.state !== 'OK' && <Line tone={c.due.state === 'LATE' ? 'late' : 'due'} icon={<HeartPulse size={13} className="shrink-0" />}>{dueText(c.due)}</Line>}
         {c && c.dosesLate + c.dosesDue > 0 && <Line tone={c.dosesLate ? 'late' : 'due'} icon={<Pill size={13} className="shrink-0" />}>{c.dosesLate ? `${c.dosesLate} ${c.dosesLate === 1 ? 'dose' : 'doses'} late` : `${c.dosesDue} ${c.dosesDue === 1 ? 'dose' : 'doses'} due`}{c.dosesLate && c.dosesDue ? `, ${c.dosesDue} due` : ''}</Line>}
@@ -65,12 +67,12 @@ function EmptyBed({ b, onAdmit }: { b: Bed; onAdmit?: () => void }) {
 }
 
 export function WardBeds({ w, onAdmit, onEdit }: { w: Ward; onAdmit?: (b: Bed) => void; onEdit?: () => void }) {
-  const beds = w.beds.filter((b) => b.active), taken = beds.filter((b) => b.status === 'OCCUPIED').length, free = beds.filter((b) => b.status === 'AVAILABLE').length
+  const nbm = useNbm(), beds = w.beds.filter((b) => b.active), taken = beds.filter((b) => b.status === 'OCCUPIED').length, free = beds.filter((b) => b.status === 'AVAILABLE').length
   return (
     <section aria-label={w.name}>
       <div className="mb-2 flex flex-wrap items-center gap-x-3"><h2 className="font-semibold">{w.name}</h2><span className="text-sm text-muted">{taken} of {beds.length} taken, {free} free</span><span className="text-xs text-muted">{KINDS.find((k) => k[0] === w.kind)?.[1]}, {rupees(w.dailyRatePaise)} a day</span>{onEdit && <Button size="sm" variant="quiet" onClick={onEdit}>Edit ward</Button>}</div>
       {beds.length === 0 ? <p className="rounded-2xl bg-surface p-6 text-center text-sm text-muted">This ward has no beds yet.</p> : (
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))] gap-3">{beds.map((b) => <li key={b.id}>{b.admission ? <Patient b={b} a={b.admission} /> : <EmptyBed b={b} onAdmit={onAdmit && (() => onAdmit(b))} />}</li>)}</ul>)}
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))] gap-3">{beds.map((b) => <li key={b.id}>{b.admission ? <Patient b={b} a={b.admission} nbm={nbm(b.admission.id)} /> : <EmptyBed b={b} onAdmit={onAdmit && (() => onAdmit(b))} />}</li>)}</ul>)}
     </section>
   )
 }

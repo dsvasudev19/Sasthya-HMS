@@ -51,6 +51,13 @@ const Tasks = page(() => import('./pages/Tasks'))
 const VerifyRx = page(() => import('./pages/VerifyRx'))
 const Tele = page(() => import('./pages/Tele'))
 const Display = page(() => import('./pages/Display'))
+const Ambulance = page(() => import('./pages/modules/Ambulance'))
+const BloodBank = page(() => import('./pages/modules/blood/BloodBank'))
+const BloodRequest = page(() => import('./pages/modules/blood/Requests').then((m) => ({ default: m.RequestPage })))
+const Diet = page(() => import('./pages/modules/Diet'))
+const MyPayslips = page(() => import('./pages/modules/payroll/MyPayslips'))
+const Payroll = page(() => import('./pages/modules/payroll/Payroll'))
+const PayrollRun = page(() => import('./pages/modules/payroll/Run'))
 const WaitingScreens = page(() => import('./pages/WaitingScreens'))
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
@@ -114,6 +121,13 @@ export default function App() {
               <Route path="executive" element={<Executive />} />
               <Route path="ipd" element={<Ipd />} />
               <Route path="ipd/:id" element={<AdmissionDetail />} />
+              <Route path="blood" element={<BloodBank />} />
+              <Route path="blood/requests/:id" element={<BloodRequest />} />
+              <Route path="diet" element={<Diet />} />
+              <Route path="ambulance" element={<Ambulance />} />
+              <Route path="payroll" element={<Payroll />} />
+              <Route path="payroll/runs/:id" element={<PayrollRun />} />
+              <Route path="payslips" element={<MyPayslips />} />
               <Route path="organization" element={<Organization />} />
               <Route path="tasks" element={<Tasks />} />
               <Route path="audit" element={<Audit />} />

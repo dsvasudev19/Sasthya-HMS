@@ -12,7 +12,7 @@ export const caller = (app: App): Call => async (token, method, url, payload, ke
   const res = await app.inject({ method, url, headers: { ...auth(token), ...(key ? { "idempotency-key": key } : {}) }, payload: payload as object | undefined });
   return { status: res.statusCode, body: res.headers["content-type"]?.toString().includes("json") ? res.json() : res.rawPayload, headers: res.headers };
 };
-export const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+export const inDays = (n: number) => new Date(Date.now() + 19_800_000 + n * 86_400_000).toISOString().slice(0, 10);
 
 export async function hospital(name: string) {
   const app = await makeApp();

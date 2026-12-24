@@ -1,7 +1,7 @@
 import { subscriptionLines, type AgreedPrice, type CalendarMonth } from "./offers";
 
 export type PlanCode = "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED";
-export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "abdm";
+export type Feature = "cards" | "pharmacy" | "lab" | "messaging" | "multi_branch" | "documents" | "tele" | "tasks" | "reports" | "scan" | "imports" | "ipd" | "insurance" | "ot" | "emergency" | "workforce" | "feedback" | "abdm" | "blood_bank" | "diet" | "ambulance" | "payroll";
 
 /** Every switchable feature, for the operator's console. `group` only organises the list. */
 export const FEATURE_CATALOG: { key: Feature; label: string; description: string; group: "Clinical" | "Operations" | "Growth" }[] = [
@@ -23,9 +23,13 @@ export const FEATURE_CATALOG: { key: Feature; label: string; description: string
   { key: "feedback", label: "Patient feedback", description: "Satisfaction scores and comments after visits and discharge", group: "Growth" },
   { key: "abdm", label: "ABDM connection", description: "The hospital's registration with the national health record network. In no plan and not in a trial: switched on per hospital", group: "Clinical" },
   { key: "imports", label: "Spreadsheet import", description: "Bulk import of patients and medicines", group: "Operations" },
+  { key: "blood_bank", label: "Blood bank", description: "Blood stock, cross-match, issue and bedside checks; donors and testing for a licensed centre", group: "Clinical" },
+  { key: "diet", label: "Diet and kitchen", description: "Diet orders for inpatients, meal rounds and the kitchen list", group: "Clinical" },
+  { key: "ambulance", label: "Ambulance", description: "Vehicles, drivers, calls and patients on the way to emergency", group: "Operations" },
+  { key: "payroll", label: "Payroll", description: "Salaries, monthly payroll with two people, payslips and statutory figures", group: "Operations" },
 ];
 /** In no plan and not part of a trial. Swasthya switches each one on for the hospitals that want it, and nobody else sees it. */
-export const OPTIONAL_FEATURES: readonly Feature[] = ["abdm"];
+export const OPTIONAL_FEATURES: readonly Feature[] = ["abdm", "blood_bank", "diet", "ambulance", "payroll"];
 const COMMON: Feature[] = ["documents", "tele", "tasks", "reports", "scan", "imports", "feedback"];
 
 export interface Plan {
@@ -130,3 +134,4 @@ export function readOnlyReason(t: TenantPlanState, suspendedReason?: string | nu
 export * from "./gst";
 export * from "./gateway";
 export * from "./offers";
+export * from "./payroll";

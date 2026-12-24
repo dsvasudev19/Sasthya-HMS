@@ -3,6 +3,7 @@ export const PAGE_NEEDS: Record<string, string[]> = {
   '/': [], '/patients': ['patients:read'], '/patient-requests': ['patients:write'], '/checkin': ['appointments:write'], '/appointments': ['appointments:read'], '/billing': ['billing:read'], '/packages': ['billing:read'], '/insurance': ['insurance:read'],
   '/executive': ['executive:read'], '/reports': ['reports:read'], '/organization': ['team:manage'], '/tasks': [], '/queue-display': ['settings:write'],
   '/emergency': ['er:read'], '/ipd': ['ipd:read'], '/theatre': ['ot:read'], '/lab': ['lab:read'], '/pharmacy': ['pharmacy:read'], '/documents': ['documents:read'],
+  '/blood': ['blood:read'], '/diet': ['diet:read', 'diet:serve'], '/ambulance': ['ambulance:read'], '/payroll': ['payroll:read'], '/payslips': [],
   '/staff': [], '/feedback': ['feedback:read'], '/exports': ['exports:read'], '/security': [], '/audit': ['audit:read'],
   '/settings': ['team:manage', 'security:manage', 'branches:manage', 'doctors:manage', 'settings:write', 'clinical:safety', 'billing:close', 'abdm:read', 'patients:export'],
   '/messages': ['messages:read'], '/consultations': ['appointments:read'], '/cards': ['cards:read'], '/consult': ['clinical:read', 'vitals:write'],
@@ -17,9 +18,9 @@ export interface Who { can: (...p: string[]) => boolean; hasFeature: (f: string)
  * Whether a page belongs in somebody's menu, and how. A module the plan leaves out is an offer to the person who can change the plan and does not exist for anyone else;
  * one that still holds records stays open to everyone who worked in it.
  */
-export function listedAs(page: { to: string; feature?: string }, who: Who): 'open' | 'read-only' | 'upgrade' | null {
+export function listedAs(page: { to: string; feature?: string; optional?: boolean }, who: Who): 'open' | 'read-only' | 'upgrade' | null {
   if (!canOpen(page.to, who.can)) return null
   if (!page.feature || who.hasFeature(page.feature)) return 'open'
   if (who.isReadOnly(page.feature)) return 'read-only'
-  return who.can('subscription:manage') ? 'upgrade' : null
+  return !page.optional && who.can('subscription:manage') ? 'upgrade' : null
 }

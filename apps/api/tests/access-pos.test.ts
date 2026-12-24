@@ -12,7 +12,7 @@ const call = async (token: string, method: "GET" | "POST" | "PUT" | "PATCH" | "D
   const res = await app.inject({ method, url, headers: { ...auth(token), ...headers }, payload: payload as object | undefined });
   return { status: res.statusCode, body: res.json() };
 };
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + 19_800_000 + offset * 86_400_000).toISOString().slice(0, 10);
 
 before(async () => {
   app = await makeApp();

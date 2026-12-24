@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ALL_PERMISSIONS, PERMISSION_CATALOG, POLICY_ATTRIBUTES, can, deniedBy, expandPermissions, type Policy } from "@hms/auth";
+import { ALL_PERMISSIONS, DEFAULT_ROLES, PERMISSION_CATALOG, POLICY_ATTRIBUTES, can, deniedBy, expandPermissions, type Policy } from "@hms/auth";
 import { auditQuery, branchInput, branchPatch, overrideInput, policyInput, policySimulateInput, roleInput, rolePatch } from "@hms/contracts";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
@@ -19,14 +19,16 @@ const validPermission = (p: string) => p === "*" || ALL_PERMISSIONS.includes(p) 
 
 /** Roles, policies and branches: the pieces a hospital shapes its own access control from. */
 export default async function accessRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/permissions", { preHandler: staffGuard("team:manage") }, async () => ({ permissions: PERMISSION_CATALOG, attributes: POLICY_ATTRIBUTES }));
+  // What belongs to a module this hospital does not have is left out: a tick box that does nothing only raises questions.
+  app.get("/permissions", { preHandler: staffGuard("team:manage") }, async (req) => { const on: string[] = featuresOf(await tenantInfo(db, staff(req).tid)); return { permissions: PERMISSION_CATALOG.filter((p) => !p.feature || on.includes(p.feature)), attributes: POLICY_ATTRIBUTES }; });
 
   // ── roles ──
   app.get("/roles", { preHandler: staffGuard("team:manage") }, async (req) => {
     const tenantId = staff(req).tid;
     const roles = await db.tenantRole.findMany({ where: { tenantId }, orderBy: [{ isSystem: "desc" }, { name: "asc" }] });
     const counts = await db.tenantMembership.groupBy({ by: ["role"], where: { tenantId }, _count: { _all: true } });
-    return roles.map((r) => ({ id: r.id, key: r.key, name: r.name, description: r.description, isSystem: r.isSystem, customized: r.customized, permissions: r.permissions, members: counts.find((c) => c.role === r.key)?._count._all ?? 0 }));
+    const on: string[] = featuresOf(await tenantInfo(db, tenantId)), hidden = new Set(DEFAULT_ROLES.filter((d) => d.feature && !on.includes(d.feature)).map((d) => d.key));
+    return roles.filter((r) => !r.isSystem || !hidden.has(r.key) || counts.some((c) => c.role === r.key)).map((r) => ({ id: r.id, key: r.key, name: r.name, description: r.description, isSystem: r.isSystem, customized: r.customized, permissions: r.permissions, members: counts.find((c) => c.role === r.key)?._count._all ?? 0 }));
   });
 
   /** Nobody can build or edit a role that grants more than they hold themselves. */

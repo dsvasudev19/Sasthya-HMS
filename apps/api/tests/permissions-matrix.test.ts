@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { DEFAULT_ROLES, PERMISSION_CATALOG } from "@hms/auth";
+import { OPTIONAL_FEATURES } from "@hms/billing-core";
 import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, type Fixture } from "./helpers";
 
 /**
  * Who may call what. Every staff route is listed under what it needs ("a|b": either is enough, "a & b": both), and every permission says which of
  * the built-in roles have it. The test then calls every route as every role. A new route, or a role that gains or loses something, fails here until
  * the table says so.
- *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician
+ *   O organization admin, A admin, D doctor, N nurse, R reception, P pharmacist, C pharmacy cashier, H pathologist, L lab technician,
+ *   T accountant, I dietitian, K kitchen
  */
-const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH" };
-const EVERYONE = "OADNRPCHL";
+const ROLE: Record<string, string> = { O: "OWNER", A: "ADMIN", D: "DOCTOR", N: "NURSE", R: "RECEPTIONIST", P: "PHARMACIST", C: "CASHIER", H: "PATHOLOGIST", L: "LAB_TECH", T: "ACCOUNTANT", I: "DIETITIAN", K: "KITCHEN" };
+const EVERYONE = "OADNRPCHLTIK";
 const HAS: Record<string, string> = {
-  "patients:read": EVERYONE, "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
+  "patients:read": "OADNRPCHLI", "patients:write": "OAR", "patients:merge": "OA", "patients:export": "O",
   "appointments:read": "OADNR", "appointments:write": "OADR", "appointments:override_slot": "OA", "appointments:backdate": "OA",
   "clinical:read": "OADN", "clinical:write": "OAD", "clinical:safety": "OAD", "vitals:write": "OADN", "tele:conduct": "OAD", "doctors:manage": "OA",
   "documents:read": "OADNRHL", "documents:write": "OADNRL",
@@ -21,15 +23,17 @@ const HAS: Record<string, string> = {
   "pharmacy:read": "OADNPC", "pharmacy:write": "OAP", "pharmacy:pos": "OAPC", "pharmacy:purchase": "OAP", "pharmacy:returns": "OAPC", "pharmacy:transfer": "OAP", "pharmacy:reports": "OAP",
   "lab:read": "OADNRHL", "lab:order": "OAD", "lab:write": "OAL", "lab:verify": "OAH", "lab:catalogue": "OAH", "lab:policy": "O", "lab:release_override": "OA",
   "messages:read": "OAR", "messages:write": "OAR",
-  "ipd:read": "OADNR", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
+  "ipd:read": "OADNRI", "ipd:write": "OADNR", "ipd:medicines": "OADN", "ipd:discharge": "OAD", "ipd:manage": "OA", "er:read": "OADNR", "er:write": "OADNR", "er:treat": "OADN", "ot:read": "OADN", "ot:write": "OAD", "ot:manage": "OA",
   "insurance:read": "OAR", "insurance:write": "OAR", "insurance:manage": "OA", "insurance:writeoff": "OA", "packages:manage": "OA", "roster:read": "OA", "roster:manage": "OA", "payouts:read": "OA", "payouts:manage": "OA",
   "settings:write": "OA", "team:manage": "OA", "roles:manage": "O", "policies:manage": "O", "branches:manage": "OA", "branches:all": "OA", "security:manage": "O", "subscription:manage": "O",
   "abdm:read": "OA", "abdm:write": "OAD", "exports:read": "OA", "executive:read": "OA", "audit:read": "OA", "reports:read": "OA", "feedback:read": "OA", "tasks:manage": "OA",
+  "blood:read": "OADNHL", "blood:request": "OAD", "blood:bank": "OAHL", "blood:results": "OH", "blood:release": "OAH", "blood:transfuse": "OADN", "blood:manage": "OA",
+  "diet:read": "OADNI", "diet:write": "OADNI", "diet:serve": "OANIK", "ambulance:read": "OADNR", "ambulance:write": "OAR", "ambulance:manage": "OA", "payroll:read": "OT", "payroll:write": "OT", "payroll:approve": "O",
 };
 
 const ROUTES: Record<string, string> = {
   // What everyone on the staff does for themselves, whatever their role.
-  "signed-in": "GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace",
+  "signed-in": "GET /payroll/me, GET /payroll/me/:id/pdf, GET /me, GET /branches, GET /roster/me, GET /attendance/me, POST /attendance/punch, POST /leave, GET /leave, POST /leave/:id/cancel, GET /analytics/overview, GET /staff-directory, GET /tasks, POST /tasks, PATCH /tasks/:id, GET /inbox, GET /setup/status, GET /workspace",
   "patients:read": "GET /patients, GET /patients/:id, GET /patients/:id/duplicates, GET /announcements/active, GET /safety/terms, GET /patients/:id/allergies, POST /scan, GET /search, GET /patients/:id/card.pdf",
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, DELETE /patients/:id/app-access/own/:linkId, PATCH /patients/:id, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
@@ -60,7 +64,7 @@ const ROUTES: Record<string, string> = {
   "billing:read|billing:write|pharmacy:pos": "GET /settings/money",
   "billing:read|er:treat|ot:write|ipd:write": "GET /charge-items",
   "er:read": "GET /er/board, GET /er/visits, GET /er/visits/:id, GET /er/metrics",
-  "er:write": "POST /er/visits",
+  "er:write": "POST /ambulance/trips/:id/arrival, POST /er/visits",
   "er:write|er:treat": "PATCH /er/visits/:id, POST /er/visits/:id/act",
   "er:treat|billing:read": "GET /er/visits/:id/charges",
   "er:treat|billing:write": "POST /er/visits/:id/charges, PATCH /er/visits/:id/charges/:chargeId",
@@ -123,6 +127,29 @@ const ROUTES: Record<string, string> = {
   "exports:read": "GET /exports/reports, GET /exports/:report",
   "exports:read & billing:read": "GET /exports/gst-summary",
   "exports:read & branches:all": "GET /exports/schedules/list, POST /exports/schedules, DELETE /exports/schedules/:id, POST /exports/schedules/:id/run, GET /exports/runs, GET /exports/runs/:id/download",
+  // optional modules
+  "blood:read": "GET /blood/setup, GET /blood/summary, GET /blood/units, GET /blood/units/:id, GET /blood/requests, GET /blood/requests/:id, GET /blood/issues, GET /blood/issues/:id/slip.pdf, GET /blood/reactions",
+  "blood:manage": "PUT /blood/setup",
+  "blood:bank": "POST /blood/units, POST /blood/units/:id/discard, GET /blood/donors, POST /blood/donors, PATCH /blood/donors/:id, GET /blood/donors/:id, POST /blood/donors/:id/deferrals, POST /blood/donors/:id/donations, GET /blood/donations, POST /blood/donations/:id/components, POST /blood/requests/:id/grouping, POST /blood/requests/:id/crossmatch, POST /blood/requests/:id/issue, POST /blood/issues/:id/return, GET /blood/registers/:name",
+  "blood:release": "POST /blood/units/:id/release, POST /blood/reactions/:id/review",
+  "blood:results": "POST /blood/donations/:id/tests",
+  "blood:request": "POST /blood/requests, POST /blood/requests/:id/allow",
+  "blood:request|blood:bank": "POST /blood/requests/:id/cancel",
+  "blood:transfuse": "POST /blood/issues/:id/check, POST /blood/issues/:id/start, POST /blood/issues/:id/finish, POST /blood/issues/:id/reactions",
+  "diet:read|diet:serve": "GET /diet/setup",
+  "diet:write": "PUT /diet/meals, POST /diet/types, PATCH /diet/types/:id, POST /diet/admissions/:id/orders, POST /diet/orders/:id/stop, POST /diet/admissions/:id/notes",
+  "diet:read": "GET /diet/admissions/:id",
+  "diet:serve|diet:read": "GET /diet/round",
+  "diet:serve": "POST /diet/admissions/:id/servings",
+  "diet:read|ipd:read": "GET /diet/nbm",
+  "ambulance:read": "GET /ambulance/setup, GET /ambulance/trips, GET /ambulance/trips/:id",
+  "ambulance:manage": "POST /ambulance/vehicles, PATCH /ambulance/vehicles/:id, POST /ambulance/vehicles/:id/documents, POST /ambulance/drivers, PATCH /ambulance/drivers/:id, PUT /ambulance/charges",
+  "ambulance:write": "POST /ambulance/trips, PATCH /ambulance/trips/:id, POST /ambulance/trips/:id/assign, POST /ambulance/trips/:id/step, POST /ambulance/trips/:id/cancel, POST /ambulance/trips/:id/alert, POST /ambulance/trips/:id/bill, POST /ambulance/trips/:id/no-charge",
+  "ambulance:read|er:read": "GET /ambulance/incoming",
+  "payroll:read": "GET /payroll/rules, GET /payroll/people, GET /payroll/people/:id, GET /payroll/runs, GET /payroll/runs/:id, GET /payroll/runs/:id/statutory.csv, GET /payroll/runs/:id/register.csv, GET /payroll/slips/:id/pdf",
+  "payroll:write": "POST /payroll/rules, PUT /payroll/people/:id, POST /payroll/people/:id/salary, POST /payroll/runs, POST /payroll/people/:id/final, POST /payroll/runs/:id/recalculate, PUT /payroll/slips/:id/days, POST /payroll/slips/:id/lines, DELETE /payroll/slips/:id/lines/:lineId, POST /payroll/runs/:id/check, POST /payroll/runs/:id/lock, POST /payroll/runs/:id/cancel, GET /payroll/runs/:id/bank.csv",
+  "payroll:write|payroll:approve": "POST /payroll/runs/:id/send-back",
+  "payroll:approve": "POST /payroll/runs/:id/approve",
 };
 /** Not hospital staff work: signing in, the patient's own app, the operator's console, printed links and the payment gateway. Each checks its own caller. */
 const NOT_STAFF = /^(GET \/(health|ready)|(POST|DELETE) \/push-tokens|(GET|POST) \/(auth|public|patient|platform|webhooks|dl)\/.*|(PUT|PATCH|DELETE) \/(platform|patient|auth)\/.*|POST \/signup|POST \/abdm\/v0\.5\/.*)$/;
@@ -139,7 +166,7 @@ before(async () => {
   app = await makeApp();
   T = await makeTenant("matrix");
   await admin.tenant.update({ where: { id: T.tenantId }, data: { planCode: "UNLIMITED" } });
-  await admin.tenantFeatureOverride.create({ data: { tenantId: T.tenantId, feature: "abdm", enabled: true, setBy: T.doctor.id } }); // in no plan: switched on per hospital
+  await admin.tenantFeatureOverride.createMany({ data: OPTIONAL_FEATURES.map((feature) => ({ tenantId: T.tenantId, feature, enabled: true, setBy: T.doctor.id })) });
   for (const [letter, role] of Object.entries(ROLE)) tokens[letter] = await staffToken(app, (await addStaff(T, role, `Test ${role}`)).phone);
 });
 after(async () => { await cleanupTenant(T); await cleanupIdentities([phone]); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
