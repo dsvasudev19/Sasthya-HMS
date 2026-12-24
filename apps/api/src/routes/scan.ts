@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
+import { dueOn } from "../billing";
 import { hasPermission, inScope } from "../authz";
 import { featureGate } from "../gates";
 import { nextToken } from "../booking";
@@ -108,9 +109,9 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
       const inv = done.invoice;
       return {
         kind: "PATIENT", outcome: "DONE", tone: "success", title: patient.fullName, patient: who,
-        message: done.feeWaived ? "Checked in. Covered by the health card, nothing to collect." : inv && inv.totalPaise > inv.paidPaise ? `Checked in. Collect ${rupees(inv.totalPaise - inv.paidPaise)}.` : "Checked in.",
+        message: done.feeWaived ? "Checked in. Covered by the health card, nothing to collect." : inv && dueOn(inv) > 0 ? `Checked in. Collect ${rupees(dueOn(inv))}.` : "Checked in.",
         appointmentId: done.id,
-        facts: [{ label: "Token", value: `#${done.tokenNo}` }, { label: "Time", value: hm(done.scheduledAt) }, ...(target.doctor?.fullName ? [{ label: "Doctor", value: `Dr ${target.doctor.fullName.replace(/^Dr\.?\s+/i, "")}` }] : []), ...(inv ? [{ label: "Bill", value: done.feeWaived ? "Covered by card" : `${rupees(inv.totalPaise)}${inv.paidPaise >= inv.totalPaise ? " · paid" : " · due"}` }] : [])],
+        facts: [{ label: "Token", value: `#${done.tokenNo}` }, { label: "Time", value: hm(done.scheduledAt) }, ...(target.doctor?.fullName ? [{ label: "Doctor", value: `Dr ${target.doctor.fullName.replace(/^Dr\.?\s+/i, "")}` }] : []), ...(inv ? [{ label: "Bill", value: done.feeWaived ? "Covered by card" : `${rupees(inv.totalPaise)}${dueOn(inv) <= 0 ? " · paid" : " · due"}` }] : [])],
         open: undefined,
       };
     }
@@ -122,7 +123,7 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
     const done = await checkIn(tx, appt, { tenantPrefix: prefix, branch, createdBy: staff(req).sub });
     await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "appointment.walkin", entity: "appointment", entityId: appt.id, meta: { via: "scan" } } });
     const inv = done.invoice;
-    return { kind: "PATIENT", outcome: "DONE", tone: "success", title: patient.fullName, patient: who, message: done.feeWaived ? "Walk-in checked in. Covered by the health card." : inv ? `Walk-in checked in. Collect ${rupees(inv.totalPaise - inv.paidPaise)}.` : "Walk-in checked in.", appointmentId: done.id, facts: [{ label: "Token", value: `#${done.tokenNo}` }] };
+    return { kind: "PATIENT", outcome: "DONE", tone: "success", title: patient.fullName, patient: who, message: done.feeWaived ? "Walk-in checked in. Covered by the health card." : inv ? `Walk-in checked in. Collect ${rupees(dueOn(inv))}.` : "Walk-in checked in.", appointmentId: done.id, facts: [{ label: "Token", value: `#${done.tokenNo}` }] };
   }
 
   app.post("/scan", { config: { care: "normal" }, preHandler: staffGuard("patients:read") }, async (req): Promise<ScanResult> => {
@@ -167,11 +168,11 @@ export default async function scanRoutes(app: FastifyInstance, { db }: { db: Pri
         }
         case "INVOICE": {
           const i = await tx.invoice.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } } } });
-          const due = i.totalPaise - i.paidPaise;
+          const due = i.status === "REFUNDED" ? 0 : dueOn(i);
           return { kind: "INVOICE", outcome: "INFO", tone: due > 0 && i.status !== "VOID" ? "warning" : "info", title: `${i.invoiceNo}${i.patient ? ` · ${i.patient.fullName}` : ""}`, message: i.status === "VOID" ? "This bill was voided." : due > 0 ? `${rupees(due)} due. Opening it to take payment.` : "Paid in full.", patient: i.patient ? patientBrief(i.patient) : undefined, facts: [{ label: "Total", value: rupees(i.totalPaise) }, { label: "Status", value: i.status.toLowerCase() }], open: hasPermission(req, "billing:read") ? `/billing?invoice=${i.id}` : undefined };
         }
         case "PRESCRIPTION": {
-          const c = await tx.consultation.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, items: true, dispenses: { select: { id: true } } } });
+          const c = await tx.consultation.findFirstOrThrow({ where: { id: hit.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, items: true, dispenses: { where: { voidedAt: null }, select: { id: true } } } });
           const who = patientBrief(c.patient);
           if (!c.completedAt) return { kind: "PRESCRIPTION", outcome: "INFO", tone: "warning", title: c.rxNo ?? "Prescription", message: "This prescription is not signed yet.", patient: who };
           const dispensed = c.dispenses.length > 0;

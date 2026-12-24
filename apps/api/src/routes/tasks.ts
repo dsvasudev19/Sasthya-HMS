@@ -3,6 +3,7 @@ import { z } from "zod";
 import { taskInput, taskPatch } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { effectivePlan, readOnlyReason } from "@hms/billing-core";
+import { dueOn } from "../billing";
 import { hasPermission, inScope } from "../authz";
 import { featureGate, tenantInfo } from "../gates";
 import { staff, staffGuard } from "../guards";
@@ -31,7 +32,7 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
   }
   if (can("billing:read")) {
     const unpaid = await tx.invoice.findMany({ where: { branchId: { in: branchIds }, status: { in: ["UNPAID", "PARTIAL"] }, patientId: { not: null }, createdAt: { lt: new Date(now.getTime() - 3 * DAY) } }, include: { patient: { select: { id: true, fullName: true, phone: true } } }, orderBy: { totalPaise: "desc" }, take: 15 });
-    for (const i of unpaid) out.push({ key: `bill:${i.id}`, kind: "COLLECT", title: `Collect ${rupees(i.totalPaise - i.paidPaise)} from ${i.patient?.fullName ?? "customer"}`, detail: `Bill ${i.invoiceNo} has been open for ${Math.floor((now.getTime() - i.createdAt.getTime()) / DAY)} days.`, href: `/billing`, patientId: i.patientId ?? undefined, priority: i.totalPaise - i.paidPaise >= 500_000 ? "HIGH" : "NORMAL" });
+    for (const i of unpaid) out.push({ key: `bill:${i.id}`, kind: "COLLECT", title: `Collect ${rupees(dueOn(i))} from ${i.patient?.fullName ?? "customer"}`, detail: `Bill ${i.invoiceNo} has been open for ${Math.floor((now.getTime() - i.createdAt.getTime()) / DAY)} days.`, href: `/billing`, patientId: i.patientId ?? undefined, priority: dueOn(i) >= 500_000 ? "HIGH" : "NORMAL" });
   }
   if (can("lab:read")) {
     const critical = await findAlerts(tx, { AND: [labAlerts, { status: "OPEN", kind: "CRITICAL" }] }, 30);
@@ -153,8 +154,16 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
       const todo = await tx.task.count({ where: { status: "OPEN", assignedTo: me } });
       if (todo && !overdue) alerts.push({ key: "tasks-open", severity: "info", title: `${todo} open task${todo > 1 ? "s" : ""}`, detail: "Waiting for you.", href: "/tasks", count: todo });
       if (hasPermission(req, "billing:read")) {
-        const [o] = await tx.$queryRaw<{ n: bigint; due: bigint }[]>`SELECT count(*) AS n, COALESCE(sum(total_paise - paid_paise), 0) AS due FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL') AND created_at < now() - interval '7 days'`;
+        const [o] = await tx.$queryRaw<{ n: bigint; due: bigint }[]>`SELECT count(*) AS n, COALESCE(sum(total_paise - credited_paise - paid_paise), 0) AS due FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL') AND created_at < now() - interval '7 days'`;
         if (Number(o?.n)) alerts.push({ key: "bills-overdue", severity: "info", title: `${o!.n} bill${Number(o!.n) > 1 ? "s" : ""} unpaid for over a week`, detail: `${rupees(Number(o!.due))} outstanding.`, href: "/billing", count: Number(o!.n) });
+        const online = await tx.unmatchedPayment.aggregate({ where: { branchId: { in: ids }, status: "OPEN" }, _count: { _all: true }, _sum: { amountPaise: true } });
+        if (online._count._all) alerts.push({ key: "money-unmatched", severity: "warning", title: `${rupees(online._sum.amountPaise ?? 0)} received online without a bill to match`, detail: "Use it on a bill, keep it as a deposit, or send it back.", href: "/billing?tab=unmatched", count: online._count._all });
+        const stays = await tx.admission.count({ where: { branchId: { in: ids }, billStatus: "PENDING" } });
+        if (stays) alerts.push({ key: "stays-unbilled", severity: "warning", title: `${stays} discharged patient${stays > 1 ? "s" : ""} without a final bill`, detail: "Prepare the bill from the inpatient page.", href: "/ipd?view=bills", count: stays });
+      }
+      if (hasPermission(req, "billing:discount_approve")) {
+        const asks = await tx.discountApproval.count({ where: { branchId: { in: ids }, status: "PENDING", expiresAt: { gt: new Date() }, requestedBy: { not: me } } });
+        if (asks) alerts.push({ key: "discount-asks", severity: "critical", title: `${asks} discount${asks > 1 ? "s" : ""} waiting for your approval`, detail: "Someone is at the desk now.", href: "/billing?tab=discounts", count: asks });
       }
     });
     if (hasPermission(req, "subscription:manage") || hasPermission(req, "team:manage")) {

@@ -1,9 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { nextSeq, withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import { inScope } from "../authz";
 import { recordPayment } from "../billing";
 import { featureGate } from "../gates";
+import { once } from "../idempotency";
+import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
 import { httpError } from "../util";
 
@@ -133,13 +135,16 @@ export default async function insuranceRoutes(app: FastifyInstance, { db }: { db
     return { ...view(c), patient: c.patient, payer: c.payer, policy: c.policy, events: c.events.map((e) => ({ id: e.id, status: e.status, amountPaise: e.amountPaise, note: e.note, at: e.at, by: who.get(e.byId) ?? null })), next: (Object.keys(FLOW) as Action[]).filter((a) => FLOW[a].from.includes(c.status)) };
   });
 
-  app.post("/insurance/claims/:id/act", { ...write, config: { care: "continue" } }, async (req) => {
+  app.post("/insurance/claims/:id/act", { ...write, config: { care: "continue" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const i = z.object({ action: z.enum(Object.keys(FLOW) as [Action, ...Action[]]), amountPaise: paise.optional(), note: z.string().trim().max(500).optional(), invoiceId: z.string().uuid().optional(), closeShort: z.boolean().optional() }).parse(req.body);
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx: TenantTx) => {
-      const c = await tx.claim.findFirst({ where: { id, ...inScope(req) } });
-      if (!c) throw httpError(404, "Claim not found");
+    return once(db, req, reply, 200, async (tx) => {
+      const at = await tx.claim.findFirst({ where: { id, ...inScope(req) }, select: { patientId: true } });
+      if (!at) throw httpError(404, "Claim not found");
+      await lockPatientMoney(tx, tenantId, at.patientId);
+      await tx.$queryRaw`SELECT id FROM hms.claims WHERE id = ${id}::uuid FOR NO KEY UPDATE`; // two settlements of one claim take turns
+      const c = await tx.claim.findUniqueOrThrow({ where: { id } });
       const step = FLOW[i.action];
       if (!step.from.includes(c.status)) throw httpError(409, `A claim that is ${c.status.toLowerCase().replace(/_/g, " ")} cannot be moved that way`);
       const data: Record<string, unknown> = { status: step.to };

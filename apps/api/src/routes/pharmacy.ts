@@ -6,6 +6,8 @@ import { authorize, inScope } from "../authz";
 import { createInvoice } from "../billing";
 import { dispensingCare } from "../care";
 import { featureGate } from "../gates";
+import { once } from "../idempotency";
+import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
 import { addDays, allocateFefo, receiveBatch, startOfToday, stockTotals } from "../stock";
 import { allergyView, checkSale, prescriberReasons } from "../safety";
@@ -62,17 +64,16 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const tenantId = staff(req).tid;
     const expiry = day(input.expiryDate);
     if (expiry <= startOfToday()) throw httpError(400, "This batch is already expired");
-    const batch = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.medicine.findUnique({ where: { id: input.medicineId } }))) throw httpError(404, "Medicine not found");
       return receiveBatch(tx, { tenantId, branchId: req.access!.branchId, medicineId: input.medicineId, batchNo: input.batchNo, expiryDate: expiry, qty: input.qty, costPaise: input.costPaise, by: staff(req).sub });
     });
-    return reply.code(201).send(batch);
   });
 
   app.post("/pharmacy/adjustments", { config: { care: "continue" }, preHandler: staffGuard("pharmacy:write") }, async (req, reply) => {
     const input = adjustmentInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const result = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       const batch = await tx.stockBatch.findFirst({ where: { id: input.batchId, ...inScope(req) } });
       if (!batch) throw httpError(404, "Batch not found");
       authorize(req, "pharmacy:write", { quantity: Math.abs(input.qtyDelta) });
@@ -84,7 +85,6 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       });
       return tx.stockBatch.findUniqueOrThrow({ where: { id: batch.id } });
     });
-    return reply.code(201).send(result);
   });
 
   app.get("/pharmacy/alerts", { preHandler: staffGuard("pharmacy:read") }, async (req) =>
@@ -104,7 +104,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
   app.get("/pharmacy/prescriptions", { preHandler: staffGuard("pharmacy:read") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.consultation.findMany({
-        where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: {} }, appointment: inScope(req) },
+        where: { completedAt: { gte: addDays(new Date(), -3) }, items: { some: {} }, dispenses: { none: { voidedAt: null } }, appointment: inScope(req) },
         // The counter needs the medicines and the allergies, not the diagnosis or the notes.
         select: { id: true, rxNo: true, completedAt: true, items: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { fullName: true } } },
         orderBy: { completedAt: "asc" },
@@ -123,17 +123,18 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
     const { branchId, branchCode } = req.access!;
-    const out = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
+      await lockPatientMoney(tx, tenantId, input.patientId);
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
       if (input.consultationId) {
         const c = await tx.consultation.findFirst({ where: { id: input.consultationId, patientId: input.patientId } });
         if (!c) throw httpError(404, "Prescription not found for this patient");
         if (!c.completedAt) throw httpError(409, "The doctor has not signed this prescription yet");
-        if (await tx.dispense.findFirst({ where: { consultationId: c.id } })) throw httpError(409, "This prescription was already dispensed");
+        if (await tx.dispense.findFirst({ where: { consultationId: c.id, voidedAt: null } })) throw httpError(409, "This prescription was already dispensed");
       }
       const want = new Map<string, number>();
       for (const i of input.items) want.set(i.medicineId, (want.get(i.medicineId) ?? 0) + i.qty);
-      const meds = await tx.medicine.findMany({ where: { id: { in: [...want.keys()] }, active: true } });
+      const meds = await tx.medicine.findMany({ where: { id: { in: [...want.keys()] }, active: true }, orderBy: { id: "asc" } });
       if (meds.length !== want.size) throw httpError(404, "Medicine not found");
       const safety = await checkSale(tx, { patientId: input.patientId, consultationId: input.consultationId, medicines: meds, acknowledgements: input.acknowledgements });
       const picks = [];
@@ -149,7 +150,6 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       await safety.keep({ tenantId, dispenseId: dispense.id, by: staff(req).sub });
       return { dispenseId: dispense.id, invoice };
     });
-    return reply.code(201).send(out);
   });
 
   // ── stock transfer between branches ──
@@ -158,7 +158,7 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     const tenantId = staff(req).tid;
     const from = req.access!.branchId;
     if (input.toBranchId === from) throw httpError(400, "Choose a different branch to send stock to");
-    const out = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       const dest = await tx.branch.findFirst({ where: { id: input.toBranchId, active: true } });
       if (!dest) throw httpError(404, "Destination branch not found");
       const moved = [];
@@ -174,6 +174,5 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
       }
       return { to: dest.code, moved };
     });
-    return reply.code(201).send(out);
   });
 }

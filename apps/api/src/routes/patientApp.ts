@@ -5,6 +5,7 @@ import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import type { PaymentGateway } from "@hms/billing-core";
 import { assertBookable, doctorSlots, nextToken } from "../booking";
 import { listDoctors } from "../doctorList";
+import { dueOn, voidIfUnpaid } from "../billing";
 import { coverageFor } from "../cards";
 import { dayRange, patient, patientGuard, todayIst } from "../guards";
 import { amendmentsOf } from "../labReport";
@@ -147,6 +148,7 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
       const a = await tx.appointment.findFirst({ where: { id, patientId: link.patientId } });
       if (!a) throw httpError(404, "Appointment not found");
       if (a.status !== "SCHEDULED") throw httpError(409, "Only scheduled appointments can be cancelled");
+      await voidIfUnpaid(tx, { appointmentId: id, reason: "Cancelled by the patient" }); // a bill the desk made in advance; one that is paid stays for the desk to refund
       return tx.appointment.update({ where: { id }, data: { status: "CANCELLED" } });
     });
   });
@@ -157,18 +159,19 @@ export default async function patientAppRoutes(app: FastifyInstance, { db, gatew
     const { tenantId, id } = z.object({ tenantId: z.string().uuid(), id: z.string().uuid() }).parse(req.params);
     const link = await db.patientLink.findUnique({ where: { identityId_tenantId: { identityId: patient(req).sub, tenantId } }, include: { tenant: true } });
     if (!link) throw httpError(403, "Not allowed");
-    return withTenant(db, tenantId, async (tx) => {
+    const made = await withTenant(db, tenantId, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, patientId: link.patientId }, include: { patient: true } });
       if (!inv) throw httpError(404, "Bill not found");
-      const due = inv.totalPaise - inv.paidPaise;
+      const due = dueOn(inv);
       if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this bill");
       const pl = await gateway.createPaymentLink({
         amountPaise: due, reference: inv.id, description: `${link.tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName,
         customerPhone: inv.patient?.phone ? `+91${inv.patient.phone}` : undefined, notes: { tenantId, invoiceId: inv.id },
       });
       await tx.paymentLink.create({ data: { tenantId, invoiceId: inv.id, gatewayRef: pl.gatewayRef, url: pl.url, amountPaise: due } });
-      return reply.code(201).send({ url: pl.url, amountPaise: due });
+      return { url: pl.url, amountPaise: due };
     });
+    return reply.code(201).send(made); // only once the link is saved: a payment on it has to find it
   });
 
   // Bills and receipts across all of the patient's hospitals.

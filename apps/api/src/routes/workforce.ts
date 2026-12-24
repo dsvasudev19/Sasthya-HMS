@@ -6,6 +6,7 @@ import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
 import { doctorStatement } from "../payouts";
+import { once } from "../idempotency";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -161,14 +162,13 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     if (!s) throw httpError(404, "That doctor has no earnings in that month");
     return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
   });
-  app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req) => {
+  app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { reference } = z.object({ reference: z.string().trim().min(2).max(80) }).parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const p = await tx.doctorPayout.findUnique({ where: { id } });
-      if (!p) throw httpError(404, "Payout not found");
-      if (p.status === "PAID") throw httpError(409, "Already paid");
-      return tx.doctorPayout.update({ where: { id }, data: { status: "PAID", paidAt: new Date(), reference } });
+    return once(db, req, reply, 200, async (tx) => {
+      const done = await tx.doctorPayout.updateMany({ where: { id, status: { not: "PAID" } }, data: { status: "PAID", paidAt: new Date(), reference } });
+      if (done.count === 0) { if (await tx.doctorPayout.findUnique({ where: { id } })) throw httpError(409, "Already paid"); throw httpError(404, "Payout not found"); }
+      return tx.doctorPayout.findUniqueOrThrow({ where: { id } });
     });
   });
 }

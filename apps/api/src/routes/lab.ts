@@ -13,6 +13,7 @@ import { bandLabel, collectSample, createLabOrder, hasResult, limitsOf, lockOrde
 import { alertScope } from "../labAlerts";
 import { labReport } from "../labReport";
 import { reportReady } from "../notify";
+import { once } from "../idempotency";
 import { httpError, prefixOf } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -146,11 +147,10 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
     const input = walkInLabOrderInput.parse(req.body);
     const tenantId = staff(req).tid;
     const prefix = await prefixOf(db, tenantId);
-    const order = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
       return createLabOrder(tx, { tenantId, prefix, branch: { id: req.access!.branchId, code: req.access!.branchCode }, patientId: input.patientId, testIds: input.testIds, orderedBy: staff(req).sub, payment: input.payment, sampleBarcode: input.sampleBarcode, clinicalNotes: input.clinicalNotes });
     });
-    return reply.code(201).send(order);
   });
 
   /** Runs one step on one order, alone: the order is locked first, so what the step checks is still true when it writes. */
@@ -249,8 +249,9 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
       if (o.status === "COLLECTED" && (!reason || reason.length < 3)) throw httpError(400, "The sample has been taken. Say why the order is cancelled.", { code: "REASON_REQUIRED" });
       if (o.invoice && o.invoice.status !== "VOID") {
         // Checked and voided in one step: a payment taken at the desk at the same moment is not lost.
-        const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date() } });
-        if (voided.count === 0) throw httpError(409, "The bill has payments; ask the owner to handle the refund");
+        const voided = await tx.invoice.updateMany({ where: { id: o.invoice.id, paidPaise: 0 }, data: { status: "VOID", voidedAt: new Date(), voidedBy: staff(req).sub, voidReason: reason || "Lab order cancelled" } });
+        // A bill that was paid and then refunded in full is settled already.
+        if (voided.count === 0 && (await tx.invoice.count({ where: { id: o.invoice.id, status: "REFUNDED" } })) === 0) throw httpError(409, "This order has been paid for. Refund the bill first (owner or admin), then cancel the order.");
       }
       await audit(tx, req, "lab.cancel", "lab_order", o.id, { reason: reason || null, from: o.status });
       return tx.labOrder.update({ where: { id: o.id }, data: { status: "CANCELLED", cancelledAt: new Date(), cancelledBy: staff(req).sub, cancelReason: reason || null }, include: orderInclude });
