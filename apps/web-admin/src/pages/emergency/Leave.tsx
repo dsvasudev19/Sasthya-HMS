@@ -60,7 +60,7 @@ export function LeaveModal({ v, how, onClose }: { v: Visit; how: Leaving; onClos
 /** Bed, stay and the end of the emergency visit in one step: either all of it happens or none. */
 export function AdmitFromEr({ v, onClose }: { v: Visit; onClose: () => void }) {
   const { can } = useAuth(), qc = useQueryClient(), nav = useNavigate(), beds = useOverview()
-  const [patient, setPatient] = useState<PatientRow | null>(null), [registering, setRegistering] = useState(false), [f, setF] = useState(() => newStay({ doctorId: v.doctorId ?? '', provisionalDiagnosis: v.complaint === 'Not known yet' ? '' : v.complaint }))
+  const [patient, setPatient] = useState<PatientRow | null>(null), [registering, setRegistering] = useState(false), [f, setF] = useState(() => newStay({ doctorId: v.doctorId ?? '' }))
   const known = useQuery({ queryKey: ['patient', v.patientId, 'row'], queryFn: () => api<PatientRow>(`/patients/${v.patientId}`), enabled: !!v.patientId })
   const who = patient ?? known.data ?? null
   const go = useMutation({ mutationFn: () => post<{ id: string }>(`/er/visits/${v.id}/admit`, { ...(v.patientId ? {} : { patientId: patient?.id }), ...stayBody(f) }), onSuccess: (a) => { refreshEr(qc); toast(`${who?.fullName ?? v.patientLabel} is admitted. The emergency charges moved to the inpatient bill`); nav(`/ipd/${a.id}`) }, onError: () => void beds.refetch() })

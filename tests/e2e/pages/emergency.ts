@@ -27,7 +27,7 @@ export async function admit(page: Page, name: string, o: { bed: RegExp; doctor: 
   await page.getByRole("menuitem", { name: /^admit$/i }).click();
   const d = dialog(page);
   await pick(d, /^bed/i, o.bed); await pick(d, /doctor in charge/i, o.doctor);
-  await d.getByLabel(/provisional diagnosis/i).fill(o.diagnosis);
+  await d.getByRole("combobox", { name: /provisional diagnosis/i }).fill(o.diagnosis);
   await look(page, "admit");
   await d.getByRole("button", { name: /^admit/i }).last().click();
   await expect(page).toHaveURL(/\/ipd\/[\w-]+/); // the ward chart opens

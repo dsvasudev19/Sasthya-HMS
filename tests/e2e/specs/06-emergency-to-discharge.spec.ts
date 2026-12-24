@@ -23,6 +23,7 @@ test.describe.serial("emergency to discharge", () => {
     await admit(doctor, patient.fullName, { bed: /G-1/, doctor: /Dev Demo/, diagnosis: "Unstable angina" });
     stay = (await sql(h.tenantId, "SELECT id, admission_no FROM hms.admissions WHERE patient_id = $1 AND status = 'ADMITTED'", [patient.id]))[0]!;
     expect(stay).toBeTruthy();
+    expect((await sql(h.tenantId, "SELECT provisional_diagnosis FROM hms.admissions WHERE id = $1", [stay.id]))[0]).toMatchObject({ provisional_diagnosis: "Unstable angina" });
     expect(await bed()).toBe("OCCUPIED");
   });
 

@@ -29,7 +29,7 @@ export async function takeDeposit(page: Page, rupees: number) {
 /** The discharge page from top to bottom: the summary, the medicines to take home, and a last look before it is signed. */
 export async function discharge(page: Page, o: { diagnosis: string; course: string; medicine: { name: string; dose: string; howOften: string; days: number } }) {
   await page.getByRole("tab", { name: /^discharge/i }).click();
-  await page.getByLabel(/final diagnosis/i).fill(o.diagnosis); await page.getByLabel(/course in hospital/i).fill(o.course);
+  await page.getByRole("combobox", { name: /final diagnosis/i }).fill(o.diagnosis); await page.getByLabel(/course in hospital/i).fill(o.course);
   await page.getByRole("combobox", { name: /name of the medicine/i }).fill(o.medicine.name);
   await page.getByRole("option", { name: new RegExp(o.medicine.name) }).first().click();
   await page.getByLabel(/^dose/i).fill(o.medicine.dose); await page.getByLabel(/^how often/i).fill(o.medicine.howOften); await page.getByLabel(/^days/i).fill(String(o.medicine.days));
