@@ -162,7 +162,7 @@ export async function lockOrder(tx: TenantTx, id: string, branchIds: string[]) {
 }
 export type LockedOrder = Awaited<ReturnType<typeof lockOrder>>;
 
-const isStaffDoctor = async (tx: TenantTx, tenantId: string, id: string) =>
+export const isStaffDoctor = async (tx: TenantTx, tenantId: string, id: string) =>
   (await tx.tenantMembership.count({ where: { tenantId, identityId: id, role: "DOCTOR" } })) > 0 || (await tx.doctorProfile.count({ where: { identityId: id, active: true } })) > 0;
 
 /** Who has to hear about a result: the doctor who ordered it and, for an inpatient, the doctor the patient is under now. */

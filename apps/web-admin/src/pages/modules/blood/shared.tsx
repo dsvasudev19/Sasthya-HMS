@@ -25,7 +25,7 @@ export const groupOf = (abo: string | null, rh: string | null) => (abo && rh ? `
 const spoken = (abo: string, rh: string) => `Group ${abo}, Rh ${rh === 'POS' ? 'positive' : 'negative'}`
 export function Group({ abo, rh, big }: { abo: string | null; rh: string | null; big?: boolean }) {
   if (!abo || !rh) return <span className="text-muted">Not known</span>
-  return <span role="img" aria-label={spoken(abo, rh)} className={clsx('inline-flex items-center gap-1 whitespace-nowrap rounded-lg font-bold tabular-nums ring-1', rh === 'NEG' ? 'bg-ink text-white ring-ink' : 'bg-white text-ink ring-line', big ? 'px-3 py-1.5 text-xl' : 'px-2 py-0.5 text-sm')}>{big && <Droplet size={16} className="text-red-500" />}{abo}{rh === 'POS' ? '+' : '−'}</span>
+  return <span role="img" aria-label={spoken(abo, rh)} className={clsx('inline-flex items-center gap-1 whitespace-nowrap rounded-lg font-bold tabular-nums ring-1', rh === 'NEG' ? 'bg-slate-950 text-white ring-slate-500' : 'bg-white text-ink ring-line', big ? 'px-3 py-1.5 text-xl' : 'px-2 py-0.5 text-sm')}>{big && <Droplet size={16} className="text-red-500" />}{abo}{rh === 'POS' ? '+' : '−'}</span>
 }
 export function GroupPick({ abo, rh, onAbo, onRh }: { abo: string; rh: string; onAbo: (v: string) => void; onRh: (v: string) => void }) {
   return (

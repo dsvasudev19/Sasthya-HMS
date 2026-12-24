@@ -7,7 +7,7 @@ import { hasPermission } from "./authz";
 import { createInvoice, type BranchRef } from "./billing";
 import { activeAdmission } from "./charges";
 import { istYear, staff, todayIst } from "./guards";
-import { responsibleDoctors } from "./lab";
+import { isStaffDoctor, responsibleDoctors } from "./lab";
 import { isEscalated, isMine, ownAlerts } from "./labAlerts";
 import { httpError } from "./util";
 
@@ -175,4 +175,11 @@ export async function imagingInbox(tx: TenantTx, req: FastifyRequest) {
   const late = rest.filter((a) => isEscalated(a, limit)).length;
   if (rest.length) out.push({ key: "scan-critical", severity: "critical", title: `${rest.length} critical scan finding${rest.length > 1 ? "s" : ""} not acknowledged`, detail: `${late ? `${late} waiting longer than ${limit} minutes. ` : ""}Make sure a doctor has been told.`, href, count: rest.length });
   return out;
+}
+
+/** The doctor a scan was asked for by. An order typed in at the desk without one says so: whoever typed it is not the referring doctor. */
+export async function askedBy(tx: TenantTx, tenantId: string, o: { referredBy: string | null; orderedBy: string }) {
+  if (o.referredBy) return o.referredBy;
+  if (!(await isStaffDoctor(tx, tenantId, o.orderedBy))) return null;
+  return (await tx.identity.findUnique({ where: { id: o.orderedBy }, select: { fullName: true } }))?.fullName ?? null;
 }

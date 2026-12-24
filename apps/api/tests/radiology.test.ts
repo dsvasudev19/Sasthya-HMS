@@ -52,6 +52,13 @@ before(async () => {
 after(async () => { await cleanupTenant(T); await cleanupTenant(O); await cleanupIdentities(phones); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
 describe("ordering a scan", () => {
+  it("names a doctor as the one who asked, never whoever typed the order in at the desk", async () => {
+    const asked = async (o: Row) => (await ok(rad, "GET", `/radiology/orders/${o.id}`)).askedByName, doctor = (await admin.identity.findUniqueOrThrow({ where: { id: T.doctor.id } })).fullName;
+    assert.equal(await asked(await order("XCHEST", await patient(), { payment: { method: "CASH" } }, rec)), null);
+    assert.equal(await asked(await order("XCHEST", await patient(), { payment: { method: "CASH" }, referredBy: "Dr Outside" }, rec)), "Dr Outside");
+    assert.equal(await asked(await order("XCHEST", await patient())), doctor);
+  });
+
   it("bills a walk-in at once, puts an inpatient's scan on the stay, and leaves an unpriced one on the unbilled list", async () => {
     const o = await order("XCHEST", await patient(), { payment: { method: "CASH" }, referredBy: "Dr Outside" }, owner);
     assert.match(o.accessionNo, /^RAD-\d{4}-\d{5}$/); assert.equal(o.invoice.status, "PAID"); assert.equal(o.invoice.totalPaise, 40_000);

@@ -22,7 +22,7 @@ export interface ImageRow {
 }
 export interface Mismatch { what: string; image: string; order: string }
 export interface ScanDetail extends Scan {
-  orderedByName: string | null; performedByName: string | null; releasedByName: string | null; cancelledByName: string | null; onStay: boolean; ionising: boolean; concerns: Concern[]; reports: ReportRow[]; images: ImageRow[]
+  orderedByName: string | null; askedByName: string | null; performedByName: string | null; releasedByName: string | null; cancelledByName: string | null; onStay: boolean; ionising: boolean; concerns: Concern[]; reports: ReportRow[]; images: ImageRow[]
   screening: { answers?: ContrastScreening | null; ordered?: { reason: string | null }; performed?: { reason: string | null } } | null
   formF: { revision: number; centreRegNo: string; data: Record<string, unknown>; declaredAt: string | null; doctorDeclaredAt: string | null; doctorDeclaredByName: string | null; savedAt: string; savedByName: string | null } | null
   registration: { regNo: string; validUntil: string } | null; pacs: { viewer: string | null } | null; maxFileMb: number; allowSameVerifier: boolean

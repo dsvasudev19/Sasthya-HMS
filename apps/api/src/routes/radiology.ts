@@ -13,7 +13,7 @@ import { buildImagingBundle } from "../abdm/imagingFhir";
 import { inHouseCare } from "../care";
 import { featureGate } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
-import { assertFormF, billImaging, concernsFor, getImagingSettings, latestFormF, latestReport, lockImaging, mustAnswer, newAccession, newStudyUid, noFetalSex, orderInclude, putSetting, sameText, saveImagingSettings, seesFindings, SERVER_MAX_MB, writeReport, type LockedImaging, type StoredFormF } from "../imaging";
+import { askedBy, assertFormF, billImaging, concernsFor, getImagingSettings, latestFormF, latestReport, lockImaging, mustAnswer, newAccession, newStudyUid, noFetalSex, orderInclude, putSetting, sameText, saveImagingSettings, seesFindings, SERVER_MAX_MB, writeReport, type LockedImaging, type StoredFormF } from "../imaging";
 import { formFPdf, scanReportPdf } from "../imagingPdf";
 import { isEscalated, isMine, ownAlerts } from "../labAlerts";
 import { reportReady } from "../notify";
@@ -29,10 +29,10 @@ const median = (a: number[]) => { if (!a.length) return null; const s = [...a].s
 
 /** The report as it stands, for staff who may preview it and for the patient once it is released. */
 export async function scanReport(db: PrismaClient, tenantId: string, where: Prisma.ImagingOrderWhereInput, mayPreview: boolean) {
-  const { o, issuer, hospital } = await withTenant(db, tenantId, async (tx) => {
+  const { o, issuer, hospital, referrer } = await withTenant(db, tenantId, async (tx) => {
     const o = await tx.imagingOrder.findFirst({ where, include: { patient: true, branch: { select: { name: true, address: true, phone: true } }, reports: { orderBy: { revision: "asc" } } } });
     const by = o?.reports.filter((r) => r.reportVersion !== null).at(-1)?.issuedBy;
-    return { o, issuer: by ? await tx.doctorProfile.findFirst({ where: { identityId: by }, select: { registrationNo: true } }) : null, hospital: o && (await headOf(tx, tenantId, o.branchId)) };
+    return { o, referrer: o && (await askedBy(tx, tenantId, o)), issuer: by ? await tx.doctorProfile.findFirst({ where: { identityId: by }, select: { registrationNo: true } }) : null, hospital: o && (await headOf(tx, tenantId, o.branchId)) };
   });
   if (!o || !hospital) throw httpError(404, "Scan order not found");
   const released = o.status === "RELEASED";
@@ -40,11 +40,11 @@ export async function scanReport(db: PrismaClient, tenantId: string, where: Pris
   if (o.status === "CANCELLED") throw httpError(409, "This scan was cancelled");
   const versions = o.reports.filter((r) => r.reportVersion !== null), text = released ? versions.at(-1) : o.reports.at(-1);
   if (!text) throw httpError(409, "Nobody has written this report yet");
-  const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([o.orderedBy, text.writtenBy, ...versions.map((v) => v.issuedBy)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true } })).map((p) => [p.id, p.fullName]));
+  const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set([text.writtenBy, ...versions.map((v) => v.issuedBy)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true } })).map((p) => [p.id, p.fullName]));
   const last = released ? versions.at(-1)! : null, first = versions[0];
   const pdf = await scanReportPdf({
     hospital,
-    accessionNo: o.accessionNo, study: o.studyName, modality: o.modality, laterality: o.laterality, performedAt: o.performedAt, referrer: o.referredBy ?? people.get(o.orderedBy) ?? null, clinicalQuestion: o.clinicalQuestion, contrastGiven: o.contrastGiven, dose: o.dose as Record<string, number> | null, obstetric: o.obstetric,
+    accessionNo: o.accessionNo, study: o.studyName, modality: o.modality, laterality: o.laterality, performedAt: o.performedAt, referrer, clinicalQuestion: o.clinicalQuestion, contrastGiven: o.contrastGiven, dose: o.dose as Record<string, number> | null, obstetric: o.obstetric,
     patient: { name: o.patient.fullName, patientNo: o.patient.patientNo, gender: o.patient.gender, dob: o.patient.dateOfBirth }, report: text, writtenBy: people.get(text.writtenBy) ?? null,
     issued: last ? { version: last.reportVersion!, at: last.createdAt, firstAt: first!.createdAt, firstBy: people.get(first!.issuedBy!) ?? null, by: people.get(last.issuedBy!) ?? null, registrationNo: issuer?.registrationNo, verification: last.verification ?? "SECOND_PERSON" } : null,
     earlier: released ? versions.slice(1).map((v, i) => ({ version: v.reportVersion!, at: v.createdAt, by: people.get(v.issuedBy!) ?? null, reason: v.reason, impression: versions[i]!.impression })) : [],
@@ -188,20 +188,20 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
 
   app.get("/radiology/orders/:id", { preHandler: staffGuard("radiology:read") }, async (req) => {
     const { id } = idParam.parse(req.params), clinical = seesFindings(req), tenantId = staff(req).tid;
-    const { o, reports, files, form, concerns, settings, pacs, admission } = await withTenant(db, tenantId, async (tx) => {
+    const { o, reports, files, form, concerns, settings, pacs, asked, admission } = await withTenant(db, tenantId, async (tx) => {
       const o = await tx.imagingOrder.findFirst({ where: { id, ...inScope(req) }, include: orderInclude });
       if (!o) throw httpError(404, "Scan order not found");
       if (clinical || (o.obstetric && deskFormF(req, o))) await noteView(tx, req, "radiology.view", "imaging_order", id, { patientId: o.patientId });
       return {
         o, reports: clinical ? await tx.imagingReport.findMany({ where: { orderId: id }, orderBy: { revision: "asc" } }) : [], files: clinical ? await tx.imagingFile.findMany({ where: { orderId: id }, orderBy: [{ seriesNo: "asc" }, { instanceNo: "asc" }, { createdAt: "asc" }] }) : [],
         form: o.obstetric && (clinical || deskFormF(req, o)) ? await latestFormF(tx, id) : null, concerns: clinical && !["RELEASED", "CANCELLED"].includes(o.status) ? await concernsFor(tx, o.patient, o, { pregnancy: o.pregnancy, screening: (o.screening as { answers?: ContrastScreening } | null)?.answers }) : [],
-        settings: await getImagingSettings(tx, tenantId), pacs: await getPacs(tx, tenantId), admission: await tx.admissionCharge.count({ where: { sourceType: "IMAGING", sourceId: id } }),
+        settings: await getImagingSettings(tx, tenantId), pacs: await getPacs(tx, tenantId), asked: await askedBy(tx, tenantId, o), admission: await tx.admissionCharge.count({ where: { sourceType: "IMAGING", sourceId: id } }),
       };
     });
     const who = await names([o.orderedBy, o.performedBy, o.releasedBy, o.cancelledBy, ...reports.flatMap((r) => [r.writtenBy, r.issuedBy]), ...files.flatMap((f) => [f.uploadedBy, f.removedBy]), form?.savedBy, form?.doctorDeclaredBy]);
     const own = (s: string | null | undefined) => (s ? who.get(s) ?? null : null);
     return {
-      ...visible(req, o), orderedByName: own(o.orderedBy), performedByName: own(o.performedBy), releasedByName: own(o.releasedBy), cancelledByName: own(o.cancelledBy), onStay: admission > 0, concerns, ionising: IONISING.includes(o.modality as Modality),
+      ...visible(req, o), orderedByName: own(o.orderedBy), askedByName: asked, performedByName: own(o.performedBy), releasedByName: own(o.releasedBy), cancelledByName: own(o.cancelledBy), onStay: admission > 0, concerns, ionising: IONISING.includes(o.modality as Modality),
       reports: reports.map(({ tenantId: _t, ...r }) => ({ ...r, writtenByName: own(r.writtenBy), issuedByName: own(r.issuedBy) })),
       images: files.map(({ tenantId: _t, storageKey: _k, sha256: _s, sizeBytes, ...f }) => ({ ...f, sizeBytes: Number(sizeBytes), uploadedByName: own(f.uploadedBy), removedByName: own(f.removedBy) })),
       formF: form ? { revision: form.revision, centreRegNo: form.centreRegNo, data: form.data, declaredAt: form.declaredAt, doctorDeclaredAt: form.doctorDeclaredAt, doctorDeclaredByName: own(form.doctorDeclaredBy), savedAt: form.savedAt, savedByName: own(form.savedBy) } : null,
@@ -552,8 +552,7 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
   const worklist = async (tx: TenantTx, scope: object, date: string, ae?: string) => {
     const { from, to } = dayRange(date);
     const rows = await tx.imagingOrder.findMany({ where: { ...scope, status: { in: ["SCHEDULED", "ARRIVED"] }, slotStart: { gte: from, lt: to }, ...(ae ? { room: { aeTitle: ae } } : {}) }, include: { patient: true, room: true }, orderBy: { slotStart: "asc" } });
-    const who = await names(rows.map((r) => r.orderedBy));
-    return rows.map((r) => worklistItem({ accessionNo: r.accessionNo, studyUid: r.studyUid, studyName: r.studyName, modality: r.modality, aeTitle: r.room!.aeTitle, room: r.room!.name, start: r.slotStart!, patient: r.patient, referrer: r.referredBy ?? who.get(r.orderedBy) ?? null }));
+    return Promise.all(rows.map(async (r) => worklistItem({ accessionNo: r.accessionNo, studyUid: r.studyUid, studyName: r.studyName, modality: r.modality, aeTitle: r.room!.aeTitle, room: r.room!.name, start: r.slotStart!, patient: r.patient, referrer: await askedBy(tx, r.tenantId, r) })));
   };
   const worklistQuery = z.object({ date: ymdSchema.default(todayIst()), ae: z.string().max(16).optional() });
   app.get("/radiology/worklist", { preHandler: staffGuard("radiology:write", "radiology:schedule") }, async (req, reply) => {
