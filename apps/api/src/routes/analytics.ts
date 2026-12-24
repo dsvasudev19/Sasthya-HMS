@@ -100,7 +100,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       const changes = await tx.auditLog.findMany({ where: { entity: "access", createdAt: { gte: month } }, orderBy: { createdAt: "desc" }, take: 8 });
       const branchRows = await tx.$queryRaw<{ code: string; name: string; visits: bigint; billed: bigint }[]>`
         SELECT b.code, b.name, (SELECT count(*) FROM hms.appointments a WHERE a.branch_id = b.id AND a.status <> 'CANCELLED' AND a.scheduled_at >= ${month}) AS visits,
-               (SELECT COALESCE(sum(i.total_paise), 0) FROM hms.invoices i WHERE i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${month}) AS billed FROM hms.branches b ORDER BY b.code`;
+               (SELECT COALESCE(sum(i.total_paise), 0) FROM hms.invoices i WHERE i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${month}) AS billed FROM hms.branches b WHERE b.id = ANY(${req.access!.allowed.map((b) => b.id)}::uuid[]) ORDER BY b.code`;
       const [active] = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(DISTINCT actor_identity_id) AS n FROM hms.audit_logs WHERE created_at >= ${week} AND actor_identity_id IS NOT NULL`;
       return { changes, branchRows, active: num(active?.n) };
     });
