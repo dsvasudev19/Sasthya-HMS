@@ -47,10 +47,18 @@ function BackupCard({ icon, title, limit, b, never }: { icon: ReactNode; title: 
   )
 }
 
+const useRunning = () => useQuery({ queryKey: ['system'], queryFn: () => api<Running>('/platform/system'), refetchInterval: 15_000 })
+/** For the badge at the top of the page: null until it is known. */
+export function useBackgroundOk(): boolean | null {
+  const d = useRunning().data
+  if (!d) return null
+  return d.workers.some((w) => w.state === 'alive') && !d.jobs.some((j) => j.failing > 0 || j.overdueSeconds > 1800) && days(d.backups.DATABASE.lastGood?.at) <= 1.25
+}
+
 /** Is the background work alive, is anything stuck, and could the data be brought back today? */
 export default function RunningPanel() {
   const qc = useQueryClient()
-  const q = useQuery({ queryKey: ['system'], queryFn: () => api<Running>('/platform/system'), refetchInterval: 15_000 })
+  const q = useRunning()
   const f = useQuery({ queryKey: ['system-failures'], queryFn: () => api<Failures>('/platform/system/failures'), refetchInterval: 60_000 })
   const done = () => { void qc.invalidateQueries({ queryKey: ['system'] }); void qc.invalidateQueries({ queryKey: ['system-failures'] }) }
   const job = useMutation({ mutationFn: (b: { job: string; scope: string }) => api('/platform/system/jobs/retry', { method: 'POST', body: JSON.stringify(b) }), onSuccess: done })

@@ -23,7 +23,7 @@ server {
     try_files $uri /index.html;
     add_header Cache-Control "no-cache" always;
     add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob: ${FRAME_ORIGIN}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
-    add_header Permissions-Policy "camera=${CAMERA}, microphone=${CAMERA}, display-capture=${CAMERA}, fullscreen=(self), geolocation=(), payment=(), usb=()" always;
+    add_header Permissions-Policy 'camera=${CAMERA}, microphone=${CAMERA}, display-capture=${CAMERA}, fullscreen=(self), geolocation=(), payment=(), usb=()' always;
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;

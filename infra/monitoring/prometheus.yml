@@ -1,0 +1,15 @@
+# Used by infra/compose (profile "monitoring"). Outside it, change the targets to where the metrics ports of the API and the worker are.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+rule_files: [alerts.yml]
+# Alerts are shown on Prometheus' own page and in Grafana. For a phone call or a message, add an Alertmanager here (https://prometheus.io/docs/alerting/latest/configuration/).
+#alerting:
+#  alertmanagers: [{ static_configs: [{ targets: ["alertmanager:9093"] }] }]
+scrape_configs:
+  - job_name: hms-api
+    authorization: { credentials_file: /etc/prometheus/metrics-token }
+    dns_sd_configs: [{ names: [api], type: A, port: 9464, refresh_interval: 10s }]
+  - job_name: hms-worker
+    authorization: { credentials_file: /etc/prometheus/metrics-token }
+    dns_sd_configs: [{ names: [worker], type: A, port: 9465, refresh_interval: 10s }]

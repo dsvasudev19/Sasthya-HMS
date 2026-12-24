@@ -1,0 +1,88 @@
+# What a person should be told about, and what to do. severity "page": now, at any hour, because care or data is at risk. "ticket": the next working morning.
+# docs/OPERATIONS.md has a section for each alert, under the same name.
+groups:
+  - name: serving
+    rules:
+      - alert: ApiDown
+        expr: (count(up{job="hms-api"} == 1) or vector(0)) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "No API server answers", action: "docker compose ps, then docker compose logs --tail 100 api" }
+      - alert: ApiServerLost
+        expr: up{job="hms-api"} == 0
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "An API server does not answer; the others carry on" }
+      - alert: DatabaseDown
+        expr: max(hms_database_up) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations: { summary: "The API servers cannot reach the database", action: "docker compose ps postgres, disk space, then docker compose logs --tail 100 postgres" }
+      - alert: ManyErrors
+        expr: sum(rate(hms_http_requests_total{status=~"5.."}[5m])) / sum(rate(hms_http_requests_total[5m])) > 0.02 and sum(increase(hms_http_requests_total{status=~"5.."}[5m])) > 10
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "{{ $value | humanizePercentage }} of requests fail", action: "Operator console, System logs: the newest errors, by request id" }
+      - alert: SlowScreens
+        expr: histogram_quantile(0.95, sum by (le) (rate(hms_http_request_duration_seconds_bucket[10m]))) > 2
+        for: 15m
+        labels: { severity: ticket }
+        annotations: { summary: "One request in twenty takes over {{ $value | humanizeDuration }}" }
+      - alert: DatabaseConnectionsUsedUp
+        expr: sum by (instance) (hms_db_pool_connections{state="waiting"}) > 5
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "Requests wait for a database connection on {{ $labels.instance }}" }
+      - alert: LogsLost
+        expr: increase(hms_log_entries_dropped[15m]) > 0
+        labels: { severity: ticket }
+        annotations: { summary: "System log entries could not be kept" }
+  - name: background
+    rules:
+      - alert: NoWorker
+        expr: max(hms_workers_alive) == 0
+        for: 3m
+        labels: { severity: page }
+        annotations: { summary: "No background worker is running: critical lab results are not escalated and nothing is sent", action: "docker compose up -d worker, then docker compose logs --tail 100 worker" }
+      - alert: CriticalResultEscalationStopped
+        expr: time() - max(hms_job_last_success_seconds{job="lab-escalation"}) > 600 or max(hms_job_failing_hospitals{job="lab-escalation"}) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations: { summary: "Critical lab results that nobody has answered are not being escalated", action: "Operator console, System: the reason is in the list. Tell the laboratories to telephone critical results" }
+      - alert: MessagesStuck
+        expr: max by (kind) (hms_queue_oldest_seconds) > 900
+        for: 5m
+        labels: { severity: ticket }
+        annotations: { summary: "The oldest {{ $labels.kind }} that is due has waited {{ $value | humanizeDuration }}" }
+      - alert: ManyMessagesFailed
+        expr: max(hms_messages_failed_24h) > 25
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $value }} messages were given up in the last day", action: "Operator console, System: the reason, and Send again once it is fixed" }
+      - alert: BackgroundWorkFailing
+        expr: max by (job) (hms_job_failing_hospitals{job!="lab-escalation"}) > 0
+        for: 30m
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $labels.job }} keeps failing for {{ $value }} hospitals" }
+      - alert: BackgroundWorkLate
+        expr: max by (job) (hms_job_overdue_seconds) > 1800
+        for: 10m
+        labels: { severity: ticket }
+        annotations: { summary: "{{ $labels.job }} is {{ $value | humanizeDuration }} late: add a worker, or give it more WORKER_CONCURRENCY" }
+  - name: backups
+    rules:
+      - alert: BackupLate
+        expr: time() - max by (kind) (hms_backup_last_success_seconds{kind=~"DATABASE|DOCUMENTS"}) > 30 * 3600
+        for: 15m
+        labels: { severity: page }
+        annotations: { summary: "The last good {{ $labels.kind }} backup is {{ $value | humanizeDuration }} old", action: "docker compose logs --tail 100 backup, and the space left in BACKUP_FOLDER" }
+      - alert: NoBackup
+        expr: max(hms_database_up) == 1 unless on () max(hms_backup_last_success_seconds{kind="DATABASE"})
+        for: 24h
+        labels: { severity: page }
+        annotations: { summary: "The database has never been backed up" }
+      - alert: RestoreNotTested
+        expr: time() - max(hms_backup_last_success_seconds{kind="RESTORE_TEST"}) > 35 * 86400 or (max(hms_database_up) == 1 unless on () max(hms_backup_last_success_seconds{kind="RESTORE_TEST"}))
+        for: 1d
+        labels: { severity: ticket }
+        annotations: { summary: "No backup has been restored as a test in the last 35 days" }

@@ -52,7 +52,7 @@ function Settings() {
       ))}
       <form className="flex flex-wrap items-end gap-4 rounded-2xl p-4 ring-1 ring-line" onSubmit={(e) => { e.preventDefault(); save.mutate({ ...data, ...at }) }}>
         <div className="min-w-56 flex-1"><p className="font-semibold">Quiet hours</p><p className="text-sm text-muted">Reminders due at night wait for the morning. Booking confirmations and reports still go at once. Put the same time twice for no quiet hours.</p></div>
-        {([['quietFrom', 'From'], ['quietTo', 'Until']] as const).map(([k, l]) => <label key={k} className="text-sm font-medium">{l}<input type="time" required disabled={!canEdit} className={`${inputCls} mt-1 !w-32`} value={at[k]} onChange={(e) => setQuiet({ quietFrom: at.quietFrom, quietTo: at.quietTo, [k]: e.target.value })} /></label>)}
+        {([['quietFrom', 'From'], ['quietTo', 'Until']] as const).map(([k, l]) => <label key={k} className="grid gap-1 text-sm font-medium">{l}<input type="time" required disabled={!canEdit} className={`${inputCls} !w-36`} value={at[k]} onChange={(e) => setQuiet({ quietFrom: at.quietFrom, quietTo: at.quietTo, [k]: e.target.value })} /></label>)}
         {quiet && canEdit && <Button type="submit" disabled={save.isPending}>Save</Button>}
       </form>
       {!canEdit && <p className="text-sm text-muted">Only the owner or an admin can change these.</p>}
