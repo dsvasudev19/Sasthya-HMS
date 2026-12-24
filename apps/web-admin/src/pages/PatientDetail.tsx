@@ -8,7 +8,7 @@ import AppointmentsTable from '../components/AppointmentsTable'
 import PatientAllergies from '../components/AllergyEditor'
 import AbhaModal from '../components/AbhaModal'
 import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
-import InvoiceModal from '../components/InvoiceModal'
+import InvoiceModal, { BILL_STATUS } from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
 import Select from '../components/Select'
 import NewInvoiceModal from '../components/NewInvoiceModal'
@@ -16,6 +16,7 @@ import PatientRecord from '../components/PatientRecord'
 import { Avatar, Button } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageOf, fmtDate, fmtDob, rupees } from '../lib/format'
+import { dueOf } from '../lib/money'
 import type { AppointmentRow, Coverage, InvoiceRow, PatientRow } from '../lib/types'
 
 interface Detail extends PatientRow {
@@ -27,7 +28,6 @@ interface Detail extends PatientRow {
   outstandingPaise: number
 }
 
-const BADGE = { PAID: 'bg-brand-100 text-brand-700', PARTIAL: 'bg-amber-100 text-amber-700', UNPAID: 'bg-red-100 text-red-600', REFUNDED: 'bg-stone-200 text-stone-600', VOID: 'bg-stone-200 text-stone-600' } as const
 
 export default function PatientDetail() {
   const { id } = useParams()
@@ -121,13 +121,13 @@ export default function PatientDetail() {
         ) : tab === 'visits' ? <AppointmentsTable rows={p.appointments} /> : (
           <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
             <table className="w-full min-w-[560px] text-left text-sm">
-              <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Date', 'Total', 'Paid', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
+              <thead className="bg-surface text-xs font-semibold"><tr>{['Bill', 'Date', 'Total', 'Paid', 'Due', 'Status'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-line">
                 {p.invoices.map((i) => (
                   <tr key={i.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(i.id)}>
                     <td className="px-4 py-3.5 font-semibold">{i.invoiceNo}</td><td className="px-4 py-3.5 text-muted">{fmtDate(i.createdAt)}</td>
-                    <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{rupees(i.paidPaise)}</td>
-                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BADGE[i.status]}`}>{i.status}</span></td>
+                    <td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{rupees(i.paidPaise)}</td><td className="px-4 py-3.5 font-semibold">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
+                    <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${BILL_STATUS[i.status].cls}`}>{BILL_STATUS[i.status].label}</span></td>
                   </tr>
                 ))}
               </tbody>

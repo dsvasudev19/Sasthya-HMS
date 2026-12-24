@@ -7,8 +7,9 @@ import { api, printPdf } from '../lib/api'
 import { fmtTime } from '../lib/format'
 import type { AppointmentRow, Status } from '../lib/types'
 import { rupees } from '../lib/format'
+import { dueOf } from '../lib/money'
 import InvoiceModal from './InvoiceModal'
-import { StatusBadge } from './ui'
+import { Button, Modal, StatusBadge } from './ui'
 
 const NEXT: Partial<Record<Status, { label: string; to: Status }[]>> = {
   SCHEDULED: [{ label: 'Check in', to: 'CHECKED_IN' }, { label: 'Mark no-show', to: 'NO_SHOW' }, { label: 'Cancel', to: 'CANCELLED' }],
@@ -16,16 +17,17 @@ const NEXT: Partial<Record<Status, { label: string; to: Status }[]>> = {
   IN_PROGRESS: [{ label: 'Complete', to: 'COMPLETED' }],
 }
 
-function RowMenu({ a }: { a: AppointmentRow }) {
+function RowMenu({ a, onRefund }: { a: AppointmentRow; /** The visit was cancelled but its bill was paid. */ onRefund: () => void }) {
   const [open, setOpen] = useState(false)
+  const [asking, setAsking] = useState(false)
   const nav = useNavigate()
   const { can } = useAuth()
   const clinical = can('vitals:write', 'clinical:write')
   const canConsult = clinical && ['CHECKED_IN', 'IN_PROGRESS', 'COMPLETED'].includes(a.status)
   const qc = useQueryClient()
   const m = useMutation({
-    mutationFn: (status: Status) => api(`/appointments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['appointments'] }); qc.invalidateQueries({ queryKey: ['today'] }) },
+    mutationFn: (status: Status) => api<{ refundDue?: boolean }>(`/appointments/${a.id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+    onSuccess: (r) => { setAsking(false); void qc.invalidateQueries({ queryKey: ['appointments'] }); void qc.invalidateQueries({ queryKey: ['today'] }); if (r.refundDue) onRefund() },
   })
   const actions = clinical ? (NEXT[a.status] ?? []).filter((x) => x.to === 'CANCELLED') : NEXT[a.status]
   if (!actions?.length && !canConsult && !['SCHEDULED', 'CHECKED_IN', 'IN_PROGRESS'].includes(a.status)) return null
@@ -40,10 +42,20 @@ function RowMenu({ a }: { a: AppointmentRow }) {
           <li><button className="w-full px-4 py-2.5 text-left hover:bg-surface" onClick={() => { setOpen(false); void printPdf(`/appointments/${a.id}/slip.pdf`) }}>Print token slip</button></li>
           {actions?.map((x) => (
             <li key={x.to}>
-              <button className="w-full px-4 py-2.5 text-left hover:bg-surface" onClick={() => { setOpen(false); m.mutate(x.to) }}>{x.label}</button>
+              <button className="w-full px-4 py-2.5 text-left hover:bg-surface" onClick={() => { setOpen(false); m.reset(); if (x.to === 'CANCELLED') setAsking(true); else m.mutate(x.to) }}>{x.label}</button>
             </li>
           ))}
         </ul>
+      )}
+      {m.error && !asking && <p role="alert" className="text-xs text-red-600">{m.error.message}</p>}
+      {asking && (
+        <Modal title={`Cancel ${a.patient.fullName}'s appointment?`} onClose={() => setAsking(false)}>
+          <div className="space-y-4 text-left text-sm">
+            <p>{a.invoice && a.invoice.status !== 'VOID' && a.invoice.paidPaise > 0 ? `${rupees(a.invoice.paidPaise)} has been paid. The bill opens next, so the money can be given back.` : 'An unpaid consultation bill is voided with it.'}</p>
+            {m.error && <p role="alert" className="text-red-600">{m.error.message}</p>}
+            <div className="flex gap-2"><Button className="flex-1" disabled={m.isPending} onClick={() => m.mutate('CANCELLED')}>Cancel the appointment</Button><Button variant="ghost" onClick={() => setAsking(false)}>Keep it</Button></div>
+          </div>
+        </Modal>
       )}
     </div>
   )
@@ -64,7 +76,7 @@ export default function AppointmentsTable({ rows }: { rows: AppointmentRow[] }) 
           {rows.map((a) => (
             <tr key={a.id} className="hover:bg-surface/60">
               <td className="px-4 py-3.5 font-medium">{a.patient.fullName}<div className="text-xs font-normal text-muted">{a.patient.patientNo}</div></td>
-              <td className="px-4 py-3.5 text-muted">{a.reason ?? '-'}{a.feeWaived && <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-[10px] font-semibold text-brand-700">Card covered</span>}</td>
+              <td className="px-4 py-3.5 text-muted">{a.reason ?? '-'}{a.feeWaived && <span className="ml-2 rounded-full bg-brand-100 px-2 py-0.5 text-xs font-semibold text-brand-700">Card covered</span>}</td>
               <td className="px-4 py-3.5 text-muted">
                 <span className="inline-flex items-center gap-1.5">{a.channel === 'TELE' && <Video size={14} />}{fmtTime(a.scheduledAt)}</span>
               </td>
@@ -74,11 +86,11 @@ export default function AppointmentsTable({ rows }: { rows: AppointmentRow[] }) 
               <td className="px-4 py-3.5">
                 {a.invoice && a.invoice.status !== 'VOID' && (
                   <button onClick={() => setBill(a.invoice!.id)} className={`rounded-full px-3 py-1 text-xs font-semibold ${a.invoice.status === 'PAID' ? 'bg-brand-100 text-brand-700' : 'bg-red-100 text-red-600'}`}>
-                    {a.invoice.status === 'PAID' ? (a.feeWaived ? 'Covered' : 'Paid') : `Collect ${rupees(a.invoice.totalPaise - a.invoice.paidPaise)}`}
+                    {a.invoice.status === 'PAID' ? (a.feeWaived ? 'Covered' : 'Paid') : `Collect ${rupees(dueOf(a.invoice))}`}
                   </button>
                 )}
               </td>
-              <td className="px-2 py-3.5 text-right"><RowMenu a={a} /></td>
+              <td className="px-2 py-3.5 text-right"><RowMenu a={a} onRefund={() => a.invoice && setBill(a.invoice.id)} /></td>
             </tr>
           ))}
         </tbody>

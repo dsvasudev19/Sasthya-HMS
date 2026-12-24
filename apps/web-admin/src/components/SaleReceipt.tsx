@@ -2,20 +2,22 @@ import { useQuery } from '@tanstack/react-query'
 import { CheckCircle2, FileDown, Printer, ReceiptText } from 'lucide-react'
 import { api, openFile, printPdf } from '../lib/api'
 import { fmtDate, rupees } from '../lib/format'
+import { dueOf, inWords } from '../lib/money'
+import { LoadState } from './Money'
 import { Button, Modal } from './ui'
 
 interface Sale {
   id: string
-  invoice: { invoiceNo: string; totalPaise: number; paidPaise: number; discountPaise: number; subtotalPaise: number; status: string; customerName: string | null; createdAt: string; patient: { fullName: string } | null; payments: { id: string; method: string; amountPaise: number }[]; lines: { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number }[] } | null
+  invoice: { invoiceNo: string; totalPaise: number; paidPaise: number; creditedPaise: number; discountPaise: number; subtotalPaise: number; status: string; customerName: string | null; createdAt: string; patient: { fullName: string } | null; payments: { id: string; method: string; amountPaise: number }[]; lines: { id: string; description: string; quantity: number; unitPaise: number; amountPaise: number }[] } | null
   lines: { id: string; qty: number; batch: { batchNo: string; expiryDate: string } }[]
 }
 
 /** What the cashier sees the moment a sale is done: the totals, any change to hand back, and the printed bill in one tap. */
 export default function SaleReceipt({ saleId, changePaise = 0, onClose }: { saleId: string; changePaise?: number; onClose: () => void }) {
-  const { data: s } = useQuery({ queryKey: ['pos-sale', saleId], queryFn: () => api<Sale>(`/pos/sales/${saleId}`) })
-  const inv = s?.invoice
-  if (!s || !inv) return null
-  const due = inv.totalPaise - inv.paidPaise
+  const q = useQuery({ queryKey: ['pos-sale', saleId], queryFn: () => api<Sale>(`/pos/sales/${saleId}`) })
+  const s = q.data, inv = s?.invoice
+  if (!s || !inv) return <Modal title="Sale" onClose={onClose}><LoadState q={q} what="The receipt" /><p className="text-sm text-muted">The sale itself is saved.</p></Modal>
+  const due = dueOf(inv)
   return (
     <Modal title="Sale complete" onClose={onClose}>
       <div className="space-y-4 text-sm">
@@ -30,7 +32,7 @@ export default function SaleReceipt({ saleId, changePaise = 0, onClose }: { sale
         </ul>
         <div className="space-y-1 px-1">
           {inv.discountPaise > 0 && <div className="flex justify-between text-muted"><span>Discount</span><span>− {rupees(inv.discountPaise)}</span></div>}
-          {inv.payments.map((p) => <div key={p.id} className="flex justify-between text-muted"><span>Paid by {p.method.toLowerCase()}</span><span>{rupees(p.amountPaise)}</span></div>)}
+          {inv.payments.map((p) => <div key={p.id} className="flex justify-between text-muted"><span>{p.method === 'ADVANCE' ? 'Deposit used' : `Paid by ${inWords(p.method)}`}</span><span>{rupees(p.amountPaise)}</span></div>)}
           {due > 0 && <div className="flex justify-between font-semibold text-red-600"><span>Balance on the bill</span><span>{rupees(due)}</span></div>}
         </div>
         <div className="grid grid-cols-2 gap-2">

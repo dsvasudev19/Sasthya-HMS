@@ -7,6 +7,7 @@ import { Bars, Donut, Kpi, LineChart, Panel, RankBars } from '../components/char
 import { Button, inputCls } from '../components/ui'
 import { api } from '../lib/api'
 import { rupees } from '../lib/format'
+import { methodLabel } from '../lib/money'
 import { csv } from './pharmacy/shared'
 
 interface Report {
@@ -101,7 +102,7 @@ export default function Reports() {
               <Panel title={`Daily takings, by ${size}`}><LineChart labels={revenue.map((x) => x.label)} series={[{ name: 'Billed', values: revenue.map((x) => x.v[0]!) }, { name: 'Collected', values: revenue.map((x) => x.v[1]!), color: '#3b82f6' }]} format={money} height={240} /></Panel>
               <div className="grid gap-5 lg:grid-cols-2">
                 <Panel title="By source"><RankBars items={r.money.bySource.map((s) => ({ label: SOURCE[s.source] ?? s.source, value: s.totalPaise / 100, sub: `${s.bills} bills` }))} format={money} /></Panel>
-                <Panel title="How patients paid"><Donut items={r.money.byMethod.map((m) => ({ label: m.method === 'CASH' ? 'Cash' : m.method === 'UPI' ? 'UPI' : 'Card', value: m.totalPaise / 100 }))} format={money} /></Panel>
+                <Panel title="How patients paid"><Donut items={r.money.byMethod.map((m) => ({ label: methodLabel(m.method), value: m.totalPaise / 100 }))} format={money} /></Panel>
                 <Panel title="Money still owed to you"><RankBars color="bg-amber-500" items={[{ label: 'Up to a week old', value: r.money.outstanding.under7Paise / 100 }, { label: '1 to 4 weeks old', value: r.money.outstanding.under30Paise / 100 }, { label: 'Over a month old', value: r.money.outstanding.over30Paise / 100 }]} format={money} /></Panel>
                 {r.money.byBranch.length > 1 && <Panel title="By branch"><RankBars items={r.money.byBranch.map((b) => ({ label: b.code, value: b.billedPaise / 100, sub: `${b.bills} bills` }))} format={money} /></Panel>}
               </div>

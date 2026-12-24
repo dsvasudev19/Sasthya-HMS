@@ -8,6 +8,7 @@ import { Button, Field, inputCls } from '../components/ui'
 import { api, openFile } from '../lib/api'
 import Branches from './settings/Branches'
 import Doctors from './settings/Doctors'
+import MoneyLimits from './settings/MoneyLimits'
 import Policies from './settings/Policies'
 import Roles from './settings/Roles'
 import Abdm from './settings/Abdm'
@@ -135,6 +136,7 @@ const TABS = [
   { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
   { k: 'safety', label: 'Medicine safety', perm: 'clinical:safety' },
   { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
+  { k: 'money', label: 'Money limits', perm: 'billing:close' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
   { k: 'records', label: 'Download records', perm: 'patients:export' },
   { k: 'profile', label: 'Hospital profile', perm: 'settings:write' },
@@ -150,13 +152,13 @@ export default function Settings() {
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-4">
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <div className="flex flex-wrap rounded-full bg-surface p-1 ring-1 ring-line">
+        <div className="flex flex-wrap rounded-3xl bg-surface p-1 ring-1 ring-line">
           {tabs.map((t) => (
             <button key={t.k} onClick={() => setParams({ tab: t.k })} className={clsx('rounded-full px-4 py-2 text-sm font-medium', tab === t.k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{t.label}</button>
           ))}
         </div>
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
+      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'safety' ? <SafetyRules /> : tab === 'abdm' ? <Abdm /> : tab === 'money' ? <MoneyLimits /> : tab === 'subscription' ? <Subscription /> : tab === 'records' ? <Records /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }
