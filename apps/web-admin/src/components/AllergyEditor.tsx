@@ -93,7 +93,7 @@ export function AllergyStrip({ patientId, canEdit }: { patientId: string; canEdi
   const { data, error, isLoading, refetch, isFetching } = useQuery({ queryKey: ['allergies', patientId], queryFn: () => api<AllergyInfo>(`/patients/${patientId}/allergies`) })
   const none = useMutation({ mutationFn: () => api(`/patients/${patientId}/allergies`, { method: 'PUT', body: JSON.stringify({ status: 'NONE_KNOWN', allergies: [], basedOn: [] }) }), onSuccess: () => refreshAllergies(qc) })
   if (isLoading) return <p role="status" className="text-sm text-muted">Loading allergies…</p>
-  if (error || !data) return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-700"><AlertOctagon size={15} className="shrink-0" /> Allergies could not be loaded. Do not assume there are none. <Button size="sm" variant="ghost" disabled={isFetching} onClick={() => void refetch()}>Try again</Button></p>
+  if (error || !data) return <p role="alert" className="flex flex-wrap items-center gap-2 text-sm font-semibold text-red-700"><span><AlertOctagon size={15} className="mr-1.5 inline align-[-2px]" />Allergies could not be loaded. Do not assume there are none.</span> <Button size="sm" variant="ghost" disabled={isFetching} onClick={() => void refetch()}>Try again</Button></p>
   const listed = data.allergies.length > 0
   return (
     <div className="text-sm">

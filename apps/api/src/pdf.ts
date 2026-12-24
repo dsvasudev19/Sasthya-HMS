@@ -87,7 +87,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     } else { pdf.fillColor(mute).font("Helvetica").fontSize(9.5).text("No medicines prescribed.", 44, y); y = pdf.y + 8; }
 
     if (d.safetyNotes?.length) {
-      const text = d.safetyNotes.map((n) => `${n.title}. ${n.reason ? `Doctor's reason: ${n.reason}` : "Seen by the doctor."}`).join("\n");
+      const text = [...new Set(d.safetyNotes.map((n) => `${n.title}. ${n.reason ? `Doctor's reason: ${n.reason}` : "Seen by the doctor."}`))].join("\n");
       if (y + pdf.font("Helvetica").fontSize(10).heightOfString(text, { width: 507 }) > 700) { pdf.addPage(); y = 50; }
       block("Safety notes for the pharmacist", text);
     }
@@ -98,7 +98,7 @@ export function prescriptionPdf(d: RxData): Promise<Buffer> {
     if (d.signed && d.qrPng) { pdf.image(d.qrPng, 44, foot - 6, { width: 64 }); pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(`Scan to verify\n${d.verifyCode ?? ""}`, 112, foot + 10); }
     pdf.moveTo(380, foot + 30).lineTo(551, foot + 30).lineWidth(0.6).strokeColor("#9ca3af").stroke();
     pdf.fillColor("#111").font("Helvetica-Bold").fontSize(9).text(d.doctor?.name ?? "", 380, foot + 34, { width: 171, align: "center" });
-    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.signed ? "Digitally signed on Swasthya HMS. Scan the code to confirm this prescription is genuine." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
+    pdf.fillColor(mute).font("Helvetica").fontSize(7.5).text(d.correction?.replacedBy !== undefined ? "Kept for the record. Not in force." : d.signed ? "Signed by the doctor in Swasthya HMS. Scan the code to confirm this prescription is genuine." : "DRAFT: not yet signed by the doctor", 44, 800, { width: 507, align: "center", lineBreak: false });
     pdf.end();
   });
 }
