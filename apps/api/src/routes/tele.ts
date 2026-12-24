@@ -44,7 +44,9 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
       let s = await ensureTeleSession(tx, tenantId, id);
       s = await tx.teleSession.update({ where: { id: s.id }, data: { doctorJoinedAt: s.doctorJoinedAt ?? now, startedAt: s.startedAt ?? now, status: "LIVE", endedAt: null } });
       // Starting the call is the check-in of a video visit: the health card is used or the bill is raised, unless that happened at booking.
-      if (a.status === "SCHEDULED") await checkIn(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: req.access!.allowed.find((b) => b.id === a.branchId)!, createdBy: staff(req).sub });
+      // A patient who joined first is already shown as arrived, with nothing billed yet.
+      const arrived = a.status === "CHECKED_IN" && !(await tx.invoice.count({ where: { appointmentId: a.id } })) && !(await tx.chargeDecision.count({ where: { sourceType: "CONSULTATION", sourceId: a.id } }));
+      if (a.status === "SCHEDULED" || arrived) await checkIn(tx, a, { tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: req.access!.allowed.find((b) => b.id === a.branchId)!, createdBy: staff(req).sub });
       if (hasFeature(effectivePlan(tenant), "messaging")) {
         await enqueue(tx, { tenantId, patientId: a.patientId, template: "TELE_READY", dedupeKey: `tele-ready:${s.id}`, vars: () => ({ hospital: tenant.name, doctor: (a.doctor?.fullName ?? me.fullName ?? "the doctor").replace(/^Dr\.?\s+/i, "") }) });
       }
