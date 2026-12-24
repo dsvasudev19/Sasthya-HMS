@@ -3,6 +3,7 @@ import { z } from "zod";
 import { addDaysTo, leaveInput, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope } from "../authz";
+import { dutyOf, endOf } from "../duty";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
@@ -43,9 +44,10 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
 
   // A person's own shifts, for whoever is not shown the whole roster.
   app.get("/roster/me", { ...self, config: { care: "commercial" } }, async (req) => {
-    const from = todayIst(), to = addDays(from, 14);
+    const from = todayIst(), to = addDays(from, 14), before = new Date(`${addDays(from, -1)}T00:00:00Z`), now = Date.now();
     const { rows, branches } = await withTenant(db, staff(req).tid, async (tx) => ({
-      rows: await tx.shift.findMany({ where: { identityId: staff(req).sub, date: { gte: new Date(`${from}T00:00:00Z`), lt: new Date(`${to}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] }),
+      rows: await tx.shift.findMany({ where: { identityId: staff(req).sub, date: { gte: before, lt: new Date(`${to}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] })
+        .then((all) => all.filter((s) => s.date > before || endOf(s) > now)), // last night's, until it is over
       branches: new Map((await tx.branch.findMany({ select: { id: true, name: true } })).map((b) => [b.id, b.name])),
     }));
     return { from, days: 14, shifts: rows.map((s) => ({ id: s.id, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind, branch: branches.get(s.branchId) ?? null })) };
@@ -72,21 +74,26 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── attendance ──
-  const today = () => new Date(`${todayIst()}T00:00:00Z`);
   app.get("/attendance/me", { ...self, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
-    const a = await tx.attendance.findUnique({ where: { tenantId_identityId_date: { tenantId: staff(req).tid, identityId: staff(req).sub, date: today() } } });
-    return { checkedIn: !!a && !a.checkOutAt, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
+    const d = await dutyOf(tx, staff(req).sub), a = d.running ?? d.today;
+    return { checkedIn: !!d.running, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
   }));
+  // `action` says what the person meant. Without it the punch is the other of the two, as it was before.
   app.post("/attendance/punch", { ...self, config: { care: "continue" } }, async (req) => {
-    const tenantId = staff(req).tid;
+    const { action } = z.object({ action: z.enum(["IN", "OUT"]).optional() }).parse(req.body ?? {});
+    const { tid: tenantId, sub: identityId } = staff(req);
     return withTenant(db, tenantId, async (tx: TenantTx) => {
-      const where = { tenantId_identityId_date: { tenantId, identityId: staff(req).sub, date: today() } };
-      const a = await tx.attendance.findUnique({ where });
-      const now = new Date();
-      if (!a) { await tx.attendance.create({ data: { tenantId, branchId: req.access!.branchId, identityId: staff(req).sub, date: today(), checkInAt: now } }); return { checkedIn: true, at: now }; }
-      if (a.checkOutAt) throw httpError(409, "You have already signed out for today");
-      await tx.attendance.update({ where, data: { checkOutAt: now } });
-      return { checkedIn: false, at: now };
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`punch:${tenantId}:${identityId}`}, 0))`; // a second press waits for the first
+      const now = new Date(), duty = await dutyOf(tx, identityId, now);
+      if (duty.running) {
+        if (action === "IN") throw httpError(409, "You are already signed in", { code: "ALREADY" });
+        await tx.attendance.update({ where: { id: duty.running.id }, data: { checkOutAt: now } });
+        return { checkedIn: false, at: now };
+      }
+      if (duty.today && duty.day.getTime() === duty.today.date.getTime()) throw httpError(409, "You have already signed out for today", { code: "ALREADY" });
+      if (action === "OUT") throw httpError(409, "You are not signed in", { code: "ALREADY" });
+      await tx.attendance.create({ data: { tenantId, branchId: req.access!.branchId, identityId, date: duty.day, checkInAt: now } });
+      return { checkedIn: true, at: now };
     });
   });
   // Rostered against turned up: who is absent, who is late.
