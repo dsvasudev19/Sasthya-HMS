@@ -8,6 +8,7 @@ import { hasPermission, inScope, may, need } from "../authz";
 import { withPatientDue } from "../credits";
 import { admissionCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
+import { areDoctors } from "../doctorList";
 import { featureGate, moduleOn } from "../gates";
 import { istYear, staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
@@ -132,7 +133,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
   app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {
     const input = z.object({ patientId: z.string().uuid(), bedId: z.string().uuid(), doctorId: z.string().uuid(), reason: z.string().trim().min(3).max(300), provisionalDiagnosis: z.string().trim().max(300).optional(), expectedDischargeOn: ymdSchema.refine((d) => d >= todayIst(), "The expected discharge date has already passed").optional() }).parse(req.body);
     const tenantId = staff(req).tid;
-    if ((await db.tenantMembership.count({ where: { tenantId, identityId: input.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
+    if (!(await areDoctors(db, tenantId, [input.doctorId]))) throw httpError(400, "Choose a doctor who works at this hospital now");
     const a = await withTenant(db, tenantId, async (tx) => {
       if (!(await tx.patient.findFirst({ where: { id: input.patientId, ...inUse } }))) throw httpError(404, "Patient not found");
       const bed = await tx.bed.findFirst({ where: { id: input.bedId, active: true, ward: { ...inScope(req), active: true } }, include: { ward: true } });

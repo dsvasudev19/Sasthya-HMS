@@ -5,6 +5,7 @@ import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
 import { hasPermission, inScope, need } from "../authz";
 import { onceFromPhone } from "../deviceEntries";
 import { addCharges, addErDefaults, billPending, chargesSettled, decideNoCharge, moveToAdmission, priceLines } from "../charges";
+import { areDoctors } from "../doctorList";
 import { featureGate } from "../gates";
 import { holdCare, holdPatient } from "../locks";
 import { istYear, staff, staffGuard } from "../guards";
@@ -79,7 +80,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
     // Saying who the patient is belongs to registration; everything else on this form is treatment.
     if (i.patientId) await need(req, "er:write");
     if (i.triage !== undefined || i.vitals || i.notes !== undefined || i.doctorId) await need(req, "er:treat");
-    if (i.doctorId && (await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
+    if (i.doctorId && !(await areDoctors(db, tenantId, [i.doctorId]))) throw httpError(400, "Choose a doctor who works at this hospital now");
     return withTenant(db, tenantId, async (tx) => {
       await holdCare(tx, { kind: "ER", id });
       const v = await tx.erVisit.findFirst({ where: { id, ...inScope(req) } });
@@ -118,7 +119,7 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
         case "see": {
           if (v.status !== "WAITING") throw httpError(409, "This patient has already been seen");
           const doc = i.doctorId ?? staff(req).sub;
-          if ((await db.tenantMembership.count({ where: { tenantId, identityId: doc, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose the doctor who is seeing the patient");
+          if (!(await areDoctors(db, tenantId, [doc]))) throw httpError(400, "Choose the doctor who is seeing the patient");
           data = { status: "IN_TREATMENT", seenAt: now, doctorId: doc, notes: note }; break;
         }
         case "observe": data = { status: "OBSERVATION", seenAt: v.seenAt ?? now, notes: note }; break;

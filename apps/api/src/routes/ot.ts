@@ -5,6 +5,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
 import { activeAdmission, addCharges, billPending, decideNoCharge, moveToAdmission, priceLines } from "../charges";
 import { inHouseCare } from "../care";
+import { areDoctors } from "../doctorList";
 import { featureGate } from "../gates";
 import { holdCare } from "../locks";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
@@ -66,8 +67,7 @@ export default async function otRoutes(app: FastifyInstance, { db }: { db: Prism
   };
   const checkDoctors = async (tenantId: string, i: { surgeonId: string; anaesthetistId?: string | null }) => {
     if (i.anaesthetistId === i.surgeonId) throw httpError(400, "The surgeon and the anaesthetist must be two people");
-    const doctors = [i.surgeonId, ...(i.anaesthetistId ? [i.anaesthetistId] : [])];
-    if ((await db.tenantMembership.count({ where: { tenantId, identityId: { in: doctors }, role: "DOCTOR" } })) < new Set(doctors).size) throw httpError(400, "The surgeon and anaesthetist must be doctors in this hospital");
+    if (!(await areDoctors(db, tenantId, [i.surgeonId, ...(i.anaesthetistId ? [i.anaesthetistId] : [])]))) throw httpError(400, "The surgeon and anaesthetist must be doctors who work at this hospital now");
   };
 
   app.get("/ot/schedule", read, async (req) => {
