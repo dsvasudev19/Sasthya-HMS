@@ -264,7 +264,11 @@ export default function Pos() {
   const safety = useSaleSafety({ patientId: patient?.id, consultationId: rxId ?? undefined, medicineIds: lines.map((l) => l.m.id), sale })
 
   const covered = recorded >= total
-  const canCharge = lines.length > 0 && !overStock && !needsRx && gstinReady(buyer.gstin) && safety.ready && d.ready && (walkIn ? covered : entered <= total + change)
+  const filledIn = lines.length > 0 && !overStock && !needsRx && gstinReady(buyer.gstin) && safety.ready && d.ready
+  const canCharge = filledIn && (walkIn ? covered : entered <= total + change)
+  // Only the money is missing. The box for it can be out of sight below a long bill, so the button goes there.
+  const askMoney = filledIn && walkIn && !covered
+  const toMoney = () => { const box = document.getElementById('pos-paid'); box?.scrollIntoView({ block: 'center' }); box?.focus({ preventScroll: true }) }
   const setPay = (i: number, p: Partial<PayRow>) => setPays((ps) => ps.map((x, j) => (j === i ? { ...x, ...p } : x)))
   const fillRest = (i: number) => { const others = pays.reduce((s, p, j) => (j === i ? s : s + Math.round(Number(p.amount || 0) * 100)), 0); setPay(i, { amount: String(Math.max(0, total - others) / 100) }) }
 
@@ -453,7 +457,7 @@ export default function Pos() {
                     <div key={i} className="space-y-1.5 rounded-xl bg-white p-2.5 ring-1 ring-line">
                       <div className="flex items-center gap-2">
                         <div className="flex shrink-0 rounded-full bg-surface p-0.5">{(Object.keys(METHOD) as (keyof typeof METHOD)[]).map((m) => { const I = METHOD[m].icon; return <button key={m} onClick={() => setPay(i, { method: m })} className={clsx('flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold', p.method === m ? 'bg-brand-800 text-white' : 'text-muted')} aria-label={METHOD[m].label}><I size={13} />{METHOD[m].label}</button> })}</div>
-                        <input className={clsx(inputCls, '!py-2 text-right font-semibold')} inputMode="decimal" placeholder={p.method === 'CASH' ? '₹ received' : '₹ amount'} value={p.amount} onChange={(e) => setPay(i, { amount: onlyAmount(e.target.value) })} aria-label={`${M.label} amount`} />
+                        <input className={clsx(inputCls, '!py-2 text-right font-semibold')} inputMode="decimal" placeholder={p.method === 'CASH' ? '₹ received' : '₹ amount'} value={p.amount} onChange={(e) => setPay(i, { amount: onlyAmount(e.target.value) })} aria-label={`${M.label} amount`} id={i === 0 ? 'pos-paid' : undefined} />
                         <button onClick={() => fillRest(i)} className="shrink-0 rounded-full bg-brand-100 px-3 py-2 text-xs font-semibold text-brand-800 hover:bg-brand-200">Rest</button>
                         {pays.length > 1 && <button onClick={() => setPays(pays.filter((_, j) => j !== i))} className="text-muted hover:text-red-600" aria-label="Remove payment"><X size={15} /></button>}
                       </div>
@@ -476,8 +480,8 @@ export default function Pos() {
         </Hold>
         <div className="mt-2 empty:hidden"><MoneyNotice m={sale} hide={!!alertsIn(sale.error)} /></div>
         {overStock && <p className="mt-2 text-sm text-red-600">Only {overStock.m.onHand} of {medName(overStock.m)} in stock.</p>}
-        <Button ref={chargeRef} className="mt-3 w-full !py-4 text-base" disabled={!canCharge || locked} onClick={() => sale.send()}>
-          {sale.isPending ? 'Saving…' : sale.unsure ? 'Check the sale above first' : lines.length === 0 ? 'Add items to charge' : missing ? missing : !safety.ready ? 'Answer the safety alerts' : d.missing ?? `Charge ${rupees(total)}`}
+        <Button ref={chargeRef} className="mt-3 w-full !py-4 text-base" disabled={(!canCharge && !askMoney) || locked} onClick={() => (askMoney ? toMoney() : sale.send())}>
+          {sale.isPending ? 'Saving…' : sale.unsure ? 'Check the sale above first' : lines.length === 0 ? 'Add items to charge' : missing ? missing : !safety.ready ? 'Answer the safety alerts' : d.missing ?? (askMoney ? `Enter the money received for ${rupees(total)}` : `Charge ${rupees(total)}`)}
         </Button>
       </section>
       <div className="hidden gap-4 text-xs text-muted xl:col-span-2 xl:flex">{[['F2', 'Search'], ['↑↓ Enter', 'Add item'], ['+ −', 'Last item qty'], ['F4', 'Hold'], ['F6', 'Discount'], ['F7', 'Recent sales'], ['F8', 'Customer'], ['F9', 'Charge']].map(([k, t]) => <span key={k}><kbd className="rounded bg-surface px-1.5 py-0.5 font-sans font-semibold ring-1 ring-line">{k}</kbd> {t}</span>)}</div>

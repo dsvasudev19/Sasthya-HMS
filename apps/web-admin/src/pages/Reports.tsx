@@ -6,7 +6,7 @@ import { useAuth } from '../auth'
 import { Bars, Donut, Kpi, LineChart, Panel, RankBars } from '../components/charts'
 import { Button, inputCls } from '../components/ui'
 import { api } from '../lib/api'
-import { rupees } from '../lib/format'
+import { BILL_SOURCE, rupees } from '../lib/format'
 import { methodLabel } from '../lib/money'
 import { csv } from './pharmacy/shared'
 
@@ -23,7 +23,6 @@ const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).
 const back = (n: number) => iso(new Date(Date.now() - n * 86_400_000))
 const PRESETS = [{ k: '7', label: '7 days', from: () => back(6) }, { k: '30', label: '30 days', from: () => back(29) }, { k: '90', label: '90 days', from: () => back(89) }, { k: 'month', label: 'This month', from: () => iso(new Date(new Date().getFullYear(), new Date().getMonth(), 1)) }, { k: 'year', label: 'This year', from: () => iso(new Date(new Date().getFullYear(), 0, 1)) }] as const
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', PHARMACY: 'Pharmacy', LAB: 'Laboratory', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }
 const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 const money = (n: number) => (n >= 10_000_000 ? `₹${(n / 10_000_000).toFixed(1)}Cr` : n >= 100_000 ? `₹${(n / 100_000).toFixed(1)}L` : n >= 1000 ? `₹${Math.round(n / 1000)}k` : `₹${n}`)
 
@@ -91,7 +90,7 @@ export default function Reports() {
               {r.money && <Panel title={`Billed and collected, by ${size}`}><LineChart labels={revenue.map((x) => x.label)} series={[{ name: 'Billed', values: revenue.map((x) => x.v[0]!) }, { name: 'Collected', values: revenue.map((x) => x.v[1]!), color: '#3b82f6' }]} format={money} height={230} /></Panel>}
               <div className="grid gap-5 lg:grid-cols-2">
                 <Panel title={`Visits, by ${size}`}><LineChart labels={visits.map((x) => x.label)} series={[{ name: 'Booked', values: visits.map((x) => x.v[0]!) }, { name: 'Completed', values: visits.map((x) => x.v[1]!), color: '#3b82f6' }]} height={200} /></Panel>
-                {r.money && <Panel title="Where the money comes from"><Donut items={r.money.bySource.map((s) => ({ label: SOURCE[s.source] ?? s.source, value: s.totalPaise / 100 }))} format={money} centre={money(r.money.billedPaise / 100)} /></Panel>}
+                {r.money && <Panel title="Where the money comes from"><Donut items={r.money.bySource.map((s) => ({ label: BILL_SOURCE[s.source] ?? s.source, value: s.totalPaise / 100 }))} format={money} centre={money(r.money.billedPaise / 100)} /></Panel>}
               </div>
             </div>
           )}
@@ -101,7 +100,7 @@ export default function Reports() {
               <div className="grid gap-3 sm:grid-cols-3"><Kpi label="Billed" value={rupees(r.money.billedPaise)} /><Kpi label="Collected" value={rupees(r.money.collectedPaise)} tone="good" /><Kpi label="Refunded" value={rupees(r.money.refundedPaise)} tone={r.money.refundedPaise ? 'warn' : 'plain'} /></div>
               <Panel title={`Daily takings, by ${size}`}><LineChart labels={revenue.map((x) => x.label)} series={[{ name: 'Billed', values: revenue.map((x) => x.v[0]!) }, { name: 'Collected', values: revenue.map((x) => x.v[1]!), color: '#3b82f6' }]} format={money} height={240} /></Panel>
               <div className="grid gap-5 lg:grid-cols-2">
-                <Panel title="By source"><RankBars items={r.money.bySource.map((s) => ({ label: SOURCE[s.source] ?? s.source, value: s.totalPaise / 100, sub: `${s.bills} bills` }))} format={money} /></Panel>
+                <Panel title="By source"><RankBars items={r.money.bySource.map((s) => ({ label: BILL_SOURCE[s.source] ?? s.source, value: s.totalPaise / 100, sub: `${s.bills} bills` }))} format={money} /></Panel>
                 <Panel title="How patients paid"><Donut items={r.money.byMethod.map((m) => ({ label: methodLabel(m.method), value: m.totalPaise / 100 }))} format={money} /></Panel>
                 <Panel title="Money still owed to you"><RankBars color="bg-amber-500" items={[{ label: 'Up to a week old', value: r.money.outstanding.under7Paise / 100 }, { label: '1 to 4 weeks old', value: r.money.outstanding.under30Paise / 100 }, { label: 'Over a month old', value: r.money.outstanding.over30Paise / 100 }]} format={money} /></Panel>
                 {r.money.byBranch.length > 1 && <Panel title="By branch"><RankBars items={r.money.byBranch.map((b) => ({ label: b.code, value: b.billedPaise / 100, sub: `${b.bills} bills` }))} format={money} /></Panel>}

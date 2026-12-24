@@ -32,3 +32,6 @@ export const fmtDate = (iso: string | null | undefined) =>
 
 /** Who somebody is to the person who added them in the patient app: "their child". */
 export const RELATION: Record<string, string> = { SPOUSE: 'husband or wife', CHILD: 'child', PARENT: 'parent', SIBLING: 'brother or sister', OTHER: 'relative' }
+
+/** Where a bill came from, in words. */
+export const BILL_SOURCE: Record<string, string> = { CONSULTATION: 'Consultations', IPD: 'Inpatient stays', ER: 'Emergency', OT: 'Day-care surgery', PHARMACY: 'Pharmacy', LAB: 'Laboratory', PACKAGE: 'Packages', HEALTH_CARD: 'Health cards', MANUAL: 'Other bills' }
