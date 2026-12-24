@@ -39,12 +39,12 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
           ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { genericName: { contains: q, mode: "insensitive" } }, { barcode: q }] } : {}),
         },
         orderBy: { name: "asc" },
-        take: 200,
+        ...(low ? {} : { take: 200 }), // what is running low is found among all medicines, not among the first 200 names
       });
       const totals = await stockTotals(tx, req.access!.branchIds, meds.map((m) => m.id));
       const rules = await gstRules(tx), now = new Date();
       const rows = meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
-      return low ? rows.filter((m) => m.onHand <= m.reorderLevel) : rows;
+      return low ? rows.filter((m) => m.onHand <= m.reorderLevel).slice(0, 500) : rows;
     });
   });
 
