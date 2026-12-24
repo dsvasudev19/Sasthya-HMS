@@ -17,7 +17,7 @@ try {
     say("Making the demonstration hospital. This takes a few minutes.");
     const d = await loadDemo({ password: process.env["DEMO_PASSWORD"] || undefined, log: say }).catch(async (e) => { await resetDemo(admin, createBlobs()); throw e; }); // never leave half a hospital
     say(`\n${d.name} is ready: ${Object.entries(d.counts).map(([k, n]) => `${n} ${k}`).join(", ")}.\n\nSign in with (shown once):`);
-    for (const s of d.staff) say(`  ${s.login.padEnd(24)} ${s.password.padEnd(18)} ${s.shows}`);
+    for (const s of d.staff) say(`  ${s.login.padEnd(26)} ${s.password.padEnd(18)} ${s.shows}`);
     say("\nIt shows today's queue as it stands now. Load it again on the day you show it: pnpm db:reset:demo, then pnpm db:seed:demo.");
   } else stop("Use: demo.ts load | reset");
 } catch (e) { stop(e instanceof Error ? e.message : String(e)); } finally { await admin.$disconnect(); }

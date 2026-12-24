@@ -17,12 +17,12 @@ export const liveMoment = (real: number) => Math.min(Math.max(real, clockTime(re
 
 /**
  * Sixty days in a small hospital, the last thirty of them busy, ending in the middle of a working day. Everything is done through the API by the
- * person whose work it is, with the clock set to the moment it happened.
+ * person whose work it is, with the clock set to the moment it happened. `quiet` has fewer ordinary visits, for the test; the stories are the same.
  */
-export async function loadDemo(o: { at?: number; store?: FileStore; password?: string; log?: (line: string) => void } = {}): Promise<Loaded> {
+export async function loadDemo(o: { at?: number; store?: FileStore; password?: string; quiet?: boolean; log?: (line: string) => void } = {}): Promise<Loaded> {
   const now = liveMoment(o.at ?? Date.now()), log = o.log ?? (() => undefined), r = dice(20261224);
   const w = await openWorld({ start: clockTime(now, -190, 9), name: DEMO_NAME, store: o.store, password: o.password });
-  try { return await build(w, now, r, log); } finally { await w.close(); resetClock(); }
+  try { return await build(w, now, r, log, o.quiet ?? false); } finally { await w.close(); resetClock(); }
 }
 
 type Plan = (at: number, run: () => Promise<unknown>) => void;
@@ -37,7 +37,7 @@ export interface Stage {
   fee: Record<string, string>; test: Record<string, string>; med: Record<string, { id: string; name: string; price: number }>; refOf: (m: string) => object; kamala: Patient; others: () => Patient[]; newcomer: (at: number) => Promise<Patient>; openTill: () => Promise<void>;
 }
 
-async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l: string) => void): Promise<Loaded> {
+async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l: string) => void, quiet: boolean): Promise<Loaded> {
   const { send, staff, raw, tenantId, branchId } = w, T = (d: number, hh: number, mm = 0) => clockTime(now, d, hh, mm), on = (d: number) => ymd(now + d * DAY), weekday = (d: number) => new Date(`${on(d)}T00:00:00Z`).getUTCDay();
   const id = (k: Role) => staff[k].id, iso = (at: number) => new Date(at).toISOString();
 
@@ -205,7 +205,7 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
   const day = (d: number, visits: number, busy: boolean) => {
     plan(T(d, 8, 40), async () => {
       const today = [...Array(visits)].map((_, i) => {
-        return { i, fresh: r.chance(busy ? 0.13 : 0.12) };
+        return { i, fresh: r.chance(quiet ? 0.4 : busy ? 0.13 : 0.12) };
       });
       for (const { fresh: wanted, i } of today) {
         const rested = patients.filter((x) => x !== kamala && !keep.has(x.n) && x.last < T(d - 4, 0));
@@ -241,7 +241,7 @@ async function build(w: World, now: number, r: ReturnType<typeof dice>, log: (l:
     for (const [table, at, col] of [["payments", "received_at", "business_date"], ["refunds", "created_at", "business_date"], ["patient_advances", "created_at", "business_date"], ["advance_refunds", "created_at", "business_date"], ["admission_charges", "created_at", "charged_on"]] as const)
       await tx.$executeRawUnsafe(`UPDATE hms.${table} SET ${col} = (${at} AT TIME ZONE 'Asia/Kolkata')::date WHERE tenant_id = '${tenantId}'::uuid AND ${col} <> (${at} AT TIME ZONE 'Asia/Kolkata')::date`);
   });
-  for (let d = START + 1; d < 0; d++) { const busy = d >= -30, sunday = weekday(d) === 0; day(d, sunday ? 0 : busy ? r.int(5, 7) + Math.floor((d + 30) / 12) : r.int(4, 5), busy && !sunday); }
+  for (let d = START + 1; d < 0; d++) { const busy = d >= -30, sunday = weekday(d) === 0; day(d, sunday ? 0 : quiet ? r.int(1, busy ? 3 : 2) : busy ? r.int(5, 7) + Math.floor((d + 30) / 12) : r.int(4, 5), busy && !sunday); }
 
   story({
     w, now, r, T, on, plan, visit, lab, pay, due, careful, backInTheQueue: (n) => { keep.delete(n); }, byNo, take, weekdayNear, general, rooms, ot1, ot2, checkup, hernia, insurer, tpa, mill, supplier, second, fee, test, med, refOf, kamala, others: () => patients.filter((p) => p !== kamala && !keep.has(p.n)),

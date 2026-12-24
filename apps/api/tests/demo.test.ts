@@ -31,7 +31,7 @@ before(async () => {
   app = await makeApp({ video: true }); other = await makeTenant("notdemo");
   const r = await app.inject({ method: "POST", url: "/patients", headers: auth(await staffToken(app, other.receptionist.phone)), payload: { fullName: "Someone Real", phone: newPhone() } });
   realPatient = r.json().id;
-  demo = await loadDemo({ store, password: PASSWORD });
+  demo = await loadDemo({ store, password: PASSWORD, quiet: true });
 }, { timeout: 9 * 60_000 });
 after(async () => { await resetDemo(admin, blobs); await cleanupTenant(other); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
