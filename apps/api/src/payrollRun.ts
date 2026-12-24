@@ -1,5 +1,5 @@
 import {
-  arrearsFor, computeSlip, countDays, monthDays, nextPeriod, taxYearOf, toRupee, type DayFacts, type PayrollRules, type SlipInput, type SlipLine, type Structure,
+  arrearsFor, computeSlip, countDays, monthDays, monthText, nextPeriod, taxYearOf, toRupee, type DayFacts, type PayrollRules, type SlipInput, type SlipLine, type Structure,
 } from "@hms/billing-core";
 import { istDate } from "@hms/contracts";
 import type { Payslip, PayslipLine, PayProfile, PayrollRun, Prisma, TenantTx } from "@hms/db";
@@ -70,10 +70,12 @@ export async function calculate(tx: TenantTx, run: PayrollRun, names: (id: strin
       arrears.push(...a.lines); if (a.overpaid) overpaid = [...overpaid, m.period];
     }
     const year = taxYearOf(period), inYear = paid.filter((s) => taxYearOf(s.period) === year), earlier = p.earlierTaxYear === year;
+    // Tax is worked out on the whole year, so months of it that nobody entered would make it too low.
+    const joined = ymd(p.joinedOn).slice(0, 7), begin = joined > `${year}-04` ? joined : `${year}-04`, missing = p.tdsMode === "ESTIMATE" && !earlier && begin < period && !inYear.some((x) => x.period === begin);
     const s = computeSlip({ period, rules, who, structures: mine, half: d.half, paidHalf: fixed, extra, arrears, yearSoFar: {
       taxablePaise: inYear.reduce((a, x) => a + x.taxablePaise, 0) + (earlier ? p.earlierTaxablePaise : 0), tdsPaise: inYear.flatMap((x) => x.payslipLines).filter((l) => l.code === "TDS").reduce((a, l) => a + l.amountPaise, 0) + (earlier ? p.earlierTdsPaise : 0),
     } });
-    const flags = [...s.flags, ...(d.noRecords && !slip?.daysBy ? [{ text: "No roster, attendance or leave is recorded for this month, so every day counts as paid. Check the days." }] : []), ...overpaid.map((m) => ({ text: `The salary for ${m} was lowered after it was paid. Nothing is taken back here: add a deduction if that was agreed.` })), ...(p.payMode === "BANK" && !p.accountLast4 ? [{ text: "No bank account is entered." }] : [])];
+    const flags = [...s.flags, ...(d.noRecords && !slip?.daysBy ? [{ text: "No roster, attendance or leave is recorded for this month, so every day counts as paid. Check the days." }] : []), ...overpaid.map((m) => ({ text: `The salary for ${monthText(m)} was lowered after it was paid. Nothing is taken back here: add a deduction if that was agreed.` })), ...(missing ? [{ text: `Pay from ${monthText(begin)} on is not entered, so the income tax may be too low. Enter what was paid earlier this tax year in this person's details.` }] : []), ...(p.payMode === "BANK" && !p.accountLast4 ? [{ text: "No bank account is entered." }] : [])];
     const data = {
       name: names(p.identityId) ?? p.employeeNo, employeeNo: p.employeeNo, designation: p.designation, daysInMonth: monthDays(period), employedHalfDays: employedHalf, countedHalfDays: counted, paidHalfDays: fixed ?? counted, dayCounts: d.count as unknown as Prisma.InputJsonObject,
       grossPaise: s.grossPaise, wagesPaise: s.wagesPaise, taxablePaise: s.taxablePaise, deductionsPaise: s.deductionsPaise, netPaise: s.netPaise, employerPaise: s.employerPaise, figures: { ...s.figures, half: d.half, who } as unknown as Prisma.InputJsonObject, flags: flags as unknown as Prisma.InputJsonArray, payMode: p.payMode,

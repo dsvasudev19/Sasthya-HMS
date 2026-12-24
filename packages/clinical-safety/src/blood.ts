@@ -61,7 +61,7 @@ export function bloodFits(component: BloodComponent, unit: { abo: Abo; rh: Rh },
 
 /** Bags in the order they should be offered: own group first, then what runs out soonest. */
 export const bloodOrder = <U extends { abo: string; rh: string; expiresAt: Date | string }>(units: U[], to: Recipient): U[] => {
-  const far = (u: U) => (u.abo === to.abo && u.rh === to.rh ? 0 : u.abo === to.abo ? 1 : 2);
+  const far = (u: U) => (u.abo === to.abo && u.rh === to.rh ? 0 : u.abo === to.abo ? 1 : u.rh === "NEG" && !to.rh ? 2 : 3);
   return [...units].sort((a, b) => far(a) - far(b) || new Date(a.expiresAt).getTime() - new Date(b.expiresAt).getTime());
 };
 

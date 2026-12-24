@@ -29,6 +29,8 @@ const upRupee = (paise: number) => Math.ceil(paise / RUPEE) * RUPEE;
 // ── days ──
 
 export const monthDays = (period: string) => new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)), 0)).getUTCDate();
+/** "November 2026". */
+export const monthText = (period: string) => new Date(`${period}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
 export const dayOf = (period: string, n: number) => `${period}-${String(n).padStart(2, "0")}`;
 export const nextPeriod = (period: string, by = 1) => new Date(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1 + by, 1)).toISOString().slice(0, 7);
 
@@ -211,14 +213,14 @@ export function arrearsFor(m: PaidMonth, structures: Structure[]): { lines: Slip
   let overpaid = false;
   for (const code of codes) {
     const want = due.find((l) => l.code === code), diff = (want?.amountPaise ?? 0) - sumOf(code, "EARNING");
-    if (diff > 0) out.push({ ...want!, ...tag, amountPaise: diff, label: `${want!.label}, arrears for ${m.period}` });
+    if (diff > 0) out.push({ ...want!, ...tag, amountPaise: diff, label: `${want!.label}, arrears for ${monthText(m.period)}` });
     if (diff < 0) overpaid = true;
   }
   if (out.length === 0) return { lines: [], overpaid };
   const typed = m.lines.filter((l) => l.kind === "EARNING" && l.source === "MANUAL"), paid = m.lines.filter((l) => l.kind === "EARNING" && l.source !== "MANUAL");
   const wages = wagesOf([...typed, ...paid, ...out], m.rules.excludedShareBp);
   const want = statutoryLines(pfOn(wages, { member: m.who.pfMember, onFull: m.who.pfOnFull, eps: m.who.epsMember }, m.rules.pf), esiOn(wages, m.who.esiMember, m.rules.esi), tag);
-  for (const l of want) { const diff = l.amountPaise - sumOf(l.code, l.kind); if (diff > 0) out.push({ ...l, amountPaise: diff, label: `${l.label}, arrears for ${m.period}` }); }
+  for (const l of want) { const diff = l.amountPaise - sumOf(l.code, l.kind); if (diff > 0) out.push({ ...l, amountPaise: diff, label: `${l.label}, arrears for ${monthText(m.period)}` }); }
   return { lines: out, overpaid };
 }
 

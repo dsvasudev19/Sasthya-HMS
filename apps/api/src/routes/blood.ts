@@ -529,7 +529,8 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
     return reply.code(201).send(await run(req, async (tx) => {
       const x = await lockIssue(tx, id, req.access!.branchIds);
       if (!x.startedAt) throw httpError(409, "This blood was never started");
-      if (i.onsetAt < x.startedAt) throw httpError(400, "The reaction cannot have begun before the transfusion");
+      // Typed in whole minutes, so the minute it was started in counts.
+      if (i.onsetAt.getTime() < x.startedAt.getTime() - (x.startedAt.getTime() % 60_000)) throw httpError(400, "The reaction cannot have begun before the transfusion");
       if (x.status === "RUNNING") await finish(tx, req, x, { stopped: true, volumeMl: i.volumeMl, note: "Stopped for a reaction" });
       const { volumeMl: _v, ...rest } = i;
       const r = await tx.bloodReaction.create({ data: { tenantId, branchId: x.branchId, issueId: id, patientId: x.patientId, ...rest, notedBy: by } });

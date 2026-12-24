@@ -9,7 +9,8 @@
   "private": true,
   "exports": {
     ".": "./src/index.ts",
-    "./gst": "./src/gst.ts"
+    "./gst": "./src/gst.ts",
+    "./payroll": "./src/payroll.ts"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",

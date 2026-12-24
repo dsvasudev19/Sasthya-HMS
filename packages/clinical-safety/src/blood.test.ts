@@ -50,6 +50,7 @@ describe("which bag may go to which patient", () => {
   it("offers the patient's own group first, then what expires first", () => {
     const u = (id: string, abo: string, rh: string, d: number) => ({ id, abo, rh, expiresAt: new Date(2026, 0, d) });
     assert.deepEqual(bloodOrder([u("o", "O", "NEG", 1), u("late", "A", "POS", 9), u("neg", "A", "NEG", 2), u("soon", "A", "POS", 4)], { abo: "A", rh: "POS" }).map((x) => x.id), ["soon", "late", "neg", "o"]);
+    assert.deepEqual(bloodOrder([u("pos", "O", "POS", 1), u("neg", "O", "NEG", 9)], { abo: null, rh: null }).map((x) => x.id), ["neg", "pos"], "group not known: Rh-negative first");
   });
 });
 

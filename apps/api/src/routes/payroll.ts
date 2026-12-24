@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { RULE_SOURCES, SUGGESTED_FROM, SUGGESTED_RULES, taxYearOf, type PayrollRules, type SlipFlag } from "@hms/billing-core";
+import { monthText, RULE_SOURCES, SUGGESTED_FROM, SUGGESTED_RULES, taxYearOf, type PayrollRules, type SlipFlag } from "@hms/billing-core";
 import { istDate, ymdSchema } from "@hms/contracts";
 import { withTenant, type PayProfile, type PayrollRun, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { cell, CSV_BOM, type Cell } from "../exports";
@@ -101,7 +101,7 @@ export default async function payrollRoutes(app: FastifyInstance, { db, secret }
       if (await tx.payProfile.findFirst({ where: { employeeNo: i.employeeNo, NOT: { identityId: id } } })) throw httpError(409, "Somebody else has this employee number");
       if (branchId && !(await tx.branch.findUnique({ where: { id: branchId } }))) throw httpError(404, "Branch not found");
       const paidUntil = (await tx.payslip.findFirst({ where: { identityId: id, run: { status: { in: FINISHED } } }, orderBy: { period: "desc" }, select: { period: true } }))?.period;
-      if (leftOn && paidUntil && leftOn < `${paidUntil}-01`) throw httpError(409, `This person is already paid for ${paidUntil}. The last working day cannot be before that month`);
+      if (leftOn && paidUntil && leftOn < `${paidUntil}-01`) throw httpError(409, `This person is already paid for ${monthText(paidUntil)}. The last working day cannot be before that month`);
       const data = { ...i, joinedOn: new Date(joinedOn), leftOn: leftOn ? new Date(leftOn) : null, ...(account ? { accountSealed: seal(secret, "payroll-account", account), accountLast4: account.slice(-4) } : {}), ...(pan ? { panSealed: seal(secret, "payroll-account", pan), panLast4: pan.slice(-4) } : {}), updatedBy: sub, updatedAt: new Date() };
       const p = old ? await tx.payProfile.update({ where: { id: old.id }, data: { ...data, ...(branchId ? { branchId } : {}) } }) : await tx.payProfile.create({ data: { tenantId, identityId: id, branchId: branchId ?? req.access!.branchId, ...data } });
       // A changed bank account is where payroll fraud begins, so that it changed is always on the trail. The number is not.

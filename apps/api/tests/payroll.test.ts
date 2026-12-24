@@ -90,6 +90,16 @@ describe("a month from draft to paid", () => {
   });
 });
 
+describe("income tax", () => {
+  it("says when earlier months of the tax year are missing, until they are entered", async () => {
+    const start = Number(M.slice(5)) >= 4 ? Number(M.slice(0, 4)) : Number(M.slice(0, 4)) - 1; if (M === `${start}-04`) return; // the first month of a tax year has nothing before it
+    await person("desk", { tdsMode: "ESTIMATE", pfMember: false, epsMember: false }); await pay("desk", { BASIC: 200_000 }); const cancel = async (r: Run) => h.ok("accountant", "POST", `/payroll/runs/${r.id}/cancel`, { reason: "Only a check" }), P = monthsAgo(4) >= `${start}-05` ? monthsAgo(4) : M; if (P === M) return;
+    const r: Run = await h.ok("accountant", "POST", "/payroll/runs", { period: P }); assert.ok(slip(r, "desk").flags.some((f) => /not entered, so the income tax may be too low/.test(f.text))); await cancel(r);
+    await person("desk", { tdsMode: "ESTIMATE", pfMember: false, epsMember: false, earlierTaxYear: start, earlierTaxablePaise: 80_000_000, earlierTdsPaise: 0 }); const again: Run = await h.ok("accountant", "POST", "/payroll/runs", { period: P }), s = slip(again, "desk"); assert.ok(!s.flags.some((f) => /too low/.test(f.text))); assert.ok(line(s, "TDS") > 0); await cancel(again);
+    await person("desk", { tdsMode: "NONE", pfMember: false, epsMember: false, leftOn: "2020-01-31" });
+  });
+});
+
 describe("later months", () => {
   it("a raise from a month already paid comes as arrears once, and not again in the month after", async () => {
     await pay("tech", { BASIC: 14_000, HRA: 3_000 }, `${M}-01`);
