@@ -90,6 +90,7 @@ model Tenant {
   labReportVersions      LabReportVersion[]
   labResultAlerts        LabResultAlert[]
   messages               Message[]
+  pushMessages           PushMessage[]
   tenantSettings         TenantSetting[]
   platformInvoices       PlatformInvoice[]
   refunds                Refund[]
@@ -181,6 +182,7 @@ model Identity {
   mfa                 IdentityMfa?
   staffBranches       StaffBranch[]
   userAccessOverrides UserAccessOverride[]
+  pushTokens          PushToken[]
 
   @@map("identities")
   @@schema("platform")
@@ -1330,6 +1332,7 @@ enum MessageChannel {
 enum MessageStatus {
   QUEUED
   SENT
+  DELIVERED
   FAILED
   SKIPPED
 
@@ -1355,6 +1358,14 @@ model Message {
   // Makes scheduling idempotent: the same reminder is never queued twice.
   dedupeKey     String         @map("dedupe_key")
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  // What the template's blanks were filled with, for gateways that need the values as well as the finished text.
+  vars          Json?
+  provider      String?
+  // Set just before the gateway is called, cleared with its answer.
+  sendingAt     DateTime?      @map("sending_at") @db.Timestamptz(3)
+  // After this moment there is no point in sending it any more.
+  expiresAt     DateTime?      @map("expires_at") @db.Timestamptz(3)
+  deliveredAt   DateTime?      @map("delivered_at") @db.Timestamptz(3)
 
   tenant  Tenant   @relation(fields: [tenantId], references: [id])
   patient Patient? @relation(fields: [tenantId, patientId], references: [tenantId, id])
@@ -1448,6 +1459,7 @@ model Session {
   identity      Identity       @relation(fields: [identityId], references: [id], onDelete: Cascade)
   tenant        Tenant?        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens RefreshToken[]
+  pushTokens    PushToken[]
 
   @@index([identityId, endedAt])
   @@index([tenantId])
@@ -2802,15 +2814,17 @@ model Feedback {
 
 // ── Reports that arrive on their own ──
 model ReportSchedule {
-  id        String    @id @default(uuid(7)) @db.Uuid
-  tenantId  String    @map("tenant_id") @db.Uuid
-  name      String
-  report    String // COLLECTIONS, GST_REGISTER, DOCTOR_SHARE, RECEIVABLES, CLAIMS
-  frequency String // DAILY, WEEKLY, MONTHLY
-  active    Boolean   @default(true)
-  lastRunAt DateTime? @map("last_run_at") @db.Timestamptz(3)
-  createdBy String    @map("created_by") @db.Uuid
-  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id          String    @id @default(uuid(7)) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  name        String
+  report      String // COLLECTIONS, GST_REGISTER, DOCTOR_SHARE, RECEIVABLES, CLAIMS
+  frequency   String // DAILY, WEEKLY, MONTHLY
+  active      Boolean   @default(true)
+  lastRunAt   DateTime? @map("last_run_at") @db.Timestamptz(3)
+  createdBy   String    @map("created_by") @db.Uuid
+  // Tell the person who made the schedule, by email, that the report is ready. The file stays behind their sign-in.
+  notifyEmail Boolean   @default(false) @map("notify_email")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant Tenant      @relation(fields: [tenantId], references: [id])
   runs   ReportRun[]
@@ -3058,5 +3072,134 @@ model ChargeDecision {
   @@unique([tenantId, id])
   @@unique([tenantId, sourceType, sourceId])
   @@map("charge_decisions")
+  @@schema("hms")
+}
+
+// ── Running the service ──
+// Background work: one row per job and hospital, or scope "*" for the whole platform. A worker holds a row for a limited time.
+model JobState {
+  job            String
+  scope          String
+  nextRunAt      DateTime  @default(now()) @map("next_run_at") @db.Timestamptz(3)
+  leaseOwner     String?   @map("lease_owner") @db.Uuid
+  leaseUntil     DateTime? @map("lease_until") @db.Timestamptz(3)
+  lastStartedAt  DateTime? @map("last_started_at") @db.Timestamptz(3)
+  lastSuccessAt  DateTime? @map("last_success_at") @db.Timestamptz(3)
+  lastDurationMs Int?      @map("last_duration_ms")
+  failures       Int       @default(0)
+  lastError      String?   @map("last_error")
+  lastErrorAt    DateTime? @map("last_error_at") @db.Timestamptz(3)
+
+  @@id([job, scope])
+  @@index([job, nextRunAt])
+  @@map("job_states")
+  @@schema("platform")
+}
+
+model WorkerInstance {
+  id         String    @id @db.Uuid
+  host       String
+  version    String?
+  provider   String?
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  stoppedAt  DateTime? @map("stopped_at") @db.Timestamptz(3)
+  running    Int       @default(0)
+
+  @@index([lastSeenAt])
+  @@map("worker_instances")
+  @@schema("platform")
+}
+
+// Request counters shared by every API server. Unlogged in the database.
+model RateLimit {
+  key          String   @id
+  hits         Int      @default(0)
+  windowEndsAt DateTime @map("window_ends_at") @db.Timestamptz(3)
+
+  @@index([windowEndsAt])
+  @@map("rate_limits")
+  @@schema("platform")
+}
+
+// Written by the backup scripts with the owner role; the application only reads it.
+model BackupRun {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  kind       String // DATABASE, DOCUMENTS, RESTORE_TEST
+  ok         Boolean
+  startedAt  DateTime @map("started_at") @db.Timestamptz(3)
+  finishedAt DateTime @map("finished_at") @db.Timestamptz(3)
+  sizeBytes  BigInt?  @map("size_bytes")
+  artifact   String?
+  details    Json?
+
+  @@index([kind, finishedAt(sort: Desc)])
+  @@map("backup_runs")
+  @@schema("platform")
+}
+
+// Finds a message from the gateway's own number for it, when a delivery report arrives.
+model MessageRef {
+  provider    String
+  providerRef String   @map("provider_ref")
+  tenantId    String   @map("tenant_id") @db.Uuid
+  messageId   String   @map("message_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([provider, providerRef])
+  @@index([createdAt])
+  @@map("message_refs")
+  @@schema("platform")
+}
+
+// One installed app. It belongs to whoever is signed in on that phone, and stops working with that sign-in.
+model PushToken {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  identityId String   @map("identity_id") @db.Uuid
+  sessionId  String   @map("session_id") @db.Uuid
+  app        String // staff, patient
+  token      String   @unique
+  deviceId   String   @map("device_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+
+  identity Identity @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  session  Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([identityId, app])
+  @@index([sessionId])
+  @@map("push_tokens")
+  @@schema("platform")
+}
+
+// One row per phone. The text never names a patient, a test or a value.
+model PushMessage {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  identityId    String    @map("identity_id") @db.Uuid
+  token         String
+  app           String
+  kind          String
+  title         String
+  body          String
+  data          Json?
+  urgent        Boolean   @default(false)
+  status        String    @default("QUEUED") // QUEUED, SENT, DELIVERED, FAILED
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(3)
+  ticketId      String?   @map("ticket_id")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  deliveredAt   DateTime? @map("delivered_at") @db.Timestamptz(3)
+  error         String?
+  dedupeKey     String    @map("dedupe_key")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, status, nextAttemptAt])
+  @@map("push_messages")
   @@schema("hms")
 }
