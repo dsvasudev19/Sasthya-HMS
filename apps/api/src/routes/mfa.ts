@@ -3,7 +3,8 @@ import { z } from "zod";
 import { verifyPassword } from "@hms/auth";
 import type { PrismaClient } from "@hms/db";
 import { withTenant } from "@hms/db";
-import { hashRecovery, newRecoveryCodes, newSecret, otpauthUrl, seal, verifySecondFactor } from "../mfa";
+import { hashRecovery, newRecoveryCodes, newSecret, otpauthUrl, verifySecondFactor } from "../mfa";
+import { seal } from "../sealed";
 import { clearSecurityCache, securityState } from "../security";
 import { staff, staffGuard } from "../guards";
 import { revokeAllFor } from "../session";
@@ -26,7 +27,7 @@ export default async function mfaRoutes(app: FastifyInstance, { db, secret }: { 
     if (existing?.enabledAt) throw httpError(409, "Two-step sign-in is already on. Turn it off first to set it up again");
     const identity = await db.identity.findUniqueOrThrow({ where: { id }, select: { email: true, phone: true } });
     const s = newSecret();
-    await db.identityMfa.upsert({ where: { identityId: id }, create: { identityId: id, secretEnc: seal(secret, s) }, update: { secretEnc: seal(secret, s), lastStep: null, recoveryHashes: [] } });
+    await db.identityMfa.upsert({ where: { identityId: id }, create: { identityId: id, secretEnc: seal(secret, "mfa-secret", s) }, update: { secretEnc: seal(secret, "mfa-secret", s), lastStep: null, recoveryHashes: [] } });
     const label = identity.email ?? (identity.phone ? `${identity.phone.slice(-4).padStart(10, "•")}` : "Staff");
     return { secret: s, otpauthUrl: otpauthUrl(s, label) };
   });

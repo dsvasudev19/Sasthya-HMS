@@ -130,6 +130,7 @@ model Tenant {
   profile                TenantProfile?
   abdmConfig             AbdmFacilityConfig?
   careContexts           AbdmCareContext[]
+  abdmGatewayRequests    AbdmGatewayRequest[]
   consentArtifacts       AbdmConsentArtifact[]
   patientAdvances        PatientAdvance[]
   agreements             TenantAgreement[]
@@ -207,6 +208,10 @@ model Patient {
   // Ayushman Bharat Digital Mission health ID: 14 digits, and the optional ABHA address (name@abdm).
   abhaNumber        String?   @map("abha_number")
   abhaAddress       String?   @map("abha_address")
+  // UNVERIFIED (typed or scanned here) or VERIFIED (confirmed by the national gateway, which nothing here can do yet). Written only by src/abha.ts in the API.
+  abhaStatus        String?   @map("abha_status")
+  abhaCapturedBy    String?   @map("abha_captured_by") @db.Uuid
+  abhaCapturedAt    DateTime? @map("abha_captured_at") @db.Timestamptz(3)
   // Standing clinical facts shown on every consultation: allergies and long-term conditions matter more than any single visit.
   bloodGroup        String?   @map("blood_group")
   allergies         String[]  @default([])
@@ -215,7 +220,7 @@ model Patient {
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant         Tenant            @relation(fields: [tenantId], references: [id])
+  tenant         Tenant                @relation(fields: [tenantId], references: [id])
   documents      PatientDocument[]
   tasks          Task[]
   admissions     Admission[]
@@ -225,7 +230,7 @@ model Patient {
   erVisits       ErVisit[]
   feedback       Feedback[]
   appointments   Appointment[]
-  ownedCards     HealthCard[]      @relation("CardOwner")
+  ownedCards     HealthCard[]          @relation("CardOwner")
   cardMembership HealthCardMember?
   benefitUsage   BenefitUsage[]
   invoices       Invoice[]
@@ -2454,16 +2459,19 @@ model TenantSecurity {
 
 // ABDM Facility Registry (HFR) and gateway bridge settings per hospital
 model AbdmFacilityConfig {
-  tenantId      String   @id @map("tenant_id") @db.Uuid
-  hfrFacilityId String?  @map("hfr_facility_id") // National Health Facility Registry ID e.g. IN2910001234
-  facilityName  String?  @map("facility_name")
-  hipId         String?  @map("hip_id") // Health Information Provider ID
-  clientId      String?  @map("client_id")
-  clientSecret  String?  @map("client_secret")
-  sandbox       Boolean  @default(true)
-  active        Boolean  @default(true)
-  updatedBy     String?  @map("updated_by") @db.Uuid
-  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenantId        String   @id @map("tenant_id") @db.Uuid
+  hfrFacilityId   String?  @map("hfr_facility_id") // National Health Facility Registry ID e.g. IN2910001234
+  facilityName    String?  @map("facility_name")
+  hipId           String?  @map("hip_id") // Health Information Provider ID
+  clientId        String?  @map("client_id")
+  // AES-GCM, sealed with the application key. Never returned by the API.
+  clientSecretEnc String?  @map("client_secret_enc")
+  // Which NHA environment the credentials belong to.
+  sandbox         Boolean  @default(true)
+  // Answers gateway requests. Needs a gateway on this installation; one hospital per HIP id (partial unique index in SQL).
+  active          Boolean  @default(false)
+  updatedBy       String?  @map("updated_by") @db.Uuid
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -2471,7 +2479,7 @@ model AbdmFacilityConfig {
   @@schema("hms")
 }
 
-// ABDM Care Contexts linking consultations, admissions, and reports to a patient's ABHA
+// ABDM Care Contexts linking consultations, admissions, and reports to a patient's ABHA. linkedAt is set only when a gateway confirms the link.
 model AbdmCareContext {
   id                String    @id @default(uuid(7)) @db.Uuid
   tenantId          String    @map("tenant_id") @db.Uuid
@@ -2490,6 +2498,20 @@ model AbdmCareContext {
   @@unique([tenantId, patientId, careContextRef])
   @@index([tenantId, patientId])
   @@map("abdm_care_contexts")
+  @@schema("hms")
+}
+
+// Gateway requests already received. requestId is a nonce: the unique index is what refuses a replay. Append-only.
+model AbdmGatewayRequest {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  requestId  String   @unique @map("request_id") @db.Uuid
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@map("abdm_gateway_requests")
   @@schema("hms")
 }
 

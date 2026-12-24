@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useAuth } from '../auth'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import AbhaStatus, { formatAbha } from './AbhaStatus'
 import DocThumb from './DocThumb'
 import DocumentViewer, { KIND_LABEL, type DocRow } from './DocumentViewer'
 import ScanModal from './ScanModal'
@@ -17,7 +18,7 @@ type Ev =
   | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] }
   | ({ type: 'DOCUMENT'; at: string } & DocRow)
 interface History {
-  patient: { id: string; fullName: string; bloodGroup: string | null; allergies: string[]; chronicConditions: string[]; clinicalNotes: string | null; abhaNumber: string | null; abhaAddress: string | null }
+  patient: { id: string; fullName: string; bloodGroup: string | null; allergies: string[]; chronicConditions: string[]; clinicalNotes: string | null; abhaNumber: string | null; abhaAddress: string | null; abhaStatus: string | null }
   events: Ev[]
   vitals: ({ at: string } & Record<string, number | string>)[]
   counts: { visits: number; labs: number; documents: number }
@@ -55,7 +56,7 @@ function ProfileModal({ h, onClose }: { h: History['patient']; onClose: () => vo
   const [f, setF] = useState({ bloodGroup: h.bloodGroup ?? '', allergies: h.allergies.join(', '), conditions: h.chronicConditions.join(', '), notes: h.clinicalNotes ?? '', abha: h.abhaNumber ?? '', abhaAddress: h.abhaAddress ?? '' })
   const list = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
   const save = useMutation({
-    mutationFn: () => api(`/patients/${h.id}/clinical-profile`, { method: 'PUT', body: JSON.stringify({ bloodGroup: f.bloodGroup || null, allergies: list(f.allergies), chronicConditions: list(f.conditions), clinicalNotes: f.notes.trim() || null, abhaNumber: f.abha.trim() || null, abhaAddress: f.abhaAddress.trim() || null }) }),
+    mutationFn: () => api(`/patients/${h.id}/clinical-profile`, { method: 'PUT', body: JSON.stringify({ bloodGroup: f.bloodGroup || null, allergies: list(f.allergies), chronicConditions: list(f.conditions), clinicalNotes: f.notes.trim() || null, ...(f.abha === (h.abhaNumber ?? '') ? {} : { abhaNumber: f.abha.trim() || null }), ...(f.abhaAddress === (h.abhaAddress ?? '') ? {} : { abhaAddress: f.abhaAddress.trim() || null }) }) }), // an ABHA left alone is not sent, so it keeps its history and nobody else's change is undone
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['patient-history'] }); onClose() },
   })
   return (
@@ -65,7 +66,7 @@ function ProfileModal({ h, onClose }: { h: History['patient']; onClose: () => vo
         <Field label="Allergies (comma separated)"><input className={inputCls} value={f.allergies} onChange={(e) => setF({ ...f, allergies: e.target.value })} placeholder="Penicillin, peanuts" autoFocus /></Field>
         <Field label="Long-term conditions"><input className={inputCls} value={f.conditions} onChange={(e) => setF({ ...f, conditions: e.target.value })} placeholder="Type 2 diabetes, hypertension" /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="ABHA number (health ID)"><input className={inputCls} inputMode="numeric" value={f.abha} onChange={(e) => setF({ ...f, abha: e.target.value })} placeholder="12-3456-7890-1234" /></Field>
+          <Field label="ABHA number (not verified)"><input className={inputCls} inputMode="numeric" value={f.abha} onChange={(e) => setF({ ...f, abha: e.target.value })} placeholder="12-3456-7890-1234" /></Field>
           <Field label="ABHA address"><input className={inputCls} value={f.abhaAddress} onChange={(e) => setF({ ...f, abhaAddress: e.target.value })} placeholder="name@abdm" /></Field>
         </div>
         <Field label="Notes for every doctor"><textarea className={`${inputCls} min-h-20`} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
@@ -110,7 +111,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
             <p className={clsx('font-semibold', p.allergies.length && 'text-red-700')}>{p.allergies.length ? `Allergic to ${p.allergies.join(', ')}` : 'No allergies recorded'}</p>
             <p className="mt-0.5 text-xs text-muted">{[p.bloodGroup && `Blood group ${p.bloodGroup}`, p.chronicConditions.length ? p.chronicConditions.join(', ') : 'No long-term conditions recorded'].filter(Boolean).join(' · ')}</p>
             {p.clinicalNotes && <p className="mt-1 text-xs">{p.clinicalNotes}</p>}
-            {p.abhaNumber && <p className="mt-1 text-xs text-muted">ABHA {p.abhaNumber.replace(/(\d{2})(\d{4})(\d{4})(\d{4})/, '$1-$2-$3-$4')}{p.abhaAddress ? ` · ${p.abhaAddress}` : ''}</p>}
+            {(p.abhaNumber || p.abhaAddress) && <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">ABHA {[p.abhaNumber && formatAbha(p.abhaNumber), p.abhaAddress].filter(Boolean).join(' · ')}<AbhaStatus status={p.abhaStatus} /></p>}
           </div>
           {can('clinical:write') && <button onClick={() => setEditing(true)} className="rounded-full p-2 text-muted hover:bg-white hover:text-ink" aria-label="Edit allergies and conditions"><Pencil size={15} /></button>}
         </div>

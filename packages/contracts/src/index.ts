@@ -160,14 +160,22 @@ export const documentFieldsInput = z.object({
   appointmentId: z.string().uuid().optional(),
   visibleToPatient: z.enum(["true", "false"]).default("true"),
 });
+// Ayushman Bharat Digital Mission health ID, as typed or scanned (spaces and dashes are tolerated). Only the shape is checked:
+// NHA publishes no check-digit rule we could cite, so a well-formed number is still an unverified one.
+const abhaNumberField = z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{14}$/, "An ABHA number has 14 digits"));
+const abhaAddressField = z.string().trim().toLowerCase().regex(/^[a-z0-9._]{4,30}@(abdm|sbx)$/, "An ABHA address looks like name@abdm");
 export const clinicalProfileInput = z.object({
   bloodGroup: z.enum(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"]).nullable().optional(),
   allergies: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
   chronicConditions: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
   clinicalNotes: z.string().trim().max(2000).nullable().optional(),
-  // Ayushman Bharat Digital Mission health ID. Spaces and dashes are tolerated when typed or scanned.
-  abhaNumber: z.string().trim().transform((v) => v.replace(/[\s-]/g, "")).pipe(z.string().regex(/^\d{14}$/, "An ABHA number has 14 digits")).nullable().optional().or(z.literal("").transform(() => null)),
-  abhaAddress: z.string().trim().toLowerCase().regex(/^[a-z0-9._]{4,30}@(abdm|sbx)$/, "An ABHA address looks like name@abdm").nullable().optional().or(z.literal("").transform(() => null)),
+  abhaNumber: abhaNumberField.nullable().optional().or(z.literal("").transform(() => null)),
+  abhaAddress: abhaAddressField.nullable().optional().or(z.literal("").transform(() => null)),
+});
+/** Recording an ABHA from the patient page: the number is the point, the address is optional. */
+export const abhaInput = z.object({
+  abhaNumber: abhaNumberField,
+  abhaAddress: abhaAddressField.nullable().optional().or(z.literal("").transform(() => null)),
 });
 export const taskInput = z.object({
   title: z.string().trim().min(2).max(160),

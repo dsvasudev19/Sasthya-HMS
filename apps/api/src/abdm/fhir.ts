@@ -1,368 +1,169 @@
 import { randomUUID } from "node:crypto";
 
-export interface FhirBundleInput {
-  hospital: {
-    id: string;
-    name: string;
-    hfrId?: string | null;
-    address?: { line1: string; city: string; state: string; pincode: string };
+export interface FhirVisit {
+  hospital: { id: string; name: string; hfrId?: string | null; registrationNo?: string | null; address?: { line1: string; city: string; state: string; pincode: string } | null };
+  patient: { id: string; fullName: string; patientNo: string; gender?: string | null; dateOfBirth?: Date | null; phone?: string | null; abhaNumber?: string | null; abhaAddress?: string | null; abhaStatus?: string | null };
+  /** The clinician who wrote the notes. Null when nobody is on record: the hospital is then the author, never a made-up doctor. */
+  doctor: { id: string; name: string; registrationNo?: string | null; hprId?: string | null } | null;
+  visit: { id: string; status: string; channel: string };
+  consultation: {
+    id: string; startedAt: Date; updatedAt: Date; completedAt: Date | null; complaints?: string | null; diagnosis?: string | null; advice?: string | null; followUpOn?: Date | null; vitals?: unknown;
+    items: { id: string; name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity: number }[];
   };
-  patient: {
-    id: string;
-    fullName: string;
-    patientNo: string;
-    gender?: string | null;
-    dateOfBirth?: Date | string | null;
-    phone?: string | null;
-    abhaNumber?: string | null;
-    abhaAddress?: string | null;
-  };
-  doctor?: {
-    id?: string;
-    name: string;
-    registrationNo?: string | null;
-    hprId?: string | null;
-    specialty?: string | null;
-  } | null;
-  encounter: {
-    id: string;
-    type: "OPD" | "IPD" | "TELE";
-    period: { start: Date; end?: Date | null };
-  };
-  diagnosis?: string | null;
-  complaints?: string | null;
-  advice?: string | null;
-  vitals?: Record<string, number | string> | null;
-  items?: {
-    name: string;
-    dose?: string | null;
-    frequency?: string | null;
-    durationDays?: number | null;
-    instructions?: string | null;
-    quantity?: number;
-  }[];
-  labOrders?: {
-    orderNo: string;
-    items: { testName: string; resultValue?: string | null; unit?: string | null }[];
-  }[];
+}
+
+type Coding = { system: string; code: string; display: string };
+const LOINC = "http://loinc.org", SNOMED = "http://snomed.info/sct", UCUM = "http://unitsofmeasure.org", THO = "http://terminology.hl7.org/CodeSystem";
+const loinc = (code: string, display: string): Coding => ({ system: LOINC, code, display });
+const snomed = (code: string, display: string): Coding => ({ system: SNOMED, code, display });
+
+/**
+ * Every code this file uses, checked against its publisher on 24 Dec 2026. Add one only with its source.
+ * - Document type and SNOMED sections: the NRCeS OPConsultRecord profile, https://nrces.in/ndhm/fhir/r4/StructureDefinition-OPConsultRecord.html
+ * - LOINC sections: https://loinc.org/29308-4, https://loinc.org/69730-0, and 8716-3 as listed in https://loinc.org/81245-3
+ * - Vital signs and their UCUM units: https://hl7.org/fhir/R4/valueset-observation-vitalsignresult.html and https://build.fhir.org/observation-vitalsigns.html
+ */
+const DOCUMENT = snomed("371530004", "Clinical consultation report");
+const SECTION = {
+  complaints: snomed("422843007", "Chief complaint section"),
+  medicines: snomed("721912009", "Medication summary document"),
+  diagnosis: loinc("29308-4", "Diagnosis"),
+  vitals: loinc("8716-3", "Vital signs note"),
+  advice: loinc("69730-0", "Instructions"),
+};
+const BP = { panel: loinc("85354-9", "Blood pressure panel with all children optional"), systolic: loinc("8480-6", "Systolic blood pressure"), diastolic: loinc("8462-4", "Diastolic blood pressure") };
+// Keys are the ones vitalsSchema stores. Oximeter readings carry the code FHIR asks for on every saturation and the more exact one for pulse oximetry.
+const VITALS: Record<"pulse" | "tempC" | "spo2" | "weightKg" | "heightCm", { label: string; coding: Coding[]; unit: string; ucum: string }> = {
+  pulse: { label: "Pulse", coding: [loinc("8867-4", "Heart rate")], unit: "/min", ucum: "/min" },
+  tempC: { label: "Temperature", coding: [loinc("8310-5", "Body temperature")], unit: "°C", ucum: "Cel" },
+  spo2: { label: "SpO2", coding: [loinc("2708-6", "Oxygen saturation in Arterial blood"), loinc("59408-5", "Oxygen saturation in Arterial blood by Pulse oximetry")], unit: "%", ucum: "%" },
+  weightKg: { label: "Weight", coding: [loinc("29463-7", "Body weight")], unit: "kg", ucum: "kg" },
+  heightCm: { label: "Height", coding: [loinc("8302-2", "Body height")], unit: "cm", ucum: "cm" },
+};
+
+const ENCOUNTER_STATUS: Record<string, string> = { SCHEDULED: "planned", CHECKED_IN: "arrived", IN_PROGRESS: "in-progress", COMPLETED: "finished", CANCELLED: "cancelled", NO_SHOW: "cancelled" };
+
+/** FHIR strings and XHTML both forbid control characters other than tab and line breaks, and half-pairs of emoji. */
+const clean = (s: string) => [...s].filter((c) => { const n = c.codePointAt(0)!; return n === 9 || n === 10 || n === 13 || (n >= 32 && !(n >= 0xd800 && n <= 0xdfff) && n !== 0xfffe && n !== 0xffff); }).join("").trim();
+const ESC: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const xhtml = (lines: string[]) => ({ status: "generated", div: `<div xmlns="http://www.w3.org/1999/xhtml">${lines.map((l) => `<p>${clean(l).replace(/[&<>"']/g, (c) => ESC[c]!).replace(/\r?\n/g, "<br/>")}</p>`).join("")}</div>` });
+
+const day = (d: Date) => d.toISOString().slice(0, 10);
+const ref = (id: string) => ({ reference: `urn:uuid:${id}` });
+const quantity = (value: number, unit: string, ucum: string) => ({ value, unit, system: UCUM, code: ucum });
+const listOrNone = <T>(xs: T[]) => (xs.length ? xs : undefined);
+
+/** A number staff typed is named for what it is and carries no system, so a receiver cannot match on it as if it were a confirmed ABHA. */
+function abhaIdentifiers(p: FhirVisit["patient"]) {
+  const verified = p.abhaStatus === "VERIFIED";
+  const note = verified ? "" : " (not verified)";
+  return [
+    ...(p.abhaNumber ? [{ type: { text: `ABHA number${note}` }, ...(verified ? { system: "https://healthid.ndhm.gov.in" } : {}), value: p.abhaNumber }] : []),
+    ...(p.abhaAddress ? [{ type: { text: `ABHA address${note}` }, value: p.abhaAddress }] : []),
+  ];
 }
 
 /**
- * Generates an HL7 FHIR Release 4 Document Bundle conforming to the
- * National Resource Centre for EHR Standards (NRCeS) India specifications for ABDM.
+ * One visit as an HL7 FHIR R4 document bundle (https://hl7.org/fhir/R4/documents.html). It holds what is on record and nothing else: a value
+ * nobody entered is absent. It uses the section codes NRCeS publishes but has not been validated against the NRCeS profiles, so it does not claim them.
  */
-export function buildFhirDocumentBundle(data: FhirBundleInput): Record<string, unknown> {
-  const bundleId = randomUUID();
-  const compositionId = randomUUID();
-  const patientRefId = `Patient-${data.patient.id}`;
-  const practitionerRefId = `Practitioner-${data.doctor?.id ?? "default"}`;
-  const orgRefId = `Organization-${data.hospital.id}`;
-  const encounterRefId = `Encounter-${data.encounter.id}`;
-  const nowIso = new Date().toISOString();
+export function buildFhirDocumentBundle(d: FhirVisit, now = new Date()) {
+  const { hospital, patient, doctor, visit, consultation: c } = d;
+  const signed = c.completedAt !== null;
+  const subject = { ...ref(patient.id), display: clean(patient.fullName) };
+  const encounter = ref(visit.id);
+  const entry: { fullUrl: string; resource: Record<string, unknown> & { resourceType: string; id: string } }[] = [];
+  const add = (resourceType: string, id: string, fields: Record<string, unknown>) => { entry.push({ fullUrl: `urn:uuid:${id}`, resource: { resourceType, id, ...fields } }); return ref(id); };
 
-  const entries: Record<string, unknown>[] = [];
-
-  // 1. Composition Resource (Document Header)
-  const composition = {
-    fullUrl: `urn:uuid:${compositionId}`,
-    resource: {
-      resourceType: "Composition",
-      id: compositionId,
-      meta: {
-        profile: ["https://nrces.in/ndhm/fhir/r4/StructureDefinition/OPConsultRecord"],
-      },
-      status: "final",
-      type: {
-        coding: [
-          {
-            system: "https://projecteka.in/snomed",
-            code: "371530004",
-            display: "Clinical consultation report",
-          },
-        ],
-        text: data.encounter.type === "IPD" ? "Discharge Summary Record" : "Outpatient Consultation Record",
-      },
-      subject: { reference: `urn:uuid:${patientRefId}`, display: data.patient.fullName },
-      encounter: { reference: `urn:uuid:${encounterRefId}` },
-      date: nowIso,
-      author: [{ reference: `urn:uuid:${practitionerRefId}`, display: data.doctor?.name ?? "Attending Physician" }],
-      title: data.encounter.type === "IPD" ? "Inpatient Discharge Summary" : "Outpatient Clinical Consultation",
-      custodian: { reference: `urn:uuid:${orgRefId}`, display: data.hospital.name },
-      section: [
-        ...(data.complaints
-          ? [
-              {
-                title: "Chief Complaints",
-                code: { coding: [{ system: "http://snomed.info/sct", code: "422843007", display: "Chief complaint section" }] },
-                text: { status: "generated", div: `<div>${data.complaints}</div>` },
-              },
-            ]
-          : []),
-        ...(data.diagnosis
-          ? [
-              {
-                title: "Diagnosis",
-                code: { coding: [{ system: "http://snomed.info/sct", code: "29308-4", display: "Diagnosis" }] },
-                text: { status: "generated", div: `<div>${data.diagnosis}</div>` },
-              },
-            ]
-          : []),
-        ...(data.items && data.items.length > 0
-          ? [
-              {
-                title: "Medications Prescribed",
-                code: { coding: [{ system: "http://snomed.info/sct", code: "10160-0", display: "History of Medication use" }] },
-                text: {
-                  status: "generated",
-                  div: `<div>${data.items.map((i) => `${i.name} - ${i.dose ?? ""} ${i.frequency ?? ""} (${i.instructions ?? ""})`).join("<br/>")}</div>`,
-                },
-              },
-            ]
-          : []),
-        ...(data.advice
-          ? [
-              {
-                title: "Advice & Instructions",
-                code: { coding: [{ system: "http://snomed.info/sct", code: "69730-0", display: "Instructions" }] },
-                text: { status: "generated", div: `<div>${data.advice}</div>` },
-              },
-            ]
-          : []),
-      ],
-    },
-  };
-  entries.push(composition);
-
-  // 2. Patient Resource
-  const patientResource = {
-    fullUrl: `urn:uuid:${patientRefId}`,
-    resource: {
-      resourceType: "Patient",
-      id: patientRefId,
-      meta: { profile: ["https://nrces.in/ndhm/fhir/r4/StructureDefinition/Patient"] },
-      identifier: [
-        {
-          type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "MR", display: "Medical record number" }] },
-          system: `https://swasthya.io/patients`,
-          value: data.patient.patientNo,
-        },
-        ...(data.patient.abhaNumber
-          ? [
-              {
-                type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "ABHA", display: "ABHA Number" }] },
-                system: "https://healthid.ndhm.gov.in",
-                value: data.patient.abhaNumber,
-              },
-            ]
-          : []),
-        ...(data.patient.abhaAddress
-          ? [
-              {
-                type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "ABHA-ADDR", display: "ABHA Address" }] },
-                system: "https://abdm.gov.in",
-                value: data.patient.abhaAddress,
-              },
-            ]
-          : []),
-      ],
-      name: [{ text: data.patient.fullName }],
-      telecom: data.patient.phone ? [{ system: "phone", value: data.patient.phone, use: "mobile" }] : undefined,
-      gender: data.patient.gender ? data.patient.gender.toLowerCase() : "unknown",
-      birthDate: data.patient.dateOfBirth
-        ? typeof data.patient.dateOfBirth === "string"
-          ? data.patient.dateOfBirth.slice(0, 10)
-          : data.patient.dateOfBirth.toISOString().slice(0, 10)
-        : undefined,
-      managingOrganization: { reference: `urn:uuid:${orgRefId}` },
-    },
-  };
-  entries.push(patientResource);
-
-  // 3. Practitioner Resource
-  const practitionerResource = {
-    fullUrl: `urn:uuid:${practitionerRefId}`,
-    resource: {
-      resourceType: "Practitioner",
-      id: practitionerRefId,
-      meta: { profile: ["https://nrces.in/ndhm/fhir/r4/StructureDefinition/Practitioner"] },
-      identifier: [
-        ...(data.doctor?.registrationNo
-          ? [
-              {
-                type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "MD", display: "Medical License number" }] },
-                system: "https://nmc.org.in",
-                value: data.doctor.registrationNo,
-              },
-            ]
-          : []),
-        ...(data.doctor?.hprId
-          ? [
-              {
-                type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "HPR", display: "Healthcare Professional Registry" }] },
-                system: "https://hpr.abdm.gov.in",
-                value: data.doctor.hprId,
-              },
-            ]
-          : []),
-      ],
-      name: [{ text: data.doctor?.name ?? "Doctor" }],
-    },
-  };
-  entries.push(practitionerResource);
-
-  // 4. Organization Resource
-  const orgResource = {
-    fullUrl: `urn:uuid:${orgRefId}`,
-    resource: {
-      resourceType: "Organization",
-      id: orgRefId,
-      meta: { profile: ["https://nrces.in/ndhm/fhir/r4/StructureDefinition/Organization"] },
-      identifier: [
-        ...(data.hospital.hfrId
-          ? [
-              {
-                type: { coding: [{ system: "http://terminology.hl7.org/CodeSystem/v2-0203", code: "HFR", display: "Health Facility Registry ID" }] },
-                system: "https://facility.ndhm.gov.in",
-                value: data.hospital.hfrId,
-              },
-            ]
-          : []),
-      ],
-      name: data.hospital.name,
-      address: data.hospital.address
-        ? [
-            {
-              line: [data.hospital.address.line1],
-              city: data.hospital.address.city,
-              state: data.hospital.address.state,
-              postalCode: data.hospital.address.pincode,
-              country: "IND",
-            },
-          ]
-        : undefined,
-    },
-  };
-  entries.push(orgResource);
-
-  // 5. Encounter Resource
-  const encounterResource = {
-    fullUrl: `urn:uuid:${encounterRefId}`,
-    resource: {
-      resourceType: "Encounter",
-      id: encounterRefId,
-      status: "finished",
-      class: {
-        system: "http://terminology.hl7.org/CodeSystem/v3-ActCode",
-        code: data.encounter.type === "IPD" ? "IMP" : "AMB",
-        display: data.encounter.type === "IPD" ? "inpatient encounter" : "ambulatory",
-      },
-      subject: { reference: `urn:uuid:${patientRefId}` },
-      period: {
-        start: data.encounter.period.start.toISOString(),
-        end: (data.encounter.period.end ?? data.encounter.period.start).toISOString(),
-      },
-    },
-  };
-  entries.push(encounterResource);
-
-  // 6. Condition (ICD-10 Diagnoses)
-  if (data.diagnosis) {
-    const conditionId = randomUUID();
-    const conditionResource = {
-      fullUrl: `urn:uuid:${conditionId}`,
-      resource: {
-        resourceType: "Condition",
-        id: conditionId,
-        clinicalStatus: {
-          coding: [{ system: "http://terminology.hl7.org/CodeSystem/condition-clinical", code: "active" }],
-        },
-        code: {
-          text: data.diagnosis,
-        },
-        subject: { reference: `urn:uuid:${patientRefId}` },
-        encounter: { reference: `urn:uuid:${encounterRefId}` },
-      },
-    };
-    entries.push(conditionResource);
+  // ── vital signs: each one that was recorded, and only those ──
+  const v = (c.vitals && typeof c.vitals === "object" ? c.vitals : {}) as Record<string, unknown>;
+  const reading = (k: string) => { const x = v[k]; return typeof x === "number" && Number.isFinite(x) ? x : null; };
+  const vitals: { line: string; id: string; fields: Record<string, unknown> }[] = [];
+  // The record does not keep the minute a reading was taken, only that it was during this visit.
+  const measured = { status: signed ? "final" : "preliminary", category: [{ coding: [{ system: `${THO}/observation-category`, code: "vital-signs", display: "Vital Signs" }] }], subject, encounter, effectivePeriod: { start: c.startedAt.toISOString(), end: (c.completedAt ?? c.updatedAt).toISOString() } };
+  const sys = reading("bpSystolic"), dia = reading("bpDiastolic");
+  if (sys !== null || dia !== null) {
+    const half = (coding: Coding, value: number | null) => ({ code: { coding: [coding] }, ...(value === null ? { dataAbsentReason: { coding: [{ system: `${THO}/data-absent-reason`, code: "unknown", display: "Unknown" }] } } : { valueQuantity: quantity(value, "mmHg", "mm[Hg]") }) });
+    vitals.push({ line: `Blood pressure: ${sys ?? "not recorded"} / ${dia ?? "not recorded"} mmHg`, id: randomUUID(), fields: { ...measured, code: { coding: [BP.panel] }, component: [half(BP.systolic, sys), half(BP.diastolic, dia)] } });
+  }
+  for (const [k, m] of Object.entries(VITALS)) {
+    const value = reading(k);
+    if (value !== null) vitals.push({ line: `${m.label}: ${value} ${m.unit}`, id: randomUUID(), fields: { ...measured, code: { coding: m.coding }, valueQuantity: quantity(value, m.unit, m.ucum) } });
   }
 
-  // 7. MedicationRequests
-  if (data.items) {
-    for (const item of data.items) {
-      const medId = randomUUID();
-      const medResource = {
-        fullUrl: `urn:uuid:${medId}`,
-        resource: {
-          resourceType: "MedicationRequest",
-          id: medId,
-          status: "active",
-          intent: "order",
-          medicationCodeableConcept: { text: item.name },
-          subject: { reference: `urn:uuid:${patientRefId}` },
-          encounter: { reference: `urn:uuid:${encounterRefId}` },
-          dosageInstruction: [
-            {
-              text: `${item.dose ?? ""} ${item.frequency ?? ""} ${item.instructions ?? ""}`.trim(),
-              timing: item.frequency ? { code: { text: item.frequency } } : undefined,
-            },
-          ],
-        },
-      };
-      entries.push(medResource);
-    }
+  const complaints = clean(c.complaints ?? ""), diagnosis = clean(c.diagnosis ?? "");
+  const conditionId = randomUUID();
+  const dosage = (i: (typeof c.items)[number]) => [i.dose, i.frequency, i.durationDays ? `for ${i.durationDays} days` : null, i.instructions].map((x) => clean(x ?? "")).filter(Boolean).join(", ");
+  const advice = [clean(c.advice ?? ""), c.followUpOn ? `Follow-up on ${day(c.followUpOn)}` : ""].filter(Boolean);
+  const section = (title: string, code: Coding, lines: string[], ids: string[] = []) => (lines.length ? [{ title, code: { coding: [code] }, text: xhtml(lines), entry: listOrNone(ids.map(ref)) }] : []);
+  const sections = [
+    ...section("Chief complaints", SECTION.complaints, complaints ? [complaints] : []),
+    ...section("Vital signs", SECTION.vitals, vitals.map((x) => x.line), vitals.map((x) => x.id)),
+    ...section("Diagnosis", SECTION.diagnosis, diagnosis ? [diagnosis] : [], [conditionId]),
+    ...section("Medicines prescribed", SECTION.medicines, c.items.map((i) => [clean(i.name), dosage(i)].filter(Boolean).join(": ")), c.items.map((i) => i.id)),
+    ...section("Advice and follow-up", SECTION.advice, advice),
+  ];
+
+  const title = signed ? "Outpatient consultation" : "Outpatient consultation (draft, not signed)";
+  const author = doctor ? { ...ref(doctor.id), display: clean(doctor.name) } : { ...ref(hospital.id), display: clean(hospital.name) };
+  const health = abhaIdentifiers(patient);
+  add("Composition", c.id, {
+    status: signed ? "final" : "preliminary",
+    type: { coding: [DOCUMENT], text: "Outpatient consultation record" },
+    text: xhtml([
+      `${title}, ${hospital.name}`,
+      `Patient: ${patient.fullName} (${patient.patientNo})`,
+      ...health.map((i) => `${i.type.text}: ${i.value}`),
+      ...(doctor ? [`Doctor: ${doctor.name}`] : []),
+      "This file covers one visit: complaints, vital signs, diagnosis, medicines and advice. Allergies, test results and other visits are not in it.",
+    ]),
+    subject, encounter, date: (c.completedAt ?? c.updatedAt).toISOString(), author: [author], title, custodian: ref(hospital.id), section: listOrNone(sections),
+  });
+  add("Patient", patient.id, {
+    identifier: [{ type: { coding: [{ system: `${THO}/v2-0203`, code: "MR", display: "Medical record number" }] }, value: patient.patientNo, assigner: { ...ref(hospital.id), display: clean(hospital.name) } }, ...health],
+    name: [{ text: clean(patient.fullName) }],
+    telecom: patient.phone ? [{ system: "phone", value: patient.phone }] : undefined,
+    gender: patient.gender ? patient.gender.toLowerCase() : undefined,
+    birthDate: patient.dateOfBirth ? day(patient.dateOfBirth) : undefined,
+    managingOrganization: ref(hospital.id),
+  });
+  if (doctor) {
+    add("Practitioner", doctor.id, {
+      identifier: listOrNone([
+        ...(doctor.registrationNo ? [{ type: { coding: [{ system: `${THO}/v2-0203`, code: "MD", display: "Medical License number" }] }, value: doctor.registrationNo }] : []),
+        ...(doctor.hprId ? [{ type: { text: "Healthcare Professionals Registry ID (as entered by the hospital)" }, value: doctor.hprId }] : []),
+      ]),
+      name: [{ text: clean(doctor.name) }],
+    });
+  }
+  add("Organization", hospital.id, {
+    identifier: listOrNone([
+      ...(hospital.hfrId ? [{ type: { text: "Health Facility Registry ID (as entered by the hospital)" }, value: hospital.hfrId }] : []),
+      ...(hospital.registrationNo ? [{ type: { text: "Hospital registration number" }, value: hospital.registrationNo }] : []),
+    ]),
+    name: clean(hospital.name),
+    address: hospital.address ? [{ line: [clean(hospital.address.line1)], city: clean(hospital.address.city), state: clean(hospital.address.state), postalCode: hospital.address.pincode, country: "IN" }] : undefined,
+  });
+  add("Encounter", visit.id, {
+    status: ENCOUNTER_STATUS[visit.status] ?? "unknown",
+    class: visit.channel === "TELE" ? { system: `${THO}/v3-ActCode`, code: "VR", display: "virtual" } : { system: `${THO}/v3-ActCode`, code: "AMB", display: "ambulatory" },
+    subject,
+    participant: doctor ? [{ individual: ref(doctor.id) }] : undefined,
+    period: { start: c.startedAt.toISOString(), end: c.completedAt?.toISOString() },
+    serviceProvider: ref(hospital.id),
+  });
+  // Free text only: the record holds no coded diagnosis or medicine, so none is claimed.
+  if (diagnosis) add("Condition", conditionId, { category: [{ coding: [{ system: `${THO}/condition-category`, code: "encounter-diagnosis", display: "Encounter Diagnosis" }] }], code: { text: diagnosis }, subject, encounter });
+  for (const x of vitals) add("Observation", x.id, x.fields);
+  for (const i of c.items) {
+    const text = dosage(i);
+    add("MedicationRequest", i.id, {
+      status: signed ? "active" : "draft", intent: "order", medicationCodeableConcept: { text: clean(i.name) }, subject, encounter,
+      authoredOn: c.completedAt?.toISOString(), requester: doctor ? ref(doctor.id) : undefined,
+      dosageInstruction: text ? [{ text }] : undefined, dispenseRequest: { quantity: { value: i.quantity } },
+    });
   }
 
-  // 8. Vital Signs Observations (LOINC coded)
-  if (data.vitals) {
-    const loincMap: Record<string, { code: string; display: string; unit: string }> = {
-      systolic: { code: "8480-6", display: "Systolic blood pressure", unit: "mmHg" },
-      diastolic: { code: "8462-4", display: "Diastolic blood pressure", unit: "mmHg" },
-      pulse: { code: "8867-4", display: "Heart rate", unit: "/min" },
-      spo2: { code: "59408-5", display: "Oxygen saturation in Arterial blood", unit: "%" },
-      temperatureC: { code: "8310-5", display: "Body temperature", unit: "Cel" },
-    };
-
-    for (const [key, val] of Object.entries(data.vitals)) {
-      const info = loincMap[key];
-      if (info && val !== undefined && val !== null && val !== "") {
-        const obsId = randomUUID();
-        const obs = {
-          fullUrl: `urn:uuid:${obsId}`,
-          resource: {
-            resourceType: "Observation",
-            id: obsId,
-            status: "final",
-            category: [{ coding: [{ system: "http://terminology.hl7.org/CodeSystem/observation-category", code: "vital-signs" }] }],
-            code: { coding: [{ system: "http://loinc.org", code: info.code, display: info.display }] },
-            subject: { reference: `urn:uuid:${patientRefId}` },
-            effectiveDateTime: nowIso,
-            valueQuantity: {
-              value: Number(val),
-              unit: info.unit,
-              system: "http://unitsofmeasure.org",
-            },
-          },
-        };
-        entries.push(obs);
-      }
-    }
-  }
-
-  // Full Bundle
-  return {
-    resourceType: "Bundle",
-    id: bundleId,
-    meta: {
-      versionId: "1",
-      lastUpdated: nowIso,
-      profile: ["https://nrces.in/ndhm/fhir/r4/StructureDefinition/DocumentBundle"],
-    },
-    identifier: {
-      system: "https://swasthya.io/fhir/bundles",
-      value: bundleId,
-    },
-    type: "document",
-    timestamp: nowIso,
-    entry: entries,
-  };
+  const id = randomUUID();
+  return { resourceType: "Bundle", id, identifier: { system: "urn:ietf:rfc:3986", value: `urn:uuid:${id}` }, type: "document", timestamp: now.toISOString(), entry };
 }

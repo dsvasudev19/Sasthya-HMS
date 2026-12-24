@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { PrismaClient } from "@hms/db";
+import { unseal } from "./sealed";
 
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export const base32 = (b: Buffer) => { let bits = 0, v = 0, out = ""; for (const x of b) { v = (v << 8) | x; bits += 8; while (bits >= 5) { out += B32[(v >>> (bits - 5)) & 31]; bits -= 5; } } if (bits > 0) out += B32[(v << (5 - bits)) & 31]; return out; };
@@ -15,10 +16,6 @@ export const totp = (secretB32: string, step: number) => {
 export const currentStep = (now = Date.now()) => Math.floor(now / 30_000);
 export const newSecret = () => base32(randomBytes(20));
 export const otpauthUrl = (secret: string, account: string, issuer = "Swasthya HMS") => `otpauth://totp/${encodeURIComponent(issuer)}:${encodeURIComponent(account)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&digits=6&period=30`;
-
-const key = (appSecret: string) => createHash("sha256").update(`mfa-secret:${appSecret}`).digest();
-export const seal = (appSecret: string, plain: string) => { const iv = randomBytes(12); const c = createCipheriv("aes-256-gcm", key(appSecret), iv); const enc = Buffer.concat([c.update(plain, "utf8"), c.final()]); return Buffer.concat([iv, c.getAuthTag(), enc]).toString("base64"); };
-export const unseal = (appSecret: string, blob: string) => { const b = Buffer.from(blob, "base64"); const d = createDecipheriv("aes-256-gcm", key(appSecret), b.subarray(0, 12)); d.setAuthTag(b.subarray(12, 28)); return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8"); };
 
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 export const newRecoveryCodes = () => Array.from({ length: 8 }, () => `${randomBytes(3).toString("hex")}-${randomBytes(3).toString("hex")}`);
@@ -37,7 +34,7 @@ export async function verifySecondFactor(db: PrismaClient, appSecret: string, id
   if (!row || (!row.enabledAt && !pending)) return false;
   const code = input.replace(/\s/g, "");
   if (/^\d{6}$/.test(code)) {
-    const secret = unseal(appSecret, row.secretEnc), now = currentStep();
+    const secret = unseal(appSecret, "mfa-secret", row.secretEnc), now = currentStep();
     for (const step of [now, now - 1, now + 1]) {
       const want = Buffer.from(totp(secret, step));
       if (want.length === code.length && timingSafeEqual(want, Buffer.from(code)) && step > (row.lastStep ?? 0)) {

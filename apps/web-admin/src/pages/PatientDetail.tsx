@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { ArrowLeft, CalendarPlus, IdCard, Receipt, Shield, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, CalendarPlus, IdCard, Receipt } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth } from '../auth'
 import AppointmentsTable from '../components/AppointmentsTable'
 import AbhaModal from '../components/AbhaModal'
+import AbhaStatus, { formatAbha } from '../components/AbhaStatus'
 import InvoiceModal from '../components/InvoiceModal'
 import NewAppointmentModal from '../components/NewAppointmentModal'
 import Select from '../components/Select'
@@ -58,9 +59,6 @@ export default function PatientDetail() {
           {p.outstandingPaise > 0 && <p className="mt-1 text-sm font-semibold text-red-600">Outstanding {rupees(p.outstandingPaise)}</p>}
         </div>
         <div className="flex gap-2">
-          <Button variant="ghost" onClick={() => setAbhaOpen(true)} className={p.abhaNumber ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100' : ''}>
-            <Shield size={16} /> {p.abhaNumber ? 'ABHA Linked' : 'Link ABHA'}
-          </Button>
           <Button variant="ghost" onClick={() => void printPdf(`/patients/${p.id}/card.pdf`)}><IdCard size={16} /> Print ID card</Button>
           <Button variant="ghost" onClick={() => setBilling(true)}><Receipt size={16} /> New bill</Button>
           <Button onClick={() => setBooking(true)}><CalendarPlus size={16} /> Book appointment</Button>
@@ -86,42 +84,16 @@ export default function PatientDetail() {
         </div>
 
         <div className="rounded-2xl bg-surface p-5 ring-1 ring-line">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted">ABDM / ABHA Profile</p>
-            {p.abhaNumber && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
-                <ShieldCheck size={12} /> Linked
-              </span>
-            )}
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted">ABHA (health ID)</p>
+            {can('patients:write') && <button onClick={() => setAbhaOpen(true)} className="text-xs font-semibold text-brand-700 hover:underline">{p.abhaNumber || p.abhaAddress ? 'Change' : 'Record ABHA'}</button>}
           </div>
-          {p.abhaNumber ? (
+          {p.abhaNumber || p.abhaAddress ? (
             <div className="mt-2 space-y-1 text-sm">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-base font-bold tracking-wider text-ink">
-                  {p.abhaNumber.replace(/(\d{2})(\d{4})(\d{4})(\d{4})/, '$1-$2-$3-$4')}
-                </span>
-                <button
-                  onClick={() => setAbhaOpen(true)}
-                  className="text-xs font-semibold text-brand-700 hover:underline"
-                >
-                  Manage
-                </button>
-              </div>
-              <p className="text-xs text-muted">
-                ABHA Address: <span className="font-semibold text-ink">{p.abhaAddress || '—'}</span>
-              </p>
+              <div className="flex flex-wrap items-center gap-2">{p.abhaNumber && <span className="text-lg font-bold tracking-wide">{formatAbha(p.abhaNumber)}</span>}<AbhaStatus status={p.abhaStatus} /></div>
+              {p.abhaAddress && <p className="text-muted">{p.abhaAddress}</p>}
             </div>
-          ) : (
-            <div className="mt-2 flex items-center justify-between">
-              <p className="text-sm text-muted">No ABHA linked yet.</p>
-              <button
-                onClick={() => setAbhaOpen(true)}
-                className="text-xs font-semibold text-brand-700 hover:underline"
-              >
-                Link or create ABHA
-              </button>
-            </div>
-          )}
+          ) : <p className="mt-2 text-sm text-muted">None recorded.</p>}
         </div>
       </div>
 

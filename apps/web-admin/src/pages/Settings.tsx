@@ -128,7 +128,7 @@ const TABS = [
   { k: 'policies', label: 'Policies', perm: 'policies:manage' },
   { k: 'branches', label: 'Branches', perm: 'branches:manage' },
   { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
-  { k: 'abdm', label: 'ABDM & Compliance', perm: 'settings:write' },
+  { k: 'abdm', label: 'ABDM', perm: 'abdm:read' },
   { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
   { k: 'profile', label: 'Hospital profile', perm: 'settings:write' },
 ] as const

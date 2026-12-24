@@ -7,6 +7,9 @@ export interface PatientRow {
   phone: string | null
   abhaNumber?: string | null
   abhaAddress?: string | null
+  /** UNVERIFIED unless the national gateway confirmed it. */
+  abhaStatus?: string | null
+  abhaCapturedAt?: string | null
   createdAt: string
 }
 
