@@ -38,7 +38,7 @@
   "devDependencies": {
     "@types/node": "^20.19.43",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "exports": {
     "./jobs": "./src/jobs.ts"
