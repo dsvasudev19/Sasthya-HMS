@@ -6,7 +6,8 @@ import { useAsk } from '../../components/Ask'
 import { api, printPdf } from '../../lib/api'
 import { alertsIn, type ReasonedAnswers } from '../../lib/safety'
 import type { Consultation, ConsultationBundle } from '../../lib/types'
-import { changes, FIELD_LABEL, toNote, VITALS, vitalProblem, type NoteField } from '../../lib/visitDraft'
+import { changes, extraProblem, FIELD_LABEL, toNote, VITALS, vitalProblem, type NoteField } from '../../lib/visitDraft'
+import { useVisitFields } from './ExtraFields'
 import NoteEditor from './NoteEditor'
 import SignDialog from './SignDialog'
 import { useSafety } from './useSafety'
@@ -29,8 +30,9 @@ export default function Amend({ b, c, onDone, onCancel, onAllergies }: { b: Cons
     mutationFn: async (v: { overrides: object[]; print: boolean }) => { const r = await api<Consultation>(`/appointments/${b.appointment.id}/consultation/amend`, { method: 'POST', body: JSON.stringify({ ...body, reason: reason.trim(), expectedVersion: c.noteVersion, overrides: v.overrides }) }); if (v.print) void printPdf(`/consultations/${r.id}/prescription.pdf`).catch(() => toast('Corrected, but the print-out could not be opened. Use “Print prescription”.', 'bad')); return r },
     onSuccess: (r) => { toast(`Corrected. This is now version ${r.noteVersion}.`); onDone() },
   })
+  const fields = useVisitFields()
   const refused = alertsIn(save.error)
-  const odd = VITALS.find((v) => vitalProblem(v.key, note.vitals[v.key]))
+  const odd = VITALS.find((v) => vitalProblem(v.key, note.vitals[v.key])) ?? fields.data?.find((f) => extraProblem(f, note.extra[f.id]))
   const leave = async () => { if (!changed.length || (await ask({ title: 'Leave without correcting?', body: 'What you changed here will be lost. The signed note stays as it is.', yes: 'Leave', danger: true })) !== null) onCancel() }
   return (
     <div className="space-y-5">
@@ -39,7 +41,7 @@ export default function Amend({ b, c, onDone, onCancel, onAllergies }: { b: Cons
         <Field label="Why is it corrected?" required><input autoFocus className={inputCls} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <div className="flex flex-wrap gap-1.5">{REASONS.map((r) => <Button key={r} type="button" size="sm" variant="ghost" onClick={() => setReason(r)}>{r}</Button>)}</div>
       </div>
-      <NoteEditor note={note} set={(p) => setNote((n) => ({ ...n, ...p }))} history={b.history} alerts={medicines ? safety.result?.alerts ?? [] : []} rules={medicines ? safety.result?.rules : undefined} safetyDown={medicines && safety.down} focus={focus} />
+      <NoteEditor note={note} set={(p) => setNote((n) => ({ ...n, ...p }))} patientId={b.appointment.patient.id} specialty={b.specialty} history={b.history} alerts={medicines ? safety.result?.alerts ?? [] : []} rules={medicines ? safety.result?.rules : undefined} safetyDown={medicines && safety.down} focus={focus} />
       <div className="sticky -bottom-2 z-10 -mx-1 flex flex-wrap items-center gap-3 border-t border-line bg-white px-1 pb-5 pt-3">
         <p className="mr-auto text-sm text-muted">{odd ? <span className="text-red-600">Check the {odd.label.toLowerCase()} reading.</span> : changed.length ? `Changed: ${changed.map((k) => FIELD_LABEL[k].toLowerCase()).join(', ')}` : 'Nothing changed yet'}</p>
         <Button type="button" variant="ghost" onClick={() => void leave()}>Cancel</Button>

@@ -213,6 +213,10 @@ export const PERMISSION_CATALOG: PermissionDef[] = [
   { key: "records:manage", group: "Medical records", feature: "records", label: "Complete, lock and move case files, keep the registers and give out copies" },
   { key: "records:code", group: "Medical records", feature: "records", label: "Code diagnoses and procedures, and load code lists" },
   { key: "records:mlc", group: "Medical records", feature: "records", label: "Open the medico-legal register" },
+  { key: "quality:read", group: "Quality", feature: "quality", label: "Read every incident report, the indicators, audits and committee notes" },
+  { key: "quality:write", group: "Quality", feature: "quality", label: "Look into incidents, set actions, and write audits and committee notes" },
+  { key: "quality:close", group: "Quality", feature: "quality", label: "Close an incident that somebody else reported and looked into" },
+  { key: "quality:documents", group: "Quality", feature: "quality", label: "Publish policies and procedures and see who has read them" },
   { key: "offline:use", group: "Internet cuts", label: "Work on a computer that is kept ready for an internet cut" },
   { key: "offline:settle", group: "Internet cuts", label: "Decide about records from an internet cut that could not go in by themselves" },
   { key: "offline:manage", group: "Internet cuts", label: "Switch it on, and choose which computers are kept ready" },
@@ -246,6 +250,7 @@ export const DEFAULT_ROLES: RoleDef[] = [
   { key: "CSSD", name: "Sterile supply", description: "Sterilises, issues and takes back instrument sets", permissions: ["cssd:read", "cssd:write", "ot:read"], feature: "cssd" },
   { key: "RADIOLOGIST", name: "Radiologist", description: "Reports, verifies and releases scans", permissions: ["patients:read", "radiology:read", "radiology:write", "radiology:report", "radiology:verify", "radiology:catalogue", "documents:read"], feature: "radiology" },
   { key: "RADIOGRAPHER", name: "Radiographer", description: "Schedules and performs scans and adds the images", permissions: ["patients:read", "radiology:read", "radiology:schedule", "radiology:write", "documents:read"], feature: "radiology" },
+  { key: "QUALITY", name: "Quality officer", description: "Looks into incidents and keeps indicators, policies, audits and committee notes", permissions: ["patients:read", "quality:read", "quality:write", "quality:documents"], feature: "quality" },
   { key: "MRD", name: "Medical records", description: "Completes, codes and keeps case files and registers", permissions: ["patients:read", "clinical:read", "er:read", "ipd:read", "documents:read", "documents:write", "records:read", "records:manage", "records:code", "records:mlc"], feature: "records" },
 ];
 

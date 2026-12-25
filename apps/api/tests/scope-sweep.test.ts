@@ -148,6 +148,11 @@ before(async () => {
   const bag = async () => (await make("/waste/bags", { category: "RED", area: "Ward B", grams: 500 })).id as string;
   id.bag = await bag(); id.wasteHandover = (await make("/waste/handovers", { bagIds: [await bag()], facility: "Sweep Treatment" })).id;
   id.accident = (await make("/waste/accidents", { happenedAt: new Date().toISOString(), kind: "SPILL", area: "Ward B", sequence: "A bag burst" })).id;
+  id.qIncident = (await make("/quality/incidents", { kind: "FALL", happenedAt: new Date().toISOString(), area: "Ward B", description: "Slipped on a wet floor", harm: "LOW", anonymous: true })).id;
+  id.meeting = (await make("/quality/meetings", { kind: "AUDIT", title: "Hand washing", heldOn: day(0), notes: "Watched ten people" })).id;
+  id.qualityDoc = (await make("/quality/documents", { code: "SW-1", title: "Sweep policy", kind: "POLICY" })).id;
+  id.qualityVersion = await inTenant(T, async (tx) => (await tx.qualityDocumentVersion.create({ data: { tenantId: T.tenantId, documentId: id.qualityDoc!, version: 1, fileName: "a.pdf", mimeType: "application/pdf", sizeBytes: 1, sha256: "x", storageKey: "none", createdBy: T.doctor.id } })).id);
+  id.visitField = (await make("/clinical/fields", { specialty: "ENT", label: "Ear", kind: "TEXT" })).id;
   id.er = (await make("/er/visits", { patientLabel: "Unknown man", complaint: "Fall", triage: 3 })).id;
   const unknown = (await call(boss, "POST", `/er/visits/${id.er}/medicines/check`, { name: "Ondansetron 4 mg" }, branchB)).body.alerts.filter((a: { level: string }) => a.level !== "INFO").map((a: { key: string }) => ({ key: a.key }));
   id.erMedicine = (await make(`/er/visits/${id.er}/medicines`, { name: "Ondansetron 4 mg", dose: "4 mg", route: "IV", overrides: unknown })).id;
@@ -169,6 +174,12 @@ before(async () => {
   id.saleReturn = (await make("/pos/returns", { dispenseId: back.saleId, items: [{ dispenseLineId: backLine, qty: 1 }], reason: "Not needed", refundMethod: "CASH" })).id;
 
   id.payer = (await make("/insurance/payers", { name: "Sweep Insurer", kind: "INSURER" })).id;
+  id.scheme = (await make("/insurance/payers", { name: "Sweep Scheme", kind: "GOVERNMENT" })).id;
+  await make(`/insurance/payers/${id.scheme}/packages/import`, { rows: [{ code: "SW1", name: "Sweep package", ratePaise: 100 }, { code: "SW2", name: "Second package", ratePaise: 100 }] });
+  const [swept, second] = (await call(boss, "GET", `/insurance/payers/${id.scheme}/packages`, undefined, branchB)).body.packages; id.schemePackage = swept.id; id.schemePackage2 = second.id;
+  id.schemePolicy = (await make(`/patients/${id.patient2}/policies`, { payerId: id.scheme, policyNo: "SW-S", memberId: "SWEEP12345" })).id;
+  id.schemeClaim = (await make("/insurance/claims", { patientId: id.patient2, payerId: id.scheme, policyId: id.schemePolicy, kind: "CASHLESS", preauthRequestedPaise: 100 })).id;
+  id.claimPackage = (await make(`/insurance/claims/${id.schemeClaim}/packages`, { packageId: id.schemePackage })).id;
   id.insurancePolicy = (await make(`/patients/${id.patient}/policies`, { payerId: id.payer, policyNo: "SW-1" })).id;
   id.claim = (await make("/insurance/claims", { patientId: id.patient, payerId: id.payer, policyId: id.insurancePolicy, kind: "REIMBURSEMENT", invoiceId: id.invoice })).id;
   // A part of the claim nobody has decided, and a list of settlements.
@@ -361,6 +372,14 @@ const rows: Row[] = [
   ["GET /cssd/sets/:id", "set", "branch"], ["GET /cssd/sets/:id/label.pdf", "set", "branch"], ["PATCH /cssd/sets/:id", "set", "branch", () => ({ department: "Surgery" })], ["PATCH /cssd/sterilisers/:id", "steriliser", "branch", () => ({ name: "Autoclave 1" })], ["GET /cssd/cycles/:id", "load", "branch"],
   ["GET /cssd/surgeries/:id", "surgery", "branch"], ["POST /cssd/surgeries/:id/sets", "surgery", "branch", () => ({ code: setOnShelf })], ["POST /cssd/surgeries/:id/items", "surgery", "branch", () => ({ kind: "CONSUMABLE", name: "Mesh" })], ["POST /cssd/items/:id/strike-out", "surgeryItem", "branch", () => ({ reason: "Wrong lot" })],
   ["POST /cssd/issues/:id/return", "issue", "branch", () => ({ state: "COMPLETE" })], ["POST /cssd/cycles/:id/release", "load2", "branch", () => ({})], ["POST /cssd/cycles/:id/results", "load2", "branch", () => ({ chemical: "PASS" })], ["POST /cssd/cycles/:id/recall", "load2", "branch", () => ({ reason: "Wet packs" })],
+  // quality
+  ["GET /quality/incidents/:id", "qIncident", "branch"], ["POST /quality/incidents/:id/triage", "qIncident", "branch", () => ({ harm: "LOW", ownerId: T.doctor.id, note: "Look at the floor" })], ["POST /quality/incidents/:id/notes", "qIncident", "branch", () => ({ text: "Wet floor", cause: true })],
+  ["POST /quality/incidents/:id/close", "qIncident", "branch", () => ({ note: "Agreed" })], ["POST /quality/incidents/:id/reopen", "qIncident", "branch", () => ({ note: "Happened again" })], ["POST /quality/incidents/:id/actions", "qIncident", "branch", () => ({ title: "Buy mats", assignedTo: T.doctor.id, dueOn: day(3) })],
+  ["POST /quality/meetings/:id/actions", "meeting", "branch", () => ({ title: "More soap", assignedTo: T.doctor.id, dueOn: day(3) })], ["GET /quality/documents/:id", "qualityDoc", "hospital"], ["PATCH /quality/documents/:id", "qualityDoc", "hospital", () => ({ title: "Sweep policy, new" })], ["POST /quality/document-versions/:id/read", "qualityVersion", "hospital"],
+  ["PATCH /clinical/fields/:id", "visitField", "hospital", () => ({ label: "Left ear" })], ["GET /patients/:id/visit-fields", "patient", "hospital"],
+  // schemes
+  ["GET /insurance/payers/:id/packages", "scheme", "hospital"], ["POST /insurance/payers/:id/packages/import", "scheme", "hospital", () => ({ rows: [{ code: "SW1", name: "Sweep package", ratePaise: 200 }] })], ["GET /insurance/policies/:id/beneficiary", "schemePolicy", "hospital"], ["GET /insurance/claims/:id/scheme", "schemeClaim", "branch"], ["GET /insurance/claims/:id/file.pdf", "schemeClaim", "branch"],
+  ["POST /insurance/claims/:id/packages", "schemeClaim", "branch", () => ({ packageId: id.schemePackage2 })], ["POST /insurance/claims/:id/packages/:rowId/remove", "schemeClaim,claimPackage", "branch", () => ({ reason: "Not done" })], ["POST /insurance/claims/:id/patient-charges", "schemeClaim", "branch", () => ({ amountPaise: 100, reason: "Food for a relative" })],
   // waste
   ["GET /waste/bags/:id/label.pdf", "bag", "branch"], ["POST /waste/bags/:id/strike-out", "bag", "branch", () => ({ reason: "Weighed twice" })], ["GET /waste/handovers/:id", "wasteHandover", "branch"], ["PATCH /waste/accidents/:id", "accident", "branch", () => ({ prevention: "Two bags" })],
   // laboratory
@@ -449,6 +468,7 @@ const rows: Row[] = [
 /** Named by an id, and proved elsewhere or without a record to name. */
 const ELSEWHERE: Record<string, string> = {
   "POST /blood/requests/:id/allow": "only a doctor, under their own sign-in; blood.test.ts", "GET /blood/registers/:name": "names a register, not a record; blood.test.ts", "GET /payroll/me/:id/pdf": "a person's own payslips and nobody else's; payroll.test.ts",
+  "POST /quality/documents/:id/versions": "a file upload; quality.test.ts", "GET /quality/document-versions/:id/file": "opens a stored file; quality.test.ts", "GET /quality/indicators/:key": "names a figure, not a record; quality.test.ts",
   "POST /equipment/assets/:id/documents": "a file upload; equipment.test.ts", "GET /equipment/export/:sheet": "names a sheet; equipment.test.ts", "GET /waste/export/:sheet": "names a sheet; waste.test.ts",
   "POST /icu/ventilation/:id/end": "one is running at a time, and the sweep takes it out; icu.test.ts", "POST /icu/admissions/:id/sofa": "carries the score that was seen; icu-score.test.ts",
   "POST /billing/discount-approvals/:id/decide": "nobody answers their own request; money-controls.test.ts",
@@ -559,7 +579,7 @@ describe("a record is found only where it belongs", () => {
 
   it("knows every id that a form can carry", () => {
     const NOT_TRIED: Record<string, string> = { clientId: "made up by the computer; offline.test.ts", personId: "opens nothing without that person's key; offline.test.ts", companyId: "asks for agreed prices; an unknown company has none", requestId: "made up by the screen", transactionId: "the gateway's own", exclude: "only leaves one out of a list", cursor: "where a list of the hospital's own goes on", scheduleId: "a filter on the hospital's own runs", tenantId: "patients' and operators' routes, which have their own tests", tenantIds: "operators only", offerId: "operators only",
-      actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above", noteId: "in the address, above", lineId: "in the address, above", partId: "in the address, above",
+      actor: "a filter on the hospital's own trail", ids: "changed together or not at all; gst.test.ts", oid: "in the address; access-v2.test.ts", inviteId: "operators only", chargeId: "in the address, above", linkId: "in the address, above", deductionId: "in the address, above", useId: "in the address, above", noteId: "in the address, above", lineId: "in the address, above", rowId: "in the address, above", partId: "in the address, above",
       documentId: "lab-outside: see the tests of the laboratory", replacesId: "only leaves one order out of the check", machineResultId: "has to wait beside the same order; lab-machines.test.ts", staffId: "an unknown person is answered like a wrong password; ward-medicines.test.ts" };
     const src = new URL("../src/", import.meta.url), files = [...readdirSync(new URL("routes/", src)).map((n) => new URL(`routes/${n}`, src)), new URL("companies.ts", src), new URL("../../../packages/contracts/src/index.ts", import.meta.url)];
     const carried = new Set(files.flatMap((u) => [...readFileSync(u, "utf8").matchAll(/(\w+): (?:z\.array\()?z\.string\(\)\.uuid\(\)/g)].map((m) => m[1]!)));

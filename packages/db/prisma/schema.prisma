@@ -59,254 +59,265 @@ model Tenant {
   createdAt          DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  memberships            TenantMembership[]
-  patients               Patient[]
-  appointments           Appointment[]
-  auditLogs              AuditLog[]
-  cardPlans              HealthCardPlan[]
-  cards                  HealthCard[]
-  cardMembers            HealthCardMember[]
-  cardSubs               CardSubscription[]
-  benefitUsage           BenefitUsage[]
-  patientLinks           PatientLink[]
-  feeItems               FeeItem[]
-  counters               Counter[]
-  invoices               Invoice[]
-  invoiceLines           InvoiceLine[]
-  creditNotes            CreditNote[]
-  creditNoteLines        CreditNoteLine[]
-  payments               Payment[]
-  dailyClosings          DailyClosing[]
-  consultations          Consultation[]
-  prescriptionItems      PrescriptionItem[]
-  medicines              Medicine[]
-  stockBatches           StockBatch[]
-  stockMovements         StockMovement[]
-  dispenses              Dispense[]
-  dispenseLines          DispenseLine[]
-  labTests               LabTest[]
-  labOrders              LabOrder[]
-  labOrderItems          LabOrderItem[]
-  labTestRanges          LabTestRange[]
-  labResultRevisions     LabResultRevision[]
-  labReportVersions      LabReportVersion[]
-  labResultAlerts        LabResultAlert[]
-  messages               Message[]
-  pushMessages           PushMessage[]
-  searchKeys             SearchKey[]
-  tenantSettings         TenantSetting[]
-  platformInvoices       PlatformInvoice[]
-  refunds                Refund[]
-  paymentLinks           PaymentLink[]
-  tenantRoles            TenantRole[]
-  tenantPolicies         TenantPolicy[]
-  staffBranches          StaffBranch[]
-  branches               Branch[]
-  doctorProfiles         DoctorProfile[]
-  doctorSchedules        DoctorSchedule[]
-  doctorLeaves           DoctorLeave[]
-  suppliers              Supplier[]
-  purchaseOrders         PurchaseOrder[]
-  purchaseOrderLines     PurchaseOrderLine[]
-  goodsReceipts          GoodsReceipt[]
-  goodsReceiptLines      GoodsReceiptLine[]
-  supplierPayments       SupplierPayment[]
-  saleReturns            SaleReturn[]
-  saleReturnLines        SaleReturnLine[]
-  posShifts              PosShift[]
-  patientDocuments       PatientDocument[]
-  teleSessions           TeleSession[]
-  userAccessOverrides    UserAccessOverride[]
-  tasks                  Task[]
-  wards                  Ward[]
-  beds                   Bed[]
-  admissions             Admission[]
-  bedStays               BedStay[]
-  admissionNotes         AdmissionNote[]
-  payers                 Payer[]
-  policies               PatientPolicy[]
-  claims                 Claim[]
-  claimEvents            ClaimEvent[]
-  theatres               Theatre[]
-  surgeries              Surgery[]
-  erVisits               ErVisit[]
-  shifts                 Shift[]
-  attendance             Attendance[]
-  leaveRequests          LeaveRequest[]
-  doctorShares           DoctorShare[]
-  doctorPayouts          DoctorPayout[]
-  feedback               Feedback[]
-  reportSchedules        ReportSchedule[]
-  reportRuns             ReportRun[]
-  security               TenantSecurity?
-  tenantFeatureOverrides TenantFeatureOverride[]
-  profile                TenantProfile?
-  abdmConfig             AbdmFacilityConfig?
-  careContexts           AbdmCareContext[]
-  abdmGatewayRequests    AbdmGatewayRequest[]
-  consentArtifacts       AbdmConsentArtifact[]
-  patientAdvances        PatientAdvance[]
-  agreements             TenantAgreement[]
-  planPrices             TenantPlanPrice[]
-  planChanges            TenantPlanChange[]
-  tenantLimits           TenantLimits[]
-  patientAllergies       PatientAllergy[]
-  safetyOverrides        SafetyOverride[]
-  consultationAmendments ConsultationAmendment[]
-  doctorShortcuts        DoctorShortcut[]
-  interactionRules       InteractionRule[]
-  eligibilityChecks      EligibilityCheck[]
-  claimQueries           ClaimQuery[]
-  claimDocuments         ClaimDocument[]
-  payerRemittances       PayerRemittance[]
-  claimSettlements       ClaimSettlement[]
-  claimDeductions        ClaimDeduction[]
-  claimAppeals           ClaimAppeal[]
-  invoiceCredits         InvoiceCredit[]
-  companyAccounts        CompanyAccount[]
-  companyRates           CompanyRate[]
-  companyMembers         CompanyMember[]
-  companyCharges         CompanyCharge[]
-  companyStatements      CompanyStatement[]
-  companyStatementLines  CompanyStatementLine[]
-  companyReceipts        CompanyReceipt[]
-  companyAllocations     CompanyAllocation[]
-  carePackages           CarePackage[]
-  carePackageItems       CarePackageItem[]
-  patientPackages        PatientPackage[]
-  patientPackageItems    PatientPackageItem[]
-  packageUses            PackageUse[]
-  advanceRefunds         AdvanceRefund[]
-  advanceAllocations     AdvanceAllocation[]
-  idempotencyKeys        IdempotencyKey[]
-  discountApprovals      DiscountApproval[]
-  unmatchedPayments      UnmatchedPayment[]
-  sessions               Session[]
-  staffInvites           StaffInvite[]
-  patientMerges          PatientMerge[]
-  careCharges            CareCharge[]
-  admissionCharges       AdmissionCharge[]
-  chargeDecisions        ChargeDecision[]
-  deviceEntries          DeviceEntry[]
-  familyLinks            FamilyLink[]
-  patientRequests        PatientRequest[]
-  heldBills              HeldBill[]
-  displayPairings        DisplayPairing[]
-  waitingDisplays        WaitingDisplay[]
-  observationPlans       ObservationPlan[]
-  deteriorationAlerts    DeteriorationAlert[]
-  medicineOrders         MedicineOrder[]
-  medicineDoses          MedicineDose[]
-  fluidEntries           FluidEntry[]
-  shiftHandovers         ShiftHandover[]
-  dischargePlans         DischargePlan[]
-  erEntries              ErEntry[]
-  surgeryChecks          SurgeryCheck[]
+  memberships             TenantMembership[]
+  patients                Patient[]
+  appointments            Appointment[]
+  auditLogs               AuditLog[]
+  cardPlans               HealthCardPlan[]
+  cards                   HealthCard[]
+  cardMembers             HealthCardMember[]
+  cardSubs                CardSubscription[]
+  benefitUsage            BenefitUsage[]
+  patientLinks            PatientLink[]
+  feeItems                FeeItem[]
+  counters                Counter[]
+  invoices                Invoice[]
+  invoiceLines            InvoiceLine[]
+  creditNotes             CreditNote[]
+  creditNoteLines         CreditNoteLine[]
+  payments                Payment[]
+  dailyClosings           DailyClosing[]
+  consultations           Consultation[]
+  prescriptionItems       PrescriptionItem[]
+  medicines               Medicine[]
+  stockBatches            StockBatch[]
+  stockMovements          StockMovement[]
+  dispenses               Dispense[]
+  dispenseLines           DispenseLine[]
+  labTests                LabTest[]
+  labOrders               LabOrder[]
+  labOrderItems           LabOrderItem[]
+  labTestRanges           LabTestRange[]
+  labResultRevisions      LabResultRevision[]
+  labReportVersions       LabReportVersion[]
+  labResultAlerts         LabResultAlert[]
+  messages                Message[]
+  pushMessages            PushMessage[]
+  searchKeys              SearchKey[]
+  tenantSettings          TenantSetting[]
+  platformInvoices        PlatformInvoice[]
+  refunds                 Refund[]
+  paymentLinks            PaymentLink[]
+  tenantRoles             TenantRole[]
+  tenantPolicies          TenantPolicy[]
+  staffBranches           StaffBranch[]
+  branches                Branch[]
+  doctorProfiles          DoctorProfile[]
+  doctorSchedules         DoctorSchedule[]
+  doctorLeaves            DoctorLeave[]
+  suppliers               Supplier[]
+  purchaseOrders          PurchaseOrder[]
+  purchaseOrderLines      PurchaseOrderLine[]
+  goodsReceipts           GoodsReceipt[]
+  goodsReceiptLines       GoodsReceiptLine[]
+  supplierPayments        SupplierPayment[]
+  saleReturns             SaleReturn[]
+  saleReturnLines         SaleReturnLine[]
+  posShifts               PosShift[]
+  patientDocuments        PatientDocument[]
+  teleSessions            TeleSession[]
+  userAccessOverrides     UserAccessOverride[]
+  tasks                   Task[]
+  wards                   Ward[]
+  beds                    Bed[]
+  admissions              Admission[]
+  bedStays                BedStay[]
+  admissionNotes          AdmissionNote[]
+  payers                  Payer[]
+  policies                PatientPolicy[]
+  claims                  Claim[]
+  claimEvents             ClaimEvent[]
+  theatres                Theatre[]
+  surgeries               Surgery[]
+  erVisits                ErVisit[]
+  shifts                  Shift[]
+  attendance              Attendance[]
+  leaveRequests           LeaveRequest[]
+  doctorShares            DoctorShare[]
+  doctorPayouts           DoctorPayout[]
+  feedback                Feedback[]
+  reportSchedules         ReportSchedule[]
+  reportRuns              ReportRun[]
+  security                TenantSecurity?
+  tenantFeatureOverrides  TenantFeatureOverride[]
+  profile                 TenantProfile?
+  abdmConfig              AbdmFacilityConfig?
+  careContexts            AbdmCareContext[]
+  abdmGatewayRequests     AbdmGatewayRequest[]
+  consentArtifacts        AbdmConsentArtifact[]
+  patientAdvances         PatientAdvance[]
+  agreements              TenantAgreement[]
+  planPrices              TenantPlanPrice[]
+  planChanges             TenantPlanChange[]
+  tenantLimits            TenantLimits[]
+  patientAllergies        PatientAllergy[]
+  safetyOverrides         SafetyOverride[]
+  consultationAmendments  ConsultationAmendment[]
+  doctorShortcuts         DoctorShortcut[]
+  interactionRules        InteractionRule[]
+  eligibilityChecks       EligibilityCheck[]
+  claimQueries            ClaimQuery[]
+  claimDocuments          ClaimDocument[]
+  payerRemittances        PayerRemittance[]
+  claimSettlements        ClaimSettlement[]
+  claimDeductions         ClaimDeduction[]
+  claimAppeals            ClaimAppeal[]
+  invoiceCredits          InvoiceCredit[]
+  companyAccounts         CompanyAccount[]
+  companyRates            CompanyRate[]
+  companyMembers          CompanyMember[]
+  companyCharges          CompanyCharge[]
+  companyStatements       CompanyStatement[]
+  companyStatementLines   CompanyStatementLine[]
+  companyReceipts         CompanyReceipt[]
+  companyAllocations      CompanyAllocation[]
+  carePackages            CarePackage[]
+  carePackageItems        CarePackageItem[]
+  patientPackages         PatientPackage[]
+  patientPackageItems     PatientPackageItem[]
+  packageUses             PackageUse[]
+  advanceRefunds          AdvanceRefund[]
+  advanceAllocations      AdvanceAllocation[]
+  idempotencyKeys         IdempotencyKey[]
+  discountApprovals       DiscountApproval[]
+  unmatchedPayments       UnmatchedPayment[]
+  sessions                Session[]
+  staffInvites            StaffInvite[]
+  patientMerges           PatientMerge[]
+  careCharges             CareCharge[]
+  admissionCharges        AdmissionCharge[]
+  chargeDecisions         ChargeDecision[]
+  deviceEntries           DeviceEntry[]
+  familyLinks             FamilyLink[]
+  patientRequests         PatientRequest[]
+  heldBills               HeldBill[]
+  displayPairings         DisplayPairing[]
+  waitingDisplays         WaitingDisplay[]
+  observationPlans        ObservationPlan[]
+  deteriorationAlerts     DeteriorationAlert[]
+  medicineOrders          MedicineOrder[]
+  medicineDoses           MedicineDose[]
+  fluidEntries            FluidEntry[]
+  shiftHandovers          ShiftHandover[]
+  dischargePlans          DischargePlan[]
+  erEntries               ErEntry[]
+  surgeryChecks           SurgeryCheck[]
   // optional modules
-  bloodCentres           BloodCentre[]
-  bloodDonors            BloodDonor[]
-  bloodDeferrals         BloodDeferral[]
-  bloodDonations         BloodDonation[]
-  bloodTests             BloodTest[]
-  bloodUnits             BloodUnit[]
-  bloodRequests          BloodRequest[]
-  bloodOverrides         BloodOverride[]
-  bloodGroupings         BloodGrouping[]
-  bloodCrossmatches      BloodCrossmatch[]
-  bloodIssues            BloodIssue[]
-  bloodReactions         BloodReaction[]
-  dietTypes              DietType[]
-  dietOrders             DietOrder[]
-  dietServings           DietServing[]
-  dietNotes              DietNote[]
-  ambulanceVehicles      AmbulanceVehicle[]
-  ambulanceDocuments     AmbulanceDocument[]
-  ambulanceDrivers       AmbulanceDriver[]
-  ambulanceTrips         AmbulanceTrip[]
-  payrollRules           PayrollRule[]
-  payProfiles            PayProfile[]
-  salaryStructures       SalaryStructure[]
-  payrollRuns            PayrollRun[]
-  payslips               Payslip[]
-  payslipLines           PayslipLine[]
-  assets                 Asset[]
-  assetDocuments         AssetDocument[]
-  assetSchedules         AssetSchedule[]
-  assetWorkOrders        AssetWorkOrder[]
-  assetWorkParts         AssetWorkPart[]
-  assetDowntimes         AssetDowntime[]
-  assetEvents            AssetEvent[]
-  assetCondemnations     AssetCondemnation[]
-  deviceEvents           DeviceEvent[]
-  sterilisers            Steriliser[]
-  instrumentSets         InstrumentSet[]
-  sterileCycles          SterileCycle[]
-  sterilePacks           SterilePack[]
-  sterileIssues          SterileIssue[]
-  surgeryItems           SurgeryItem[]
-  wasteHandovers         WasteHandover[]
-  wasteBags              WasteBag[]
-  wasteAccidents         WasteAccident[]
-  needleStickCounts      NeedleStickCount[]
-  imagingStudies         ImagingStudy[]
-  imagingRooms           ImagingRoom[]
-  imagingOrders          ImagingOrder[]
-  imagingFormF           ImagingFormF[]
-  imagingReports         ImagingReport[]
-  imagingAlerts          ImagingAlert[]
-  imagingFiles           ImagingFile[]
-  codeSets               CodeSet[]
-  diagnosisCodes         DiagnosisCode[]
-  codeFavourites         CodeFavourite[]
-  diagnoses              Diagnosis[]
-  proceduresDone         ProcedureDone[]
-  recordFiles            RecordFile[]
-  recordFileItems        RecordFileItem[]
-  recordDeficiencys      RecordDeficiency[]
-  recordMovements        RecordMovement[]
-  recordAmendments       RecordAmendment[]
-  recordReleases         RecordRelease[]
-  mlcCases               MlcCase[]
-  registerChanges        RegisterChange[]
-  births                 BirthEntry[]
-  deaths                 DeathEntry[]
-  abdmExchanges          AbdmExchange[]
-  abdmLinkTokens         AbdmLinkToken[]
-  abdmLinkSessions       AbdmLinkSession[]
-  abdmConsentRequests    AbdmConsentRequest[]
-  abdmTransfers          AbdmTransfer[]
-  abdmExternalRecords    AbdmExternalRecord[]
-  abdmProfileShares      AbdmProfileShare[]
-  abdmAbhaSessions       AbdmAbhaSession[]
-  icuReadings            IcuReading[]
-  icuLimits              IcuLimit[]
-  icuInfusions           IcuInfusion[]
-  icuInfusionRates       IcuInfusionRate[]
-  icuVentilation         IcuVentilation[]
-  icuLines               IcuLine[]
-  icuBundles             IcuBundle[]
-  icuBundleChecks        IcuBundleCheck[]
-  icuGoals               IcuGoal[]
-  icuScores              IcuScore[]
-  icuDevices             IcuDevice[]
-  icuDeviceBeds          IcuDeviceBed[]
-  icuDeviceReadings      IcuDeviceReading[]
-  whatsappConsents       WhatsappConsent[]
-  documentLinks          DocumentLink[]
-  summarySubscribers     SummarySubscriber[]
-  summarySends           SummarySend[]
-  accountingExports      AccountingExport[]
-  payerShareMoves        PayerShareMove[]
-  labMachines            LabMachine[]
-  labMachineCodes        LabMachineCode[]
-  labMachineResults      LabMachineResult[]
-  labControls            LabControl[]
-  labControlTargets      LabControlTarget[]
-  labControlResults      LabControlResult[]
-  labQcNotes             LabQcNote[]
-  offlineComputers OfflineComputer[]
-  offlinePeople    OfflinePerson[]
-  offlineEntries   OfflineEntry[]
+  bloodCentres            BloodCentre[]
+  bloodDonors             BloodDonor[]
+  bloodDeferrals          BloodDeferral[]
+  bloodDonations          BloodDonation[]
+  bloodTests              BloodTest[]
+  bloodUnits              BloodUnit[]
+  bloodRequests           BloodRequest[]
+  bloodOverrides          BloodOverride[]
+  bloodGroupings          BloodGrouping[]
+  bloodCrossmatches       BloodCrossmatch[]
+  bloodIssues             BloodIssue[]
+  bloodReactions          BloodReaction[]
+  dietTypes               DietType[]
+  dietOrders              DietOrder[]
+  dietServings            DietServing[]
+  dietNotes               DietNote[]
+  ambulanceVehicles       AmbulanceVehicle[]
+  ambulanceDocuments      AmbulanceDocument[]
+  ambulanceDrivers        AmbulanceDriver[]
+  ambulanceTrips          AmbulanceTrip[]
+  payrollRules            PayrollRule[]
+  payProfiles             PayProfile[]
+  salaryStructures        SalaryStructure[]
+  payrollRuns             PayrollRun[]
+  payslips                Payslip[]
+  payslipLines            PayslipLine[]
+  assets                  Asset[]
+  assetDocuments          AssetDocument[]
+  assetSchedules          AssetSchedule[]
+  assetWorkOrders         AssetWorkOrder[]
+  assetWorkParts          AssetWorkPart[]
+  assetDowntimes          AssetDowntime[]
+  assetEvents             AssetEvent[]
+  assetCondemnations      AssetCondemnation[]
+  deviceEvents            DeviceEvent[]
+  sterilisers             Steriliser[]
+  instrumentSets          InstrumentSet[]
+  sterileCycles           SterileCycle[]
+  sterilePacks            SterilePack[]
+  sterileIssues           SterileIssue[]
+  surgeryItems            SurgeryItem[]
+  wasteHandovers          WasteHandover[]
+  wasteBags               WasteBag[]
+  wasteAccidents          WasteAccident[]
+  needleStickCounts       NeedleStickCount[]
+  imagingStudies          ImagingStudy[]
+  imagingRooms            ImagingRoom[]
+  imagingOrders           ImagingOrder[]
+  imagingFormF            ImagingFormF[]
+  imagingReports          ImagingReport[]
+  imagingAlerts           ImagingAlert[]
+  imagingFiles            ImagingFile[]
+  codeSets                CodeSet[]
+  diagnosisCodes          DiagnosisCode[]
+  codeFavourites          CodeFavourite[]
+  diagnoses               Diagnosis[]
+  proceduresDone          ProcedureDone[]
+  recordFiles             RecordFile[]
+  recordFileItems         RecordFileItem[]
+  recordDeficiencys       RecordDeficiency[]
+  recordMovements         RecordMovement[]
+  recordAmendments        RecordAmendment[]
+  recordReleases          RecordRelease[]
+  mlcCases                MlcCase[]
+  registerChanges         RegisterChange[]
+  births                  BirthEntry[]
+  deaths                  DeathEntry[]
+  abdmExchanges           AbdmExchange[]
+  abdmLinkTokens          AbdmLinkToken[]
+  abdmLinkSessions        AbdmLinkSession[]
+  abdmConsentRequests     AbdmConsentRequest[]
+  abdmTransfers           AbdmTransfer[]
+  abdmExternalRecords     AbdmExternalRecord[]
+  abdmProfileShares       AbdmProfileShare[]
+  abdmAbhaSessions        AbdmAbhaSession[]
+  icuReadings             IcuReading[]
+  icuLimits               IcuLimit[]
+  icuInfusions            IcuInfusion[]
+  icuInfusionRates        IcuInfusionRate[]
+  icuVentilation          IcuVentilation[]
+  icuLines                IcuLine[]
+  icuBundles              IcuBundle[]
+  icuBundleChecks         IcuBundleCheck[]
+  icuGoals                IcuGoal[]
+  icuScores               IcuScore[]
+  icuDevices              IcuDevice[]
+  icuDeviceBeds           IcuDeviceBed[]
+  icuDeviceReadings       IcuDeviceReading[]
+  whatsappConsents        WhatsappConsent[]
+  documentLinks           DocumentLink[]
+  summarySubscribers      SummarySubscriber[]
+  summarySends            SummarySend[]
+  accountingExports       AccountingExport[]
+  payerShareMoves         PayerShareMove[]
+  labMachines             LabMachine[]
+  labMachineCodes         LabMachineCode[]
+  labMachineResults       LabMachineResult[]
+  labControls             LabControl[]
+  labControlTargets       LabControlTarget[]
+  labControlResults       LabControlResult[]
+  labQcNotes              LabQcNote[]
+  offlineComputers        OfflineComputer[]
+  offlinePeople           OfflinePerson[]
+  offlineEntries          OfflineEntry[]
+  incidents               Incident[]
+  incidentNotes           IncidentNote[]
+  qualityMeetings         QualityMeeting[]
+  qualityActions          QualityAction[]
+  qualityDocuments        QualityDocument[]
+  qualityDocumentVersions QualityDocumentVersion[]
+  qualityDocumentReads    QualityDocumentRead[]
+  visitFields             VisitField[]
+  schemePackages          SchemePackage[]
+  claimPackages           ClaimPackage[]
+  claimPatientCharges     ClaimPatientCharge[]
 
   @@map("tenants")
   @@schema("platform")
@@ -492,7 +503,8 @@ model Patient {
   abhaSessions        AbdmAbhaSession[]
   whatsappConsents    WhatsappConsent[]
   documentLinks       DocumentLink[]
-  offlineEntries OfflineEntry[]
+  offlineEntries      OfflineEntry[]
+  incidents           Incident[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, patientNo])
@@ -564,17 +576,17 @@ model Appointment {
   // On the slip that was printed during an internet cut.
   provisionalNo  String?           @map("provisional_no")
 
-  tenant       Tenant            @relation(fields: [tenantId], references: [id])
-  usage        BenefitUsage?
-  invoice      Invoice?
-  consultation Consultation?
-  tele         TeleSession?
-  documents    PatientDocument[]
+  tenant         Tenant            @relation(fields: [tenantId], references: [id])
+  usage          BenefitUsage?
+  invoice        Invoice?
+  consultation   Consultation?
+  tele           TeleSession?
+  documents      PatientDocument[]
   // Composite FK: a patient from another tenant can never be referenced.
-  patient      Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  doctor       Identity?         @relation(fields: [doctorId], references: [id])
-  branch       Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  packageUses  PackageUse[]
+  patient        Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  doctor         Identity?         @relation(fields: [doctorId], references: [id])
+  branch         Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  packageUses    PackageUse[]
   offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
@@ -907,7 +919,7 @@ model Invoice {
   ambulanceTrips   AmbulanceTrip[]
   imagingOrders    ImagingOrder[]
   payerShareMoves  PayerShareMove[]
-  offlineEntries OfflineEntry[]
+  offlineEntries   OfflineEntry[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, invoiceNo])
@@ -1042,6 +1054,8 @@ model Consultation {
   complaints    String?
   // What the doctor found on examination, apart from what the patient said.
   findings      String?
+  // [{ id, label, kind, unit, value }]: fields the hospital added for a speciality (visit_fields), as they were when written.
+  extra         Json?
   // { bpSystolic, bpDiastolic, pulse, tempC, spo2, weightKg, heightCm }, validated in the API.
   vitals        Json?
   // When the vitals were taken and by whom. An older reading that arrives late does not replace a newer one.
@@ -1402,15 +1416,15 @@ model Dispense {
   voidedAt          DateTime? @map("voided_at") @db.Timestamptz(3)
   voidedBy          String?   @map("voided_by") @db.Uuid
 
-  tenant       Tenant           @relation(fields: [tenantId], references: [id])
-  branch       Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient      Patient?         @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  shift        PosShift?        @relation(fields: [tenantId, shiftId], references: [tenantId, id])
-  consultation Consultation?    @relation(fields: [tenantId, consultationId], references: [tenantId, id])
-  invoice      Invoice?         @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
-  lines        DispenseLine[]
-  returns      SaleReturn[]
-  overrides    SafetyOverride[]
+  tenant         Tenant           @relation(fields: [tenantId], references: [id])
+  branch         Branch           @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient        Patient?         @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  shift          PosShift?        @relation(fields: [tenantId, shiftId], references: [tenantId, id])
+  consultation   Consultation?    @relation(fields: [tenantId, consultationId], references: [tenantId, id])
+  invoice        Invoice?         @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  lines          DispenseLine[]
+  returns        SaleReturn[]
+  overrides      SafetyOverride[]
   offlineEntries OfflineEntry[]
 
   @@unique([tenantId, id])
@@ -2280,8 +2294,10 @@ model Branch {
   labMachineResults   LabMachineResult[]
   labControls         LabControl[]
   labQcNotes          LabQcNote[]
-  offlineComputers OfflineComputer[]
-  offlineEntries   OfflineEntry[]
+  offlineComputers    OfflineComputer[]
+  offlineEntries      OfflineEntry[]
+  incidents           Incident[]
+  qualityMeetings     QualityMeeting[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, code])
@@ -2745,6 +2761,7 @@ model Task {
   patient           Patient?           @relation(fields: [tenantId, patientId], references: [tenantId, id])
   claimQueries      ClaimQuery[]
   recordDeficiencys RecordDeficiency[]
+  qualityActions    QualityAction[]
 
   @@unique([tenantId, id])
   @@index([tenantId, status, dueAt])
@@ -3227,6 +3244,8 @@ model Payer {
   // The papers this payer wants, written by the hospital: [{ key, label, stage, required }].
   checklist    Json     @default("[]")
   queryDays    Int?     @map("query_days")
+  preauthHours Int?     @map("preauth_hours")
+  submitDays   Int?     @map("submit_days")
   active       Boolean  @default(true)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
@@ -3235,6 +3254,7 @@ model Payer {
   claims         Claim[]
   remittances    PayerRemittance[]
   companyAccount CompanyAccount?
+  schemePackages SchemePackage[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, name])
@@ -3249,6 +3269,8 @@ model PatientPolicy {
   payerId            String    @map("payer_id") @db.Uuid
   policyNo           String    @map("policy_no")
   memberId           String?   @map("member_id")
+  // The number in full, sealed, where the payer is a government scheme; memberId then holds only its end.
+  beneficiarySealed  String?   @map("beneficiary_sealed")
   validUntil         DateTime? @map("valid_until") @db.Date
   sumInsuredPaise    Int?      @map("sum_insured_paise")
   insurerName        String?   @map("insurer_name")
@@ -3321,19 +3343,21 @@ model Claim {
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  tenant      Tenant            @relation(fields: [tenantId], references: [id])
-  branch      Branch            @relation(fields: [tenantId, branchId], references: [tenantId, id])
-  patient     Patient           @relation(fields: [tenantId, patientId], references: [tenantId, id])
-  payer       Payer             @relation(fields: [tenantId, payerId], references: [tenantId, id])
-  policy      PatientPolicy?    @relation(fields: [tenantId, policyId], references: [tenantId, id])
-  admission   Admission?        @relation(fields: [tenantId, admissionId], references: [tenantId, id])
-  invoice     Invoice?          @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
-  events      ClaimEvent[]
-  queries     ClaimQuery[]
-  documents   ClaimDocument[]
-  settlements ClaimSettlement[]
-  deductions  ClaimDeduction[]
-  appeals     ClaimAppeal[]
+  tenant         Tenant               @relation(fields: [tenantId], references: [id])
+  branch         Branch               @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient        Patient              @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  payer          Payer                @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  policy         PatientPolicy?       @relation(fields: [tenantId, policyId], references: [tenantId, id])
+  admission      Admission?           @relation(fields: [tenantId, admissionId], references: [tenantId, id])
+  invoice        Invoice?             @relation(fields: [tenantId, invoiceId], references: [tenantId, id])
+  events         ClaimEvent[]
+  queries        ClaimQuery[]
+  documents      ClaimDocument[]
+  settlements    ClaimSettlement[]
+  deductions     ClaimDeduction[]
+  appeals        ClaimAppeal[]
+  packages       ClaimPackage[]
+  patientCharges ClaimPatientCharge[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, claimNo])
@@ -8334,5 +8358,260 @@ model OfflineEntry {
   @@index([tenantId, localNo])
   @@index([tenantId, patientId])
   @@map("offline_entries")
+  @@schema("hms")
+}
+
+// ───────────── quality, extra fields of the visit note, government schemes ─────────────
+
+model Incident {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  branchId     String    @map("branch_id") @db.Uuid
+  incidentNo   String    @map("incident_no")
+  kind         String
+  nearMiss     Boolean   @default(false) @map("near_miss")
+  happenedAt   DateTime  @map("happened_at") @db.Timestamptz(3)
+  area         String
+  description  String
+  actionTaken  String?   @map("action_taken")
+  reportedHarm String    @map("reported_harm")
+  harm         String
+  patientId    String?   @map("patient_id") @db.Uuid
+  reportedBy   String?   @map("reported_by") @db.Uuid
+  sourceKind   String?   @map("source_kind")
+  sourceId     String?   @map("source_id") @db.Uuid
+  status       String    @default("REPORTED")
+  ownerId      String?   @map("owner_id") @db.Uuid
+  triagedBy    String?   @map("triaged_by") @db.Uuid
+  triagedAt    DateTime? @map("triaged_at") @db.Timestamptz(3)
+  cause        String?
+  closedBy     String?   @map("closed_by") @db.Uuid
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  branch  Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  patient Patient?        @relation(fields: [tenantId, patientId], references: [tenantId, id])
+  notes   IncidentNote[]
+  actions QualityAction[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, incidentNo])
+  @@unique([tenantId, sourceKind, sourceId])
+  @@index([tenantId, branchId, status])
+  @@index([tenantId, happenedAt])
+  @@index([tenantId, patientId])
+  @@map("incidents")
+  @@schema("hms")
+}
+
+model IncidentNote {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  incidentId String   @map("incident_id") @db.Uuid
+  kind       String
+  text       String
+  byId       String   @map("by_id") @db.Uuid
+  at         DateTime @default(now()) @db.Timestamptz(3)
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id])
+  incident Incident @relation(fields: [tenantId, incidentId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, incidentId, at])
+  @@map("incident_notes")
+  @@schema("hms")
+}
+
+model QualityMeeting {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  branchId  String   @map("branch_id") @db.Uuid
+  kind      String
+  title     String
+  heldOn    DateTime @map("held_on") @db.Date
+  present   String?
+  notes     String
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant          @relation(fields: [tenantId], references: [id])
+  branch  Branch          @relation(fields: [tenantId, branchId], references: [tenantId, id])
+  actions QualityAction[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, heldOn])
+  @@map("quality_meetings")
+  @@schema("hms")
+}
+
+model QualityAction {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  incidentId String?  @map("incident_id") @db.Uuid
+  meetingId  String?  @map("meeting_id") @db.Uuid
+  taskId     String   @map("task_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant          @relation(fields: [tenantId], references: [id])
+  incident Incident?       @relation(fields: [tenantId, incidentId], references: [tenantId, id])
+  meeting  QualityMeeting? @relation(fields: [tenantId, meetingId], references: [tenantId, id])
+  task     Task            @relation(fields: [tenantId, taskId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, incidentId])
+  @@index([tenantId, meetingId])
+  @@index([tenantId, taskId])
+  @@map("quality_actions")
+  @@schema("hms")
+}
+
+model QualityDocument {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  code       String
+  title      String
+  kind       String
+  department String?
+  reviewOn   DateTime? @map("review_on") @db.Date
+  mustRead   Boolean   @default(false) @map("must_read")
+  retiredAt  DateTime? @map("retired_at") @db.Timestamptz(3)
+  retiredBy  String?   @map("retired_by") @db.Uuid
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant                   @relation(fields: [tenantId], references: [id])
+  versions QualityDocumentVersion[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, code])
+  @@map("quality_documents")
+  @@schema("hms")
+}
+
+model QualityDocumentVersion {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  version        Int
+  changes        String?
+  approvedByName String?  @map("approved_by_name")
+  fileName       String   @map("file_name")
+  mimeType       String   @map("mime_type")
+  sizeBytes      Int      @map("size_bytes")
+  sha256         String
+  storageKey     String   @map("storage_key")
+  createdBy      String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant   Tenant                @relation(fields: [tenantId], references: [id])
+  document QualityDocument       @relation(fields: [tenantId, documentId], references: [tenantId, id])
+  reads    QualityDocumentRead[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, documentId, version])
+  @@map("quality_document_versions")
+  @@schema("hms")
+}
+
+model QualityDocumentRead {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  versionId  String   @map("version_id") @db.Uuid
+  identityId String   @map("identity_id") @db.Uuid
+  readAt     DateTime @default(now()) @map("read_at") @db.Timestamptz(3)
+
+  tenant  Tenant                 @relation(fields: [tenantId], references: [id])
+  version QualityDocumentVersion @relation(fields: [tenantId, versionId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, versionId, identityId])
+  @@map("quality_document_reads")
+  @@schema("hms")
+}
+
+model VisitField {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  specialty String
+  label     String
+  kind      String
+  unit      String?
+  options   String[] @default([])
+  min       Decimal? @db.Decimal(12, 3)
+  max       Decimal? @db.Decimal(12, 3)
+  position  Int      @default(0)
+  active    Boolean  @default(true)
+  createdBy String   @map("created_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, specialty, label])
+  @@map("visit_fields")
+  @@schema("hms")
+}
+
+model SchemePackage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  payerId   String   @map("payer_id") @db.Uuid
+  code      String
+  name      String
+  specialty String?
+  ratePaise Int      @map("rate_paise")
+  active    Boolean  @default(true)
+  updatedBy String   @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  tenant   Tenant         @relation(fields: [tenantId], references: [id])
+  payer    Payer          @relation(fields: [tenantId, payerId], references: [tenantId, id])
+  packages ClaimPackage[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, payerId, code])
+  @@map("scheme_packages")
+  @@schema("hms")
+}
+
+model ClaimPackage {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  tenantId  String    @map("tenant_id") @db.Uuid
+  claimId   String    @map("claim_id") @db.Uuid
+  packageId String    @map("package_id") @db.Uuid
+  code      String
+  name      String
+  ratePaise Int       @map("rate_paise")
+  addedBy   String    @map("added_by") @db.Uuid
+  addedAt   DateTime  @default(now()) @map("added_at") @db.Timestamptz(3)
+  removedBy String?   @map("removed_by") @db.Uuid
+  removedAt DateTime? @map("removed_at") @db.Timestamptz(3)
+
+  tenant  Tenant        @relation(fields: [tenantId], references: [id])
+  claim   Claim         @relation(fields: [tenantId, claimId], references: [tenantId, id])
+  package SchemePackage @relation(fields: [tenantId, packageId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, claimId])
+  @@map("claim_packages")
+  @@schema("hms")
+}
+
+model ClaimPatientCharge {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  claimId     String   @map("claim_id") @db.Uuid
+  amountPaise Int      @map("amount_paise")
+  reason      String
+  allowedBy   String   @map("allowed_by") @db.Uuid
+  allowedAt   DateTime @default(now()) @map("allowed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  claim  Claim  @relation(fields: [tenantId, claimId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, claimId])
+  @@map("claim_patient_charges")
   @@schema("hms")
 }

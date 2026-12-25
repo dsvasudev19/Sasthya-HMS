@@ -182,6 +182,7 @@ TypeScript everywhere, in one repository (pnpm and Turborepo).
 | Medical records | Coded diagnoses, case files after discharge, medico-legal cases, births, deaths, copies, statistics | A code list, and who may see what |
 | Intensive care | Board of the beds, hourly chart, infusions, lines and breathing support, limits and alerts, checklists, daily goals, SOFA score, readings from monitors and ventilators | An intensivist confirms the limits and settings. **Never tried with a real monitor or ventilator** |
 | Laboratory analysers | Results sent by the machines themselves (HL7 v2 or ASTM) through a small gateway in the laboratory, matched by the label on the tube, for a technician to accept | Each machine's codes and units, set by the laboratory. **Never tried with a real analyser** |
+| Quality and incidents | Incident reports by anybody on the staff, also without a name, with causes, actions as tasks, and closing by somebody else; 13 indicators worked out from the hospital's own records with the list behind each; policies with versions and who has read them; audits and committee notes | Who may read reports. **It helps to collect evidence. It holds no text of an accreditation standard and gives no accreditation** |
 | ABDM link | ABHA, sharing records with consent, records from other hospitals | Registration with the National Health Authority. **Never run against the real gateway** |
 
 **Plans** (`packages/billing-core`). Pay per patient, Starter and Unlimited name the modules a hospital gets, and the operator can switch any module on or off for one hospital. The server refuses a module that is off, not only the menu. An unpaid hospital can always read its records, finish the care of its patients and take emergencies; new planned work waits.
@@ -258,7 +259,7 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 - **Intensive care:** readings from bedside devices (JSON or HL7 version 2, through a gateway) were tested with made-up messages, not with real equipment. The SOFA score is the one of 1996, for adults only. It replaces neither the monitor nor its alarms.
 - **Diagnosis codes:** a short list of common ICD-10-CM diagnoses comes with it. A full list has to be loaded by the hospital under its own licence.
 - **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
-- **Not in this version:** e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
+- **Not in this version:** e-invoices, claims sent to insurers or government schemes electronically (NHCX is not connected), single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. On the web, computers that were made ready go on with arrivals, vitals and medicine sales ([docs/OFFLINE.md](docs/OFFLINE.md)); everything else needs the connection. Tried in a test browser with its network cut, never in a hospital, nor with a real receipt printer.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, WhatsApp, the file for Tally, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.

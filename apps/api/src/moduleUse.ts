@@ -6,7 +6,7 @@ export interface ModuleUse { feature: Feature; label: string; /** It holds recor
 
 const RECORD_MODULES: Feature[] = ["ipd", "emergency", "ot", "lab", "pharmacy", "tele", "insurance", "tasks", "documents", "messaging", "cards"];
 /** Modules that are in no plan and keep records. Most hospitals never have them, so they are looked at by themselves and cost the others next to nothing. */
-const ADD_ONS: Feature[] = ["blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste", "radiology", "records", "icu", "lab_machines", "abdm"];
+const ADD_ONS: Feature[] = ["blood_bank", "diet", "ambulance", "payroll", "equipment", "cssd", "waste", "radiology", "records", "icu", "lab_machines", "quality", "abdm"];
 type Row = Record<string, boolean | number>;
 const uses = (list: Feature[], r: Row): ModuleUse[] => list.map((feature) => ({ feature, label: FEATURE_CATALOG.find((f) => f.key === feature)!.label, holdsRecords: !!r[feature], activePatients: Number(r[`${feature}_n`] ?? 0) }));
 /** A case file opens by itself at every discharge, so only what somebody did with one counts. */
@@ -30,6 +30,7 @@ async function addOnUse(db: PrismaClient, tenantId: string): Promise<ModuleUse[]
     (SELECT count(*)::int FROM hms.admissions a WHERE a.status = 'ADMITTED' AND EXISTS (SELECT 1 FROM hms.icu_readings r WHERE r.admission_id = a.id)) AS icu_n,
     EXISTS (SELECT 1 FROM hms.lab_machine_results) AS lab_machines,
     (SELECT count(DISTINCT order_id)::int FROM hms.lab_machine_results WHERE status = 'WAITING') AS lab_machines_n,
+    EXISTS (SELECT 1 FROM hms.incidents) OR EXISTS (SELECT 1 FROM hms.quality_documents) OR EXISTS (SELECT 1 FROM hms.quality_meetings) AS quality,
     EXISTS (SELECT 1 FROM hms.abdm_care_contexts) OR EXISTS (SELECT 1 FROM hms.abdm_consent_artifacts) OR EXISTS (SELECT 1 FROM hms.abdm_consent_requests) AS abdm`);
   return uses(ADD_ONS, r!);
 }

@@ -10,8 +10,9 @@ import { fmtDate } from '../../lib/format'
 import type { SafetyAlert } from '../../lib/safety'
 import type { NoteVersion } from '../../lib/types'
 import { asLine, followUpProblem, toCelsius, vitalProblem, VITALS, vitalsText, type Note, type RxLine, type VitalKey } from '../../lib/visitDraft'
+import ExtraFields from './ExtraFields'
 import { AddMedicine, MedicineRows, RepeatButton, type NewLine } from './Medicines'
-import { ManageShortcuts, SaveShortcut, useShortcuts, type Shortcut } from './shortcuts'
+import { ManageShortcuts, SaveShortcut, SpecialityStarters, useShortcuts, type Shortcut } from './shortcuts'
 
 export const shortDay = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', ...(new Date(iso).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
 /** Section of the note: a small heading, its actions on the right, and the boxes. */
@@ -78,7 +79,7 @@ function FollowUp({ value, onChange, onBook, booked }: { value: string; onChange
   )
 }
 
-function Templates({ mine, onPick, onSave, onManage, button }: { mine: Shortcut[]; onPick: (t: NoteTemplate) => void; onSave: () => void; onManage: () => void; button: RefObject<HTMLButtonElement | null> }) {
+function Templates({ mine, onPick, onSave, onManage, onStarters, button }: { onStarters: () => void; mine: Shortcut[]; onPick: (t: NoteTemplate) => void; onSave: () => void; onManage: () => void; button: RefObject<HTMLButtonElement | null> }) {
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
   const close = useCallback(() => setOpen(false), [])
@@ -93,6 +94,7 @@ function Templates({ mine, onPick, onSave, onManage, button }: { mine: Shortcut[
         <div ref={box} role="menu" aria-label="Note templates" onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); move(1) } else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1) } else if (e.key === 'Tab') setOpen(false) }}>
           {mine.length > 0 && <p className="px-2.5 pb-1 pt-1.5 text-xs font-semibold text-muted">Yours</p>}
           {mine.map((s) => <button key={s.id} role="menuitem" type="button" className={item} onClick={() => choose(() => onPick({ name: s.name, ...(s.body as Omit<NoteTemplate, 'name'>) }))}>{s.name}</button>)}
+          <button role="menuitem" type="button" className={item} onClick={() => choose(onStarters)}>Add ready questions for a speciality…</button>
           <p className="px-2.5 pb-1 pt-1.5 text-xs font-semibold text-muted">Questions to fill in</p>
           {STARTER_TEMPLATES.map((s) => <button key={s.name} role="menuitem" type="button" className={item} onClick={() => choose(() => onPick(s))}>{s.name}</button>)}
           <div className="mt-1 border-t border-line pt-1"><button role="menuitem" type="button" className={item} onClick={() => choose(onSave)}>Save this note as a template…</button><button role="menuitem" type="button" className={item} onClick={() => choose(onManage)}>Change your templates and sets…</button></div>
@@ -106,7 +108,8 @@ export interface NoteRefs { complaints: RefObject<HTMLTextAreaElement | null>; d
 interface Undo { text: string; before: Note; after: Note }
 
 /** Everything a doctor writes in one visit, on one page. Used for the draft and for correcting a signed note. */
-export default function NoteEditor({ note, set, history, alerts, rules, safetyDown, onBook, booked, missing, focus, tests }: {
+export default function NoteEditor({ note, set, history, alerts, rules, safetyDown, onBook, booked, missing, focus, tests, patientId, specialty }: {
+  /** For the fields the hospital added: whose earlier numbers to show, and which speciality to open first. */ patientId: string; specialty?: string | null
   note: Note; set: (p: Partial<Note>) => void; history: (NoteVersion & { completedAt: string })[]; alerts: SafetyAlert[]; rules?: number; safetyDown?: boolean; onBook?: () => void; booked?: string | null
   /** The diagnosis box, once signing was tried without one. */ missing?: boolean; focus: NoteRefs; /** Lab tests, placed after the medicines. */ tests?: ReactNode
 }) {
@@ -114,6 +117,7 @@ export default function NoteEditor({ note, set, history, alerts, rules, safetyDo
   const [undo, setUndo] = useState<Undo | null>(null)
   const [saving, setSaving] = useState<{ kind: Shortcut['kind']; line?: RxLine } | null>(null)
   const [managing, setManaging] = useState(false)
+  const [starters, setStarters] = useState(false)
   const focusDose = useRef<string | null>(null)
   const last = history[0], lastRx = history.find((h) => h.items.length > 0)
   const latest = useRef(note)
@@ -166,12 +170,14 @@ export default function NoteEditor({ note, set, history, alerts, rules, safetyDo
 
       {undo && canUndo && <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl bg-surface px-3 py-2 text-sm ring-1 ring-line"><span className="mr-auto">{undo.text}</span><Button type="button" size="sm" variant="quiet" onClick={() => { set(Object.fromEntries((Object.keys(undo.before) as (keyof Note)[]).filter((k) => undo.after[k] !== undo.before[k]).map((k) => [k, undo.before[k]]))); setUndo(null) }}>Undo</Button><button type="button" onClick={() => setUndo(null)} aria-label="Close this message" className="rounded p-1 text-muted hover:text-ink"><X size={14} /></button></div>}
 
-      <Part title="Complaints and findings" action={<Templates button={focus.templates} mine={shortcuts.data?.shortcuts.filter((s) => s.kind === 'NOTE') ?? []} onPick={template} onSave={() => setSaving({ kind: 'NOTE' })} onManage={() => setManaging(true)} />}>
+      <Part title="Complaints and findings" action={<Templates button={focus.templates} mine={shortcuts.data?.shortcuts.filter((s) => s.kind === 'NOTE') ?? []} onPick={template} onSave={() => setSaving({ kind: 'NOTE' })} onManage={() => setManaging(true)} onStarters={() => setStarters(true)} />}>
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block text-xs text-muted">What the patient says<NoteBox boxRef={focus.complaints} className="mt-1 min-h-18 text-ink" maxLength={2000} value={note.complaints} onChange={(complaints) => set({ complaints })} /></label>
           <label className="block text-xs text-muted">What you find on examination<NoteBox className="mt-1 min-h-18 text-ink" maxLength={4000} value={note.findings} onChange={(findings) => set({ findings })} /></label>
         </div>
       </Part>
+
+      <ExtraFields patientId={patientId} specialty={specialty ?? null} value={note.extra} onChange={(extra) => set({ extra })} />
 
       <Part title="Diagnosis"><DiagnosisBox inputRef={focus.diagnosis} value={note.diagnosis} onChange={(diagnosis) => set({ diagnosis })} last={last?.diagnosis} invalid={missing && !note.diagnosis.trim()} />{missing && !note.diagnosis.trim() && <p role="alert" className="mt-1 text-xs text-red-600">Add a diagnosis before you sign.</p>}</Part>
 
@@ -194,6 +200,7 @@ export default function NoteEditor({ note, set, history, alerts, rules, safetyDo
       <Part title="Follow-up"><FollowUp value={note.followUpOn} onChange={(followUpOn) => set({ followUpOn })} onBook={onBook} booked={booked} /></Part>
 
       {saving && <SaveShortcut kind={saving.kind} line={saving.line} note={note} onClose={() => setSaving(null)} />}
+      {starters && <SpecialityStarters mine={shortcuts.data?.shortcuts ?? []} first={specialty ?? null} onClose={() => setStarters(false)} />}
       {managing && <ManageShortcuts onClose={() => setManaging(false)} />}
     </div>
   )

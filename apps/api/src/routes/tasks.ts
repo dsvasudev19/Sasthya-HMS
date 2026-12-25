@@ -10,6 +10,7 @@ import { featureGate, tenantInfo } from "../gates";
 import { istDateOf } from "../booking";
 import { staff, staffGuard, todayIst } from "../guards";
 import { inUse } from "../patients";
+import { schemeSteps } from "../schemes";
 import { openLabOrders } from "../lab";
 import { wardInbox } from "../wardInbox";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
@@ -62,6 +63,13 @@ async function findSuggestions(tx: TenantTx, branchIds: string[], can: (p: strin
     // A query already has its own task. This brings back one that is late even if that task was closed or put aside.
     const late = await tx.claimQuery.findMany({ where: { answeredAt: null, dueOn: { lt: today }, claim: { branchId: { in: branchIds } } }, include: { claim: { select: { id: true, claimNo: true, patientId: true, payer: { select: { name: true } }, patient: { select: { fullName: true } } } } }, orderBy: { dueOn: "asc" }, take: 20 });
     for (const q of late) out.push({ key: `claim-query:${q.id}`, kind: "CLAIM_QUERY", title: `Late reply to ${q.claim.payer.name}: ${q.claim.claimNo}`, detail: `${q.claim.patient.fullName}. Was due ${dayWords(q.dueOn!)}: ${q.question.slice(0, 120)}`, href: `/insurance/claims/${q.claim.id}`, patientId: q.claim.patientId, priority: "HIGH" });
+  }
+  if (can("insurance:read")) {
+    const open = await tx.claim.findMany({ where: { branchId: { in: branchIds }, payer: { kind: "GOVERNMENT" }, status: { in: ["DRAFT", "PREAUTH_APPROVED"] }, submittedAt: null, admission: { dischargedAt: { not: null } } }, include: { payer: true, admission: { select: { admittedAt: true, dischargedAt: true } }, patient: { select: { fullName: true } } }, orderBy: { createdAt: "asc" }, take: 200 });
+    for (const c of open) {
+      const due = schemeSteps(c).find((x) => x.key === "SENT")?.dueAt;
+      if (due && due.getTime() - now.getTime() < 3 * DAY) out.push({ key: `scheme:${c.id}`, kind: "CLAIM_QUERY", title: `Send claim ${c.claimNo} to ${c.payer.name}`, detail: `${c.patient.fullName}. ${due < now ? "The scheme's time was over on" : "The scheme's time ends on"} ${istDateOf(due)}.`, href: `/insurance/claims/${c.id}`, patientId: c.patientId, priority: due < now ? "URGENT" : "HIGH" });
+    }
   }
   if (can("radiology:read")) {
     const slow = await tx.imagingOrder.findMany({ where: { branchId: { in: branchIds }, status: { in: ["PERFORMED", "REPORTED"] }, performedAt: { lt: new Date(now.getTime() - DAY) } }, include: { patient: { select: { fullName: true } } }, orderBy: { performedAt: "asc" }, take: 15 });

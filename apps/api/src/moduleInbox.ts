@@ -31,5 +31,9 @@ export async function moduleInbox(tx: TenantTx, req: FastifyRequest): Promise<Mo
     const coming = await tx.ambulanceTrip.count({ where: { ...inScope(req), toUs: true, erVisitId: null, alertTriage: { lte: 2 }, status: { in: ["REQUESTED", "ASSIGNED", "STARTED", "REACHED", "LEFT", "ARRIVED"] } } });
     if (coming) out.push({ key: "ambulance-incoming", severity: "critical", title: `${s(coming, "serious patient")} on the way by ambulance`, detail: "Look at the emergency board.", href: "/emergency", count: coming });
   }
+  if (hasPermission(req, "quality:write")) {
+    const bad = await tx.incident.count({ where: { ...inScope(req), status: "REPORTED", harm: { in: ["SEVERE", "DEATH"] } } }), wait = await tx.incident.count({ where: { ...inScope(req), status: "REPORTED" } });
+    if (wait) out.push({ key: "incidents", severity: bad ? "critical" : "warning", title: `${s(wait, "incident report")} nobody looks into yet`, detail: bad ? "At least one with severe harm or a death." : "Say who looks into it.", href: "/quality?tab=incidents&status=REPORTED", count: wait });
+  }
   return out;
 }

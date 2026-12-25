@@ -24,6 +24,8 @@ export const PATIENT_TABLES = {
   mlc_cases: "Medico-legal register", birth_register: "Birth register", death_register: "Death register", register_changes: "Corrections in the registers",
   blood_requests: "Blood requests", blood_overrides: "Exceptions a doctor allowed for blood", blood_groupings: "Blood groups tested", blood_crossmatches: "Cross-matches", blood_issues: "Blood given", blood_reactions: "Transfusion reactions",
   diet_orders: "Diet orders", diet_servings: "Meals given and refused", diet_notes: "Diet notes", ambulance_trips: "Ambulance calls",
+  incidents: "Incident reports", incident_notes: "Incident reports, what was found and done", quality_actions: "Actions from incidents, audits and meetings", quality_meetings: "Audits and committee notes", quality_documents: "Policies and procedures", quality_document_versions: "Policies and procedures, versions (list)", quality_document_reads: "Policies, who has read them",
+  visit_fields: "Fields added to the visit note", scheme_packages: "Government scheme packages", claim_packages: "Scheme packages on claims", claim_patient_charges: "What patients under a scheme may be asked to pay",
   audit_logs: "Audit trail",
   // The hospital's own books: its prices, stock, purchases and closed days, so that nothing has to stay behind.
   offline_entries: "Records entered in internet cuts",
@@ -34,7 +36,7 @@ export const PATIENT_TABLES = {
 } as const;
 export type PatientTable = keyof typeof PATIENT_TABLES;
 /** Internal keys that mean nothing outside this system, or that would act as a key to something. */
-const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "token_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc", "key_hash"]);
+const LEFT_OUT = new Set(["tenant_id", "storage_key", "token", "room", "token_enc", "code_hash", "token_hash", "push_url", "push_token_hash", "peer_key", "own_key_enc", "state_enc", "profile_enc", "content_enc", "key_hash", "beneficiary_sealed"]);
 const PAGE = 500;
 
 /** Everyone whose id appears as the author of something, including people who have since left. Names only. */

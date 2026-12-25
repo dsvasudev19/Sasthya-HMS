@@ -33,7 +33,10 @@ export default async function clinicalRoutes(app: FastifyInstance, { db }: { db:
       const running = (await runningMedicines(tx, appointment.patientId, mine?.id)).map(({ medicine: _m, ...i }) => i);
       const nextVisit = await tx.appointment.findFirst({ where: { patientId: appointment.patientId, status: "SCHEDULED", scheduledAt: { gt: new Date() }, NOT: { id } }, orderBy: { scheduledAt: "asc" }, select: { id: true, scheduledAt: true, doctor: { select: { fullName: true } } } });
       if (consultation || history.length) await noteView(tx, req, "consultation.view", "patient", appointment.patientId, { appointmentId: id });
-      return { appointment, consultation, history, running, nextVisit };
+      // Which of the hospital's own fields to open first: those of the person writing, or else of the doctor of the visit.
+      const profiles = await tx.doctorProfile.findMany({ where: { identityId: { in: [staff(req).sub, appointment.doctorId].filter((x): x is string => !!x) } }, select: { identityId: true, specialty: true } });
+      const specialty = (profiles.find((p) => p.identityId === staff(req).sub) ?? profiles[0])?.specialty ?? null;
+      return { appointment, consultation, history, running, nextVisit, specialty };
     });
   });
 

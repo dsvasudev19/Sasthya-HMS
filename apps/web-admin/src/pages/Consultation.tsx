@@ -17,7 +17,7 @@ import { api, openFile, printPdf } from '../lib/api'
 import { when } from '../lib/lab'
 import { alertsIn, type ReasonedAnswers } from '../lib/safety'
 import type { Consultation as Note, ConsultationBundle } from '../lib/types'
-import { followUpProblem, toNote, useVisitDraft, visitDraft, VITALS, vitalProblem, vitalsOut, vitalsText } from '../lib/visitDraft'
+import { extraProblem, type FieldDef, followUpProblem, toNote, useVisitDraft, visitDraft, VITALS, vitalProblem, vitalsOut, vitalsText } from '../lib/visitDraft'
 import Amend from './consult/Amend'
 import NoteEditor, { Part, VitalBoxes } from './consult/NoteEditor'
 import { NoteView } from './consult/NoteView'
@@ -74,6 +74,8 @@ function Writing({ b, onSigned }: { b: ConsultationBundle; onSigned: () => void 
     if (!s.note.diagnosis.trim() && !refs.diagnosis.current?.value.trim()) { setMissing(true); refs.diagnosis.current?.focus(); return }
     if (waitingTests) { toast(`${waitingTests === 1 ? 'One lab test is' : `${waitingTests} lab tests are`} chosen but not ordered. Order or remove ${waitingTests === 1 ? 'it' : 'them'} before you sign.`, 'bad'); document.querySelector<HTMLElement>('section[aria-label="Lab tests"] input')?.focus(); return }
     const odd = VITALS.find((v) => vitalProblem(v.key, s.note.vitals[v.key]))
+    const wrong = (qc.getQueryData<FieldDef[]>(['visit-fields']) ?? []).find((f) => extraProblem(f, s.note.extra[f.id]))
+    if (wrong) { toast(`Check “${wrong.label}” before you sign.`, 'bad'); return }
     if (odd || followUpProblem(s.note.followUpOn)) { toast(odd ? `Check the ${odd.label.toLowerCase()} reading before you sign.` : 'Check the follow-up date before you sign.', 'bad'); return }
     ;(document.activeElement as HTMLElement | null)?.blur() // a box commits what stands in it when it is left
     setMissing(false); sign.reset(); setSigning(true); void d.flush()
@@ -88,7 +90,7 @@ function Writing({ b, onSigned }: { b: ConsultationBundle; onSigned: () => void 
 
   return (
     <>
-      <NoteEditor note={s.note} set={(p) => d.set(p)} history={b.history} alerts={safety.result?.alerts ?? []} rules={safety.result?.rules} safetyDown={safety.down} missing={missing} focus={refs}
+      <NoteEditor note={s.note} set={(p) => d.set(p)} patientId={b.appointment.patient.id} specialty={b.specialty} history={b.history} alerts={safety.result?.alerts ?? []} rules={safety.result?.rules} safetyDown={safety.down} missing={missing} focus={refs}
         onBook={can('appointments:write') ? () => setBooking(true) : undefined} booked={b.nextVisit && `${when(b.nextVisit.scheduledAt)}`}
         tests={can('lab:order') && hasFeature('lab') ? <Tests appointmentId={id} c={b.consultation} locked={false} onPicked={setWaitingTests} /> : undefined} />
       <div className="sticky -bottom-2 z-10 -mx-1 mt-5 flex flex-wrap items-center gap-2 border-t border-line bg-white px-1 pb-5 pt-3">
@@ -120,7 +122,7 @@ function Measuring({ b }: { b: ConsultationBundle }) {
   const out = vitalsOut(v, base), cleared = Object.values(out).includes(null), odd = VITALS.some((x) => vitalProblem(x.key, v[x.key]))
   useLeaveWarning(Object.keys(out).length > 0)
   const save = useMutation({ mutationFn: () => api(`/appointments/${b.appointment.id}/vitals`, { method: 'PUT', body: JSON.stringify(out) }), onSuccess: () => { toast('Vitals saved'); void qc.invalidateQueries({ queryKey: bundleKey(b.appointment.id) }) } })
-  const c = b.consultation, written = c && (c.complaints || c.findings || c.diagnosis || c.advice || c.items.length > 0)
+  const c = b.consultation, written = c && (c.complaints || c.findings || c.diagnosis || c.advice || c.items.length > 0 || c.extra?.length)
   return (
     <form className="space-y-5" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
       <Part title="Vitals"><VitalBoxes vitals={v} onChange={setV} last={b.history.find((h) => h.vitals && Object.keys(h.vitals).length > 0)} /></Part>

@@ -17,7 +17,7 @@ const wait = 'bg-sky-100 text-sky-700', good = 'bg-brand-100 text-brand-700', ac
 export const STATUS_TONE: Record<string, string> = { DRAFT: quiet, PREAUTH_PENDING: wait, PREAUTH_QUERY: act, PREAUTH_APPROVED: good, PREAUTH_REJECTED: bad, ENHANCEMENT_PENDING: wait, ENHANCEMENT_QUERY: act, SUBMITTED: wait, QUERY: act, APPROVED: good, SETTLED: 'bg-emerald-100 text-emerald-800', REJECTED: bad, APPEAL: wait, CLOSED: quiet }
 
 export interface ChecklistItem { key?: string; label: string; stage: 'PREAUTH' | 'CLAIM'; required: boolean }
-export interface Payer { id: string; name: string; kind: 'INSURER' | 'TPA' | 'GOVERNMENT' | 'CORPORATE'; creditDays: number; queryDays: number | null; active: boolean; contactEmail: string | null; contactPhone: string | null; checklist: ChecklistItem[] }
+export interface Payer { id: string; name: string; kind: 'INSURER' | 'TPA' | 'GOVERNMENT' | 'CORPORATE'; creditDays: number; queryDays: number | null; preauthHours?: number | null; submitDays?: number | null; active: boolean; contactEmail: string | null; contactPhone: string | null; checklist: ChecklistItem[] }
 export const PAYER_KIND: Record<Payer['kind'], string> = { INSURER: 'Insurer', TPA: 'TPA', GOVERNMENT: 'Government scheme', CORPORATE: 'Company' }
 
 export interface PolicyCheck { id: string; method: string; reference: string | null; checkedOn: string; result: 'ELIGIBLE' | 'NOT_ELIGIBLE' | 'UNCLEAR'; availablePaise: number | null; note: string | null; by: string | null }

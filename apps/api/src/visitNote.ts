@@ -3,6 +3,7 @@ import type { z } from "zod";
 import type { consultationAmendInput, consultationInput } from "@hms/contracts";
 import type { TenantTx } from "@hms/db";
 import { recordWritten } from "./dxText";
+import { extraOf, mergeExtra } from "./visitFields";
 import { IN_ORDER, requireAnswers, runCheck, snapshot, type Acknowledgements } from "./safety";
 import { httpError } from "./util";
 
@@ -17,7 +18,7 @@ const consultInclude = {
 
 type Vitals = Record<string, number>;
 type NoteInput = z.infer<typeof consultationInput>;
-export const FIELD_WORDS = { complaints: "complaints", findings: "findings", vitals: "vitals", diagnosis: "diagnosis", advice: "advice", followUpOn: "follow-up date", items: "medicines" } as const;
+export const FIELD_WORDS = { complaints: "complaints", findings: "findings", extra: "speciality fields", vitals: "vitals", diagnosis: "diagnosis", advice: "advice", followUpOn: "follow-up date", items: "medicines" } as const;
 export type NoteField = keyof typeof FIELD_WORDS;
 
 const day = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
@@ -63,14 +64,14 @@ export function assertPressure(vitals: unknown) {
 /** Saves what was sent and leaves the rest. The consultation must be locked and open. */
 export async function saveDraft(tx: TenantTx, o: { tenantId: string; id: string; by: string; input: NoteInput }) {
   const c = await tx.consultation.findUniqueOrThrow({ where: { id: o.id } });
-  const { expectedRev, items, vitals, followUpOn, ...text } = o.input;
+  const { expectedRev, items, vitals, followUpOn, extra, ...text } = o.input;
   if (expectedRev !== undefined && expectedRev !== c.draftRev) {
     const saved = await readNote(tx, c.id);
     throw httpError(409, `${saved.savedBy === o.by ? "You" : saved.savedByName ?? "Someone else"} changed this note on another screen. Nothing was overwritten.`, { code: "DRAFT_CHANGED", saved });
   }
   await tx.consultation.update({
     where: { id: c.id },
-    data: { doctorId: o.by, ...text, ...withVitals(c.vitals, vitals, o.by), followUpOn: followUpOn === undefined ? undefined : asDay(followUpOn), draftRev: { increment: 1 }, savedAt: new Date(), savedBy: o.by },
+    data: { doctorId: o.by, ...text, ...(extra ? { extra: (await mergeExtra(tx, c.extra, extra)) as object[] } : {}), ...withVitals(c.vitals, vitals, o.by), followUpOn: followUpOn === undefined ? undefined : asDay(followUpOn), draftRev: { increment: 1 }, savedAt: new Date(), savedBy: o.by },
   });
   if (items) await writeItems(tx, o.tenantId, c.id, items);
 }
@@ -110,11 +111,13 @@ export async function amendNote(tx: TenantTx, o: { tenantId: string; id: string;
   if (!c.completedAt) throw httpError(409, "This note is not signed yet. Change it directly.", { code: "NOT_SIGNED" });
   if (c.doctorId !== o.by) throw httpError(403, `Only ${c.doctor?.fullName ?? "the doctor"}, who signed this visit, can correct it.`, { code: "NOT_SIGNER" });
   if (c.noteVersion !== o.input.expectedVersion) throw httpError(409, "This note was corrected after you opened it. Read it again first.", { code: "NOTE_CHANGED" });
-  const { reason, overrides, expectedVersion: _seen, items, vitals, followUpOn, ...text } = o.input;
+  const { reason, overrides, expectedVersion: _seen, items, vitals, followUpOn, extra, ...text } = o.input;
 
-  const before = { complaints: c.complaints, findings: c.findings, vitals: c.vitals as Vitals | null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: day(c.followUpOn), items: c.items.map(line) };
+  const extraNow = extra && (await mergeExtra(tx, c.extra, extra));
+  const before = { complaints: c.complaints, findings: c.findings, extra: extraOf(c.extra), vitals: c.vitals as Vitals | null, diagnosis: c.diagnosis, advice: c.advice, followUpOn: day(c.followUpOn), items: c.items.map(line) };
   const changed: NoteField[] = (["complaints", "findings", "diagnosis", "advice"] as const).filter((k) => text[k] !== undefined && text[k] !== (before[k] ?? ""));
   if (vitals && Object.entries(vitals).some(([k, v]) => v !== undefined && (before.vitals?.[k] ?? null) !== v)) changed.push("vitals");
+  if (extraNow && JSON.stringify(extraNow) !== JSON.stringify(before.extra)) changed.push("extra");
   if (followUpOn !== undefined && followUpOn !== before.followUpOn) changed.push("followUpOn");
   if (items && JSON.stringify(items.map(line)) !== JSON.stringify(before.items)) changed.push("items");
   if (!changed.length) throw httpError(400, "Nothing was changed", { code: "NOTHING_CHANGED" });
@@ -123,7 +126,7 @@ export async function amendNote(tx: TenantTx, o: { tenantId: string; id: string;
   if (medicines && (await tx.dispense.count({ where: { consultationId: c.id, voidedAt: null } }))) throw httpError(409, "The pharmacy has already given medicines from this prescription, so its medicines can no longer be changed. Correct the note, and write new medicines in a new visit.", { code: "DISPENSED" });
 
   await tx.consultationAmendment.create({ data: { tenantId: o.tenantId, consultationId: c.id, version, reason, changed, before: { ...before, signedAt: c.completedAt.toISOString(), safetyCheck: c.safetyCheck } as object, amendedBy: o.by } });
-  const next = await tx.consultation.update({ where: { id: c.id }, data: { ...text, ...withVitals(c.vitals, vitals, o.by), followUpOn: followUpOn === undefined ? undefined : asDay(followUpOn), noteVersion: version, ...(medicines ? { rxVersion: version } : {}) } });
+  const next = await tx.consultation.update({ where: { id: c.id }, data: { ...text, ...(extraNow ? { extra: extraNow as object[] } : {}), ...withVitals(c.vitals, vitals, o.by), followUpOn: followUpOn === undefined ? undefined : asDay(followUpOn), noteVersion: version, ...(medicines ? { rxVersion: version } : {}) } });
   assertPressure(next.vitals);
   if (changed.includes("diagnosis")) await recordWritten(tx, { tenantId: o.tenantId, branchId: await branchOfVisit(tx, c.appointmentId), patientId: c.patientId, link: { consultationId: c.id }, stage: "PROVISIONAL", before: before.diagnosis, text: next.diagnosis, by: o.by });
   if (medicines) {

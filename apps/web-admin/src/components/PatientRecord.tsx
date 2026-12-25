@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAsk } from './Ask'
 import { useAuth } from '../auth'
+import { extraText, type ExtraValue } from '@hms/contracts'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
 import { SCAN_STATUS, type ScanStatus } from '../lib/imaging'
@@ -19,7 +20,7 @@ import { Button, Field, inputCls, Modal, toast } from './ui'
 
 interface Item { name: string; dose?: string | null; frequency?: string | null; durationDays?: number | null; instructions?: string | null; quantity?: number; qty?: number }
 type Ev =
-  | { type: 'VISIT'; at: string; id: string; completed: boolean; channel: 'IN_PERSON' | 'TELE'; branch: string; doctor: string | null; complaints: string | null; findings: string | null; version: number; diagnosis: string | null; advice: string | null; vitals: Record<string, number> | null; followUpOn: string | null; rxNo: string | null; items: Item[] }
+  | { type: 'VISIT'; at: string; id: string; completed: boolean; channel: 'IN_PERSON' | 'TELE'; branch: string; doctor: string | null; complaints: string | null; findings: string | null; extra?: ExtraValue[] | null; version: number; diagnosis: string | null; advice: string | null; vitals: Record<string, number> | null; followUpOn: string | null; rxNo: string | null; items: Item[] }
   | { type: 'LAB'; at: string; id: string; orderNo: string; status: string; version: number; amendments: { version: number; at: string; reason: string; changes: { testName: string; from: string; to: string }[] }[]; items: { testName: string; result: string | null; unit: string | null; refRange: string | null; flag: string | null }[] }
   | { type: 'IMAGING'; at: string; id: string; accessionNo: string; study: string; status: ScanStatus; version: number; impression: string | null; critical: boolean; images: number }
   | { type: 'DISPENSE'; at: string; id: string; items: { name: string; qty: number }[] }
@@ -146,6 +147,7 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
                   <span className="text-xs text-muted">{e.doctor ? `Dr ${e.doctor.replace(/^Dr\.?\s+/i, '')}` : ''} · {e.branch}</span>
                   <button onClick={() => rx.mutate(e.id)} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline" title="Print or save the prescription"><Printer size={13} />{e.rxNo ? `Prescription ${e.rxNo}` : 'Draft prescription'}</button></div>
                 {e.complaints && <p className="mt-2 text-xs text-muted">Complaints: {e.complaints}</p>}
+                {!!e.extra?.length && <p className="mt-1 text-xs text-muted">{e.extra.map((x) => `${x.label}: ${extraText(x)}`).join(' · ')}</p>}
                 {e.findings && <p className="mt-1 whitespace-pre-line text-xs text-muted">Findings: {e.findings}</p>}
                 {e.version > 1 && <p className="mt-1 text-xs font-semibold text-amber-800">Corrected after signing. This is version {e.version}.</p>}
                 {e.diagnosis && <p className="mt-1 text-sm font-semibold">{e.diagnosis}</p>}

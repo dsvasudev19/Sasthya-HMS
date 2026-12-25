@@ -102,6 +102,7 @@ export async function cleanupTenant(f: Fixture) {
   await admin.tenantSecurity.deleteMany({ where: { tenantId: f.tenantId } });
   await admin.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${f.tenantId}, true)`;
+    for (const t of ["incidentNote", "qualityAction", "incident", "qualityMeeting", "qualityDocumentRead", "qualityDocumentVersion", "qualityDocument", "visitField", "claimPatientCharge", "claimPackage", "schemePackage"] as const) await (tx[t] as unknown as { deleteMany(): Promise<unknown> }).deleteMany();
     await tx.offlineEntry.deleteMany();
     await tx.offlinePerson.deleteMany();
     await tx.offlineComputer.deleteMany();

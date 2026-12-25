@@ -62,6 +62,8 @@ After that the note is locked. **Correct this note** makes a new version with a 
 
 **Admit, and send home.** Inpatients. Orders and rounds are written in the patient's chart. To discharge, work through the four parts under **Discharge**: summary, medicines to take home, dues, ward clearance. The desk makes the bill. When a ward patient's score rises you are called: go, then press **Say what you did**.
 
+**Your speciality's questions.** **Templates**, **Add ready questions for a speciality**: headings with blanks, for ten specialities. Adding one makes your own copy; change it under **Change your shortcuts**. If your hospital has set up fields for your speciality, such as a height or a choice, they are under **Speciality fields**. They are signed and printed with the note, and **Earlier numbers** shows how a number moved.
+
 ## Laboratory
 
 **Take the sample.** Laboratory, **To collect**. Check the name and number with the patient, not with the paper. **The name matches. Sample taken.** Print the sample labels from the menu of the order and stick them on at the bedside.
@@ -158,6 +160,8 @@ After that the note is locked. **Correct this note** makes a new version with a 
 
 **Companies.** Bills of their people go on a statement for the month.
 
+**A government scheme.** First, once: Insurance, **Insurers**, add the scheme with its time limits and papers, then **Open the list** and bring in its packages as a CSV file (code, name, rate). On a claim: **Add a package**. From then on the counter takes no money for that stay. Something outside the package: **Allow an amount**, with the reason (administrator). **Dates** shows what is due and what is late. **Claim file, all papers** puts the letter and every paper into one PDF in the order of the scheme's list, and says on its first page what is missing or could not be read. Upload it on the scheme's portal yourself: nothing is sent from here.
+
 ## Administrator
 
 **A new colleague.** Staff, **Invite someone**. Choose the smallest role that lets them work. They choose their own password.
@@ -191,6 +195,8 @@ After that the note is locked. **Correct this note** makes a new version with a 
 **Internet cuts.** Settings, **Internet cuts**: switch it on, then open the same page on each computer that should go on without a connection, name it, and press **Keep this computer ready for an internet cut**. Choose computers that stay in the hospital. Try **Test print**. The list shows each one's last contact and what still waits there; **Take off the list** works from any computer. Records that did not fit wait under **Records from internet cuts** until you decide.
 
 **Look every morning at** Today, Needs attention. **Every month:** who has access; the GST summary with your accountant; Settings, Download records, once, to see that it works.
+
+**Fields in the visit note.** Settings, **Visit note fields**: a number, a choice, words or a date, for one speciality. The kind of answer cannot be changed later; switch a field off and add another. Notes already written keep what they had.
 
 ## Optional modules
 
@@ -245,6 +251,16 @@ These are only there if your hospital has them.
 **Analysers, Values that belong nowhere yet.** What could not be placed, with the reason: no such label, sample not marked as taken, report already released, unknown code, another unit. Put the cause right and **Try again**, or put it aside with a reason. It is never given to a patient by guess.
 
 **Set-up** (pathologist or administrator): **Add an analyser**, copy its key into the gateway, run a sample, then **Explain codes**: which test each code is, and a factor where the machine measures in another unit. Run known samples and compare every value with the machine's own print before the first patient.
+
+### Quality and incidents
+
+**Report what went wrong or nearly did** (anybody): **Report an incident**. What, where, when, how much harm, and a few words. Tick **Send without my name** if you want to; nobody can then ask you back. A needle-stick: do not name who was hurt.
+
+**Look into it** (quality officer): Incidents, open the new one, **Say who looks into it**. That person writes notes and the cause, and gives out actions, which appear in Tasks without the story. **Somebody else closes it**: not who reported it and not who looked into it, and only when the actions are done. What the blood bank, equipment and waste pages already hold is listed there too: **Take up**, do not write it again.
+
+**Indicators.** Choose the month and press a figure to see what is counted, over what, and the records behind it. Records that could not be counted, because a time was not marked, are shown as a number of their own. **Report (PDF)** or **Spreadsheet** for the committee.
+
+**Policies.** Press a title to read it, then **I have read it**. A new version has to be read again. The keeper sees who has not.
 
 ### Blood bank
 
