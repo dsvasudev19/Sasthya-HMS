@@ -155,7 +155,7 @@ services:
 
   caddy:
     <<: *safe
-    image: ${CADDY_IMAGE:-caddy:2.10-alpine}
+    image: ${CADDY_IMAGE:-caddy:2.11-alpine}
     cap_add: [NET_BIND_SERVICE]
     ports: ["80:80", "443:443", "443:443/udp"]
     environment: { ADMIN_HOST: "${ADMIN_HOST}", OPERATOR_HOST: "${OPERATOR_HOST}", TLS_MODE: "${TLS_MODE:-}" }
