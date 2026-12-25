@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "@expo/metro-runtime": "~57.0.16",
+    "@expo/metro-runtime": "~58.0.19",
     "@expo/vector-icons": "^15.1.1",
     "@hms/contracts": "workspace:*",
     "@hms/mobile-core": "workspace:*",

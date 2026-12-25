@@ -19,7 +19,7 @@
     "react-native": "*"
   },
   "devDependencies": {
-    "@expo/metro-runtime": "~57.0.16",
+    "@expo/metro-runtime": "~58.0.19",
     "@types/node": "^20.19.43",
     "@types/react": "~19.2.18",
     "expo": "~57.0.28",
