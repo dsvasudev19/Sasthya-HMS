@@ -25,11 +25,11 @@
     "@hms/db": "workspace:*",
     "@hms/notifications": "workspace:*",
     "@hms/ops": "workspace:*",
-    "@prisma/adapter-pg": "^7.10.0",
-    "@prisma/client": "^7.10.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "bwip-js": "^4.11.4",
     "nodemailer": "^11.1.0",
-    "pdfkit": "^0.20.2",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "qrcode": "^1.5.4",
@@ -37,7 +37,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "tsx": "^4.23.15",
+    "tsx": "^4.23.16",
     "typescript": "^7.0.2"
   },
   "exports": {
