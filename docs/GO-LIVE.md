@@ -95,4 +95,4 @@ Said plainly, so that you can plan for it.
 - ABDM was never tried against the real gateway, and no real archive, X-ray, CT or ultrasound machine, laboratory analyser, bedside monitor or ventilator was connected.
 - Claims on government schemes were tried with made-up packages, and no claim file was uploaded on a real portal. Before the first claim, bring in your own package list, enter the scheme's time limits and papers, and compare one claim file with what the portal asks for. Nothing is sent electronically; NHCX is not connected.
 - The fields and questions for the specialities are headings to start from. Let one doctor of each speciality go through them.
-- Not in this version: e-invoices, claims sent to insurers electronically, single sign-on.
+- Not in this version: e-invoices, claims sent to insurers or government schemes electronically (NHCX is not connected), single sign-on.

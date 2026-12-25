@@ -259,7 +259,7 @@ Only for Docker (`infra/compose/.env`): `ADMIN_HOST`, `OPERATOR_HOST`, `TLS_MODE
 - **Intensive care:** readings from bedside devices (JSON or HL7 version 2, through a gateway) were tested with made-up messages, not with real equipment. The SOFA score is the one of 1996, for adults only. It replaces neither the monitor nor its alarms.
 - **Diagnosis codes:** a short list of common ICD-10-CM diagnoses comes with it. A full list has to be loaded by the hospital under its own licence.
 - **Payroll** files nothing: provident fund, ESI and tax returns are made elsewhere from its figures.
-- **Not in this version:** e-invoices, claims sent to insurers electronically, single sign-on, reading handwriting from scans.
+- **Not in this version:** e-invoices, claims sent to insurers or government schemes electronically (NHCX is not connected), single sign-on, reading handwriting from scans.
 - **Without a network** the staff app keeps some entries until later. On the web, computers that were made ready go on with arrivals, vitals and medicine sales ([docs/OFFLINE.md](docs/OFFLINE.md)); everything else needs the connection. Tried in a test browser with its network cut, never in a hospital, nor with a real receipt printer.
 - **Tried only with stand-ins or on paper:** Razorpay, Gupshup, WhatsApp, the file for Tally, phone notifications, Jitsi with signed links, app stores, and most printers and scanners.
 - **Languages:** the screens are in English; messages to patients in English and Hindi.
