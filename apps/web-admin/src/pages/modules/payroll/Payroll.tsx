@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { istDate } from '@hms/contracts'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -6,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../auth'
 import { Empty, Load, Notice, Tabs } from '../../../components/States'
 import { Button, Field, inputCls, numCls, PageHeader, rowCls, Table } from '../../../components/ui'
-import { api } from '../../../lib/api'
+import { usePaged } from '../../../lib/paged'
 import { rupees } from '../../../lib/format'
 import { fmtDate, FormModal, useSave, useTab } from '../kit'
 import People from './People'
@@ -31,12 +30,12 @@ export default function Payroll() {
 }
 
 function Runs() {
-  const go = useNavigate(), q = useQuery({ queryKey: ['payroll', 'runs'], queryFn: () => api<RunRow[]>('/payroll/runs') })
-  return <Load q={q} what="The payrolls">{(rows) => (
+  const go = useNavigate(), q = usePaged<RunRow>(['payroll', 'runs'], '/payroll/runs')
+  return <><Load q={q} what="The payrolls">{({ rows }) => (
     <Table label="Payrolls" minWidth={680} head={['Month', 'State', { label: 'People', right: true }, { label: 'Net pay', right: true }, 'Paid on']} empty={!rows.length && <Empty>No payroll yet.</Empty>}>
       {rows.map((r) => <tr key={r.id} className={rowCls} onClick={() => go(`/payroll/runs/${r.id}`)}><td><Link to={`/payroll/runs/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold text-brand-700 hover:underline">{month(r.period)}</Link>{r.kind === 'FINAL' && <span className="block text-xs text-muted">Final settlement, {r.name}</span>}</td><td><RunPill status={r.status} />{(r.status === 'DRAFT' ? r.sentBackReason : r.cancelReason) && <span className="mt-1 block max-w-64 text-xs text-muted">{r.status === 'DRAFT' ? `Sent back: ${r.sentBackReason}` : r.cancelReason}</span>}</td><td className={numCls}>{r.people}</td><td className={numCls}>{rupees(r.netPaise)}</td><td>{r.paidOn ? fmtDate(r.paidOn) : '-'}</td></tr>)}
     </Table>
-  )}</Load>
+  )}</Load>{q.pager}</>
 }
 
 function StartMonth({ onClose }: { onClose: () => void }) {

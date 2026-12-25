@@ -11,6 +11,7 @@ import { orderPdf } from "../payerPdf";
 import { gstRules, headOf, issuerOf } from "../tax";
 import { financialYear, inForce } from "@hms/billing-core";
 import { httpError } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const year = () => financialYear(new Date());
@@ -50,14 +51,21 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   app.addHook("preHandler", featureGate(db, "pharmacy"));
 
   // ── suppliers ──
+  // With `page`: found by name, phone or GSTIN, with what is owed counted over every supplier.
   app.get("/suppliers", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
-      const suppliers = await tx.supplier.findMany({ orderBy: { name: "asc" } });
+      const q = z.object({ q: searchParam, ...pageParams }).parse(req.query);
+      const has = q.q ? { contains: q.q, mode: "insensitive" as const } : undefined;
+      const where = q.page && has ? { OR: [{ name: has }, { phone: has }, { gstin: has }] } : {};
+      const suppliers = await tx.supplier.findMany({ where, orderBy: [{ name: "asc" }, { id: "asc" }], ...(q.page ? pageOf(q) : {}) });
       const grns = await tx.goodsReceipt.groupBy({ by: ["supplierId"], _sum: { totalPaise: true, paidPaise: true } });
-      return suppliers.map((s) => {
+      const rows = suppliers.map((s) => {
         const g = grns.find((x) => x.supplierId === s.id);
         return { ...s, billedPaise: g?._sum.totalPaise ?? 0, duePaise: (g?._sum.totalPaise ?? 0) - (g?._sum.paidPaise ?? 0) };
       });
+      if (!q.page) return rows;
+      const due = grns.map((g) => (g._sum.totalPaise ?? 0) - (g._sum.paidPaise ?? 0)).filter((n) => n > 0);
+      return { rows, total: await tx.supplier.count({ where }), all: await tx.supplier.count(), owing: due.length, duePaise: due.reduce((a, b) => a + b, 0) };
     }),
   );
 
@@ -75,9 +83,13 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
 
   app.get("/suppliers/:id/ledger", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
     const { id } = idParam.parse(req.params);
+    const q = z.object({ list: z.enum(["bills", "payments"]).default("bills"), ...pageParams }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
       const supplier = await tx.supplier.findUnique({ where: { id } });
       if (!supplier) throw httpError(404, "Supplier not found");
+      // With `page`: the whole history of one list, a page at a time.
+      if (q.page && q.list === "payments") return { rows: await tx.supplierPayment.findMany({ where: { supplierId: id }, orderBy: [{ paidAt: "desc" }, { id: "desc" }], ...pageOf(q) }), total: await tx.supplierPayment.count({ where: { supplierId: id } }) };
+      if (q.page) return { rows: await tx.goodsReceipt.findMany({ where: { supplierId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...pageOf(q) }), total: await tx.goodsReceipt.count({ where: { supplierId: id } }) };
       const grns = await tx.goodsReceipt.findMany({ where: { supplierId: id }, orderBy: { createdAt: "desc" }, take: 50 });
       const payments = await tx.supplierPayment.findMany({ where: { supplierId: id }, orderBy: { paidAt: "desc" }, take: 50 });
       // Over every bill, not only the ones listed.
@@ -100,11 +112,13 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
 
   // ── purchase orders ──
   app.get("/purchase-orders", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
-    const { status } = z.object({ status: z.enum(["DRAFT", "ORDERED", "PARTIAL", "RECEIVED", "CLOSED", "CANCELLED"]).optional() }).parse(req.query);
-    const rows = await withTenant(db, staff(req).tid, (tx) =>
-      tx.purchaseOrder.findMany({ where: { ...inScope(req), ...(status ? { status } : {}) }, include: { supplier: { select: { name: true } }, lines: { orderBy: { id: "asc" } }, receipts: { select: { id: true, grnNo: true, createdAt: true }, orderBy: { createdAt: "asc" } } }, orderBy: { createdAt: "desc" }, take: 80 }),
-    );
-    return rows.map(poView);
+    const q = z.object({ status: z.enum(["DRAFT", "ORDERED", "PARTIAL", "RECEIVED", "CLOSED", "CANCELLED"]).optional(), ...pageParams }).parse(req.query);
+    const where = { ...inScope(req), ...(q.status ? { status: q.status } : {}) };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const rows = await tx.purchaseOrder.findMany({ where, include: { supplier: { select: { name: true } }, lines: { orderBy: { id: "asc" } }, receipts: { select: { id: true, grnNo: true, createdAt: true }, orderBy: { createdAt: "asc" } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 80 }) });
+      if (!q.page) return rows.map(poView);
+      return { rows: rows.map(poView), total: await tx.purchaseOrder.count({ where }), open: await tx.purchaseOrder.count({ where: { ...inScope(req), status: { in: ["DRAFT", "ORDERED", "PARTIAL"] } } }) };
+    });
   });
 
   app.get("/purchase-orders/:id", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) => {
@@ -185,19 +199,30 @@ export default async function purchasingRoutes(app: FastifyInstance, { db }: { d
   // Medicines at or below their reorder level, with a suggested quantity and the last cost paid.
   app.get("/pharmacy/reorder-suggestions", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
-      const meds = await tx.medicine.findMany({ where: { active: true } });
+      const q = z.object(pageParams).parse(req.query);
+      const meds = await tx.medicine.findMany({ where: { active: true }, orderBy: [{ name: "asc" }, { id: "asc" }] });
       const totals = await stockTotals(tx, [req.access!.branchId]);
       const lastCost = await tx.stockBatch.findMany({ where: { branchId: req.access!.branchId, costPaise: { not: null } }, orderBy: { receivedAt: "desc" }, select: { medicineId: true, costPaise: true } });
-      return meds
+      const all = meds
         .map((m) => ({ m, onHand: totals.get(m.id)?.onHand ?? 0 }))
         .filter(({ m, onHand }) => onHand <= m.reorderLevel)
         .map(({ m, onHand }) => ({ medicineId: m.id, name: `${m.name}${m.strength ? ` ${m.strength}` : ""}`, onHand, reorderLevel: m.reorderLevel, suggestedQty: Math.max(m.reorderLevel * 2 - onHand, 1), lastCostPaise: lastCost.find((c) => c.medicineId === m.id)?.costPaise ?? Math.round(m.pricePaise * 0.7) }));
+      if (!q.page) return all;
+      const { skip, take } = pageOf(q);
+      return { rows: all.slice(skip, skip + take), total: all.length };
     }),
   );
 
   // ── goods received (stock in against a supplier bill) ──
   app.get("/goods-receipts", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:purchase") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.goodsReceipt.findMany({ where: inScope(req), include: { supplier: { select: { name: true } }, lines: true }, orderBy: { createdAt: "desc" }, take: 80 })),
+    withTenant(db, staff(req).tid, async (tx) => {
+      const q = z.object(pageParams).parse(req.query);
+      const rows = await tx.goodsReceipt.findMany({ where: inScope(req), include: { supplier: { select: { name: true } }, lines: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 80 }) });
+      if (!q.page) return rows;
+      // The names of what is on this page: the screen does not hold the whole catalogue.
+      const meds = await tx.medicine.findMany({ where: { id: { in: rows.flatMap((g) => g.lines.map((l) => l.medicineId)) } }, select: { id: true, name: true, strength: true } });
+      return { rows: rows.map((g) => ({ ...g, lines: g.lines.map((l) => ({ ...l, medicine: meds.find((m) => m.id === l.medicineId) })) })), total: await tx.goodsReceipt.count({ where: inScope(req) }) };
+    }),
   );
 
   app.post("/goods-receipts", { config: { care: "normal" }, preHandler: staffGuard("pharmacy:purchase") }, async (req, reply) => {

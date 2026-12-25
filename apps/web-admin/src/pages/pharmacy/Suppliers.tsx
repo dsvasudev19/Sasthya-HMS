@@ -10,10 +10,13 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { inWords, methodLabel, onlyAmount, paiseOf, useMoney, type Tender } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fieldError, restOf } from '../../lib/unsaved'
 
 export interface Supplier { id: string; name: string; phone: string | null; gstin: string | null; address: string | null; active: boolean; billedPaise: number; duePaise: number }
-interface Ledger { supplier: Supplier; grns: { id: string; grnNo: string; billNo: string | null; totalPaise: number; paidPaise: number; createdAt: string }[]; payments: { id: string; amountPaise: number; method: string; reference: string | null; paidAt: string }[]; bills: number; duePaise: number }
+interface Bill { id: string; grnNo: string; billNo: string | null; totalPaise: number; paidPaise: number; createdAt: string }
+interface Paid { id: string; amountPaise: number; method: string; reference: string | null; paidAt: string }
+interface Ledger { supplier: Supplier; duePaise: number }
 
 export const useSuppliers = () => useQuery({ queryKey: ['suppliers'], queryFn: () => api<Supplier[]>('/suppliers') })
 
@@ -66,6 +69,8 @@ function Pay({ data, onDone }: { data: Ledger; onDone: () => void }) {
 function Account({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ['supplier-ledger', id], queryFn: () => api<Ledger>(`/suppliers/${id}/ledger`) })
   const [paying, setPaying] = useState(false)
+  const bills = usePaged<Bill>(['supplier-ledger', id], `/suppliers/${id}/ledger`, { list: 'bills' }, { size: 10 })
+  const payments = usePaged<Paid>(['supplier-ledger', id], `/suppliers/${id}/ledger`, { list: 'payments' }, { size: 10 })
   return (
     <Modal title={q.data?.supplier.name ?? 'Supplier'} onClose={onClose} size="lg">
       <Load q={q} what="This supplier’s account">{(data) => (
@@ -74,13 +79,13 @@ function Account({ id, onClose }: { id: string; onClose: () => void }) {
             {data.duePaise > 0 && !paying && <Button onClick={() => setPaying(true)}>Note a payment</Button>}</div>
           {paying && data.duePaise > 0 && <Pay data={data} onDone={() => setPaying(false)} />}
           <div><p className="mb-2 font-semibold">Bills</p>
-            <Table label="Bills" dense minWidth={520} head={['Receipt', 'Bill no.', 'Received', { label: 'Total', right: true }, { label: 'Still to pay', right: true }]} empty={data.grns.length ? undefined : <Empty>Nothing received from them yet.</Empty>}>
-              {data.grns.map((g) => <tr key={g.id}><td className="font-medium">{g.grnNo}</td><td className="text-muted">{g.billNo ?? '-'}</td><td className="text-muted">{fmtDate(g.createdAt)}</td><td className={numCls}>{rupees(g.totalPaise)}</td><td className={numCls}>{g.paidPaise >= g.totalPaise ? <span className="text-muted">Paid</span> : rupees(g.totalPaise - g.paidPaise)}</td></tr>)}
-            </Table>{data.bills > data.grns.length && <p className="mt-1.5 text-xs text-muted">The last {data.grns.length} of {data.bills} bills. What you owe counts all of them.</p>}</div>
-          {data.payments.length > 0 && <div><p className="mb-2 font-semibold">Payments</p>
+            <Load q={bills} what="The bills">{({ rows, total }) => <Table label="Bills" dense minWidth={520} head={['Receipt', 'Bill no.', 'Received', { label: 'Total', right: true }, { label: 'Still to pay', right: true }]} empty={total ? undefined : <Empty>Nothing received from them yet.</Empty>}>
+              {rows.map((g) => <tr key={g.id}><td className="font-medium">{g.grnNo}</td><td className="text-muted">{g.billNo ?? '-'}</td><td className="text-muted">{fmtDate(g.createdAt)}</td><td className={numCls}>{rupees(g.totalPaise)}</td><td className={numCls}>{g.paidPaise >= g.totalPaise ? <span className="text-muted">Paid</span> : rupees(g.totalPaise - g.paidPaise)}</td></tr>)}
+            </Table>}</Load>{bills.pager}</div>
+          {payments.total > 0 && <div><p className="mb-2 font-semibold">Payments</p>
             <Table label="Payments" dense minWidth={420} head={['Date', 'Paid by', 'Reference', { label: 'Amount', right: true }]}>
-              {data.payments.map((p) => <tr key={p.id}><td className="text-muted">{fmtDate(p.paidAt)}</td><td>{methodLabel(p.method)}</td><td className="text-muted">{p.reference ?? '-'}</td><td className={numCls}>{rupees(p.amountPaise)}</td></tr>)}
-            </Table></div>}
+              {payments.rows?.map((p) => <tr key={p.id}><td className="text-muted">{fmtDate(p.paidAt)}</td><td>{methodLabel(p.method)}</td><td className="text-muted">{p.reference ?? '-'}</td><td className={numCls}>{rupees(p.amountPaise)}</td></tr>)}
+            </Table>{payments.pager}</div>}
         </div>
       )}</Load>
     </Modal>
@@ -88,20 +93,21 @@ function Account({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 export default function Suppliers() {
-  const q = useSuppliers()
   const [edit, setEdit] = useState<Supplier | 'new' | null>(null)
   const [account, setAccount] = useState<string | null>(null)
   const [find, setFind] = useState('')
+  const asked = useDebounced(find.trim())
+  const q = usePaged<Supplier, { all: number; owing: number; duePaise: number }>(['suppliers'], '/suppliers', { q: asked })
   return (
     <div>
       <PageHeader title="Suppliers" sub="Whom you buy from and what you owe them."><Button onClick={() => setEdit('new')}><Plus size={16} /> Add supplier</Button></PageHeader>
       <Load q={q} what="The suppliers">{(data) => {
-        const text = find.trim().toLowerCase(), rows = data.filter((s) => !text || `${s.name} ${s.phone ?? ''} ${s.gstin ?? ''}`.toLowerCase().includes(text)), owing = data.filter((s) => s.duePaise > 0)
+        const rows = data.rows
         return (
           <>
-            {data.length > 0 && <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Kpi label="You owe suppliers" value={rupees(owing.reduce((a, s) => a + s.duePaise, 0))} sub={owing.length ? `to ${owing.length} of ${data.length}` : 'every bill is paid'} /></div>}
-            {data.length > 5 && <Toolbar><SearchBox value={find} onChange={setFind} label="Find a supplier" placeholder="Name, phone or GSTIN" className="w-80 max-sm:w-full" /></Toolbar>}
-            <Table label="Suppliers" head={['Supplier', 'Phone', 'GSTIN', { label: 'Bought so far', right: true }, { label: 'You owe', right: true }, { label: '', sr: 'Actions' }]} empty={data.length === 0 ? <Empty>No suppliers yet. Add the distributors you buy from.</Empty> : rows.length === 0 ? <Empty>No supplier matches “{find}”.</Empty> : undefined}>
+            {data.all > 0 && <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Kpi label="You owe suppliers" value={rupees(data.duePaise)} sub={data.owing ? `to ${data.owing} of ${data.all}` : 'every bill is paid'} /></div>}
+            {data.all > 5 && <Toolbar><SearchBox value={find} onChange={setFind} label="Find a supplier" placeholder="Name, phone or GSTIN" className="w-80 max-sm:w-full" /></Toolbar>}
+            <Table label="Suppliers" head={['Supplier', 'Phone', 'GSTIN', { label: 'Bought so far', right: true }, { label: 'You owe', right: true }, { label: '', sr: 'Actions' }]} empty={data.all === 0 ? <Empty>No suppliers yet. Add the distributors you buy from.</Empty> : data.total === 0 ? <Empty>No supplier matches “{asked}”.</Empty> : undefined}>
               {rows.map((s) => (
                 <tr key={s.id} className={rowCls} onClick={() => setAccount(s.id)}><td><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500">{s.name}</button>{!s.active && <Pill className="ml-2 bg-surface text-muted ring-1 ring-line">Not in use</Pill>}</td><td className="text-muted">{s.phone ?? '-'}</td><td className="text-muted">{s.gstin ?? '-'}</td><td className={numCls}>{rupees(s.billedPaise)}</td><td className={`${numCls} ${s.duePaise > 0 ? 'font-semibold' : 'text-muted'}`}>{rupees(s.duePaise)}</td>
                   <td className="text-right" onClick={(e) => e.stopPropagation()}><RowMenu label={`Actions for ${s.name}`} items={[{ label: 'Account and payments', onSelect: () => setAccount(s.id) }, { label: 'Change details', onSelect: () => setEdit(s) }]} /></td></tr>
@@ -110,6 +116,7 @@ export default function Suppliers() {
           </>
         )
       }}</Load>
+      {q.pager}
       {edit && <SupplierModal s={edit === 'new' ? null : edit} onClose={() => setEdit(null)} />}
       {account && <Account id={account} onClose={() => setAccount(null)} />}
     </div>

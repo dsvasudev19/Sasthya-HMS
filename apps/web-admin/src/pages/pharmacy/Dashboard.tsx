@@ -50,7 +50,7 @@ export default function Dashboard() {
                 )}
               </Panel>
               {can('pharmacy:pos') && (
-                <Panel title="Waiting at the counter" action={(rx.data?.length ?? 0) > 5 && <Link className="text-xs font-semibold text-brand-700 hover:underline" to="/pharmacy/pos?show=rx">All {rx.data!.length}</Link>}>
+                <Panel title="Waiting at the counter" action={d.waitingPrescriptions > 5 && <Link className="text-xs font-semibold text-brand-700 hover:underline" to="/pharmacy/pos?show=rx">All {d.waitingPrescriptions}</Link>}>
                   <Load q={rx} what="The prescriptions">{(list) => list.length === 0 ? <p className="py-4 text-sm text-muted">No prescriptions are waiting.</p> : (
                     <ul className="-my-3 divide-y divide-line">
                       {list.slice(0, 5).map((r) => <li key={r.id} className="flex items-center gap-3 py-3 text-sm"><div className="min-w-0 flex-1"><p className="truncate font-medium">{r.patient.fullName} <span className="text-xs font-normal text-muted">since {fmtTime(r.completedAt)}</span></p><p className="truncate text-xs text-muted">{r.items.map((i) => i.name).join(', ')}</p></div><Button size="sm" variant="ghost" onClick={() => nav(`/pharmacy/pos?rx=${r.id}`)}>Give out</Button></li>)}

@@ -9,6 +9,7 @@ import { Button, PageHeader, Table } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtTime } from '../lib/format'
 import { drName } from '../lib/lab'
+import { usePaged } from '../lib/paged'
 
 interface Row {
   id: string; scheduledAt: string; status: string; canJoin: boolean; reason: string | null
@@ -29,10 +30,10 @@ export default function Tele() {
   const nav = useNavigate()
   const { can } = useAuth()
   const [booking, setBooking] = useState(false)
-  const q = useQuery({ queryKey: ['tele-schedule'], queryFn: () => api<Row[]>('/tele/schedule'), refetchInterval: 8000 })
+  const list = usePaged<Row, { waiting: number }>(['tele-schedule'], '/tele/schedule', {}, { refetchInterval: 8000 })
   const service = useQuery({ queryKey: ['tele-service'], queryFn: () => api<{ video: 'NONE' | 'OPEN' | 'SIGNED' }>('/tele/service'), staleTime: 300_000 })
   const none = service.data?.video === 'NONE', care = can('clinical:read', 'vitals:write')
-  const waiting = q.data?.filter(waits).length ?? 0
+  const waiting = list.data?.waiting ?? 0
   return (
     <div>
       <PageHeader title="Video visits" sub="Today and the next seven days.">
@@ -42,7 +43,7 @@ export default function Tele() {
         {none && <Notice title="Video is not set up for this hospital yet"><p>A visit that is already booked can be done by phone: open it, ring the patient and write the note as usual. New video visits can be booked once whoever looks after this system connects a video server.</p></Notice>}
         {service.data?.video === 'OPEN' && <Notice title="The video service in use is a public one"><p>Anyone who has a visit's link can enter its room. It is fine for trying things out. For real patients, connect the hospital's own video server.</p></Notice>}
         {waiting > 0 && <p role="status" className="text-sm font-semibold text-amber-800">{waiting === 1 ? 'One patient is waiting now.' : `${waiting} patients are waiting now.`}</p>}
-        <Load q={q} what="The video visits">{(rows) => rows.length === 0 ? <Empty>No video visits are booked for today or the next seven days.</Empty> : [...new Set(rows.map((r) => dayLabel(r.scheduledAt)))].map((day) => (
+        <Load q={list} what="The video visits">{({ rows }) => rows.length === 0 ? <Empty>No video visits are booked for today or the next seven days.</Empty> : [...new Set(rows.map((r) => dayLabel(r.scheduledAt)))].map((day) => (
           <section key={day}>
             <h2 className="mb-2 text-sm font-semibold">{day}</h2>
             <Table label={`Video visits, ${day}`} minWidth={680} head={['Time', 'Patient', 'Doctor', 'Reason', 'State', { label: '', sr: 'Action' }]}>
@@ -62,6 +63,7 @@ export default function Tele() {
             </Table>
           </section>
         ))}</Load>
+        {list.pager}
       </div>
       {booking && <NewAppointmentModal initialChannel="TELE" onClose={() => setBooking(false)} />}
     </div>

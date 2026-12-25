@@ -11,6 +11,7 @@ import { percentOff } from "../discounts";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -88,23 +89,29 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
 
   // Every discount given in a range of days: on what, how much, why, by whom, and who agreed.
   app.get("/billing/discounts", { preHandler: staffGuard("billing:close") }, async (req) => {
-    const q = z.object({ from: ymd.optional(), to: ymd.optional() }).parse(req.query);
+    const q = z.object({ from: ymd.optional(), to: ymd.optional(), ...pageParams }).parse(req.query);
     const to = q.to ?? todayIst(), from = q.from ?? `${to.slice(0, 8)}01`;
     if (from > to) throw httpError(400, "The start date must not be after the end date");
     const range = { gte: istDay(from).from, lt: istDay(to).to };
-    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({
-      rows: await tx.invoice.findMany({ where: { ...inScope(req), createdAt: range, discountPaise: { gt: tx.invoice.fields.agreedPaise }, status: { not: "VOID" } }, select: { id: true, invoiceNo: true, createdAt: true, source: true, subtotalPaise: true, discountPaise: true, agreedPaise: true, discountReason: true, createdBy: true, discountApprovedBy: true, customerName: true, patient: { select: { fullName: true } } }, orderBy: { createdAt: "desc" }, take: 500 }),
-      total: await tx.invoice.aggregate({ where: { ...inScope(req), createdAt: range, status: { not: "VOID" } }, _sum: { subtotalPaise: true, discountPaise: true, agreedPaise: true } }),
-    }));
+    const { rows, total, people, count } = await withTenant(db, staff(req).tid, async (tx) => {
+      const where = { ...inScope(req), createdAt: range, discountPaise: { gt: tx.invoice.fields.agreedPaise }, status: { not: "VOID" as const } };
+      return {
+        rows: await tx.invoice.findMany({ where, select: { id: true, invoiceNo: true, createdAt: true, source: true, subtotalPaise: true, discountPaise: true, agreedPaise: true, discountReason: true, createdBy: true, discountApprovedBy: true, customerName: true, patient: { select: { fullName: true } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 500 }) }),
+        total: await tx.invoice.aggregate({ where: { ...inScope(req), createdAt: range, status: { not: "VOID" } }, _sum: { subtotalPaise: true, discountPaise: true, agreedPaise: true } }),
+        // Who gave how much is counted over every such bill, not over the ones listed.
+        people: await tx.invoice.groupBy({ by: ["createdBy"], where, _sum: { discountPaise: true, agreedPaise: true }, _count: { _all: true } }),
+        count: q.page ? await tx.invoice.count({ where }) : 0,
+      };
+    });
     // What a health card or a package takes off was agreed when it was sold; it is nobody's decision at the desk.
     for (const r of rows) r.discountPaise -= r.agreedPaise;
     const given = (total._sum.discountPaise ?? 0) - (total._sum.agreedPaise ?? 0);
-    const who = await names(rows.flatMap((r) => [r.createdBy, r.discountApprovedBy]));
-    const by = new Map<string, { name: string; bills: number; discountPaise: number }>();
-    for (const r of rows) { const k = r.createdBy ?? ""; const e = by.get(k) ?? { name: who.get(k) ?? "Not recorded", bills: 0, discountPaise: 0 }; e.bills++; e.discountPaise += r.discountPaise; by.set(k, e); }
+    const who = await names([...rows.flatMap((r) => [r.createdBy, r.discountApprovedBy]), ...people.map((p) => p.createdBy)]);
+    const byPerson = people.map((p) => ({ name: who.get(p.createdBy ?? "") ?? "Not recorded", bills: p._count._all, discountPaise: (p._sum.discountPaise ?? 0) - (p._sum.agreedPaise ?? 0) }));
     return {
       from, to, billedPaise: total._sum.subtotalPaise ?? 0, discountPaise: given, percent: percentOff(given, total._sum.subtotalPaise ?? 0),
-      byPerson: [...by.values()].sort((a, b) => b.discountPaise - a.discountPaise),
+      byPerson: byPerson.sort((a, b) => b.discountPaise - a.discountPaise),
+      ...(q.page ? { total: count } : {}),
       rows: rows.map((r) => ({ id: r.id, invoiceNo: r.invoiceNo, createdAt: r.createdAt, source: r.source, customer: r.patient?.fullName ?? r.customerName ?? "Walk-in", subtotalPaise: r.subtotalPaise, discountPaise: r.discountPaise, percent: percentOff(r.discountPaise, r.subtotalPaise), reason: r.discountReason, givenBy: who.get(r.createdBy ?? "") ?? null, approvedBy: who.get(r.discountApprovedBy ?? "") ?? null })),
     };
   });
@@ -136,18 +143,29 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
   });
 
   // ── cheques waiting for the bank ──
-  app.get("/billing/cheques", { preHandler: staffGuard("billing:read") }, async (req) =>
-    withTenant(db, staff(req).tid, async (tx) => {
-      const firms = await tx.companyReceipt.findMany({ where: { ...inScope(req), chequeStatus: "PENDING" }, include: { account: { include: { payer: { select: { name: true } } } } }, orderBy: { createdAt: "asc" }, take: 200 });
-      const pays = await tx.payment.findMany({ where: { ...inScope(req), chequeStatus: "PENDING", companyAllocations: { none: {} } }, include: { invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { receivedAt: "asc" }, take: 200 });
-      const adv = await tx.patientAdvance.findMany({ where: { ...inScope(req), chequeStatus: "PENDING", OR: [{ reference: null }, { reference: { notIn: firms.map(companyRef) } }] }, include: { patient: { select: { fullName: true } } }, orderBy: { createdAt: "asc" }, take: 200 });
-      return [
+  app.get("/billing/cheques", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const q = z.object(pageParams).parse(req.query);
+    // Three kinds of receipt on one list, oldest first: each is read up to the end of the page asked for, then they are merged and cut.
+    const upTo = q.page ? q.page * q.pageSize : 200;
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const firmWhere = { ...inScope(req), chequeStatus: "PENDING" };
+      const firms = await tx.companyReceipt.findMany({ where: firmWhere, include: { account: { include: { payer: { select: { name: true } } } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], ...(q.page ? {} : { take: 200 }) });
+      const payWhere = { ...inScope(req), chequeStatus: "PENDING", companyAllocations: { none: {} } };
+      const pays = await tx.payment.findMany({ where: payWhere, include: { invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: [{ receivedAt: "asc" }, { id: "asc" }], take: upTo });
+      const advWhere = { ...inScope(req), chequeStatus: "PENDING", OR: [{ reference: null }, { reference: { notIn: firms.map(companyRef) } }] };
+      const adv = await tx.patientAdvance.findMany({ where: advWhere, include: { patient: { select: { fullName: true } } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: upTo });
+      const all = [
         ...firms.map((f) => ({ kind: "company" as const, id: f.id, amountPaise: f.amountPaise, reference: f.reference as string | null, receivedAt: f.createdAt, number: "Company bills", invoiceId: null as string | null, customer: f.account.payer.name })),
         ...pays.map((p) => ({ kind: "payment" as const, id: p.id, amountPaise: p.amountPaise, reference: p.reference, receivedAt: p.receivedAt, number: p.invoice.invoiceNo, invoiceId: p.invoice.id as string | null, customer: p.invoice.patient?.fullName ?? p.invoice.customerName ?? "Walk-in" })),
         ...adv.map((a) => ({ kind: "deposit" as const, id: a.id, amountPaise: a.amountPaise, reference: a.reference, receivedAt: a.createdAt, number: a.receiptNo, invoiceId: null, customer: a.patient.fullName })),
-      ].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime());
-    }),
-  );
+      ].sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime() || (a.id < b.id ? -1 : 1));
+      if (!q.page) return all;
+      const paid = await tx.payment.aggregate({ where: payWhere, _sum: { amountPaise: true }, _count: { _all: true } });
+      const held = await tx.patientAdvance.aggregate({ where: advWhere, _sum: { amountPaise: true }, _count: { _all: true } });
+      const { skip, take } = pageOf(q);
+      return { rows: all.slice(skip, skip + take), total: firms.length + paid._count._all + held._count._all, amountPaise: firms.reduce((n, f) => n + f.amountPaise, 0) + (paid._sum.amountPaise ?? 0) + (held._sum.amountPaise ?? 0) };
+    });
+  });
   app.post("/billing/cheques/:kind/:id", { config: { care: "always" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
     const { kind, id } = z.object({ kind: z.enum(["payment", "deposit", "company"]), id: z.string().uuid() }).parse(req.params);
     const input = chequeInput.parse(req.body);
@@ -156,14 +174,17 @@ export default async function moneyControlRoutes(app: FastifyInstance, { db }: {
 
   // ── online money that no bill could take ──
   app.get("/billing/unmatched", { preHandler: staffGuard("billing:read") }, async (req) => {
-    const { status } = z.object({ status: z.enum(["OPEN", "RESOLVED"]).default("OPEN") }).parse(req.query);
+    const q = z.object({ status: z.enum(["OPEN", "RESOLVED"]).default("OPEN"), ...pageParams }).parse(req.query), { status } = q;
+    let total = 0;
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
-      const list = await tx.unmatchedPayment.findMany({ where: { ...inScope(req), status }, include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, invoice: { select: { id: true, invoiceNo: true, status: true } }, advance: { select: { receiptNo: true } } }, orderBy: { receivedAt: status === "OPEN" ? "asc" : "desc" }, take: 100 });
+      if (q.page) total = await tx.unmatchedPayment.count({ where: { ...inScope(req), status } });
+      const list = await tx.unmatchedPayment.findMany({ where: { ...inScope(req), status }, include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, invoice: { select: { id: true, invoiceNo: true, status: true } }, advance: { select: { receiptNo: true } } }, orderBy: [{ receivedAt: status === "OPEN" ? "asc" : "desc" }, { id: "asc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 100 }) });
       const open = status === "OPEN" ? (await withPatientDue(tx, await tx.invoice.findMany({ where: { ...inScope(req), patientId: { in: list.map((u) => u.patientId).filter(Boolean) as string[] }, status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, invoiceNo: true, patientId: true, totalPaise: true, paidPaise: true, creditedPaise: true }, orderBy: { createdAt: "asc" } }))).filter((i) => i.duePaise > 0) : [];
       return list.map((u) => ({ ...u, openBills: open.filter((i) => i.patientId === u.patientId).map((i) => ({ id: i.id, invoiceNo: i.invoiceNo, duePaise: i.duePaise })) }));
     });
     const who = await names(rows.map((r) => r.resolvedBy));
-    return rows.map((r) => ({ ...r, resolvedByName: r.resolvedBy ? who.get(r.resolvedBy) ?? null : null }));
+    const out = rows.map((r) => ({ ...r, resolvedByName: r.resolvedBy ? who.get(r.resolvedBy) ?? null : null }));
+    return q.page ? { rows: out, total } : out;
   });
 
   app.post("/billing/unmatched/:id/resolve", { config: { care: "always" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {

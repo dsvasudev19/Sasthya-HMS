@@ -4,6 +4,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { platformGuard } from "../guards";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { httpError, inTurns } from "../util";
+import { pageOf, pageParams } from "../paging";
 
 const DAY = 86_400_000;
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
@@ -69,10 +70,10 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
 
   // ── every organisation side by side ──
   app.get("/platform/analytics", async (req) => {
-    const { days: n } = days.parse(req.query), { before, limit } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200) }).parse(req.query);
+    const { days: n } = days.parse(req.query), { before, limit, use, sort, ...p } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200), use: z.enum(["ACTIVE", "LOW", "DORMANT", "INACTIVE"]).optional(), sort: z.enum(["billedPaise", "visits", "patients", "activeStaff7d", "errors24h", "name"]).default("billedPaise"), ...pageParams }).parse(req.query);
     const since = new Date(Date.now() - n * DAY), weekAgo = new Date(Date.now() - 7 * DAY), dayAgo = new Date(Date.now() - DAY);
     // The table shows the newest 200 and older ones with `before`; the sign-ups and the kinds count every hospital.
-    const every = await db.tenant.findMany({ select: { createdAt: true, kind: true } }), tenants = await db.tenant.findMany({ where: olderThan(before), orderBy: NEWEST_FIRST, take: limit });
+    const every = await db.tenant.findMany({ select: { createdAt: true, kind: true } }), tenants = await db.tenant.findMany({ where: p.page ? {} : olderThan(before), orderBy: NEWEST_FIRST, ...(p.page ? {} : { take: limit }) });
     const errs = await db.systemLog.groupBy({ by: ["tenantId"], where: { level: "ERROR", createdAt: { gte: dayAgo }, tenantId: { not: null } }, _count: { _all: true } });
     const rows = await inTurns(tenants, async (t) => {
       const s = await withTenant(db, t.id, async (tx) => {
@@ -85,6 +86,16 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
       return { id: t.id, name: t.name, kind: t.kind, status: t.status, planCode: t.planCode, createdAt: t.createdAt, patients: s.patients, visits: s.visits, billedPaise: s.billed, activeStaff7d: s.active, lastActivityAt: s.last, errors24h: errs.find((e) => e.tenantId === t.id)?._count._all ?? 0, engagement: (t.status === "SUSPENDED" || t.status === "CLOSED" ? "INACTIVE" : quiet ? "DORMANT" : s.active >= 2 ? "ACTIVE" : "LOW") as "ACTIVE" | "LOW" | "DORMANT" | "INACTIVE" };
     });
     const weeks = Array.from({ length: 12 }, (_, i) => { const end = Date.now() - (11 - i) * 7 * DAY; return { weekEnding: ist(new Date(end)), signups: every.filter((t) => t.createdAt.getTime() <= end && t.createdAt.getTime() > end - 7 * DAY).length }; });
-    return { days: n, total: every.length, rows, signupsByWeek: weeks, byKind: Object.fromEntries(["HOSPITAL", "CLINIC", "PHARMACY"].map((k) => [k, every.filter((t) => t.kind === k).length])), dormant: rows.filter((r) => r.engagement === "DORMANT").length };
+    const byKind = Object.fromEntries(["HOSPITAL", "CLINIC", "PHARMACY"].map((k) => [k, every.filter((t) => t.kind === k).length]));
+    const dormant = rows.filter((r) => r.engagement === "DORMANT").length;
+    if (!p.page) return { days: n, total: every.length, rows, signupsByWeek: weeks, byKind, dormant };
+    // The figures live in each organisation's own scope, so they are all read first and then filtered, ordered and cut here on the server.
+    const live = rows.filter((r) => r.engagement !== "INACTIVE");
+    const matching = rows.filter((r) => !use || r.engagement === use).sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : b[sort] - a[sort]) || a.id.localeCompare(b.id));
+    const { skip, take } = pageOf(p);
+    return {
+      days: n, total: matching.length, rows: matching.slice(skip, skip + take), signupsByWeek: weeks, byKind, dormant,
+      open: live.length, inUse: live.filter((r) => r.engagement === "ACTIVE").length, visits: live.reduce((a, r) => a + r.visits, 0), billedPaise: live.reduce((a, r) => a + r.billedPaise, 0),
+    };
   });
 }

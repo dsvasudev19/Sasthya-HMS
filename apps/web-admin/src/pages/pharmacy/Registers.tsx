@@ -1,16 +1,17 @@
 import { Empty, numCls, Table } from '@hms/ui-web'
 import { istDate } from '@hms/contracts'
 import Select from '../../components/Select'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { Download, FileDown } from 'lucide-react'
 import { useState } from 'react'
 import { Load, Notice } from '../../components/States'
 import { Button, Field, inputCls } from '../../components/ui'
-import { api, downloadFile, openFile } from '../../lib/api'
+import { downloadFile, openFile } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
+import { usePaged } from '../../lib/paged'
 
 interface Row { date: string; branch: string; billNo: string; patient: string; patientAddress: string; prescriber: string; prescriberAddress: string; prescriberRegNo: string; medicine: string; maker: string; batchNo: string; expiry: string; qty: number; returnedQty: number }
-interface Register { from: string; to: string; schedule: string; rows: Row[]; unclassified: number }
+interface Register { from: string; to: string; schedule: string; unclassified: number }
 type Schedule = 'H1' | 'H' | 'X'
 const NOTE: Record<Schedule, string> = {
   H1: 'The separate Schedule H1 register: prescriber, patient, medicine and quantity. Keep it for three years and open it for inspection.',
@@ -24,7 +25,7 @@ export default function Registers({ from, to }: { from: string; to: string }) {
   const [range, setRange] = useState({ from, to })
   const today = istDate()
   const path = `/pharmacy/registers?schedule=${schedule}&from=${range.from}&to=${range.to}`
-  const q = useQuery({ queryKey: ['registers', schedule, range.from, range.to], queryFn: () => api<Register>(path), enabled: !!range.from && !!range.to && range.from <= range.to })
+  const q = usePaged<Row, Register>(['registers'], '/pharmacy/registers', { schedule, from: range.from, to: range.to }, { enabled: !!range.from && !!range.to && range.from <= range.to })
   const file = useMutation({ mutationFn: (f: 'pdf' | 'csv') => (f === 'pdf' ? openFile(`${path}&format=pdf`) : downloadFile(`${path}&format=csv`, `schedule-${schedule.toLowerCase()}-register-${range.from}-to-${range.to}.csv`)) })
   return (
     <div className="space-y-4">
@@ -39,7 +40,7 @@ export default function Registers({ from, to }: { from: string; to: string }) {
       <Load q={q} what="The register">{(r) => (
         <>
           {r.unclassified > 0 && <Notice title={`${r.unclassified} ${r.unclassified === 1 ? 'sale is' : 'sales are'} not in any register`}>They were made while the medicine was only marked “scheduled”, without saying H, H1 or X. Choose the class under Inventory, Tax check. The pharmacist decides whether these sales belong here and writes them in by hand.</Notice>}
-          <Table label={`Schedule ${schedule} register`} minWidth={900} head={['Date', 'Bill', 'Patient', 'Prescriber', 'Medicine', 'Batch', { label: 'Quantity', right: true }]} empty={r.rows.length ? undefined : <Empty>No Schedule {schedule} sales in these dates.</Empty>}>
+          <Table label={`Schedule ${schedule} register`} minWidth={900} head={['Date', 'Bill', 'Patient', 'Prescriber', 'Medicine', 'Batch', { label: 'Quantity', right: true }]} empty={r.total ? undefined : <Empty>No Schedule {schedule} sales in these dates.</Empty>}>
             {r.rows.map((x, i) => (
               <tr key={i} className="[&_td]:!align-top"><td className="whitespace-nowrap">{fmtDate(x.date)}</td><td><span className="font-semibold">{x.billNo}</span><span className="block text-xs text-muted">{x.branch}</span></td>
                 <td>{x.patient}{x.patientAddress && <span className="block text-xs text-muted">{x.patientAddress}</span>}</td>
@@ -48,6 +49,7 @@ export default function Registers({ from, to }: { from: string; to: string }) {
                 <td className={numCls}>{x.qty}{x.returnedQty > 0 && <span className="block text-xs text-muted">{x.returnedQty} returned later</span>}</td></tr>
             ))}
           </Table>
+          {q.pager}
         </>
       )}</Load>
     </div>

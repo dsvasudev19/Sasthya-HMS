@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
+import { pageInGroups } from "../pageGroups";
 import {
   bloodFits, bloodOrder, BLOOD_ABO, BLOOD_COMPONENTS, DEFERRAL_REASONS, donationOutcome, donorProblems, groupText, INFECTION_TESTS, longestExpiry, REACTION_IMPUTABILITY, REACTION_NATURE, REACTION_OUTCOME, REACTION_SYMPTOMS,
   type Abo, type BloodComponent, type DeferralReason, type InfectionTest, type Rh,
@@ -103,15 +105,18 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── bags ──
   app.get("/blood/units", read, async (req) => {
-    const q = z.object({ status: z.enum(["SHELF", "QUARANTINE", "ISSUED", "GONE", "EXPIRED"]).default("SHELF"), component: component.optional(), abo: abo.optional(), rh: rh.optional(), q: z.string().trim().max(40).optional() }).parse(req.query);
+    const q = z.object({ status: z.enum(["SHELF", "QUARANTINE", "ISSUED", "GONE", "EXPIRED"]).default("SHELF"), component: component.optional(), abo: abo.optional(), rh: rh.optional(), q: z.string().trim().max(40).optional(), ...pageParams }).parse(req.query);
     const now = new Date();
     const where = { SHELF: { status: { in: ["AVAILABLE", "RESERVED"] }, expiresAt: { gt: now } }, QUARANTINE: { status: "QUARANTINE" }, ISSUED: { status: "ISSUED" }, GONE: { status: { in: ["TRANSFUSED", "DISCARDED"] } }, EXPIRED: { status: { in: ["QUARANTINE", "AVAILABLE", "RESERVED"] }, expiresAt: { lte: now } } }[q.status];
+    const matching: Prisma.BloodUnitWhereInput = { ...inScope(req), ...(q.q ? { unitNo: { contains: q.q, mode: "insensitive" } } : where), ...(q.component ? { component: q.component } : {}), ...(q.abo ? { abo: q.abo } : {}), ...(q.rh ? { rh: q.rh } : {}) };
+    const total = q.page ? await run(req, (tx) => tx.bloodUnit.count({ where: matching })) : 0;
     const rows = await run(req, (tx) => tx.bloodUnit.findMany({
-      where: { ...inScope(req), ...(q.q ? { unitNo: { contains: q.q, mode: "insensitive" } } : where), ...(q.component ? { component: q.component } : {}), ...(q.abo ? { abo: q.abo } : {}), ...(q.rh ? { rh: q.rh } : {}) },
-      include: { donation: { select: { status: true } }, bloodCrossmatches: { where: { result: "COMPATIBLE", endedAt: null }, select: { validUntil: true, request: { select: { id: true, requestNo: true, patient: { select: { fullName: true } } } } } } }, orderBy: [{ expiresAt: q.status === "GONE" ? "desc" : "asc" }, { id: "asc" }], take: 200,
+      where: matching,
+      include: { donation: { select: { status: true } }, bloodCrossmatches: { where: { result: "COMPATIBLE", endedAt: null }, select: { validUntil: true, request: { select: { id: true, requestNo: true, patient: { select: { fullName: true } } } } } } }, orderBy: [{ expiresAt: q.status === "GONE" ? "desc" : "asc" }, { id: "asc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 200 }),
     }));
     const who = await staffNames(db, rows.flatMap((r) => [r.receivedBy, r.releasedBy, r.discardedBy]));
-    return rows.map(({ bloodCrossmatches: x, donation, ...u }) => ({ ...u, collectedOn: dayStr(u.collectedOn), expired: u.expiresAt <= now, receivedByName: who(u.receivedBy), releasedByName: who(u.releasedBy), discardedByName: who(u.discardedBy), testing: donation?.status ?? "SUPPLIER", keptFor: x[0] && x[0].validUntil > now ? { ...x[0].request, until: x[0].validUntil } : null }));
+    const list = rows.map(({ bloodCrossmatches: x, donation, ...u }) => ({ ...u, collectedOn: dayStr(u.collectedOn), expired: u.expiresAt <= now, receivedByName: who(u.receivedBy), releasedByName: who(u.releasedBy), discardedByName: who(u.discardedBy), testing: donation?.status ?? "SUPPLIER", keptFor: x[0] && x[0].validUntil > now ? { ...x[0].request, until: x[0].validUntil } : null }));
+    return q.page ? { rows: list, total } : list;
   });
 
   app.post("/blood/units", { ...bank, config: { care: "always" } }, async (req, reply) => {
@@ -189,9 +194,12 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
   const waiting = (d: { permanentlyDeferred: boolean; deferredUntil: Date | null }) => d.permanentlyDeferred || (!!d.deferredUntil && dayStr(d.deferredUntil)! > istDate());
 
   app.get("/blood/donors", bank, async (req) => {
-    const { q } = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
-    const rows = await run(req, (tx) => tx.bloodDonor.findMany({ where: q ? { OR: [{ fullName: { contains: q, mode: "insensitive" } }, { phone: { contains: q } }, { donorNo: { contains: q, mode: "insensitive" } }] } : {}, include: { _count: { select: { bloodDonations: true } }, bloodDonations: { select: { collectedAt: true }, orderBy: { collectedAt: "desc" }, take: 1 } }, orderBy: { createdAt: "desc" }, take: 100 }));
-    return rows.map(({ _count, bloodDonations, ...d }) => ({ ...d, dateOfBirth: dayStr(d.dateOfBirth), deferredUntil: dayStr(d.deferredUntil), deferred: waiting(d), donations: _count.bloodDonations, lastDonationAt: bloodDonations[0]?.collectedAt ?? null }));
+    const { q, ...p } = z.object({ q: z.string().trim().max(60).optional(), ...pageParams }).parse(req.query);
+    const where: Prisma.BloodDonorWhereInput = q ? { OR: [{ fullName: { contains: q, mode: "insensitive" } }, { phone: { contains: q } }, { donorNo: { contains: q, mode: "insensitive" } }] } : {};
+    const total = p.page ? await run(req, (tx) => tx.bloodDonor.count({ where })) : 0;
+    const rows = await run(req, (tx) => tx.bloodDonor.findMany({ where, include: { _count: { select: { bloodDonations: true } }, bloodDonations: { select: { collectedAt: true }, orderBy: { collectedAt: "desc" }, take: 1 } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 100 }) }));
+    const list = rows.map(({ _count, bloodDonations, ...d }) => ({ ...d, dateOfBirth: dayStr(d.dateOfBirth), deferredUntil: dayStr(d.deferredUntil), deferred: waiting(d), donations: _count.bloodDonations, lastDonationAt: bloodDonations[0]?.collectedAt ?? null }));
+    return p.page ? { rows: list, total } : list;
   });
   const donorInput = z.object({ fullName: text(2, 120), gender: z.enum(["FEMALE", "MALE", "OTHER"]), dateOfBirth: ymdSchema, phone: z.string().trim().max(20).optional(), address: z.string().trim().max(300).optional() });
   app.post("/blood/donors", { ...bank, config: { care: "normal" } }, async (req, reply) => {
@@ -257,9 +265,12 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
   });
 
   app.get("/blood/donations", bank, async (req) => {
-    const q = z.object({ open: z.coerce.boolean().optional() }).parse(req.query), results = hasPermission(req, "blood:results");
-    const rows = await run(req, (tx) => tx.bloodDonation.findMany({ where: { ...inScope(req), ...(q.open ? { OR: [{ status: "COLLECTED" }, { bloodUnits: { none: {} } }] } : {}) }, include: { donor: { select: { id: true, donorNo: true, fullName: true, abo: true, rh: true } }, bloodTests: { orderBy: { enteredAt: "asc" } }, bloodUnits: { select: { id: true, component: true, status: true } } }, orderBy: { collectedAt: "desc" }, take: 100 }));
-    return rows.map(({ bloodTests, bloodUnits, ...d }) => ({ ...d, status: results || d.status !== "REACTIVE" ? d.status : "HELD", units: bloodUnits, testsDone: new Set(bloodTests.map((t) => t.test)).size, tests: results ? bloodTests : null }));
+    const q = z.object({ open: z.coerce.boolean().optional(), ...pageParams }).parse(req.query), results = hasPermission(req, "blood:results");
+    const where: Prisma.BloodDonationWhereInput = { ...inScope(req), ...(q.open ? { OR: [{ status: "COLLECTED" }, { bloodUnits: { none: {} } }] } : {}) };
+    const total = q.page ? await run(req, (tx) => tx.bloodDonation.count({ where })) : 0;
+    const rows = await run(req, (tx) => tx.bloodDonation.findMany({ where, include: { donor: { select: { id: true, donorNo: true, fullName: true, abo: true, rh: true } }, bloodTests: { orderBy: { enteredAt: "asc" } }, bloodUnits: { select: { id: true, component: true, status: true } } }, orderBy: [{ collectedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 100 }) }));
+    const list = rows.map(({ bloodTests, bloodUnits, ...d }) => ({ ...d, status: results || d.status !== "REACTIVE" ? d.status : "HELD", units: bloodUnits, testsDone: new Set(bloodTests.map((t) => t.test)).size, tests: results ? bloodTests : null }));
+    return q.page ? { rows: list, total } : list;
   });
 
   app.post("/blood/donations/:id/components", { ...bank, config: { care: "continue" } }, async (req, reply) => {
@@ -306,10 +317,19 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── requests ──
   app.get("/blood/requests", read, async (req) => {
-    const q = z.object({ status: z.enum(["OPEN", "DONE", "CANCELLED"]).default("OPEN"), patientId: z.string().uuid().optional() }).parse(req.query);
-    const rows = await run(req, (tx) => tx.bloodRequest.findMany({ where: { ...inScope(req), ...(q.patientId ? { patientId: q.patientId } : { status: q.status }) }, include: { patient: { select: PATIENT }, bloodIssues: { select: { status: true } }, bloodCrossmatches: { where: { result: "COMPATIBLE", endedAt: null }, select: { id: true } } }, orderBy: { createdAt: "desc" }, take: 200 }));
+    const q = z.object({ status: z.enum(["OPEN", "DONE", "CANCELLED"]).default("OPEN"), patientId: z.string().uuid().optional(), ...pageParams }).parse(req.query);
+    const where = { ...inScope(req), ...(q.patientId ? { patientId: q.patientId } : { status: q.status }) };
+    const include = { patient: { select: PATIENT }, bloodIssues: { select: { status: true } }, bloodCrossmatches: { where: { result: "COMPATIBLE", endedAt: null }, select: { id: true } } };
+    // Open requests are read by how soon they are needed and then by who has waited longest; finished ones newest first.
+    const { rows, total } = await run(req, async (tx) => {
+      if (!q.page) return { rows: await tx.bloodRequest.findMany({ where, include, orderBy: { createdAt: "desc" }, take: 200 }), total: 0 };
+      const open = q.status === "OPEN" && !q.patientId;
+      return pageInGroups(open ? [{ urgency: "EMERGENCY" }, { urgency: "URGENT" }, { urgency: "ROUTINE" }] : [{}], q, (g) => tx.bloodRequest.count({ where: { ...where, ...g } }), (g, skip, take) => tx.bloodRequest.findMany({ where: { ...where, ...g }, include, orderBy: [{ createdAt: open ? ("asc" as const) : ("desc" as const) }, { id: "asc" as const }], skip, take }));
+    });
     const who = await staffNames(db, rows.map((r) => r.requestedBy)), rank: Record<string, number> = { EMERGENCY: 0, URGENT: 1, ROUTINE: 2 };
-    return rows.map(({ bloodIssues, bloodCrossmatches, ...r }) => ({ ...r, requestedByName: who(r.requestedBy), issued: bloodIssues.filter((x) => x.status !== "RETURNED").length, kept: bloodCrossmatches.length })).sort((a, b) => (q.status === "OPEN" ? rank[a.urgency]! - rank[b.urgency]! || a.createdAt.getTime() - b.createdAt.getTime() : 0));
+    const list = rows.map(({ bloodIssues, bloodCrossmatches, ...r }) => ({ ...r, requestedByName: who(r.requestedBy), issued: bloodIssues.filter((x) => x.status !== "RETURNED").length, kept: bloodCrossmatches.length }));
+    if (q.page) return { rows: list, total };
+    return list.sort((a, b) => (q.status === "OPEN" ? rank[a.urgency]! - rank[b.urgency]! || a.createdAt.getTime() - b.createdAt.getTime() : 0));
   });
 
   app.post("/blood/requests", { ...as("blood:request"), config: { care: "always" } }, async (req, reply) => {
@@ -539,9 +559,11 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
     }));
   });
   app.get("/blood/reactions", read, async (req) => {
-    const rows = await run(req, (tx) => tx.bloodReaction.findMany({ where: inScope(req), include: { patient: { select: PATIENT }, issue: { select: { component: true, issuedAt: true, startedAt: true, volumeMl: true, unit: { select: { id: true, unitNo: true, abo: true, rh: true, expiresAt: true } } } } }, orderBy: { notedAt: "desc" }, take: 100 }));
+    const p = z.object(pageParams).parse(req.query), total = p.page ? await run(req, (tx) => tx.bloodReaction.count({ where: inScope(req) })) : 0;
+    const rows = await run(req, (tx) => tx.bloodReaction.findMany({ where: inScope(req), include: { patient: { select: PATIENT }, issue: { select: { component: true, issuedAt: true, startedAt: true, volumeMl: true, unit: { select: { id: true, unitNo: true, abo: true, rh: true, expiresAt: true } } } } }, orderBy: [{ notedAt: "desc" }, { id: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 100 }) }));
     const who = await staffNames(db, rows.flatMap((r) => [r.notedBy, r.reviewedBy]));
-    return rows.map((r) => ({ ...r, reportedOn: dayStr(r.reportedOn), notedByName: who(r.notedBy), reviewedByName: who(r.reviewedBy) }));
+    const list = rows.map((r) => ({ ...r, reportedOn: dayStr(r.reportedOn), notedByName: who(r.notedBy), reviewedByName: who(r.reviewedBy) }));
+    return p.page ? { rows: list, total } : list;
   });
   app.post("/blood/reactions/:id/review", { ...as("blood:release"), config: { care: "always" } }, async (req) => {
     const { id } = idParam.parse(req.params), i = reviewInput.parse(req.body);
@@ -554,10 +576,12 @@ export default async function bloodRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── registers ──
   app.get("/blood/registers/:name", bank, async (req, reply) => {
-    const { name } = z.object({ name: keys(REGISTERS) }).parse(req.params), q = z.object({ from: ymdSchema, to: ymdSchema, format: z.enum(["json", "csv"]).default("json") }).refine((v) => v.to >= v.from, { message: "The last day is before the first", path: ["to"] }).parse(req.query);
+    const { name } = z.object({ name: keys(REGISTERS) }).parse(req.params), q = z.object({ from: ymdSchema, to: ymdSchema, format: z.enum(["json", "csv"]).default("json"), ...pageParams }).refine((v) => v.to >= v.from, { message: "The last day is before the first", path: ["to"] }).parse(req.query);
     if (Date.parse(q.to) - Date.parse(q.from) > 366 * 86_400_000) throw httpError(400, "Choose a year at most");
     if (name === "master") await need(req, "blood:results");
     const t = await bloodRegister(db, staff(req).tid, name as RegisterName, { from: startOfDay(q.from), to: endOfDay(q.to), branchIds: req.access!.branchIds });
+    // The register is put together as a whole, as the paper one is; the screen is sent a page of it.
+    if (q.format === "json" && q.page) { const { skip, take } = pageOf(q); return { name, title: REGISTERS[name as RegisterName], header: t.header, rows: t.rows.slice(skip, skip + take), total: t.rows.length }; }
     if (q.format === "json") return { name, title: REGISTERS[name as RegisterName], ...t };
     await run(req, (tx) => tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "blood.register.download", entity: "register", meta: { name, from: q.from, to: q.to } } }));
     return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", `attachment; filename="blood-${name}-${q.from}-${q.to}.csv"`).send(`${CSV_BOM}${[t.header, ...t.rows].map((r) => r.map(cell).join(",")).join("\r\n")}\r\n`);

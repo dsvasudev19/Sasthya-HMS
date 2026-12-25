@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useState, type FormEvent } from 'react'
 import { Button, Empty, Field, fieldError, GstinInput, gstinReady, HSN_HINT, HsnInput, hsnReady, inputCls, Load, Modal, Notice, numCls, PageHeader, Problem, restOf, Select, StateSelect, Table, Tabs, toast, Toolbar, useLeaveWarning } from '@hms/ui-web'
 import { api } from '../lib/api'
+import { usePaged } from '../lib/paged'
 import { fmtDate, rupees, ymd } from '../lib/format'
 
 interface Operator { legalName: string; address: string; stateCode: string; gstin: string | null; sacCode: string | null; gstPercent: number | null; email: string | null; phone: string | null; invoiceSeries: string }
@@ -69,8 +70,8 @@ function OurForm({ saved }: { saved: OperatorAnswer }) {
 }
 
 function Rules() {
-  const q = useQuery({ queryKey: ['gst-rules'], queryFn: () => api<Rule[]>('/platform/gst-rules') })
   const [kind, setKind] = useState<Kind>('GOODS_RATE')
+  const q = usePaged<Rule>(['gst-rules'], '/platform/gst-rules', { kind })
   const [adding, setAdding] = useState(false)
   const [ending, setEnding] = useState<Rule | null>(null)
   return (
@@ -80,9 +81,7 @@ function Rules() {
         <div className="w-56"><Select value={kind} onChange={setKind} ariaLabel="Which rules" options={(Object.keys(KIND) as Kind[]).map((k) => ({ value: k, label: KIND[k] }))} /></div>
         <Button className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Add a rule</Button>
       </Toolbar>
-      <Load q={q} what="The GST rules">{(all) => {
-        const rows = all.filter((r) => r.kind === kind)
-        return rows.length === 0 ? <Empty>There is no rule of this kind yet.</Empty> : (
+      <Load q={q} what="The GST rules">{({ rows, total }) => total === 0 ? <Empty>There is no rule of this kind yet.</Empty> : (
           <Table label={KIND[kind]} minWidth={760} head={['Rule', { label: 'Rate', right: true }, 'From', 'To', 'Source', { label: '', sr: 'Actions' }]}>
             {rows.map((r) => (
               <tr key={r.id} className={clsx('align-top', state(r) === 'Ended' && 'text-muted')}>
@@ -93,8 +92,8 @@ function Rules() {
               </tr>
             ))}
           </Table>
-        )
-      }}</Load>
+      )}</Load>
+      {q.pager}
       {adding && <AddRule kind={kind} onClose={() => setAdding(false)} />}
       {ending && <EndRule rule={ending} onClose={() => setEnding(null)} />}
     </div>

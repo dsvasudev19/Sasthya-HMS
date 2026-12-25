@@ -18,6 +18,7 @@ import { startReset } from "../resets";
 import { endSessions } from "../session";
 import { flushLogs, logEvent, purgeLogs } from "../syslog";
 import { httpError } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const phone = z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
@@ -185,12 +186,22 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
   // ── people in a hospital ──
   app.get("/platform/tenants/:id/users", async (req) => {
     const { id } = idParam.parse(req.params);
-    const rows = await db.tenantMembership.findMany({ where: { tenantId: id }, include: { identity: true }, orderBy: { createdAt: "asc" } });
+    const { q, ...p } = z.object({ q: searchParam, ...pageParams }).parse(req.query);
+    // A page is a page of people, however many roles each of them holds.
+    let only: string[] | undefined, total = 0;
+    if (p.page) {
+      const like = { contains: q, mode: "insensitive" as const };
+      const where = { tenantId: id, ...(q ? { identity: { OR: [{ fullName: like }, { email: like }, { phone: like }] } } : {}) }, by = ["identityId"] as ["identityId"];
+      only = (await db.tenantMembership.groupBy({ by, where, _min: { createdAt: true }, orderBy: [{ _min: { createdAt: "asc" } }, { identityId: "asc" }], ...pageOf(p) })).map((x) => x.identityId);
+      total = (await db.tenantMembership.groupBy({ by, where })).length;
+    }
+    const rows = await db.tenantMembership.findMany({ where: { tenantId: id, ...(only ? { identityId: { in: only } } : {}) }, include: { identity: true }, orderBy: { createdAt: "asc" } });
     const by = new Map<string, { identityId: string; name: string | null; email: string | null; phone: string | null; roles: string[]; mustChangePassword: boolean; hasPassword: boolean; paused: boolean; since: Date }>();
     for (const m of rows) { const e = by.get(m.identityId) ?? { identityId: m.identityId, name: m.identity.fullName, email: m.identity.email, phone: m.identity.phone, roles: [] as string[], mustChangePassword: m.identity.mustChangePassword, hasPassword: !!m.identity.passwordHash, paused: !!m.pausedAt, since: m.createdAt }; e.roles.push(m.role); by.set(m.identityId, e); }
-    const sessions = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id, endedAt: null, expiresAt: { gt: new Date() } }, _count: { _all: true } });
-    const last = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id }, _max: { createdAt: true } });
-    return [...by.values()].map((u) => ({ ...u, activeSessions: sessions.find((s) => s.identityId === u.identityId)?._count._all ?? 0, lastSignIn: last.find((s) => s.identityId === u.identityId)?._max.createdAt ?? null }));
+    const sessions = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id, ...(only ? { identityId: { in: only } } : {}), endedAt: null, expiresAt: { gt: new Date() } }, _count: { _all: true } });
+    const last = await db.session.groupBy({ by: ["identityId"], where: { tenantId: id, ...(only ? { identityId: { in: only } } : {}) }, _max: { createdAt: true } });
+    const people = (only ? only.flatMap((x) => by.get(x) ?? []) : [...by.values()]).map((u) => ({ ...u, activeSessions: sessions.find((s) => s.identityId === u.identityId)?._count._all ?? 0, lastSignIn: last.find((s) => s.identityId === u.identityId)?._max.createdAt ?? null }));
+    return p.page ? { rows: people, total } : people;
   });
 
   // ── invitations to run a hospital, for when nobody there can ──
@@ -369,7 +380,15 @@ export default async function platformOpsRoutes(app: FastifyInstance, d: AuthDep
   });
 
   // ── banners for hospitals ──
-  app.get("/platform/announcements", async () => db.announcement.findMany({ orderBy: { createdAt: "desc" }, take: 100 }));
+  app.get("/platform/announcements", async (req) => {
+    const p = z.object(pageParams).parse(req.query), orderBy = [{ createdAt: "desc" as const }, { id: "desc" as const }];
+    if (!p.page) return db.announcement.findMany({ orderBy, take: 100 });
+    const rows = await db.announcement.findMany({ orderBy, ...pageOf(p) });
+    // The list names the hospitals when there are one or two of them.
+    const few = rows.filter((a) => a.tenantIds.length <= 2).flatMap((a) => a.tenantIds);
+    const names = new Map((await db.tenant.findMany({ where: { id: { in: few } }, select: { id: true, name: true } })).map((t) => [t.id, t.name]));
+    return { rows: rows.map((a) => ({ ...a, hospitalNames: a.tenantIds.length <= 2 ? a.tenantIds.map((id) => names.get(id) ?? null) : [] })), total: await db.announcement.count() };
+  });
   app.post("/platform/announcements", { config: { care: "open" } }, async (req, reply) => {
     const input = z.object({ title: z.string().trim().min(3).max(100), body: z.string().trim().min(3).max(600), severity: z.enum(["INFO", "WARNING", "CRITICAL"]).default("INFO"), allTenants: z.boolean().default(true), tenantIds: z.array(z.string().uuid()).max(500).default([]), startsAt: z.coerce.date().optional(), endsAt: z.coerce.date().nullable().optional() }).parse(req.body);
     if (!input.allTenants && input.tenantIds.length === 0) throw httpError(400, "Choose who should see it");

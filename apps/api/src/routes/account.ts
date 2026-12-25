@@ -13,6 +13,7 @@ import { priceView, priceWords, termsView } from "../planPrices";
 import { platformInvoicePdf } from "../platformInvoice";
 import { httpError } from "../util";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 
 const withNothing = { lines: [], subtotalPaise: 0, gstPaise: 0, totalPaise: 0 };
 
@@ -27,6 +28,9 @@ export default async function accountRoutes(app: FastifyInstance, { db, gateway 
   // The hospital's own view of its plan, usage and Swasthya invoices.
   app.get("/subscription", { preHandler: staffGuard("team:manage") }, async (req) => {
     const tenantId = staff(req).tid;
+    // The invoices grow by one a month, so the plan page asks for them a page at a time.
+    const p = z.object(pageParams).parse(req.query);
+    if (p.page) return { rows: await db.platformInvoice.findMany({ where: { tenantId }, orderBy: [{ periodStart: "desc" }, { id: "desc" }], ...pageOf(p) }), total: await db.platformInvoice.count({ where: { tenantId } }) };
     const { planPrices, ...t } = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, include: { planPrices: true } });
     const eff = effectivePlan(t);
     const now = new Date(), cal = monthOf(now), month = cal.label;

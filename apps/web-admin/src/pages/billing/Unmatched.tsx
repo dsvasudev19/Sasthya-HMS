@@ -11,6 +11,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { dueOf, methodLabel, useMoney } from '../../lib/money'
+import { usePaged } from '../../lib/paged'
 import type { InvoiceRow, PatientRow } from '../../lib/types'
 
 interface Online {
@@ -66,18 +67,19 @@ export default function Unmatched() {
   const { can } = useAuth()
   const [status, setStatus] = useState<'OPEN' | 'RESOLVED'>('OPEN')
   const [open, setOpen] = useState<Online | null>(null)
-  const q = useQuery({ queryKey: ['unmatched', status], queryFn: () => api<Online[]>(`/billing/unmatched?status=${status}`) })
+  const q = usePaged<Online>(['unmatched'], '/billing/unmatched', { status })
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3"><p className="mr-auto max-w-xl text-sm text-muted">Online payments that no bill could take, because it was already paid or voided. The money belongs to the patient, so it stays here until somebody says what it is for.</p>
         <div className="w-44"><Select value={status} onChange={setStatus} ariaLabel="Show" options={[{ value: 'OPEN', label: 'To settle' }, { value: 'RESOLVED', label: 'Settled' }]} /></div></div>
       {!q.data ? <Load q={q} what="Online payments" /> : (
-        <Table label="Online payments" minWidth={760} head={['Received', { label: 'Amount', right: true }, 'From', 'Why it is here', status === 'OPEN' ? { label: '', sr: 'Actions' } : 'What was done']} empty={q.data.length === 0 && <Empty>{status === 'OPEN' ? 'Every online payment has found its bill.' : 'Nothing has been settled here yet.'}</Empty>}>{q.data.map((u) => (
+        <Table label="Online payments" minWidth={760} head={['Received', { label: 'Amount', right: true }, 'From', 'Why it is here', status === 'OPEN' ? { label: '', sr: 'Actions' } : 'What was done']} empty={q.total === 0 && <Empty>{status === 'OPEN' ? 'Every online payment has found its bill.' : 'Nothing has been settled here yet.'}</Empty>}>{q.data.rows.map((u) => (
               <tr key={u.id}><td>{fmtDate(u.receivedAt)}<span className="block text-xs text-muted">{u.gatewayPaymentId}</span></td><td className={`${numCls} font-semibold`}>{rupees(u.amountPaise)}<span className="block text-xs font-normal text-muted">{u.method ? methodLabel(u.method) : 'Online'}</span></td>
                 <td>{u.patient?.fullName ?? 'Not known'}<span className="block text-xs text-muted">{u.patient?.phone ?? u.patient?.patientNo ?? ''}</span></td><td>{CAUSE[u.cause] ?? 'It could not be matched to a bill'}<span className="block text-xs text-muted">{u.invoice?.invoiceNo ?? ''}</span></td>
                 <td>{u.status === 'OPEN' ? (can('billing:close') ? <Button size="sm" onClick={() => setOpen(u)}>Settle</Button> : <span className="text-xs text-muted">The owner or an admin settles this</span>)
                   : <>{u.resolution === 'REFUNDED' ? 'Sent back' : [u.appliedPaise ? `${rupees(u.appliedPaise)} used on a bill` : '', u.advance ? `deposit ${u.advance.receiptNo}` : ''].filter(Boolean).join(', ')}<span className="block text-xs text-muted">{u.resolvedByName ?? ''} · {fmtDate(u.resolvedAt)} · {u.note}</span></>}</td></tr>))}</Table>
       )}
+      {q.pager}
       {open && <Resolve u={open} onClose={() => setOpen(null)} />}
     </div>
   )

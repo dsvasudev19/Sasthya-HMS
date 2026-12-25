@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import multipart from "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { addDaysTo, HARM, HARM_LEVELS, HARM_SOURCE, INCIDENT_KINDS, INCIDENT_SOURCES, incidentCloseInput, incidentInput, incidentNoteInput, istDate, qualityActionInput, qualityDocumentInput, qualityDocumentPatch, qualityMeetingInput, qualitySettingsInput, takeUpInput, triageInput, type Harm, type IncidentKind, type IncidentSource, type QualitySettings } from "@hms/contracts";
 import { withTenant, type Incident, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope } from "../authz";
@@ -60,9 +61,9 @@ export default async function qualityRoutes(app: FastifyInstance, { db, store }:
 
   /** What this person reported under their own name, and what they were asked to look into. */
   app.get("/quality/incidents/mine", all, async (req) => {
-    const me = staff(req).sub;
-    const [reported, toLook] = await withTenant(db, staff(req).tid, async (tx) => [await tx.incident.findMany({ where: { reportedBy: me }, orderBy: NEWEST_FIRST, take: 50 }), await tx.incident.findMany({ where: { ownerId: me, status: "OPEN" }, orderBy: NEWEST_FIRST, take: 50 })] as const);
-    return { reported: reported.map(summary), toLookInto: toLook.map(summary) };
+    const me = staff(req).sub, p = z.object(pageParams).parse(req.query);
+    const [reported, toLook, total] = await withTenant(db, staff(req).tid, async (tx) => [await tx.incident.findMany({ where: { reportedBy: me }, orderBy: NEWEST_FIRST, ...(p.page ? pageOf(p) : { skip: 0, take: 50 }) }), await tx.incident.findMany({ where: { ownerId: me, status: "OPEN" }, orderBy: NEWEST_FIRST, take: 50 }), p.page ? await tx.incident.count({ where: { reportedBy: me } }) : 0] as const);
+    return p.page ? { rows: reported.map(summary), total, toLookInto: toLook.map(summary) } : { reported: reported.map(summary), toLookInto: toLook.map(summary) };
   });
 
   app.get("/quality/incidents", read, async (req) => {
@@ -249,11 +250,12 @@ export default async function qualityRoutes(app: FastifyInstance, { db, store }:
   };
   app.get("/quality/indicators", read, async (req) => { const { month } = monthParam.parse(req.query); return { month, running: month === istDate().slice(0, 7), indicators: await monthOf(req, month) }; });
   app.get("/quality/indicators/:key", read, async (req) => {
-    const { key } = z.object({ key: z.string().max(40) }).parse(req.params), { month } = monthParam.parse(req.query);
+    const { key } = z.object({ key: z.string().max(40) }).parse(req.params), { month } = monthParam.parse(req.query), p = z.object({ ...pageParams, only: z.enum(["missing"]).optional() }).parse(req.query);
     past(month);
     const d = (await defs(staff(req).tid)).find((x) => x.key === key);
     if (!d) throw httpError(404, "There is no such indicator here");
-    return withTenant(db, staff(req).tid, async (tx) => { const r = await d.rows(tx, await span(tx, req, month)); return { month, ...figure(d, r), how: d.how, total: r.rows.length, rows: r.rows.slice(0, 1000).map((x) => ({ ...x, value: x.value === null ? null : Math.round(x.value * 10) / 10, ...(x.weight === undefined ? {} : { weight: Math.round(x.weight * 10) / 10 }) })) }; }, { timeout: 60_000 });
+    return withTenant(db, staff(req).tid, async (tx) => { const r = await d.rows(tx, await span(tx, req, month)); const of = p.page && p.only ? r.rows.filter((x) => x.hit === null) : r.rows, { skip, take } = p.page ? pageOf(p) : { skip: 0, take: 1000 };
+      return { month, ...figure(d, r), how: d.how, total: of.length, rows: of.slice(skip, skip + take).map((x) => ({ ...x, value: x.value === null ? null : Math.round(x.value * 10) / 10, ...(x.weight === undefined ? {} : { weight: Math.round(x.weight * 10) / 10 }) })) }; }, { timeout: 60_000 });
   });
   const shown = (f: { value: number | null; unit: string }) => (f.value === null ? "Nothing to count" : `${f.value.toLocaleString("en-IN")} ${f.unit}`);
   app.get("/quality/report.csv", read, async (req, reply) => {

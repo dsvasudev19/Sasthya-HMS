@@ -9,6 +9,7 @@ import { platformFlags } from "../flags";
 import { platformGuard, platformUser } from "../guards";
 import { needsDecision, offersOnPlans, priceView, priceWords, termsView } from "../planPrices";
 import { httpError } from "../util";
+import { pageOf, pageParams } from "../paging";
 import { operatorAudit, tellHospital } from "./platformOps";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -30,19 +31,26 @@ export default async function planOfferRoutes(app: FastifyInstance, { db }: { db
   app.addHook("preHandler", platformGuard);
   const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: ids.filter((x): x is string => !!x) } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
 
-  app.get("/platform/offers", async () => {
-    const [offers, prices, open] = await Promise.all([
+  const hospital = { tenant: { select: { id: true, name: true, status: true, trialEndsAt: true } }, offer: { select: { name: true } }, invoices: { where: { kind: "TERM" as const } } };
+  app.get("/platform/offers", async (req) => {
+    const page = z.object(pageParams).parse(req.query), orderBy = [{ grantedAt: "desc" as const }, { id: "desc" as const }];
+    // With a page: that page of hospitals, and apart from it every hospital that waits for a decision, wherever it is in the list.
+    const [offers, prices, open, counted, waiting] = await Promise.all([
       db.planOffer.findMany({ orderBy: [{ active: "desc" }, { createdAt: "desc" }] }),
-      db.tenantPlanPrice.findMany({ orderBy: { grantedAt: "desc" }, include: { tenant: { select: { id: true, name: true, status: true, trialEndsAt: true } }, offer: { select: { name: true } }, invoices: { where: { kind: "TERM" } } } }),
+      db.tenantPlanPrice.findMany({ orderBy, include: hospital, ...(page.page ? pageOf(page) : {}) }),
       openOffers(db),
+      page.page ? db.tenantPlanPrice.findMany() : [],
+      page.page ? db.tenantPlanPrice.findMany({ where: { OR: [{ reviewReason: { not: null }, reviewedAt: null }, { billing: "UPFRONT", invoices: { some: { kind: "TERM" }, none: { kind: "TERM", status: { not: "VOID" } } } }] }, orderBy, include: hospital }) : [],
     ]);
     const who = await names([...offers.map((o) => o.updatedBy), ...prices.map((p) => p.grantedBy)]);
+    const shown = (p: (typeof prices)[number]) => ({ ...priceView(p, p.tenant, p.invoices), offer: p.offer.name, givenBy: who.get(p.grantedBy ?? "") ?? null, tenant: { id: p.tenant.id, name: p.tenant.name, status: p.tenant.status } });
+    const all = page.page ? counted : prices;
     return {
       offers: offers.map((o) => {
-        const mine = prices.filter((p) => p.offerId === o.id), count = (s: string) => mine.filter((p) => stateOf(p) === s).length;
+        const mine = all.filter((p) => p.offerId === o.id), count = (s: string) => mine.filter((p) => stateOf(p) === s).length;
         return { id: o.id, name: o.name, ...termsView({ ...o, pricePaise: offerPrice(asOffer(o)) }), percentOff: o.percentOff, openFrom: o.openFrom, openUntil: o.openUntil, active: o.active, openToday: open.some((x) => x.id === o.id), confirmedAt: o.confirmedAt, updatedBy: who.get(o.updatedBy ?? "") ?? null, updatedAt: o.updatedAt, hospitals: { waiting: count("WAITING"), running: count("RUNNING"), over: count("OVER") + count("STOPPED") } };
       }),
-      hospitals: prices.map((p) => ({ ...priceView(p, p.tenant, p.invoices), offer: p.offer.name, givenBy: who.get(p.grantedBy ?? "") ?? null, tenant: { id: p.tenant.id, name: p.tenant.name, status: p.tenant.status } })),
+      ...(page.page ? { rows: prices.map(shown), total: counted.length, decide: waiting.map(shown).filter((p) => p.decide) } : { hospitals: prices.map(shown) }),
     };
   });
 

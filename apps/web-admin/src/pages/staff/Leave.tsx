@@ -1,5 +1,5 @@
 import { Empty, Load, Pill, Problem, Table, toast } from '@hms/ui-web'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { useAuth } from '../../auth'
@@ -7,6 +7,7 @@ import { useAsk } from '../../components/Ask'
 import Select from '../../components/Select'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate } from '../../lib/format'
 import { fieldError, restOf } from '../../lib/unsaved'
 import { iso, LEAVE } from './shared'
@@ -38,14 +39,14 @@ export default function Leave() {
   const { can, me } = useAuth()
   const ask = useAsk(), qc = useQueryClient()
   const [asking, setAsking] = useState(false)
-  const q = useQuery({ queryKey: ['leave'], queryFn: () => api<Row[]>('/leave') })
+  const q = usePaged<Row>(['leave'], '/leave')
   const act = (l: Row, title: string, yes: string, path: string, body: object, done: string, danger = false) => void ask({ title, body: `${LEAVE[l.kind]} leave, ${fmtDate(l.fromDate)}${l.toDate !== l.fromDate ? ` to ${fmtDate(l.toDate)}` : ''}.`, yes, danger, run: () => api(`/leave/${l.id}/${path}`, { method: 'POST', body: JSON.stringify(body) }) }).then((v) => { if (v !== null) { for (const k of ['leave', 'roster', 'att']) void qc.invalidateQueries({ queryKey: [k] }); toast(done) } })
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3"><p className="mr-auto text-sm text-muted">{can('roster:manage') ? 'Requests from everyone. Approved leave shows on the roster, and no shift can be added on those days.' : 'Your leave requests.'}</p><Button onClick={() => setAsking(true)}><Plus size={16} /> Ask for leave</Button></div>
-      <Load q={q} what="The leave requests">{(rows) => (
+      <Load q={q} what="The leave requests">{({ rows }) => (
         <Table label="Leave requests" head={['Person', 'Days', 'Kind', 'Reason', 'Status', { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>No leave has been asked for.</Empty>}>
-          {[...rows].sort((a, b) => Number(b.status === 'PENDING') - Number(a.status === 'PENDING')).map((l) => {
+          {rows.map((l) => {
             const mine = l.identityId === me?.user.id
             return (
               <tr key={l.id}>
@@ -61,6 +62,7 @@ export default function Leave() {
           })}
         </Table>
       )}</Load>
+      {q.pager}
       {asking && <AskForLeave onClose={() => setAsking(false)} />}
     </div>
   )

@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { Empty, Load, Pill } from '../../components/States'
 import { Button, inputCls, Modal, numCls, Table, Toolbar } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { toast } from '../../components/ui'
 import { DownloadButton, PILL, when } from '../plant/parts'
 
@@ -14,14 +15,15 @@ const n = (v: number) => v.toLocaleString('en-IN', { maximumFractionDigits: 1 })
 const month = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 
 function Behind({ f, m, onClose }: { f: Figure; m: string; onClose: () => void }) {
-  const q = useQuery({ queryKey: ['quality', 'behind', f.key, m], queryFn: () => api<List>(`/quality/indicators/${f.key}?month=${m}`) }), [only, setOnly] = useState(false)
+  const [only, setOnly] = useState(false), q = usePaged<List['rows'][number], Omit<List, 'rows'>>(['quality', 'behind', f.key, m], `/quality/indicators/${f.key}?month=${m}`, { only: only && 'missing' })
   return (
     <Modal title={f.label} onClose={onClose} size="xl" dirty={false}><div className="space-y-4 text-sm">
       <dl className="space-y-1"><div><dt className="inline font-semibold">Counted: </dt><dd className="inline">{f.numeratorText} ({n(f.numerator)})</dd></div><div><dt className="inline font-semibold">Out of: </dt><dd className="inline">{f.denominatorText} ({n(f.denominator)})</dd></div>{f.missing > 0 && <div className="text-amber-800"><dt className="inline font-semibold">Could not be counted: </dt><dd className="inline">{f.missing}. {f.missingText}</dd></div>}</dl>{f.note && <p className="text-muted">{f.note}</p>}
       {f.missing > 0 && <label className="flex items-center gap-2"><input type="checkbox" className="size-4" checked={only} onChange={(e) => setOnly(e.target.checked)} />Only what could not be counted</label>}
-      <Load q={q} what="The records">{(d) => { const rows = only ? d.rows.filter((r) => r.hit === null) : d.rows; return <>
-        <Table label={`Records behind ${f.label}`} minWidth={560} head={['Record', 'What', 'When', { label: d.how === 'average' ? `Value (${d.unit})` : 'Counted', right: true }]} empty={rows.length === 0 && <Empty>No record in this month.</Empty>}>{rows.map((r, i) => <tr key={i}><td><Link className="font-semibold text-brand-700 hover:underline" to={r.href}>{r.ref}</Link></td><td>{r.what}</td><td className="whitespace-nowrap">{when(r.at)}</td><td className={numCls}>{r.hit === null ? <Pill className={PILL.warn}>Not countable</Pill> : r.value !== null ? n(r.value) : r.weight !== undefined ? `${n(r.weight)} days` : r.hit ? 'Yes' : 'No'}</td></tr>)}</Table>
-        {d.total > d.rows.length && <p className="text-xs text-muted">The first {n(d.rows.length)} of {n(d.total)}. All of them are in the figure.</p>}</> }}</Load>
+      <Load q={q} what="The records">{(d) => <>
+        <Table label={`Records behind ${f.label}`} minWidth={560} head={['Record', 'What', 'When', { label: d.how === 'average' ? `Value (${d.unit})` : 'Counted', right: true }]} empty={d.rows.length === 0 && <Empty>No record in this month.</Empty>}>{d.rows.map((r, i) => <tr key={i}><td><Link className="font-semibold text-brand-700 hover:underline" to={r.href}>{r.ref}</Link></td><td>{r.what}</td><td className="whitespace-nowrap">{when(r.at)}</td><td className={numCls}>{r.hit === null ? <Pill className={PILL.warn}>Not countable</Pill> : r.value !== null ? n(r.value) : r.weight !== undefined ? `${n(r.weight)} days` : r.hit ? 'Yes' : 'No'}</td></tr>)}</Table>
+      </>}</Load>
+      {q.pager}
     </div></Modal>
   )
 }

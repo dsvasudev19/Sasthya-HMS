@@ -1,8 +1,10 @@
-import { Button, Empty, LoadError, Loading, PageHeader, Select, Table, Toolbar } from '@hms/ui-web'
+import { Button, Empty, LoadError, Loading, PageHeader, SearchBox, Select, Table, Toolbar } from '@hms/ui-web'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import { fmtWhen } from '../lib/format'
+import { useDebounced, usePaged } from '../lib/paged'
 import { OPERATOR_GROUPS, operatorDetail, operatorWords } from '../lib/words'
 
 interface Row { id: string; action: string; operatorName: string | null; targetTenantId: string | null; tenantName: string | null; createdAt: string; meta: unknown }
@@ -34,14 +36,20 @@ export function OperatorTrail({ tenantId, action = '' }: { tenantId?: string; ac
 
 export default function Audit() {
   const [params, setParams] = useSearchParams(), about = params.get('about') ?? '', tenant = params.get('hospital') ?? ''
-  const hospitals = useQuery({ queryKey: ['hospitals', '', ''], queryFn: () => api<{ id: string; name: string }[]>('/platform/tenants') })
+  const [find, setFind] = useState('')
+  // The server finds hospitals by name; the one chosen stays in the list whatever is typed.
+  const hospitals = usePaged<{ id: string; name: string }>(['hospitals'], '/platform/tenants', { q: useDebounced(find) }, { size: 50 })
+  const chosen = useQuery({ queryKey: ['hospital-name', tenant], queryFn: () => api<{ id: string; name: string }>(`/platform/tenants/${tenant}`), enabled: !!tenant })
+  const found = hospitals.rows ?? [], options = chosen.data && !found.some((h) => h.id === chosen.data.id) ? [chosen.data, ...found] : found
   const set = (k: string, v: string) => setParams((o) => { const n = new URLSearchParams(o); if (v) n.set(k, v); else n.delete(k); return n }, { replace: true })
   return (
     <div>
       <PageHeader title="Operator audit" sub="Every change made from this console. Nobody can change or delete these entries." />
       <Toolbar>
         <div className="w-64"><Select value={about} onChange={(v) => set('about', v)} ariaLabel="About" options={OPERATOR_GROUPS} /></div>
-        <div className="w-64"><Select value={tenant} onChange={(v) => set('hospital', v)} ariaLabel="Hospital" options={[{ value: '', label: 'Every hospital' }, ...(hospitals.data ?? []).map((h) => ({ value: h.id, label: h.name }))]} /></div>
+        <SearchBox value={find} onChange={setFind} placeholder="Name of the hospital" label="Find a hospital" className="w-64" />
+        <div className="w-64"><Select value={tenant} onChange={(v) => set('hospital', v)} ariaLabel="Hospital" options={[{ value: '', label: 'Every hospital' }, ...options.map((h) => ({ value: h.id, label: h.name }))]} /></div>
+        {hospitals.total > found.length && <p className="text-xs text-muted">{found.length} of {hospitals.total.toLocaleString('en-IN')} hospitals listed. Search by name for the others.</p>}
       </Toolbar>
       <OperatorTrail action={about} tenantId={tenant || undefined} />
     </div>

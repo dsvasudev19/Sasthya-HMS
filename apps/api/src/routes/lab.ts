@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams, searchParam } from "../paging";
 import {
   labAmendInput, labCancelInput, labLimitsProblem, labOutsideBackInput, labOutsideInput, labResultsInput, labSettingsPatch, labTestInput, labTestPatch, labTestRangesInput, releaseInput, sampleRejectInput, walkInLabOrderInput, type LabLimits,
 } from "@hms/contracts";
@@ -41,9 +42,16 @@ export default async function labRoutes(app: FastifyInstance, { db }: { db: Pris
 
   // ── catalogue ──
   const withRanges = { ranges: { where: { active: true }, orderBy: [{ sex: "asc" as const }, { ageUnit: "asc" as const }, { ageFrom: { sort: "asc" as const, nulls: "first" as const } }] } };
-  app.get("/lab/tests", { preHandler: staffGuard("lab:read") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.labTest.findMany({ where: { active: true }, include: withRanges, orderBy: { name: "asc" } })),
-  );
+  app.get("/lab/tests", { preHandler: staffGuard("lab:read") }, async (req) => {
+    const p = z.object({ ...pageParams, q: searchParam }).parse(req.query), all = { where: { active: true }, include: withRanges, orderBy: { name: "asc" as const } };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!p.page) return tx.labTest.findMany(all);
+      // Every word typed is in the name, the code or the department.
+      const has = (w: string) => ({ contains: w, mode: "insensitive" as const });
+      const where = { active: true, AND: (p.q?.split(/\s+/) ?? []).map((w) => ({ OR: [{ name: has(w) }, { code: has(w) }, { department: has(w) }] })) };
+      return { rows: await tx.labTest.findMany({ ...all, where, ...pageOf(p) }), total: await tx.labTest.count({ where }) };
+    });
+  });
   app.post("/lab/tests", { config: { care: "normal" }, preHandler: staffGuard("lab:catalogue") }, async (req, reply) => {
     const input = labTestInput.parse(req.body);
     checkLimits(input);

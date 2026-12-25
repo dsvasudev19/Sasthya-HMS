@@ -47,6 +47,20 @@ export function Table({ head, children, minWidth = 640, empty, label, dense }: {
     </div>
   )
 }
+/** Under a list that comes a page at a time. Draws nothing when everything fits on one page. */
+export function Pager({ page, size, total, onPage, busy }: { page: number; size: number; total: number; onPage: (page: number) => void; busy?: boolean }) {
+  const pages = Math.max(1, Math.ceil(total / size))
+  if (total <= size) return null
+  const btn = 'rounded-lg px-3 py-1.5 text-sm font-medium ring-1 ring-line outline-none hover:bg-surface focus-visible:ring-4 focus-visible:ring-brand-200 disabled:opacity-40 disabled:hover:bg-transparent pointer-coarse:min-h-11'
+  return (
+    <nav aria-label="Pages" aria-busy={busy} className="mt-3 flex flex-wrap items-center justify-end gap-2">
+      <p className="mr-auto text-sm text-muted tabular-nums" role="status">{(page - 1) * size + 1} to {Math.min(page * size, total)} of {total}</p>
+      <button type="button" className={btn} disabled={page <= 1} onClick={() => onPage(page - 1)}>Previous</button>
+      <span className="text-sm text-muted tabular-nums">Page {page} of {pages}</span>
+      <button type="button" className={btn} disabled={page >= pages} onClick={() => onPage(page + 1)}>Next</button>
+    </nav>
+  )
+}
 /** Money and counts in a table: right aligned, digits of equal width. */
 export const numCls = 'text-right tabular-nums whitespace-nowrap'
 /** A row that opens something. Give the row's name a real link or button inside, so the keyboard reaches it too. */

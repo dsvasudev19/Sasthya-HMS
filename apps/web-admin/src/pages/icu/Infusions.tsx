@@ -8,7 +8,7 @@ import { Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, Table, numCls, toast } from '../../components/ui'
 import { fmtDate } from '../../lib/format'
 import { OrderModal, SecondPerson } from '../ipd/Medicines'
-import { numeric, post, refreshStay, useSheet, when, type Rate, type Run, type Stay } from './icu'
+import { numeric, post, refreshStay, useSheet, when, type Rate, type Run, type Stay } from './shared'
 import TimeField, { timeBody } from './TimeField'
 
 const mixText = (r: Pick<Run, 'amount' | 'amountUnit' | 'volumeMl'>) => (r.amount ? `${r.amount} ${r.amountUnit} in ${r.volumeMl} ml` : `${r.volumeMl} ml`)

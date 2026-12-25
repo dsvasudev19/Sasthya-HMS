@@ -11,6 +11,7 @@ import { staff, staffGuard } from "../guards";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { inUse, noteView } from "../patients";
 import { sniffMime, type FileStore } from "../storage";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -103,14 +104,18 @@ export default async function documentRoutes(app: FastifyInstance, { db, store }
 
   app.get("/patients/:id/documents", { preHandler: staffGuard("documents:read") }, async (req) => {
     const { id } = idParam.parse(req.params);
-    const q = z.object({ kind: documentKindSchema.optional(), appointmentId: z.string().uuid().optional() }).parse(req.query);
+    const q = z.object({ kind: documentKindSchema.optional(), appointmentId: z.string().uuid().optional(), ...pageParams }).parse(req.query);
+    let total = 0;
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
       await noteView(tx, req, "documents.list", "patient", id);
-      return tx.patientDocument.findMany({ where: { patientId: id, removedAt: null, ...readableDocuments(req), ...(q.kind ? { kind: q.kind } : {}), ...(q.appointmentId ? { appointmentId: q.appointmentId } : {}) }, select: listSelect, orderBy: { createdAt: "desc" }, take: 200 });
+      const where = { patientId: id, removedAt: null, ...readableDocuments(req), ...(q.kind ? { kind: q.kind } : {}), ...(q.appointmentId ? { appointmentId: q.appointmentId } : {}) };
+      if (q.page) total = await tx.patientDocument.count({ where });
+      return tx.patientDocument.findMany({ where, select: listSelect, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 200 }) });
     });
     const by = await names(rows.map((r) => r.uploadedBy));
-    return rows.map((r) => ({ ...r, uploadedByName: by.get(r.uploadedBy) ?? null }));
+    const out = rows.map((r) => ({ ...r, uploadedByName: by.get(r.uploadedBy) ?? null }));
+    return q.page ? { rows: out, total } : out;
   });
 
   // Recent documents across all patients, for the Documents page.

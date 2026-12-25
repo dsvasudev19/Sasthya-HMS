@@ -9,6 +9,7 @@ import Select from '../../../components/Select'
 import { Empty, Load, MoneyInput, Notice, Pill, toPaise } from '../../../components/States'
 import { Button, Fact, Field, inputCls, Modal, numCls, rowCls, SearchBox, Table, Toolbar } from '../../../components/ui'
 import { api } from '../../../lib/api'
+import { useDebounced, usePaged } from '../../../lib/paged'
 import { rupees } from '../../../lib/format'
 import { Check, Choose, filled, fmtDate, FormModal, opts, useSave } from '../kit'
 import { useRates } from './Rates'
@@ -19,14 +20,15 @@ interface Person { id: string; name: string | null; roles: string[]; profile: Pr
 interface Full { id: string; name: string | null; profile: Profile | null; salaries: { id: string; effectiveFrom: string; components: { key: string; paise: number }[]; reason: string; setByName: string | null }[]; slips: { id: string; period: string; netPaise: number; run: { kind: string; status: string } }[] }
 
 export default function People() {
-  const { me } = useAuth(), [search, setSearch] = useState(''), [open, setOpen] = useState<Person | null>(null), q = useQuery({ queryKey: ['payroll', 'people'], queryFn: () => api<Person[]>('/payroll/people') })
+  const { me } = useAuth(), [search, setSearch] = useState(''), [open, setOpen] = useState<Person | null>(null), find = useDebounced(search.trim()), q = usePaged<Person, { todo: number }>(['payroll', 'people'], '/payroll/people', { q: find })
   return (
-    <Load q={q} what="The staff list">{(all) => { const rows = all.filter((p) => `${p.name} ${p.profile?.employeeNo}`.toLowerCase().includes(search.toLowerCase())), todo = all.filter((p) => !p.profile || (p.monthlyPaise === null && !p.profile.leftOn)).length; return (
+    <Load q={q} what="The staff list">{({ rows, todo }) => { return (
       <div>
         <Toolbar><SearchBox value={search} onChange={setSearch} placeholder="Name or employee number" label="Search staff" className="w-full sm:w-80" />{todo > 0 && <p className="text-sm text-muted">{todo} without payroll details or a salary: they are not paid here.</p>}</Toolbar>
-        <Table label="People and salaries" minWidth={740} head={['Person', 'Employee no.', 'Joined', { label: 'Salary a month', right: true }, 'Paid by']} empty={!rows.length && <Empty>{search ? `Nobody matches "${search}".` : 'No staff yet.'}</Empty>}>
+        <Table label="People and salaries" minWidth={740} head={['Person', 'Employee no.', 'Joined', { label: 'Salary a month', right: true }, 'Paid by']} empty={!rows.length && <Empty>{find ? `Nobody matches "${find}".` : 'No staff yet.'}</Empty>}>
           {rows.map((p) => <tr key={p.id} className={rowCls} onClick={() => setOpen(p)}><td><button className="font-semibold text-brand-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpen(p) }}>{p.name ?? 'No name'}</button>{p.id === me?.user.id && <span className="ml-2 text-xs text-muted">You</span>}<span className="block text-xs text-muted">{p.profile?.designation ?? p.roles.map(roleName).join(', ')}</span></td>{p.profile ? <><td>{p.profile.employeeNo}</td><td className="whitespace-nowrap">{fmtDate(p.profile.joinedOn)}{p.profile.leftOn && <span className="block text-xs text-muted">Left {fmtDate(p.profile.leftOn)}</span>}</td><td className={numCls}>{p.monthlyPaise === null ? <Pill className="bg-amber-100 text-amber-800">No salary</Pill> : rupees(p.monthlyPaise)}</td><td>{PAY_MODE[p.profile.payMode]}{p.profile.payMode === 'BANK' && <span className="block text-xs text-muted">{p.profile.accountLast4 ? `Account ending in ${p.profile.accountLast4}` : 'No account entered'}</span>}</td></> : <td colSpan={4} className="text-muted">Not on the payroll</td>}</tr>)}
         </Table>
+        {q.pager}
         {open && <PersonModal p={open} onClose={() => setOpen(null)} />}
       </div>) }}</Load>
   )

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAct } from '@hms/ui-web'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -8,6 +8,7 @@ import { Button, Field, inputCls, Modal, PageHeader, toast } from '../components
 import { api } from '../lib/api'
 import { ageText, fmtDate, RELATION } from '../lib/format'
 import { when } from '../lib/lab'
+import { usePaged } from '../lib/paged'
 import type { PatientRow } from '../lib/types'
 
 type Kind = 'FAMILY_LINK' | 'DATA_COPY' | 'CORRECTION' | 'CLOSE_ACCOUNT'
@@ -27,12 +28,12 @@ const about = (p: PatientRow) => [p.patientNo, ageText(p), p.gender ? p.gender.c
 /** What patients ask for in their app. A person answers every one of them, and the patient reads the answer there. */
 export default function PatientRequests() {
   const [view, setView] = useState<'open' | 'answered'>('open'), [on, setOn] = useState<{ r: Request; approve: boolean } | null>(null)
-  const q = useQuery({ queryKey: ['patient-requests', view], queryFn: () => api<Request[]>(`/patient-requests?view=${view}`) })
+  const list = usePaged<Request>(['patient-requests', view], '/patient-requests', { view })
   return (
     <div className="space-y-5 pb-6">
       <PageHeader title="Patient requests" sub="Asked in the patient app. The patient reads your answer there." />
-      <Tabs value={view} onChange={setView} tabs={[{ key: 'open', label: 'Waiting', count: view === 'open' ? q.data?.length : undefined, alert: true }, { key: 'answered', label: 'Answered' }]} />
-      <Load q={q} what="The requests">{(rows) => rows.length === 0 ? <Empty>{view === 'open' ? 'Nothing is waiting for an answer.' : 'No requests have been answered yet.'}</Empty> : (
+      <Tabs value={view} onChange={setView} tabs={[{ key: 'open', label: 'Waiting', count: view === 'open' ? list.data?.total : undefined, alert: true }, { key: 'answered', label: 'Answered' }]} />
+      <Load q={list} what="The requests">{({ rows }) => rows.length === 0 ? <Empty>{view === 'open' ? 'Nothing is waiting for an answer.' : 'No requests have been answered yet.'}</Empty> : (
         <ul className="space-y-3">{rows.map((r) => (
           <li key={r.id} className="rounded-2xl border border-line bg-white p-5 text-sm shadow-sm">
             <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
@@ -49,6 +50,7 @@ export default function PatientRequests() {
           </li>
         ))}</ul>
       )}</Load>
+      {list.pager}
       {on && <Answer {...on} onClose={() => setOn(null)} />}
     </div>
   )

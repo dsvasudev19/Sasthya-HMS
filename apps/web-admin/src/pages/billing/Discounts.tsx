@@ -6,6 +6,7 @@ import InvoiceModal from '../../components/InvoiceModal'
 import { Load } from '../../components/States'
 import { Button, Field, inputCls } from '../../components/ui'
 import { api, downloadFile } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate, rupees } from '../../lib/format'
 
 interface Ask { id: string; context: 'BILL' | 'POS' | 'IPD'; subtotalPaise: number; discountPaise: number; percent: number; reason: string; customerName: string | null; patient: { fullName: string; patientNo: string } | null; branch: { code: string }; requestedByName: string | null; requestedAt: string; mine: boolean }
@@ -42,7 +43,7 @@ function DiscountReport() {
   const [from, setFrom] = useState(`${ist().slice(0, 8)}01`)
   const [to, setTo] = useState(ist())
   const [bill, setBill] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['discounts', from, to], queryFn: () => api<Report>(`/billing/discounts?from=${from}&to=${to}`), enabled: from <= to })
+  const q = usePaged<Report['rows'][number], Omit<Report, 'rows'>>(['discounts'], '/billing/discounts', { from, to }, { enabled: from <= to })
   const file = useMutation({ mutationFn: () => downloadFile(`/exports/DISCOUNTS?from=${from}&to=${to}`, `discounts-${from}-to-${to}.csv`) })
   const r = q.data
   return (
@@ -53,7 +54,8 @@ function DiscountReport() {
         <>
           <p className="text-sm"><b>{rupees(r.discountPaise)}</b> given away on {rupees(r.billedPaise)} billed, {r.percent}%.</p>
           {r.byPerson.length > 0 && <ul className="flex flex-wrap gap-2 text-sm">{r.byPerson.map((p) => <li key={p.name} className="rounded-xl bg-surface px-3 py-2 ring-1 ring-line"><b>{p.name}</b> {rupees(p.discountPaise)} on {p.bills} bill{p.bills > 1 ? 's' : ''}</li>)}</ul>}
-          <Table label="Discounts given" minWidth={820} head={['Bill', 'Customer', { label: 'Before discount', right: true }, { label: 'Discount', right: true }, 'Reason', 'Given by', 'Agreed by']} empty={r.rows.length === 0 && <Empty>No discount was given in these days.</Empty>}>{r.rows.map((x) => <tr key={x.id}><td><button className="font-semibold text-brand-700 hover:underline" onClick={() => setBill(x.id)}>{x.invoiceNo}</button><span className="block text-xs text-muted">{fmtDate(x.createdAt)}</span></td><td>{x.customer}</td><td className={numCls}>{rupees(x.subtotalPaise)}</td><td className={`${numCls} font-semibold`}>{rupees(x.discountPaise)} <span className="font-normal text-muted">{x.percent}%</span></td><td>{x.reason ?? <span className="text-muted">Not recorded</span>}</td><td>{x.givenBy ?? '-'}</td><td>{x.approvedBy ?? '-'}</td></tr>)}</Table>
+          <Table label="Discounts given" minWidth={820} head={['Bill', 'Customer', { label: 'Before discount', right: true }, { label: 'Discount', right: true }, 'Reason', 'Given by', 'Agreed by']} empty={q.total === 0 && <Empty>No discount was given in these days.</Empty>}>{r.rows.map((x) => <tr key={x.id}><td><button className="font-semibold text-brand-700 hover:underline" onClick={() => setBill(x.id)}>{x.invoiceNo}</button><span className="block text-xs text-muted">{fmtDate(x.createdAt)}</span></td><td>{x.customer}</td><td className={numCls}>{rupees(x.subtotalPaise)}</td><td className={`${numCls} font-semibold`}>{rupees(x.discountPaise)} <span className="font-normal text-muted">{x.percent}%</span></td><td>{x.reason ?? <span className="text-muted">Not recorded</span>}</td><td>{x.givenBy ?? '-'}</td><td>{x.approvedBy ?? '-'}</td></tr>)}</Table>
+          {q.pager}
         </>
       )}
       {bill && <InvoiceModal invoiceId={bill} onClose={() => setBill(null)} />}

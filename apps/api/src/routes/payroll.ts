@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams, searchParam } from "../paging";
 import { monthText, RULE_SOURCES, SUGGESTED_FROM, SUGGESTED_RULES, taxYearOf, type PayrollRules, type SlipFlag } from "@hms/billing-core";
 import { istDate, ymdSchema } from "@hms/contracts";
 import { withTenant, type PayProfile, type PayrollRun, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
@@ -80,10 +81,15 @@ export default async function payrollRoutes(app: FastifyInstance, { db, secret }
 
   // ── people ──
   app.get("/payroll/people", read, async (req) => {
+    const p = z.object({ ...pageParams, q: searchParam }).parse(req.query);
     const o = await run(req, async (tx) => ({ profiles: await tx.payProfile.findMany(), pay: await tx.salaryStructure.findMany({ where: { effectiveFrom: { lte: new Date(istDate()) } }, orderBy: [{ effectiveFrom: "asc" }, { setAt: "asc" }] }) }));
     const everyone = await team(staff(req).tid), names = await namesOf(staff(req).tid, o.profiles.map((p) => p.identityId)), now = new Map(o.pay.map((s) => [s.identityId, s]));
     const total = (id: string) => (now.get(id)?.components as { paise: number }[] | undefined)?.reduce((a, c) => a + c.paise, 0) ?? null;
-    return [...o.profiles.map((p) => ({ id: p.identityId, name: names(p.identityId), roles: everyone.find((x) => x.id === p.identityId)?.roles ?? [], profile: profileOut(p), monthlyPaise: total(p.identityId) })), ...everyone.filter((x) => !o.profiles.some((p) => p.identityId === x.id)).map((x) => ({ ...x, profile: null, monthlyPaise: null }))].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+    const list = [...o.profiles.map((p) => ({ id: p.identityId, name: names(p.identityId), roles: everyone.find((x) => x.id === p.identityId)?.roles ?? [], profile: profileOut(p), monthlyPaise: total(p.identityId) })), ...everyone.filter((x) => !o.profiles.some((p) => p.identityId === x.id)).map((x) => ({ ...x, profile: null, monthlyPaise: null }))].sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+    if (!p.page) return list;
+    // Names are kept apart from the hospital's records, so the list is put together first and then searched and cut here.
+    const q = p.q?.toLowerCase(), of = q ? list.filter((x) => `${x.name ?? ""} ${x.profile?.employeeNo ?? ""}`.toLowerCase().includes(q)) : list, { skip, take } = pageOf(p);
+    return { rows: of.slice(skip, skip + take), total: of.length, todo: list.filter((x) => !x.profile || (x.monthlyPaise === null && !x.profile.leftOn)).length };
   });
   const known = async (tenantId: string, id: string) => { if ((await db.tenantMembership.count({ where: { tenantId, identityId: id } })) === 0) throw httpError(404, "That person is not on the staff"); };
   app.get("/payroll/people/:id", read, async (req) => {
@@ -144,7 +150,13 @@ export default async function payrollRoutes(app: FastifyInstance, { db, secret }
       slips: payslips.map(({ accountSealed: _a, figures: _f, payslipLines, ...s }) => ({ ...s, flags: flags(s as never), lines: payslipLines })),
     };
   };
-  app.get("/payroll/runs", read, async (req) => run(req, async (tx) => (await tx.payrollRun.findMany({ include: { payslips: { select: { netPaise: true, name: true } } }, orderBy: [{ period: "desc" }, { createdAt: "desc" }], take: 60 })).map(({ payslips, ...r }) => ({ ...r, paidOn: day(r.paidOn), people: payslips.length, name: r.kind === "FINAL" ? payslips[0]?.name ?? null : null, netPaise: payslips.reduce((a, s) => a + s.netPaise, 0) }))));
+  app.get("/payroll/runs", read, async (req) => {
+    const p = z.object(pageParams).parse(req.query);
+    return run(req, async (tx) => {
+      const rows = (await tx.payrollRun.findMany({ include: { payslips: { select: { netPaise: true, name: true } } }, orderBy: [{ period: "desc" }, { createdAt: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 60 }) })).map(({ payslips, ...r }) => ({ ...r, paidOn: day(r.paidOn), people: payslips.length, name: r.kind === "FINAL" ? payslips[0]?.name ?? null : null, netPaise: payslips.reduce((a, s) => a + s.netPaise, 0) }));
+      return p.page ? { rows, total: await tx.payrollRun.count() } : rows;
+    });
+  });
   app.get("/payroll/runs/:id", read, async (req) => view(req, idParam.parse(req.params).id));
 
   const start = async (req: FastifyRequest, period: string, kind: "MONTHLY" | "FINAL", identityId?: string) => {

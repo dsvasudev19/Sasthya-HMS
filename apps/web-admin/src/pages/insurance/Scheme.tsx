@@ -9,6 +9,7 @@ import { api, downloadFile } from '../../lib/api'
 import { parseCsv } from '../../lib/csv'
 import { fmtDate, fmtTime, rupees } from '../../lib/format'
 import type { Payer } from '../../lib/payers'
+import { useDebounced, usePaged } from '../../lib/paged'
 
 interface Pack { id: string; code: string; name: string; specialty: string | null; ratePaise: number; active: boolean }
 interface List { total: number; packages: Pack[] }
@@ -55,17 +56,17 @@ function Import({ payer, onClose }: { payer: Payer; onClose: () => void }) {
   )
 }
 
-const usePackages = (payerId: string, q: string, all = false) => useQuery({ queryKey: ['scheme-packages', payerId, q, all], queryFn: () => api<List>(`/insurance/payers/${payerId}/packages?${new URLSearchParams({ ...(q ? { q } : {}), ...(all ? { all: 'true' } : {}) })}`), placeholderData: (d) => d })
+const usePackages = (payerId: string, q: string) => useQuery({ queryKey: ['scheme-packages', payerId, q], queryFn: () => api<List>(`/insurance/payers/${payerId}/packages?${new URLSearchParams(q ? { q } : {})}`), placeholderData: (d) => d })
 
 export function PackageList({ payer, onClose }: { payer: Payer; onClose: () => void }) {
-  const { can } = useAuth(), [q, setQ] = useState(''), [bring, setBring] = useState(false), list = usePackages(payer.id, q.trim(), true)
+  const { can } = useAuth(), [q, setQ] = useState(''), [bring, setBring] = useState(false), find = useDebounced(q.trim()), list = usePaged<Pack>(['scheme-packages', payer.id], `/insurance/payers/${payer.id}/packages`, { all: 'true', q: find })
   const add = can('insurance:manage') ? <Button size="sm" onClick={() => setBring(true)}><FileUp size={15} /> Bring in a list</Button> : undefined
   return (
     <Modal title={`Packages of ${payer.name}`} onClose={onClose} size="xl" dirty={false}>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2"><SearchBox label="Find a package" placeholder="Code, name or speciality" value={q} onChange={setQ} className="mr-auto w-72 max-sm:w-full" /><Button size="sm" variant="ghost" onClick={() => void downloadFile(`/insurance/scheme-claims.csv?payerId=${payer.id}`, 'scheme-claims.csv').catch((e: Error) => toast(e.message, 'bad'))}>Claims as a spreadsheet</Button>{add}</div>
-        <Load q={list} what="The packages">{(d) => <Table label="Packages" minWidth={560} head={['Code', 'Package', 'Speciality', { label: 'Rate', right: true }]} empty={d.packages.length === 0 && <Empty>{q ? 'No package matches.' : 'No packages yet. Bring in the list your scheme gave you.'}</Empty>}>{d.packages.map((p) => <tr key={p.id} className={p.active ? '' : 'text-muted'}><td className="font-semibold">{p.code}</td><td>{p.name}{!p.active && ' (switched off)'}</td><td>{p.specialty ?? '-'}</td><td className={numCls}>{rupees(p.ratePaise)}</td></tr>)}</Table>}</Load>
-        {(list.data?.total ?? 0) > 200 && <p className="text-xs text-muted">The first 200 of {list.data!.total.toLocaleString('en-IN')}. Search to find the others.</p>}
+        <Load q={list} what="The packages">{(d) => <Table label="Packages" minWidth={560} head={['Code', 'Package', 'Speciality', { label: 'Rate', right: true }]} empty={d.total === 0 && <Empty>{find ? 'No package matches.' : 'No packages yet. Bring in the list your scheme gave you.'}</Empty>}>{d.rows.map((p) => <tr key={p.id} className={p.active ? '' : 'text-muted'}><td className="font-semibold">{p.code}</td><td>{p.name}{!p.active && ' (switched off)'}</td><td>{p.specialty ?? '-'}</td><td className={numCls}>{rupees(p.ratePaise)}</td></tr>)}</Table>}</Load>
+        {list.pager}
       </div>
       {bring && <Import payer={payer} onClose={() => setBring(false)} />}
     </Modal>

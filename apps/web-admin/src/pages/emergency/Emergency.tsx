@@ -12,6 +12,7 @@ import { Empty, Load, LoadError, Tabs } from '../../components/States'
 import { Button, PageHeader, rowCls, RowMenu, SearchBox, Table, toast, Toolbar, type MenuItem } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { dr, post } from '../ipd/care'
 import { OnTheWay } from '../modules/Ambulance'
 import { ArrivalModal, IdentifyModal, TriageModal, useUnknown } from './Arrival'
@@ -43,12 +44,12 @@ function Card({ v, target, act }: { v: OnBoard; target: number; act: Doing }) {
 }
 
 function Earlier() {
-  const nav = useNavigate(), [q, setQ] = useState(''), list = useQuery({ queryKey: ['er', 'earlier', q], queryFn: () => api<Visit[]>(`/er/visits?${new URLSearchParams({ limit: '100', ...(q.trim() ? { q: q.trim() } : {}) })}`), placeholderData: (d) => d })
+  const nav = useNavigate(), { branchId } = useAuth(), [q, setQ] = useState(''), list = usePaged<Visit>(['er', 'earlier', branchId], '/er/visits', { q: useDebounced(q).trim() })
   return (
     <>
       <Toolbar><SearchBox className="w-full sm:w-96" value={q} onChange={setQ} label="Search earlier visits" placeholder="Name or arrival number" /></Toolbar>
-      {!list.data ? <Load q={list} what="Earlier visits" /> : <Table label="Earlier emergency visits" minWidth={760} head={['Patient', 'What was wrong', 'Level', 'Arrived', 'How it ended']} empty={!list.data.length && <Empty>{q ? 'Nobody matches this search.' : 'Nobody has left emergency yet.'}</Empty>}>{list.data.map((v) => <tr key={v.id} className={rowCls} onClick={() => nav(`/emergency?visit=${v.id}`)}><td><Link to={`/emergency?visit=${v.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:text-brand-700 hover:underline">{v.patientLabel}</Link><span className="block text-xs text-muted">{v.arrivalNo}</span></td><td className="max-w-64 truncate" title={v.complaint}>{v.complaint}</td><td>{v.triage}, {LEVEL[v.triage]!.name.toLowerCase()}</td><td className="whitespace-nowrap">{fmtDate(v.arrivedAt)}, {fmtTime(v.arrivedAt)}</td><td>{STATUS[v.status]}</td></tr>)}</Table>}
-      {list.data?.length === 100 && <p className="mt-2 text-xs text-muted">The latest 100 are shown. Search to find older visits.</p>}
+      {!list.rows ? <Load q={list} what="Earlier visits" /> : <Table label="Earlier emergency visits" minWidth={760} head={['Patient', 'What was wrong', 'Level', 'Arrived', 'How it ended']} empty={!list.rows.length && <Empty>{q ? 'Nobody matches this search.' : 'Nobody has left emergency yet.'}</Empty>}>{list.rows.map((v) => <tr key={v.id} className={rowCls} onClick={() => nav(`/emergency?visit=${v.id}`)}><td><Link to={`/emergency?visit=${v.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:text-brand-700 hover:underline">{v.patientLabel}</Link><span className="block text-xs text-muted">{v.arrivalNo}</span></td><td className="max-w-64 truncate" title={v.complaint}>{v.complaint}</td><td>{v.triage}, {LEVEL[v.triage]!.name.toLowerCase()}</td><td className="whitespace-nowrap">{fmtDate(v.arrivedAt)}, {fmtTime(v.arrivedAt)}</td><td>{STATUS[v.status]}</td></tr>)}</Table>}
+      {list.pager}
     </>
   )
 }

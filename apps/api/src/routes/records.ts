@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { headOf } from "../tax";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import {
   amendmentInput, birthInput, birthPatch, checklistMarkInput, deathInput, deathPatch, deficiencyInput, holdInput, MLC_NATURE, mlcInput, mlcPatch, movementInput, reasonInput, recordSettingsPatch, releaseDecisionInput, releaseRequestInput, ymdSchema,
 } from "@hms/contracts";
@@ -133,7 +134,13 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
     });
   });
   app.get("/records/deficiencies", { preHandler: staffGuard("records:read") }, async (req) => {
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.recordDeficiency.findMany({ where: { resolvedAt: null, file: inScope(req) }, include: { file: { include: { patient: brief, admission: { select: { admissionNo: true, dischargedAt: true } } } } }, orderBy: { dueAt: "asc" }, take: 500 }));
+    const p = z.object(pageParams).parse(req.query), where = { resolvedAt: null, file: inScope(req) };
+    const { rows, open, late } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.recordDeficiency.findMany({ where, include: { file: { include: { patient: brief, admission: { select: { admissionNo: true, dischargedAt: true } } } } }, orderBy: [{ dueAt: "asc" }, { id: "asc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 500 }) }),
+      // A page holds part of a doctor's list: how many are open and overdue is counted over all of them.
+      open: p.page ? await tx.recordDeficiency.groupBy({ by: ["doctorId"], where, _count: { _all: true } }) : [],
+      late: p.page ? await tx.recordDeficiency.groupBy({ by: ["doctorId"], where: { ...where, dueAt: { lt: new Date() } }, _count: { _all: true } }) : [],
+    }));
     const who = await names(rows.map((r) => r.doctorId)), by = new Map<string, { doctorId: string; doctorName: string | null; overdue: number; items: object[] }>();
     for (const r of rows) {
       const g = by.get(r.doctorId) ?? { doctorId: r.doctorId, doctorName: who(r.doctorId), overdue: 0, items: [] };
@@ -142,7 +149,10 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
       g.items.push({ id: r.id, fileId: r.fileId, label: r.label, patient: r.file.patient, admissionNo: r.file.admission.admissionNo, dischargedAt: r.file.admission.dischargedAt, dueAt: r.dueAt, overdue, reminders: r.reminders, remindedAt: r.remindedAt });
       by.set(r.doctorId, g);
     }
-    return [...by.values()].sort((a, b) => b.overdue - a.overdue || b.items.length - a.items.length);
+    const groups = [...by.values()].sort((a, b) => b.overdue - a.overdue || b.items.length - a.items.length);
+    if (!p.page) return groups;
+    const count = (of: typeof open, id: string) => of.find((x) => x.doctorId === id)?._count._all ?? 0;
+    return { rows: groups.map((g) => ({ ...g, open: count(open, g.doctorId), overdue: count(late, g.doctorId) })), total: open.reduce((s, x) => s + x._count._all, 0) };
   });
   const oneDeficiency = async (tx: TenantTx, req: FastifyRequest) => {
     const { id } = idParam.parse(req.params);
@@ -241,13 +251,16 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
   // ── medico-legal cases ──
   const mlcInclude = { patient: brief, admission: { select: { admissionNo: true } }, erVisit: { select: { arrivalNo: true } } } as const;
   app.get("/records/mlc", { preHandler: staffGuard("records:mlc") }, async (req) => {
-    const q = range.extend({ q: z.string().trim().max(60).optional(), pending: z.enum(["true"]).optional() }).parse(req.query);
-    const rows = await withTenant(db, staff(req).tid, async (tx) => {
+    const q = range.extend({ q: z.string().trim().max(60).optional(), pending: z.enum(["true"]).optional(), ...pageParams }).parse(req.query);
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => {
       await noteView(tx, req, "mlc.list", "mlc_register", staff(req).tid);
-      return tx.mlcCase.findMany({ where: { ...inScope(req), ...(q.pending ? { intimatedAt: null } : { createdAt: between(q) }), ...(q.q ? { OR: [{ mlcNo: { contains: q.q, mode: "insensitive" } }, { patientLabel: { contains: q.q, mode: "insensitive" } }, { policeRef: { contains: q.q, mode: "insensitive" } }] } : {}) }, include: mlcInclude, orderBy: { createdAt: "desc" }, take: 300 });
+      const has = { contains: q.q ?? "", mode: "insensitive" as const };
+      const where: Prisma.MlcCaseWhereInput = { ...inScope(req), ...(q.pending ? { intimatedAt: null } : { createdAt: between(q) }), ...(q.q ? { OR: [{ mlcNo: has }, { patientLabel: has }, { policeRef: has }, { patient: { fullName: has } }, { patient: { patientNo: has } }] } : {}) };
+      return { rows: await tx.mlcCase.findMany({ where, include: mlcInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 300 }) }), total: q.page ? await tx.mlcCase.count({ where }) : 0 };
     });
     const who = await names(rows.map((r) => r.examinedBy));
-    return rows.map((r) => ({ id: r.id, mlcNo: r.mlcNo, patient: r.patient, patientLabel: r.patientLabel, nature: r.nature, examinedAt: r.examinedAt, examinedByName: who(r.examinedBy), admissionNo: r.admission?.admissionNo ?? null, arrivalNo: r.erVisit?.arrivalNo ?? null, policeStation: r.policeStation, intimatedAt: r.intimatedAt, policeRef: r.policeRef, createdAt: r.createdAt }));
+    const list = rows.map((r) => ({ id: r.id, mlcNo: r.mlcNo, patient: r.patient, patientLabel: r.patientLabel, nature: r.nature, examinedAt: r.examinedAt, examinedByName: who(r.examinedBy), admissionNo: r.admission?.admissionNo ?? null, arrivalNo: r.erVisit?.arrivalNo ?? null, policeStation: r.policeStation, intimatedAt: r.intimatedAt, policeRef: r.policeRef, createdAt: r.createdAt }));
+    return q.page ? { rows: list, total } : list;
   });
   const mlcDetail = async (tx: TenantTx, req: FastifyRequest, id: string) => {
     const r = await tx.mlcCase.findFirst({ where: { id, ...inScope(req) }, include: { ...mlcInclude, branch: { select: { name: true, address: true, phone: true } } } });
@@ -323,8 +336,12 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
     if (b.admissionId && !(await tx.admission.count({ where: { id: b.admissionId, patientId: b.motherId, ...inScope(req) } }))) throw httpError(404, "That stay is not the mother's");
   };
   app.get("/records/births", { preHandler: staffGuard(...births) }, async (req) => {
-    const q = range.parse(req.query);
-    return withTenant(db, staff(req).tid, async (tx) => (await tx.birthEntry.findMany({ where: { ...inScope(req), bornAt: between(q) }, include: birthInclude, orderBy: { bornAt: "desc" }, take: 500 })).map(({ tenantId: _t, branch: _b, ...r }) => r));
+    const q = range.extend(pageParams).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const where = { ...inScope(req), bornAt: between(q) };
+      const rows = (await tx.birthEntry.findMany({ where, include: birthInclude, orderBy: [{ bornAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 500 }) })).map(({ tenantId: _t, branch: _b, ...r }) => r);
+      return q.page ? { rows, total: await tx.birthEntry.count({ where }) } : rows;
+    });
   });
   const birthDetail = async (tx: TenantTx, req: FastifyRequest, id: string) => { const r = await tx.birthEntry.findFirst({ where: { id, ...inScope(req) }, include: birthInclude }); if (!r) throw httpError(404, "Entry not found"); const { tenantId: _t, ...rest } = r; return { ...rest, changes: await changesOf(tx, { birthId: id }) }; };
   app.get("/records/births/:id", { preHandler: staffGuard(...births) }, async (req) => withTenant(db, staff(req).tid, (tx) => birthDetail(tx, req, idParam.parse(req.params).id)));
@@ -374,13 +391,15 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
     if (d.reportedOn && (d.reportedOn > todayIst() || d.reportedOn < istDateOf(d.diedAt))) throw httpError(400, "The date it was reported must be between the death and today");
   };
   app.get("/records/deaths", { preHandler: staffGuard(...births) }, async (req) => {
-    const q = range.parse(req.query);
+    const q = range.extend(pageParams).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const rows = await tx.deathEntry.findMany({ where: { ...inScope(req), diedAt: between(q) }, include: deathInclude, orderBy: { diedAt: "desc" }, take: 500 }), who = await names(rows.map((r) => r.certifiedBy));
+      const where = { ...inScope(req), diedAt: between(q) };
+      const rows = await tx.deathEntry.findMany({ where, include: deathInclude, orderBy: [{ diedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 500 }) }), who = await names(rows.map((r) => r.certifiedBy));
       // Stays and emergency visits that ended in a death, with nothing in the register.
       const stays = await tx.admission.findMany({ where: { ...inScope(req), dischargeType: "DEATH", dischargedAt: between(q), patient: { deaths: { none: {} } } }, select: { id: true, admissionNo: true, dischargedAt: true, patient: brief }, orderBy: { dischargedAt: "desc" }, take: 100 });
       const er = await tx.erVisit.findMany({ where: { ...inScope(req), status: "DEATH", closedAt: between(q), OR: [{ patientId: null }, { patient: { deaths: { none: {} } } }] }, select: { id: true, arrivalNo: true, closedAt: true, patientLabel: true, patient: brief }, orderBy: { closedAt: "desc" }, take: 100 });
-      return { entries: rows.map(({ tenantId: _t, branch: _b, ...r }) => ({ ...r, certifiedByName: who(r.certifiedBy) })), missing: [...stays.map((a) => ({ admissionId: a.id, erVisitId: null, ref: a.admissionNo, at: a.dischargedAt, patient: a.patient as typeof a.patient | null, label: a.patient.fullName })), ...er.map((v) => ({ admissionId: null, erVisitId: v.id, ref: v.arrivalNo, at: v.closedAt, patient: v.patient, label: v.patientLabel }))] };
+      const entries = rows.map(({ tenantId: _t, branch: _b, ...r }) => ({ ...r, certifiedByName: who(r.certifiedBy) }));
+      return { ...(q.page ? { rows: entries, total: await tx.deathEntry.count({ where }) } : { entries }), missing: [...stays.map((a) => ({ admissionId: a.id, erVisitId: null, ref: a.admissionNo, at: a.dischargedAt, patient: a.patient as typeof a.patient | null, label: a.patient.fullName })), ...er.map((v) => ({ admissionId: null, erVisitId: v.id, ref: v.arrivalNo, at: v.closedAt, patient: v.patient, label: v.patientLabel }))] };
     });
   });
   const deathDetail = async (tx: TenantTx, req: FastifyRequest, id: string) => { const r = await tx.deathEntry.findFirst({ where: { id, ...inScope(req) }, include: deathInclude }); if (!r) throw httpError(404, "Entry not found"); const { tenantId: _t, ...rest } = r; return { ...rest, certifiedByName: (await names([r.certifiedBy]))(r.certifiedBy), changes: await changesOf(tx, { deathId: id }) }; };
@@ -434,8 +453,10 @@ export default async function recordsRoutes(app: FastifyInstance, { db }: { db: 
   const releaseView = async (rows: Prisma.RecordReleaseGetPayload<{ include: { patient: typeof brief; admission: { select: { admissionNo: true } } } }>[]) => { const who = await names(rows.flatMap((r) => [r.takenBy, r.decidedBy])); return rows.map(({ tenantId: _t, ...r }) => ({ ...r, overdue: r.status === "REQUESTED" && r.dueAt < new Date(), takenByName: who(r.takenBy), decidedByName: who(r.decidedBy) })); };
   const releaseInclude = { patient: brief, admission: { select: { admissionNo: true } } } as const;
   app.get("/records/releases", { preHandler: staffGuard("records:read") }, async (req) => {
-    const q = range.extend({ status: z.enum(["REQUESTED", "RELEASED", "REFUSED"]).optional() }).parse(req.query);
-    return releaseView(await withTenant(db, staff(req).tid, (tx) => tx.recordRelease.findMany({ where: { ...inScope(req), ...(hasPermission(req, "records:mlc") ? {} : { medicoLegal: false }), ...(q.status === "REQUESTED" ? { status: "REQUESTED" } : { requestedAt: between(q), ...(q.status ? { status: q.status } : {}) }) }, include: releaseInclude, orderBy: q.status === "REQUESTED" ? { dueAt: "asc" } : { requestedAt: "desc" }, take: 300 })));
+    const q = range.extend({ status: z.enum(["REQUESTED", "RELEASED", "REFUSED"]).optional(), ...pageParams }).parse(req.query);
+    const where = { ...inScope(req), ...(hasPermission(req, "records:mlc") ? {} : { medicoLegal: false }), ...(q.status === "REQUESTED" ? { status: "REQUESTED" } : { requestedAt: between(q), ...(q.status ? { status: q.status } : {}) }) };
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({ rows: await tx.recordRelease.findMany({ where, include: releaseInclude, orderBy: [q.status === "REQUESTED" ? { dueAt: "asc" } : { requestedAt: "desc" }, { id: "asc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 300 }) }), total: q.page ? await tx.recordRelease.count({ where }) : 0 }));
+    return q.page ? { rows: await releaseView(rows), total } : releaseView(rows);
   });
   app.post("/records/releases", { config: { care: "always" }, preHandler: staffGuard("records:manage") }, async (req, reply) => {
     const i = releaseRequestInput.parse(req.body), { tid: tenantId, sub: me } = staff(req);

@@ -8,6 +8,7 @@ import { Button, inputCls, Modal } from '../components/ui'
 import { api } from '../lib/api'
 import { fmtDate, fmtTime, rupees } from '../lib/format'
 import { methodLabel } from '../lib/money'
+import { usePaged } from '../lib/paged'
 import { countAttention } from '../offline/engine'
 
 type Item = { medicineId: string; qty: number; pricePaise: number }
@@ -24,21 +25,21 @@ const paidOf = (r: Record_) => [r.payload.payment, ...(r.payload.payments ?? [])
 /** What was entered in internet cuts, with the real numbers, and first of all what could not go in by itself. */
 export default function OfflineRecords() {
   const [params, setParams] = useSearchParams(), show = params.get('show') === 'all' ? 'all' : 'open', { can, branchId } = useAuth(), [open, setOpen] = useState<Record_ | null>(null), qc = useQueryClient()
-  const q = useQuery({ queryKey: ['offline-entries', show, branchId], queryFn: () => api<{ waiting: number; entries: Record_[] }>(`/offline/entries?show=${show}`) })
+  const list = usePaged<Record_, { waiting: number }>(['offline-entries', branchId], '/offline/entries', { show })
   const done = async () => { setOpen(null); await qc.invalidateQueries({ queryKey: ['offline-entries'] }); await countAttention() }
   return (
     <>
       <PageHeader title="Records from internet cuts" sub={can('offline:settle') ? 'What was entered without a connection. Those that did not fit wait here until somebody decides.' : 'What you entered without a connection. Those that did not fit wait here until somebody decides.'} />
-      <div className="mb-4"><Tabs value={show} onChange={(k) => setParams(k === 'all' ? { show: 'all' } : {})} tabs={[{ key: 'open', label: 'Needs a decision', count: q.data?.waiting, alert: !!q.data?.waiting }, { key: 'all', label: 'All' }]} /></div>
-      {!q.data ? <Load q={q} what="The records" /> : (
-        <Table label="Records from internet cuts" minWidth={860} head={['Provisional number', 'What', 'Who', 'When', { label: 'Paid', right: true }, 'What became of it', { label: '', sr: 'Decide' }]} empty={q.data.entries.length ? undefined : <Empty>{show === 'open' ? 'Nothing needs a decision.' : 'Nothing has been entered in an internet cut yet.'}</Empty>}>
-          {q.data.entries.map((r) => { const money = paidOf(r).reduce((n, p) => n + p.amountPaise, 0); return (
+      <div className="mb-4"><Tabs value={show} onChange={(k) => setParams(k === 'all' ? { show: 'all' } : {})} tabs={[{ key: 'open', label: 'Needs a decision', count: list.data?.waiting, alert: !!list.data?.waiting }, { key: 'all', label: 'All' }]} /></div>
+      {!list.rows ? <Load q={list} what="The records" /> : (
+        <Table label="Records from internet cuts" minWidth={860} head={['Provisional number', 'What', 'Who', 'When', { label: 'Paid', right: true }, 'What became of it', { label: '', sr: 'Decide' }]} empty={list.rows.length ? undefined : <Empty>{show === 'open' ? 'Nothing needs a decision.' : 'Nothing has been entered in an internet cut yet.'}</Empty>}>
+          {list.rows.map((r) => { const money = paidOf(r).reduce((n, p) => n + p.amountPaise, 0); return (
             <tr key={r.id}><td><b className="whitespace-nowrap">{r.localNo}</b><span className="block text-xs text-muted">{r.computer.label}{r.by ? `, ${r.by}` : ''}</span></td><td>{KIND[r.kind]}</td><td>{r.patient ? <Link className="font-semibold text-brand-700 underline-offset-2 hover:underline" to={`/patients/${r.patient.id}`}>{r.patient.fullName}</Link> : r.payload.patient?.fullName ?? r.payload.customerName ?? (r.kind === 'SALE' ? 'Walk-in customer' : 'Not known yet')}</td>
               <td className="whitespace-nowrap">{fmtDate(r.capturedAt)}, {fmtTime(r.capturedAt)}</td><td className="text-right tabular-nums">{money ? rupees(money) : ''}</td>
               <td className="min-w-64">{r.status === 'HELD' || r.status === 'LOOK' ? <span className="text-amber-800">{r.message}</span> : r.status === 'DISMISSED' ? `Set aside by ${r.settledByName ?? 'somebody'}: ${r.settledNote}` : [r.appointment?.tokenNo && r.kind !== 'SALE' ? `Token ${r.appointment.tokenNo}` : '', r.kind !== 'VITALS' ? r.invoice?.invoiceNo : 'Saved', r.detail?.countedOn ? `Counted on ${fmtDate(r.detail.countedOn)}, because the day was closed` : ''].filter(Boolean).join(' · ')}</td>
               <td className="text-right">{(r.status === 'HELD' || r.status === 'LOOK') && <Button size="sm" onClick={() => setOpen(r)}>Decide<span className="sr-only"> about {r.localNo}</span></Button>}</td></tr>) })}
         </Table>)}
-      {q.data && q.data.entries.length >= 200 && <p className="mt-2 text-xs text-muted">The newest 200 are shown. An older one is found by its number, in the search at the top.</p>}
+      {list.pager}
       {open && <Decide r={open} onClose={() => setOpen(null)} onDone={done} />}
     </>
   )

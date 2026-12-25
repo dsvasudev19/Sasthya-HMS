@@ -8,6 +8,7 @@ import { staff, staffGuard, todayIst } from "../guards";
 import { registerPdf, registerRows } from "../registers";
 import { addDays, startOfToday } from "../stock";
 import { issuerOf } from "../tax";
+import { pageOf, pageParams } from "../paging";
 
 const range = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 
@@ -61,20 +62,24 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
 
   // What the stock on the shelf is worth, at cost and at selling price.
   app.get("/pharmacy/reports/stock-value", { config: { care: "commercial" }, preHandler: staffGuard("pharmacy:reports") }, async (req) => {
+    const q = z.object(pageParams).parse(req.query);
     const ids = req.access!.branchIds;
     return withTenant(db, staff(req).tid, async (tx) => {
       const rows = await tx.$queryRaw<{ id: string; name: string; strength: string | null; qty: bigint; at_cost: bigint | null; at_price: bigint; no_cost: bigint | null }[]>`
         SELECT m.id, m.name, m.strength, sum(sb.qty_on_hand) AS qty, sum(sb.qty_on_hand * COALESCE(sb.cost_paise, 0)) AS at_cost, sum(sb.qty_on_hand * m.price_paise) AS at_price, sum(sb.qty_on_hand) FILTER (WHERE sb.cost_paise IS NULL) AS no_cost
         FROM hms.stock_batches sb JOIN hms.medicines m ON m.id = sb.medicine_id
-        WHERE sb.branch_id = ANY(${ids}::uuid[]) AND sb.qty_on_hand > 0 AND sb.expiry_date > ${todayIst()}::date GROUP BY m.id, m.name, m.strength ORDER BY at_price DESC`;
+        WHERE sb.branch_id = ANY(${ids}::uuid[]) AND sb.qty_on_hand > 0 AND sb.expiry_date > ${todayIst()}::date GROUP BY m.id, m.name, m.strength ORDER BY at_price DESC, m.id`;
       const items = rows.map((r) => ({ medicineId: r.id, name: `${r.name}${r.strength ? ` ${r.strength}` : ""}`, qty: Number(r.qty), costValuePaise: Number(r.at_cost ?? 0), sellingValuePaise: Number(r.at_price), costUnknown: Number(r.no_cost ?? 0) > 0 }));
-      return { items, costValuePaise: items.reduce((a, i) => a + i.costValuePaise, 0), sellingValuePaise: items.reduce((a, i) => a + i.sellingValuePaise, 0) };
+      const values = { costValuePaise: items.reduce((a, i) => a + i.costValuePaise, 0), sellingValuePaise: items.reduce((a, i) => a + i.sellingValuePaise, 0) };
+      if (!q.page) return { items, ...values };
+      const { skip, take } = pageOf(q);
+      return { rows: items.slice(skip, skip + take), total: items.length, unknown: items.filter((i) => i.costUnknown).length, ...values };
     });
   });
 
   // The registers a drug inspector may ask for. Not a business report: it stays open whatever the plan says.
   app.get("/pharmacy/registers", { preHandler: staffGuard("pharmacy:reports") }, async (req, reply) => {
-    const q = range.extend({ schedule: z.enum(["H1", "X", "H"]).default("H1"), format: z.enum(["json", "pdf", "csv"]).default("json") }).parse(req.query);
+    const q = range.extend({ schedule: z.enum(["H1", "X", "H"]).default("H1"), format: z.enum(["json", "pdf", "csv"]).default("json"), ...pageParams }).parse(req.query);
     const today = todayIst(), from = q.from ?? `${today.slice(0, 8)}01`, to = q.to ?? today;
     const tenantId = staff(req).tid;
     const data = await withTenant(db, tenantId, async (tx) => {
@@ -85,7 +90,13 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
       if (q.format !== "json") await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "pharmacy.register", entity: "register", entityId: q.schedule, meta: { from, to, rows: rows.length } } });
       return { rows, unclassified, seller: (await issuerOf(tx, tenantId, req.access!.branchId)).seller };
     });
-    if (q.format === "json") return { from, to, schedule: q.schedule, rows: data.rows, unclassified: data.unclassified };
+    if (q.format === "json") {
+      const head = { from, to, schedule: q.schedule, unclassified: data.unclassified };
+      if (!q.page) return { ...head, rows: data.rows };
+      // A page of the screen only: the PDF and the spreadsheet always hold every line.
+      const { skip, take } = pageOf(q);
+      return { ...head, rows: data.rows.slice(skip, skip + take), total: data.rows.length };
+    }
     const name = `schedule-${q.schedule.toLowerCase()}-register-${from}-to-${to}`;
     if (q.format === "csv") {
       const csv = toCsv(["Date", "Branch", "Bill", "Patient", "Patient address", "Prescriber", "Prescriber address", "Prescriber reg. no.", "Medicine", "Maker", "Batch", "Expiry", "Quantity", "Returned later"],
@@ -98,15 +109,21 @@ export default async function pharmacyReportRoutes(app: FastifyInstance, { db }:
 
   // Batches that expire soon, with the value that would be lost.
   app.get("/pharmacy/reports/expiry", { preHandler: staffGuard("pharmacy:reports") }, async (req) => {
-    const { days } = z.object({ days: z.coerce.number().int().min(1).max(365).default(90) }).parse(req.query);
+    const q = z.object({ days: z.coerce.number().int().min(1).max(365).default(90), ...pageParams }).parse(req.query), { days } = q;
     return withTenant(db, staff(req).tid, async (tx) => {
       const today = startOfToday();
+      const where = { branchId: { in: req.access!.branchIds }, qtyOnHand: { gt: 0 }, expiryDate: { lte: addDays(today, days) } };
       const batches = await tx.stockBatch.findMany({
-        where: { branchId: { in: req.access!.branchIds }, qtyOnHand: { gt: 0 }, expiryDate: { lte: addDays(today, days) } },
+        where,
         include: { medicine: { select: { name: true, strength: true } }, branch: { select: { code: true } } },
-        orderBy: { expiryDate: "asc" },
+        orderBy: [{ expiryDate: "asc" }, { id: "asc" }],
+        ...(q.page ? pageOf(q) : {}),
       });
-      return batches.map((b) => ({ id: b.id, medicine: `${b.medicine.name}${b.medicine.strength ? ` ${b.medicine.strength}` : ""}`, branch: b.branch.code, batchNo: b.batchNo, expiryDate: b.expiryDate, qtyOnHand: b.qtyOnHand, expired: b.expiryDate <= today, atRiskPaise: b.qtyOnHand * (b.costPaise ?? 0) }));
+      const rows = batches.map((b) => ({ id: b.id, medicine: `${b.medicine.name}${b.medicine.strength ? ` ${b.medicine.strength}` : ""}`, branch: b.branch.code, batchNo: b.batchNo, expiryDate: b.expiryDate, qtyOnHand: b.qtyOnHand, expired: b.expiryDate <= today, atRiskPaise: b.qtyOnHand * (b.costPaise ?? 0) }));
+      if (!q.page) return rows;
+      const cost = await tx.stockBatch.findMany({ where, select: { qtyOnHand: true, costPaise: true, expiryDate: true } });
+      const sum = (l: typeof cost) => l.reduce((n, b) => n + b.qtyOnHand * (b.costPaise ?? 0), 0);
+      return { rows, total: cost.length, atRiskPaise: sum(cost), expiredPaise: sum(cost.filter((b) => b.expiryDate <= today)) };
     });
   });
 }

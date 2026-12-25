@@ -102,12 +102,17 @@ export async function checkCompanyCash(tx: TenantTx, o: { tenantId: string; acco
 
 export const chargeDue = (c: { sharePaise: number; receivedPaise: number; writtenOffPaise: number }) => c.sharePaise - c.receivedPaise - c.writtenOffPaise;
 
+/** The open bills of these Indian calendar days that are on no statement yet, oldest first: what a statement made now would hold. */
+export async function statementCharges(tx: TenantTx, o: { accountId: string; branchId: string; from: Date; to: Date }) {
+  const from = new Date(o.from.getTime() - 5.5 * 3600_000), until = new Date(o.to.getTime() + 18.5 * 3600_000);
+  return (await tx.companyCharge.findMany({ where: { accountId: o.accountId, branchId: o.branchId, status: "OPEN", statementLines: { none: { live: true } }, invoice: { createdAt: { gte: from, lt: until }, status: { notIn: ["VOID", "REFUNDED"] } } }, include: { invoice: { select: { createdAt: true } } } }))
+    .filter((c) => chargeDue(c) > 0).sort((x, y) => x.invoice.createdAt.getTime() - y.invoice.createdAt.getTime());
+}
+
 /** One statement for a period: every open share on bills of those days in this branch that is not on a statement already. */
 export async function issueStatement(tx: TenantTx, o: { tenantId: string; branchId: string; accountId: string; from: Date; to: Date; by: string }) {
   const a = await lockAccount(tx, o.accountId);
-  const from = new Date(o.from.getTime() - 5.5 * 3600_000), until = new Date(o.to.getTime() + 18.5 * 3600_000); // Indian calendar days
-  const charges = (await tx.companyCharge.findMany({ where: { accountId: a.id, branchId: o.branchId, status: "OPEN", statementLines: { none: { live: true } }, invoice: { createdAt: { gte: from, lt: until }, status: { notIn: ["VOID", "REFUNDED"] } } }, include: { invoice: { select: { createdAt: true } } } }))
-    .filter((c) => chargeDue(c) > 0).sort((x, y) => x.invoice.createdAt.getTime() - y.invoice.createdAt.getTime());
+  const charges = await statementCharges(tx, { ...o, accountId: a.id });
   if (charges.length === 0) throw httpError(409, "There are no bills in these days that are not already on a statement");
   const s = await tx.companyStatement.create({ data: {
     tenantId: o.tenantId, branchId: o.branchId, accountId: a.id, statementNo: await paperNumber(tx, o.tenantId, "CST"), fromDate: o.from, toDate: o.to, dueOn: new Date(today().getTime() + a.payer.creditDays * 86_400_000),

@@ -10,7 +10,7 @@ import { Load, MoneyInput, Pill, Problem, toPaise } from '../../components/State
 import { Button, Fact, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
-import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Job, type Part } from './equipment'
+import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Job, type Part } from './shared'
 import { NumberInput, PILL, span, useSend, when } from './parts'
 
 interface Full extends Job {

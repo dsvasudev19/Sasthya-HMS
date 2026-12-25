@@ -16,6 +16,7 @@ import { Empty, Load, Pill, Problem, Tabs } from '../components/States'
 import Choice from '../components/Choice'
 import { Button, Field, inputCls, Modal, PageHeader, RowMenu, toast, Toolbar } from '../components/ui'
 import { api } from '../lib/api'
+import { usePaged } from '../lib/paged'
 import type { PatientRow } from '../lib/types'
 
 interface Task { id: string; title: string; details: string | null; status: 'OPEN' | 'DONE' | 'CANCELLED'; priority: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT'; dueAt: string | null; overdue: boolean; assignedTo: string | null; assigneeName: string | null; creatorName: string | null; patient: { id: string; fullName: string; patientNo: string } | null; completedAt: string | null }
@@ -66,11 +67,10 @@ export default function Tasks() {
   const [scope, setScope] = useState<'mine' | 'created' | 'all'>('mine')
   const [status, setStatus] = useState<'OPEN' | 'DONE'>('OPEN')
   const [creating, setCreating] = useState<null | object>(null)
-  const q = useQuery({ queryKey: ['tasks', scope, status], queryFn: () => api<Task[]>(`/tasks?scope=${scope}&status=${status}`), refetchInterval: 60_000 })
+  const list = usePaged<Task, { overdue: number }>(['tasks', scope, status], '/tasks', { scope, status }, { refetchInterval: 60_000 })
   const sugg = useQuery({ queryKey: ['task-suggestions'], queryFn: () => api<Suggestion[]>('/tasks/suggestions'), enabled: manager })
   const refresh = () => { for (const k of ['tasks', 'task-suggestions', 'overview', 'inbox']) void qc.invalidateQueries({ queryKey: [k] }) }
   const patch = useMutation({ mutationFn: (v: { id: string; status: Task['status'] }) => api(`/tasks/${v.id}`, { method: 'PATCH', body: JSON.stringify({ status: v.status }) }), onSuccess: (_, v) => { refresh(); toast(v.status === 'DONE' ? 'Task done' : v.status === 'OPEN' ? 'Task opened again' : 'Task cancelled') }, onError: (e: Error) => toast(e.message, 'bad') })
-  const open = q.data?.filter((t) => t.status === 'OPEN') ?? [], late = open.filter((t) => t.overdue).length
   return (
     <div className="pb-6">
       <PageHeader title="Tasks" sub="Follow-ups and errands, for you and your team."><Button onClick={() => setCreating({})}><Plus size={16} /> New task</Button></PageHeader>
@@ -79,8 +79,8 @@ export default function Tasks() {
       <div className={clsx('grid gap-5', manager && 'xl:grid-cols-[minmax(0,1fr)_360px]')}>
         <div className="min-w-0">
           <Tabs value={scope} onChange={setScope} tabs={[{ key: 'mine' as const, label: 'For me' }, { key: 'created' as const, label: 'Added by me' }, ...(manager ? [{ key: 'all' as const, label: 'Everyone' }] : [])]} />
-          <div className="mt-4"><Toolbar><p className="mr-auto text-sm text-muted">{status === 'OPEN' && q.data ? `${open.length} open${late ? `, ${late} overdue` : ''}` : ''}</p><Choice label="Which tasks" value={status} onChange={(v) => v && setStatus(v)} options={[{ value: 'OPEN', label: 'Open' }, { value: 'DONE', label: 'Done' }]} /></Toolbar></div>
-          <Load q={q} what="The tasks">{(tasks) => tasks.length === 0 ? <div className="rounded-2xl ring-1 ring-line"><Empty>{status === 'OPEN' ? 'No open tasks.' : 'No finished tasks yet.'}</Empty></div> : (
+          <div className="mt-4"><Toolbar><p className="mr-auto text-sm text-muted">{status === 'OPEN' && list.data ? `${list.total} open${list.data.overdue ? `, ${list.data.overdue} overdue` : ''}` : ''}</p><Choice label="Which tasks" value={status} onChange={(v) => v && setStatus(v)} options={[{ value: 'OPEN', label: 'Open' }, { value: 'DONE', label: 'Done' }]} /></Toolbar></div>
+          <Load q={list} what="The tasks">{({ rows: tasks }) => tasks.length === 0 ? <div className="rounded-2xl ring-1 ring-line"><Empty>{status === 'OPEN' ? 'No open tasks.' : 'No finished tasks yet.'}</Empty></div> : (
             <ul className="divide-y divide-line rounded-2xl border border-line bg-white shadow-sm">{tasks.map((t) => (
               <li key={t.id} className="flex items-start gap-2 p-3">
                 <button type="button" disabled={patch.isPending} onClick={() => patch.mutate({ id: t.id, status: t.status === 'DONE' ? 'OPEN' : 'DONE' })} className="group grid size-10 shrink-0 place-items-center rounded-lg outline-none focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`${t.status === 'DONE' ? 'Open again' : 'Mark done'}: ${t.title}`}><span className={clsx('grid size-5 place-items-center rounded-md border-2', t.status === 'DONE' ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-300 bg-white group-hover:border-brand-600')}>{t.status === 'DONE' && <Check size={13} />}</span></button>
@@ -99,6 +99,7 @@ export default function Tasks() {
               </li>
             ))}</ul>
           )}</Load>
+          {list.pager}
         </div>
         {manager && (
           <Panel title="Worth a task">

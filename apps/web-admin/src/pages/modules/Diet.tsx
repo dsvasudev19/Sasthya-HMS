@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { istDate } from '@hms/contracts'
 import clsx from 'clsx'
 import { Ban, Trash2 } from 'lucide-react'
@@ -18,7 +18,7 @@ interface Meal { key: string; label: string; time: string }
 interface DietType { id: string; code: string; name: string; description: string | null; active: boolean }
 interface Setup { types: DietType[]; meals: Meal[] }
 interface Tray { admissionId: string; ward: string; bed: string; patient: string; patientNo: string; kind: 'DIET' | 'NBM' | 'NONE'; diet: string | null; restrictions: string[]; instructions: string | null; allergies: string[]; allergyStatus: AllergyStatus; expectedEnd: string | null; serving: { status: string; note: string | null } | null }
-interface Round { date: string; meal: Meal; meals: Meal[]; trays: Tray[]; kitchen: { diet: string; trays: number; wards: Record<string, number>; special: number }[]; toCook: number; nbm: number; noOrder: number; done: number }
+interface Round { date: string; meal: Meal; meals: Meal[]; wards: string[]; trays: Tray[]; kitchen: { diet: string; trays: number; wards: Record<string, number>; special: number }[]; toCook: number; nbm: number; noOrder: number; done: number }
 const SERVED: Record<string, [string, string]> = { DELIVERED: ['Given', 'bg-emerald-100 text-emerald-800'], REFUSED: ['Refused', 'bg-amber-100 text-amber-800'], HELD: ['Not given', 'bg-slate-100 text-slate-700'] }
 const useDietSetup = () => useQuery({ queryKey: ['diet', 'setup'], queryFn: () => api<Setup>('/diet/setup'), staleTime: 60_000 })
 const clock = (t: string) => new Date(`2000-01-01T${t}:00`).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
@@ -37,12 +37,12 @@ export default function Diet() {
 function RoundTab() {
   const { can } = useAuth(), ask = useAsk(), qc = useQueryClient()
   const [f, setF] = useState({ date: istDate(), meal: '' }), [ward, setWard] = useState(''), [open, setOpen] = useState<Tray | null>(null)
-  const q = useQuery({ queryKey: ['diet', 'round', f], queryFn: () => api<Round>(`/diet/round?${new URLSearchParams(filled(f) as Record<string, string>)}`), refetchInterval: 30_000 })
+  const q = useQuery({ queryKey: ['diet', 'round', f, ward], queryFn: () => api<Round>(`/diet/round?${new URLSearchParams(filled({ ...f, ward }) as Record<string, string>)}`), placeholderData: keepPreviousData, refetchInterval: 30_000 })
   const serve = useSave<{ t: Tray; status: string; note?: string }>({ path: ({ t }) => `/diet/admissions/${t.admissionId}/servings`, body: ({ status, note }) => ({ date: q.data!.date, meal: q.data!.meal.key, status, note }), keys: ['diet'] })
   const why = (t: Tray, status: 'REFUSED' | 'HELD') => ask({ title: status === 'REFUSED' ? `${t.patient} did not eat` : `Tray not given to ${t.patient}`, yes: 'Save', input: { label: 'Why', placeholder: status === 'REFUSED' ? 'No appetite, nausea' : 'Asleep, away for a test' }, run: async (note) => { await api(`/diet/admissions/${t.admissionId}/servings`, { method: 'POST', body: JSON.stringify({ date: q.data!.date, meal: q.data!.meal.key, status, note }) }); await qc.invalidateQueries({ queryKey: ['diet'] }) } })
   return (
     <Load q={q} what="The meal round">{(r) => {
-      const wards = [...new Set(r.trays.map((t) => t.ward))], list = r.trays.filter((t) => !ward || t.ward === ward), may = can('diet:serve') && r.date <= istDate()
+      const wards = r.wards, list = r.trays, may = can('diet:serve') && r.date <= istDate()
       return (
         <div className="space-y-6">
           <Toolbar>

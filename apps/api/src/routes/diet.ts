@@ -120,11 +120,11 @@ export default async function dietRoutes(app: FastifyInstance, { db }: { db: Pri
   const roundQuery = z.object({ date: ymdSchema.default(istDate()), meal: z.string().trim().max(20).optional() });
   const pick = (meals: Meal[], key?: string): Meal => { if (key) { const m = meals.find((x) => x.key === key); if (!m) throw httpError(404, "That meal is not on the list"); return m; } const now = new Date(Date.now() + 19_800_000).toISOString().slice(11, 16); return meals.find((m) => m.time >= now) ?? meals.at(-1)!; };
   app.get("/diet/round", as("diet:serve", "diet:read"), async (req) => {
-    const q = roundQuery.parse(req.query);
+    const q = roundQuery.extend({ ward: z.string().trim().max(80).optional() }).parse(req.query);
     return run(req, async (tx) => {
       const meals = await mealsOf(tx, staff(req).tid), meal = pick(meals, q.meal), list = await trays(tx, req, q.date, meal), counts = new Map<string, { diet: string; trays: number; wards: Record<string, number>; special: number }>();
       for (const t of list.filter((x) => x.kind === "DIET")) { const c = counts.get(t.diet!) ?? { diet: t.diet!, trays: 0, wards: {}, special: 0 }; c.trays++; c.wards[t.ward] = (c.wards[t.ward] ?? 0) + 1; if (t.restrictions.length || t.allergies.length || t.instructions) c.special++; counts.set(t.diet!, c); }
-      return { date: q.date, meal, meals, trays: list, kitchen: [...counts.values()].sort((a, b) => b.trays - a.trays), toCook: list.filter((t) => t.kind === "DIET").length, nbm: list.filter((t) => t.kind === "NBM").length, noOrder: list.filter((t) => t.kind === "NONE").length, done: list.filter((t) => t.serving).length };
+      return { date: q.date, meal, meals, wards: [...new Set(list.map((t) => t.ward))], trays: q.ward ? list.filter((t) => t.ward === q.ward) : list, kitchen: [...counts.values()].sort((a, b) => b.trays - a.trays), toCook: list.filter((t) => t.kind === "DIET").length, nbm: list.filter((t) => t.kind === "NBM").length, noOrder: list.filter((t) => t.kind === "NONE").length, done: list.filter((t) => t.serving).length };
     });
   });
   app.post("/diet/admissions/:id/servings", { ...as("diet:serve"), config: { care: "always" } }, async (req, reply) => {

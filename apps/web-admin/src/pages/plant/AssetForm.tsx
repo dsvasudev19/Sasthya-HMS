@@ -5,7 +5,7 @@ import Select from '../../components/Select'
 import { MoneyInput, Problem, toPaise } from '../../components/States'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
-import type { Asset, Overview } from './equipment'
+import type { Asset, Overview } from './shared'
 import { useSend } from './parts'
 
 const TEXT = ['make', 'model', 'serialNo', 'udi', 'licenceNo', 'department', 'location', 'supplier', 'supplierPhone', 'purchasedOn', 'installedOn', 'warrantyUntil', 'contractWith', 'contractPhone', 'contractFrom', 'contractUntil', 'notes'] as const

@@ -7,6 +7,7 @@ import Select from '../../components/Select'
 import { Button, Field, inputCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, fmtTime } from '../../lib/format'
+import { usePaged } from '../../lib/paged'
 import { check, look, prepare, supported, useOffline } from '../../offline/engine'
 import { printHtml, testPaper } from '../../offline/papers'
 
@@ -16,7 +17,7 @@ const at = (iso: string | null) => (iso ? `${fmtDate(iso)}, ${fmtTime(iso)}` : '
 /** Whether the hospital uses it at all, this computer, and every computer that is kept ready. */
 export default function InternetCuts() {
   const qc = useQueryClient(), { branch } = useAuth(), o = useOffline()
-  const settings = useQuery({ queryKey: ['offline-settings'], queryFn: () => api<{ on: boolean; hours: number }>('/offline/settings') }), list = useQuery({ queryKey: ['offline-computers', branch?.id], queryFn: () => api<Row[]>('/offline/computers') })
+  const settings = useQuery({ queryKey: ['offline-settings'], queryFn: () => api<{ on: boolean; hours: number }>('/offline/settings') }), list = usePaged<Row>(['offline-computers', branch?.id], '/offline/computers')
   const save = useMutation({ mutationFn: (s: { on: boolean; hours: number }) => api('/offline/settings', { method: 'PUT', body: JSON.stringify(s) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['offline-settings'] }); toast('Saved') } })
   const [label, setLabel] = useState(''), [ending, setEnding] = useState<Row | null>(null), [off, setOff] = useState(false)
   const add = useMutation({ mutationFn: () => prepare(label.trim()), onSuccess: () => { setLabel(''); void qc.invalidateQueries({ queryKey: ['offline-computers'] }); toast('This computer is kept ready') } })
@@ -43,10 +44,11 @@ export default function InternetCuts() {
 
       <section className="space-y-3"><h2 className="font-semibold">Computers kept ready</h2>
         {!list.data ? <Load q={list} what="The list of computers" /> : (
-          <Table label="Computers kept ready" minWidth={820} head={['Computer', 'Branch', 'People with lists', 'Last contact', { label: 'Waiting there', right: true }, { label: '', sr: 'Take off the list' }]} empty={list.data.length ? undefined : <Empty>No computer is kept ready yet. Open this page on the computer itself to add it.</Empty>}>
-            {list.data.map((c) => <tr key={c.id} className={c.endedAt ? 'text-muted' : ''}><td><b>{c.label}</b><span className="block text-xs text-muted">OFF-{c.code} · added by {c.by ?? 'somebody'} on {fmtDate(c.createdAt)}</span></td><td>{c.branch.name}</td><td>{c.people.map((p) => p.name).filter(Boolean).join(', ') || 'Nobody yet'}</td><td>{at(c.lastContactAt)}</td><td className="text-right tabular-nums">{c.waiting}</td>
+          <Table label="Computers kept ready" minWidth={820} head={['Computer', 'Branch', 'People with lists', 'Last contact', { label: 'Waiting there', right: true }, { label: '', sr: 'Take off the list' }]} empty={list.data.total ? undefined : <Empty>No computer is kept ready yet. Open this page on the computer itself to add it.</Empty>}>
+            {list.data.rows.map((c) => <tr key={c.id} className={c.endedAt ? 'text-muted' : ''}><td><b>{c.label}</b><span className="block text-xs text-muted">OFF-{c.code} · added by {c.by ?? 'somebody'} on {fmtDate(c.createdAt)}</span></td><td>{c.branch.name}</td><td>{c.people.map((p) => p.name).filter(Boolean).join(', ') || 'Nobody yet'}</td><td>{at(c.lastContactAt)}</td><td className="text-right tabular-nums">{c.waiting}</td>
               <td className="text-right">{c.endedAt ? `Off the list since ${fmtDate(c.endedAt)}` : <Button size="sm" variant="ghost" className="!text-red-600" onClick={() => setEnding(c)}>Take off the list<span className="sr-only">: {c.label}</span></Button>}</td></tr>)}
           </Table>)}
+        {list.pager}
       </section>
       {ending && <ConfirmModal title={`Take ${ending.label} off the list?`} action="Take off the list" danger onClose={() => setEnding(null)} onConfirm={async () => { await api(`/offline/computers/${ending.id}`, { method: 'DELETE' }); await qc.invalidateQueries({ queryKey: ['offline-computers'] }); await check(); await look() }}><p>It gets nothing more, and removes what it holds the next time it has a connection. A computer that was stolen removes the lists by itself after {s.hours} hours, and they open only with a PIN.</p><p>Records that were entered there and not sent yet still arrive, for somebody to decide.</p></ConfirmModal>}
       {off && <ConfirmModal title="Switch it off for the whole hospital?" action="Switch off" danger onClose={() => setOff(false)} onConfirm={async () => { await save.mutateAsync({ ...s, on: false }) }}><p>Every computer removes its stored lists at its next contact. Records that still wait there are sent when the person who entered them is signed in.</p></ConfirmModal>}

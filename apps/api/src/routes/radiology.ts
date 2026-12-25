@@ -2,6 +2,8 @@ import { headOf } from "../tax";
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageInGroups } from "../pageGroups";
+import { pageParams } from "../paging";
 import { hashToken, newRefreshToken } from "@hms/auth";
 import {
   formFInput, IONISING, imagingAmendInput, imagingCancelInput, imagingOrderInput, imagingPerformInput, imagingReleaseInput, imagingReportInput, imagingRoomInput, imagingRoomPatch, imagingSettingsPatch, imagingSlotInput,
@@ -173,13 +175,17 @@ export default async function radiologyRoutes(app: FastifyInstance, { db, secret
   const view = async (tx: TenantTx, req: FastifyRequest, id: string) => visible(req, await tx.imagingOrder.findUniqueOrThrow({ where: { id }, include: orderInclude }));
 
   app.get("/radiology/orders", { preHandler: staffGuard("radiology:read") }, async (req) => {
-    const q = z.object({ status: z.enum(["ORDERED", "SCHEDULED", "ARRIVED", "PERFORMED", "REPORTED", "RELEASED", "CANCELLED"]).optional(), modality: z.string().max(4).optional(), patientId: z.string().uuid().optional(), q: z.string().trim().max(60).optional() }).parse(req.query);
+    const q = z.object({ status: z.enum(["ORDERED", "SCHEDULED", "ARRIVED", "PERFORMED", "REPORTED", "RELEASED", "CANCELLED"]).optional(), modality: z.string().max(4).optional(), patientId: z.string().uuid().optional(), q: z.string().trim().max(60).optional(), ...pageParams }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const rows = await tx.imagingOrder.findMany({
-        where: { ...inScope(req), ...(q.status ? { status: q.status } : q.patientId ? {} : { OR: [{ status: { not: "CANCELLED" } }, { createdAt: { gte: new Date(Date.now() - 2 * DAY) } }] }), ...(q.modality ? { modality: q.modality } : {}), ...(q.patientId ? { patientId: q.patientId } : {}),
-          ...(q.q ? { AND: [{ OR: [{ accessionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] }] } : {}) },
-        include: orderInclude, orderBy: { createdAt: "desc" }, take: 150,
-      });
+      const where: Prisma.ImagingOrderWhereInput = { ...inScope(req), ...(q.status ? { status: q.status } : q.patientId ? {} : { OR: [{ status: { not: "CANCELLED" } }, { createdAt: { gte: new Date(Date.now() - 2 * DAY) } }] }), ...(q.modality ? { modality: q.modality } : {}), ...(q.patientId ? { patientId: q.patientId } : {}),
+        ...(q.q ? { AND: [{ OR: [{ accessionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] }] } : {}) };
+      if (q.page) {
+        // The same order as below, over every row: what is still to be done by urgency, then what is finished.
+        const done = ["RELEASED", "CANCELLED"], groups: Prisma.ImagingOrderWhereInput[] = [...["STAT", "URGENT", "ROUTINE"].map((urgency) => ({ urgency, status: { notIn: done } })), { status: { in: done } }];
+        const paged = await pageInGroups(groups, q, (g) => tx.imagingOrder.count({ where: { AND: [where, g] } }), (g, skip, take) => tx.imagingOrder.findMany({ where: { AND: [where, g] }, include: orderInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take }));
+        return { rows: paged.rows.map((o) => visible(req, o)), total: paged.total };
+      }
+      const rows = await tx.imagingOrder.findMany({ where, include: orderInclude, orderBy: { createdAt: "desc" }, take: 150 });
       // The most urgent of what is still to be done first.
       const rank = (o: Row) => (["RELEASED", "CANCELLED"].includes(o.status) ? 9 : ["STAT", "URGENT", "ROUTINE"].indexOf(o.urgency));
       return rows.sort((a, b) => rank(a) - rank(b) || b.createdAt.getTime() - a.createdAt.getTime()).map((o) => visible(req, o));

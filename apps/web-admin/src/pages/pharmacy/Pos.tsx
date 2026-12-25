@@ -21,6 +21,7 @@ import { api, ApiError, printPdf } from '../../lib/api'
 import { useScanner } from '../../lib/scan'
 import { fmtDate, rupees } from '../../lib/format'
 import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { alertsIn } from '../../lib/safety'
 import { RATE_ISSUES, scheduleBadge } from '../../lib/tax'
 import type { Medicine, PatientRow, PendingRx } from '../../lib/types'
@@ -125,7 +126,10 @@ export default function Pos() {
   const [rxOlder, setRxOlder] = useState<{ rows: PendingRx[]; more: boolean; error?: Error }>({ rows: [], more: true })
   const waitingRx = [...new Map([...(rxs.data ?? []), ...rxOlder.rows].map((r) => [r.id, r])).values()]
   const moreRx = () => api<PendingRx[]>(`/pharmacy/prescriptions?before=${encodeURIComponent(waitingRx.at(-1)!.completedAt)}`).then((l) => setRxOlder((o) => ({ rows: [...o.rows, ...l], more: l.length === RX_PAGE })), (error: Error) => setRxOlder((o) => ({ ...o, error })))
-  const rxShown = waitingRx.filter((r) => `${r.patient.fullName} ${r.patient.patientNo}`.toLowerCase().includes(rxQ.trim().toLowerCase()))
+  // A search asks the server, so that a prescription further back than those loaded is found too.
+  const rxAsked = useDebounced(rxQ.trim())
+  const rxFound = useQuery({ queryKey: ['pharmacy-rx', 'find', rxAsked], queryFn: () => api<PendingRx[]>(`/pharmacy/prescriptions?q=${encodeURIComponent(rxAsked.slice(0, 60))}`), enabled: !!rxAsked, placeholderData: (d) => d })
+  const rxShown = rxAsked ? rxFound.data ?? [] : waitingRx
 
   const status = useGoodsTax().data?.gstStatus, registered = status === undefined || status === 'REGISTERED'
 
@@ -381,8 +385,8 @@ export default function Pos() {
                 </div>
               ))}
               {rxs.data?.length === 0 && <p className="py-16 text-center text-sm text-muted">No prescriptions are waiting.</p>}
-              {!!rxs.data?.length && rxShown.length === 0 && <p className="py-16 text-center text-sm text-muted">No waiting prescription for “{rxQ.trim()}”.</p>}
-              {rxs.data?.length === RX_PAGE && rxOlder.more && <div className="text-center"><Button variant="ghost" onClick={() => void moreRx()}>Show older</Button></div>}
+              {!!rxAsked && !!rxFound.data && rxShown.length === 0 && <p className="py-16 text-center text-sm text-muted">No waiting prescription for “{rxAsked}”.</p>}
+              {!rxAsked && rxs.data?.length === RX_PAGE && rxOlder.more && <div className="text-center"><Button variant="ghost" onClick={() => void moreRx()}>Show older</Button></div>}
               <Problem error={rxOlder.error} />
             </div>
           )}
@@ -524,15 +528,17 @@ interface SaleRow { id: string; createdAt: string; invoice: { id: string; invoic
 /** Today's bills for reprinting or looking up, searchable by bill number, name or phone. */
 function RecentSales({ onClose, onOpen }: { onClose: () => void; onOpen: (saleId: string) => void }) {
   const [q, setQ] = useState('')
-  const sales = useQuery({ queryKey: ['pos-sales', q], queryFn: () => api<SaleRow[]>(`/pos/sales${q ? `?q=${encodeURIComponent(q)}` : ''}`) })
+  const asked = useDebounced(q.trim())
+  const sales = usePaged<SaleRow>(['pos-sales'], '/pos/sales', { q: asked }, { size: 10 })
   return (
     <Modal title="Recent sales" onClose={onClose} size="lg">
       <input autoFocus className={inputCls} placeholder="Bill number, name or phone (blank shows today)" value={q} onChange={(e) => setQ(e.target.value)} />
       <ul className="mt-3 max-h-96 divide-y divide-line overflow-y-auto">
         <Load q={sales} what="The sales" />
-        {sales.data?.map((s) => <li key={s.id}><button className="flex w-full items-center gap-3 px-2 py-3 text-left text-sm hover:bg-brand-50" onClick={() => s.invoice && onOpen(s.id)}><span className="min-w-0 flex-1"><b>{s.invoice?.invoiceNo}</b><span className="block truncate text-xs text-muted">{s.invoice?.patient?.fullName ?? s.invoice?.customerName ?? 'Walk-in'} · {new Date(s.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span></span><span className="text-right"><b>{rupees(s.invoice?.totalPaise ?? 0)}</b>{s.invoice?.status === 'VOID' && <span className="block text-xs text-red-700">Void</span>}</span></button></li>)}
-        {sales.data?.length === 0 && <li className="py-8 text-center text-sm text-muted">No sales found.</li>}
+        {sales.rows?.map((s) => <li key={s.id}><button className="flex w-full items-center gap-3 px-2 py-3 text-left text-sm hover:bg-brand-50" onClick={() => s.invoice && onOpen(s.id)}><span className="min-w-0 flex-1"><b>{s.invoice?.invoiceNo}</b><span className="block truncate text-xs text-muted">{s.invoice?.patient?.fullName ?? s.invoice?.customerName ?? 'Walk-in'} · {new Date(s.createdAt).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</span></span><span className="text-right"><b>{rupees(s.invoice?.totalPaise ?? 0)}</b>{s.invoice?.status === 'VOID' && <span className="block text-xs text-red-700">Void</span>}</span></button></li>)}
+        {sales.rows?.length === 0 && <li className="py-8 text-center text-sm text-muted">No sales found.</li>}
       </ul>
+      {sales.pager}
     </Modal>
   )
 }

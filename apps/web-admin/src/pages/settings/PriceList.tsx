@@ -10,6 +10,7 @@ import { Empty, Load, Loading, LoadError, MoneyInput, Notice, Problem, toPaise }
 import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { rupees } from '../../lib/format'
 import { taxText, treatmentInput, treatmentOf, treatmentOptions, type Treatment } from '../../lib/tax'
 import type { FeeItem, TaxSetup } from '../../lib/types'
@@ -82,7 +83,9 @@ export default function PriceList() {
   const edits = can('billing:close')
   const [open, setOpen] = useState<Item | 'new' | null>(null)
   const [off, setOff] = useState(false)
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['price-list'], queryFn: () => api<{ items: Item[] }>('/price-list') })
+  const find = useDebounced(q).trim()
+  const list = usePaged<Item, { off: number; unpriced: number; all: number }>(['price-list'], '/price-list', { q: find, off })
+  const { data, isLoading, error, refetch } = list
   const setup = useQuery({ queryKey: ['tax-setup'], queryFn: () => api<TaxSetup>('/billing/tax-setup') })
   const fresh = () => { for (const k of ['price-list', 'charge-items', 'fee-items', 'tax-setup']) void qc.invalidateQueries({ queryKey: [k] }) }
   const toggle = useMutation({ mutationFn: (i: Item) => api(`/price-list/${i.id}`, { method: 'PATCH', body: JSON.stringify({ active: !i.active }) }), onSuccess: (_, i) => { toast(i.active ? `${i.name} switched off` : `${i.name} can be charged again`); fresh() } })
@@ -91,8 +94,7 @@ export default function PriceList() {
   if (error || !data) return <LoadError error={error} retry={() => void refetch()} what="The price list" />
   if (!setup.data) return <LoadError error={setup.error} retry={() => void setup.refetch()} what="The GST rates" />
   const s = setup.data
-  const find = q.trim().toLowerCase(), items = data.items.filter((i) => (off || i.active) && (!find || `${i.name} ${i.sacCode ?? ''}`.toLowerCase().includes(find))), hidden = data.items.length - data.items.filter((i) => i.active).length
-  const unpriced = data.items.filter((i) => i.active && i.pricePaise === 0 && !i.required).length
+  const { rows: items, off: hidden, unpriced } = data
   return (
     <div className="max-w-5xl space-y-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -107,7 +109,7 @@ export default function PriceList() {
           {hidden > 0 && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={off} onChange={(e) => setOff(e.target.checked)} /> Show what is switched off ({hidden})</label>}
         </Toolbar>
         <Problem error={toggle.error} />
-        {items.length === 0 ? <Empty>{find ? `Nothing on the price list matches “${q.trim()}”.` : 'The price list is empty. Add what you charge for most often.'}</Empty> : (
+        {items.length === 0 ? <Empty>{find ? `Nothing on the price list matches “${find}”.` : data.all ? 'Everything on the list is switched off.' : 'The price list is empty. Add what you charge for most often.'}</Empty> : (
           <Table label="Price list" minWidth={640} dense head={['Item', { label: 'Price', right: true }, 'GST', 'Service code', ...(edits ? [{ label: '', sr: 'Actions' }] : [])]}>
             {options.map(({ value, label }) => { const rows = items.filter((i) => i.category === value); return rows.length > 0 && (
               <Fragment key={value}>
@@ -125,6 +127,7 @@ export default function PriceList() {
             ) })}
           </Table>
         )}
+        {list.pager}
       </div>
       {s.roomRent && <p className="rounded-xl bg-surface px-4 py-3 text-xs text-muted ring-1 ring-line">Room rent is worked out by itself on the final bill: {s.roomRent.ratePercent}% GST when a room costs more than {rupees(s.roomRent.thresholdPaise)} a day, except intensive care. Set the type of each ward under Inpatients. Source: {s.roomRent.source}</p>}
       <VideoVisits />

@@ -8,7 +8,7 @@ import { Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, Table, toast } from '../../components/ui'
 import { rupees } from '../../lib/format'
 import { localInput } from '../ipd/care'
-import { post, refreshStay, when, type Stay } from './icu'
+import { post, refreshStay, when, type Stay } from './shared'
 import TimeField, { timeBody } from './TimeField'
 
 /** Breathing support, and everything that goes into the patient, with the days it has been there. */

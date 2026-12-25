@@ -6,7 +6,7 @@ import { Load, Problem } from '../../components/States'
 import { Button, Field, inputCls, Table, numCls, toast } from '../../components/ui'
 import { api } from '../../lib/api'
 import { localInput } from '../ipd/care'
-import { post, refreshStay, when, type Part, type Score, type Stay } from './icu'
+import { post, refreshStay, when, type Part, type Score, type Stay } from './shared'
 
 const name = (k: string) => SYSTEMS.find((s) => s.key === k)?.label ?? k
 function Parts({ parts, extra }: { parts: Part[]; extra?: (p: Part) => React.ReactNode }) {

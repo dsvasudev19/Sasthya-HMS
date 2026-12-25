@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Select from '../../components/Select'
 import { Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
-import { numeric, post, refreshStay, when, type Cell, type Corrected, type FluidRow } from './icu'
+import { numeric, post, refreshStay, when, type Cell, type Corrected, type FluidRow } from './shared'
 
 export type Opened = { label: string; field?: FieldDef; cells?: Cell[]; fluids?: FluidRow[] }
 interface One { id: string; text: string; at: string; writtenAt: string | null; by: string | null; device?: string | null; note?: string | null; corrected: Corrected | null; limit?: string | null; cell?: Cell }

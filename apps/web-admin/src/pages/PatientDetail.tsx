@@ -18,7 +18,7 @@ import NewInvoiceModal from '../components/NewInvoiceModal'
 import PatientRecord from '../components/PatientRecord'
 import EditPatientModal from '../components/EditPatientModal'
 import { DuplicateBanner, MergeModal } from '../components/MergePatients'
-import { Empty, LoadError, Loading, Pill, Problem, Tabs } from '../components/States'
+import { Empty, Load, LoadError, Loading, Pill, Problem, Tabs } from '../components/States'
 import ButtonLink from '../components/ButtonLink'
 import PatientPackages from '../components/PatientPackages'
 import Policies from '../components/Policies'
@@ -27,6 +27,7 @@ import { Avatar, Button, RowMenu, rowCls, Table, toast } from '../components/ui'
 import { api, printPdf } from '../lib/api'
 import { ageText, fmtDate, fmtDob, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
+import { usePaged } from '../lib/paged'
 import { GENDER } from '../lib/patient'
 import type { AppointmentRow, Coverage, InvoiceRow, PatientRow } from '../lib/types'
 
@@ -39,6 +40,9 @@ interface Detail extends PatientRow {
   invoices: Omit<InvoiceRow, 'patient'>[]
   /** Null for people whose work does not include bills. */
   outstandingPaise: number | null
+  /** How many there are in all; `appointments` and `invoices` carry only the newest. */
+  visitsTotal: number
+  billsTotal: number
   /** On top of that, what companies owe on this patient's bills. */
   companyDuePaise: number
   sees: { visits: boolean; bills: boolean }
@@ -46,6 +50,31 @@ interface Detail extends PatientRow {
   mergedInto?: { id: string; patientNo: string; fullName: string }
 }
 
+
+function Visits({ patientId }: { patientId: string }) {
+  const list = usePaged<AppointmentRow>(['patient', patientId, 'visits'], `/patients/${patientId}/visits`)
+  if (!list.rows) return <Load q={list} what="The visits" />
+  return <><AppointmentsTable rows={list.rows} dates />{list.pager}</>
+}
+
+function Bills({ patientId, onOpen }: { patientId: string; onOpen: (id: string) => void }) {
+  const list = usePaged<Omit<InvoiceRow, 'patient'>>(['patient', patientId, 'bills'], `/patients/${patientId}/bills`)
+  if (!list.rows) return <Load q={list} what="The bills" />
+  return (
+    <>
+      <Table label="Bills" minWidth={560} head={['Bill', 'Date', { label: 'Total', right: true }, { label: 'Paid', right: true }, { label: 'Due', right: true }, 'Status']} empty={list.total === 0 && <Empty>No bill has been made for this patient.</Empty>}>
+        {list.rows.map((i) => (
+          <tr key={i.id} className={rowCls} onClick={() => onOpen(i.id)}>
+            <td><button type="button" className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); onOpen(i.id) }}>{i.invoiceNo}</button></td><td className="text-muted">{fmtDate(i.createdAt)}</td>
+            <td className="text-right tabular-nums">{rupees(i.totalPaise)}</td><td className="text-right tabular-nums text-muted">{rupees(i.paidPaise)}</td><td className="text-right font-semibold tabular-nums">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
+            <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
+          </tr>
+        ))}
+      </Table>
+      {list.pager}
+    </>
+  )
+}
 
 export default function PatientDetail() {
   const { id } = useParams()
@@ -74,7 +103,7 @@ export default function PatientDetail() {
   )
   const age = ageText(p)
   const tabs: { key: NonNullable<typeof chosen>; label: string; count?: number }[] = [
-    ...(p.sees.visits ? [{ key: 'visits' as const, label: 'Visits', count: p.appointments.length }] : []), ...(p.sees.bills ? [{ key: 'bills' as const, label: 'Bills', count: p.invoices.length }] : []), ...(can('billing:read') ? [{ key: 'packages' as const, label: 'Packages' }] : []),
+    ...(p.sees.visits ? [{ key: 'visits' as const, label: 'Visits', count: p.visitsTotal }] : []), ...(p.sees.bills ? [{ key: 'bills' as const, label: 'Bills', count: p.billsTotal }] : []), ...(can('billing:read') ? [{ key: 'packages' as const, label: 'Packages' }] : []),
     ...(can('insurance:read') && (hasFeature('insurance') || isReadOnly('insurance')) ? [{ key: 'insurance' as const, label: 'Insurance' }] : []), ...(clinical ? [{ key: 'record' as const, label: 'Medical record' }] : []),
   ]
   const tab = tabs.some((t) => t.key === chosen) ? chosen : tabs[0]?.key
@@ -118,17 +147,7 @@ export default function PatientDetail() {
         {tabs.length > 0 && tab && <div className="mb-4"><Tabs value={tab} onChange={setTab} tabs={tabs} /></div>}
         {tab === 'record' ? (
           <PatientRecord patientId={p.id} />
-        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <AppointmentsTable rows={p.appointments} dates /> : tab === 'bills' && (
-          <Table label="Bills" minWidth={560} head={['Bill', 'Date', { label: 'Total', right: true }, { label: 'Paid', right: true }, { label: 'Due', right: true }, 'Status']} empty={p.invoices.length === 0 && <Empty>No bill has been made for this patient.</Empty>}>
-            {p.invoices.map((i) => (
-              <tr key={i.id} className={rowCls} onClick={() => setOpen(i.id)}>
-                <td><button type="button" className="rounded font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200" onClick={(e) => { e.stopPropagation(); setOpen(i.id) }}>{i.invoiceNo}</button></td><td className="text-muted">{fmtDate(i.createdAt)}</td>
-                <td className="text-right tabular-nums">{rupees(i.totalPaise)}</td><td className="text-right tabular-nums text-muted">{rupees(i.paidPaise)}</td><td className="text-right font-semibold tabular-nums">{dueOf(i) > 0 ? rupees(dueOf(i)) : '-'}</td>
-                <td><Pill className={BILL_STATUS[i.status].cls}>{BILL_STATUS[i.status].label}</Pill></td>
-              </tr>
-            ))}
-          </Table>
-        )}
+        ) : tab === 'packages' ? <PatientPackages patientId={p.id} /> : tab === 'insurance' ? <Policies patientId={p.id} /> : tab === 'visits' ? <Visits patientId={p.id} /> : tab === 'bills' && <Bills patientId={p.id} onOpen={setOpen} />}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         {can('cards:read') && <div className="rounded-2xl border border-line bg-white p-5 shadow-sm">

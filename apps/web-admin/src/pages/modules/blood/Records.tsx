@@ -7,6 +7,7 @@ import Select from '../../../components/Select'
 import { Empty, Load, Notice, Pill, Problem } from '../../../components/States'
 import { Button, Fact, Field, inputCls, Modal, rowCls, Table, Toolbar } from '../../../components/ui'
 import { api, downloadFile } from '../../../lib/api'
+import { usePaged } from '../../../lib/paged'
 import { rupees } from '../../../lib/format'
 import { filled, fmtDate, fmtWhen, FormModal, opts, useSave, Choose } from '../kit'
 import { Group, useSetup, type Setup } from './shared'
@@ -17,15 +18,16 @@ const SIGN: Record<string, string> = { temperatureC: 'Temp', pulse: 'Pulse', sys
 const signs = (v: Record<string, number>) => Object.entries(v).map(([k, n]) => `${SIGN[k] ?? k} ${n}`).join(', ') || 'Not taken'
 export function Reactions() {
   const setup = useSetup(), lists = setup.data?.lists, [open, setOpen] = useState<Reaction | null>(null)
-  const q = useQuery({ queryKey: ['blood', 'reactions'], queryFn: () => api<Reaction[]>('/blood/reactions') })
+  const q = usePaged<Reaction>(['blood', 'reactions'], '/blood/reactions')
   const words = Object.assign({}, ...Object.values(lists?.symptoms ?? {})) as Record<string, string>, noticed = (r: Reaction) => [...r.symptoms.map((s) => words[s] ?? s), r.otherSymptom].filter(Boolean).join(', ')
   return (
     <>
-      <Load q={q} what="The reactions">{(rows) => (
+      <Load q={q} what="The reactions">{({ rows }) => (
         <Table label="Transfusion reactions" minWidth={740} head={['Patient', 'Bag', 'Began', 'Noticed', 'State']} empty={!rows.length && <Empty>No reaction has been reported.</Empty>}>
           {rows.map((r) => <tr key={r.id} className={rowCls} onClick={() => setOpen(r)}><td><button className="font-semibold text-brand-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpen(r) }}>{r.patient.fullName}</button><span className="block text-xs text-muted">{r.patient.patientNo}</span></td><td>{r.issue.unit.unitNo} <Group abo={r.issue.unit.abo} rh={r.issue.unit.rh} /><span className="block text-xs text-muted">{lists?.components[r.issue.component]}</span></td><td className="whitespace-nowrap">{fmtWhen(r.onsetAt)}</td><td className="max-w-72">{noticed(r)}</td><td>{r.reviewedAt ? <><Pill className="bg-emerald-100 text-emerald-800">Reviewed</Pill><span className="mt-1 block text-xs text-muted">{lists?.nature[r.nature!]}</span></> : <Pill className="bg-amber-100 text-amber-800">To review</Pill>}</td></tr>)}
         </Table>
       )}</Load>
+      {q.pager}
       {open && lists && <Review r={open} noticed={noticed(open)} lists={lists} onClose={() => setOpen(null)} />}
     </>
   )
@@ -59,7 +61,7 @@ export function Registers() {
   const { can } = useAuth(), setup = useSetup(), names = Object.fromEntries(Object.entries(setup.data?.lists.registers ?? {}).filter(([k]) => k !== 'master' || can('blood:results')))
   const [f, setF] = useState({ name: 'issues', from: `${istDate().slice(0, 7)}-01`, to: istDate() }), [bad, setBad] = useState<Error | null>(null), [busy, setBusy] = useState(false)
   const url = `/blood/registers/${f.name}?from=${f.from}&to=${f.to}`
-  const q = useQuery({ queryKey: ['blood', 'register', f], queryFn: () => api<{ header: string[]; rows: (string | number | null)[][] }>(url), enabled: !!f.from && !!f.to })
+  const q = usePaged<(string | number | null)[], { header: string[] }>(['blood', 'register', f.name], `/blood/registers/${f.name}`, { from: f.from, to: f.to }, { enabled: !!f.from && !!f.to })
   return (
     <div>
       <Toolbar>
@@ -70,6 +72,7 @@ export function Registers() {
       </Toolbar>
       <Problem error={bad} />
       <Load q={q} what="This register">{(t) => <Table label={names[f.name] ?? 'Register'} dense minWidth={t.header.length * 120} head={t.header} empty={!t.rows.length && <Empty>Nothing in these days.</Empty>}>{t.rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} className="whitespace-nowrap">{c ?? ''}</td>)}</tr>)}</Table>}</Load>
+      {q.pager}
     </div>
   )
 }

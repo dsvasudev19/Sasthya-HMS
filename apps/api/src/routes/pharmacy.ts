@@ -9,14 +9,17 @@ import { featureGate } from "../gates";
 import { once } from "../idempotency";
 import { lockPatientMoney } from "../money";
 import { staff, staffGuard } from "../guards";
-import { addDays, allocateFefo, lowStockIds, receiveBatch, startOfToday, stockTotals } from "../stock";
+import { addDays, allocateFefo, lowStockCount, lowStockIds, receiveBatch, startOfToday, stockTotals } from "../stock";
 import { allergyViews, checkSale, IN_ORDER, prescriberReasonsOf } from "../safety";
 import { checkRate, gstRules, inpatientExempt, issuerOf, medicineLine } from "../tax";
 import { prescribedBy } from "../rule65";
 import { medicineTaxIssues, nilMedicine, ratesFor, inForce } from "@hms/billing-core";
 import { httpError, prefixOf } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
+/** The tax issues that mean a bill carries the wrong GST or none. */
+const RATE_ISSUES: string[] = ["RATE_NOT_CHOSEN", "RATE_ENDED"];
 /** Turns what was sent into the tax and schedule columns. Nothing sent, nothing changed. */
 export async function medicineTax(tx: TenantTx, i: { taxCategory?: "TAXABLE" | "NIL" | "EXEMPT" | "UNSPECIFIED"; gstPercent?: number; scheduleClass?: string; scheduleDrug?: boolean }, by: string) {
   const rate = await checkRate(tx, "GOODS_RATE", i);
@@ -30,23 +33,28 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
 
   // ── catalogue (shared by every branch; stock is per branch) ──
   app.get("/medicines", { preHandler: staffGuard("pharmacy:read") }, async (req) => {
-    const { q, all, barcode, low, ids } = z.object({ ids: z.string().max(4_000).transform((s) => s.split(",")).pipe(z.array(z.string().uuid()).max(100)).optional(), q: z.string().trim().max(60).optional(), all: z.enum(["1"]).optional(), barcode: z.string().trim().max(40).optional(), low: z.enum(["1"]).optional() }).parse(req.query);
+    const { q, all, barcode, low, ids, page, pageSize } = z.object({ ids: z.string().max(4_000).transform((s) => s.split(",")).pipe(z.array(z.string().uuid()).max(100)).optional(), q: z.string().trim().max(60).optional(), all: z.enum(["1"]).optional(), barcode: z.string().trim().max(40).optional(), low: z.enum(["1"]).optional(), ...pageParams }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
       // At most 200 by name, so a screen that needs certain medicines (those of a prescription) names them.
       const few = low ? await lowStockIds(tx, req.access!.branchIds) : undefined;
+      const where = {
+        ...(ids || few ? { id: { in: ids && few ? ids.filter((i) => few.includes(i)) : (ids ?? few) } } : {}),
+        ...(all ? {} : { active: true }),
+        ...(barcode ? { barcode } : {}),
+        ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" as const } }, { genericName: { contains: q, mode: "insensitive" as const } }, { barcode: q }] } : {}),
+      };
       const meds = await tx.medicine.findMany({
-        where: {
-          ...(ids || few ? { id: { in: ids && few ? ids.filter((i) => few.includes(i)) : (ids ?? few) } } : {}),
-          ...(all ? {} : { active: true }),
-          ...(barcode ? { barcode } : {}),
-          ...(q ? { OR: [{ name: { contains: q, mode: "insensitive" } }, { genericName: { contains: q, mode: "insensitive" } }, { barcode: q }] } : {}),
-        },
-        orderBy: { name: "asc" },
-        take: low ? 500 : 200, // what is running low was found among all medicines, not among the first 200 names
+        where,
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...(page ? pageOf({ page, pageSize }) : { skip: 0, take: low ? 500 : 200 }), // what is running low was found among all medicines, not among the first 200 names
       });
       const totals = await stockTotals(tx, req.access!.branchIds, meds.map((m) => m.id));
       const rules = await gstRules(tx), now = new Date();
-      return meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
+      const rows = meds.map((m) => ({ ...m, taxIssues: medicineTaxIssues(m, rules, now), onHand: totals.get(m.id)?.onHand ?? 0, nextExpiry: totals.get(m.id)?.nextExpiry ?? null }));
+      if (!page) return rows;
+      // How many on sale in the whole list, not only on this page, still need their GST rate settled.
+      const unsettled = (await tx.medicine.findMany({ where: { AND: [where, { active: true }] } })).filter((m) => medicineTaxIssues(m, rules, now).some((i) => RATE_ISSUES.includes(i))).length;
+      return { rows, total: await tx.medicine.count({ where }), unsettled };
     });
   });
 
@@ -68,12 +76,20 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     return { gstStatus: (await issuerOf(tx, staff(req).tid, req.access!.branchId)).seller.status, goodsRates: ratesFor(rules, "GOODS_RATE", now), nilMedicines: inForce(rules, now).filter((r) => r.kind === "NIL_MEDICINE").map((r) => r.label), rules: rules.filter((r) => r.kind === "GOODS_RATE").map((r) => ({ ratePercent: r.ratePercent, effectiveFrom: r.effectiveFrom, effectiveTo: r.effectiveTo, source: r.source, sourceUrl: r.sourceUrl })) };
   }));
 
+  // With `page`: one group of what needs settling, found by name, a page at a time. The counts beside the groups are over every medicine.
   app.get("/pharmacy/tax-check", { preHandler: staffGuard("pharmacy:read") }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+    const q = z.object({ group: z.enum(["rate", "nil", "hsn", "schedule"]).optional(), q: searchParam, ...pageParams }).parse(req.query);
     const rules = await gstRules(tx), now = new Date();
     const { profile, seller } = await issuerOf(tx, staff(req).tid, req.access!.branchId);
-    const meds = await tx.medicine.findMany({ where: { active: true }, orderBy: { name: "asc" } });
+    const meds = await tx.medicine.findMany({ where: { active: true }, orderBy: [{ name: "asc" }, { id: "asc" }] });
     const rows = meds.map((m) => ({ id: m.id, name: m.name, strength: m.strength, genericName: m.genericName, manufacturer: m.manufacturer, pricePaise: m.pricePaise, gstPercent: m.gstPercent, taxCategory: m.taxCategory, hsnCode: m.hsnCode, scheduleClass: m.scheduleClass, issues: medicineTaxIssues(m, rules, now, profile.hsnDigits ?? 4), nilEntry: nilMedicine(rules, now, m)?.label ?? null })).filter((r) => r.issues.length);
-    return { gstStatus: seller.status, total: meds.length, rows };
+    if (!q.page) return { gstStatus: seller.status, total: meds.length, rows };
+    const GROUPS = { rate: RATE_ISSUES, nil: ["MAY_BE_NIL"], hsn: ["HSN_MISSING", "HSN_INVALID", "HSN_TOO_SHORT"], schedule: ["SCHEDULE_NOT_CHOSEN"] };
+    const inGroup = (g: keyof typeof GROUPS) => (r: (typeof rows)[number]) => r.issues.some((i) => (GROUPS[g] as string[]).includes(i));
+    const text = q.q?.toLowerCase();
+    const found = rows.filter((r) => (!q.group || inGroup(q.group)(r)) && (!text || `${r.name} ${r.genericName ?? ""}`.toLowerCase().includes(text)));
+    const { skip, take } = pageOf(q);
+    return { gstStatus: seller.status, medicines: meds.length, rows: found.slice(skip, skip + take), total: found.length, counts: { all: rows.length, rate: rows.filter(inGroup("rate")).length, nil: rows.filter(inGroup("nil")).length, hsn: rows.filter(inGroup("hsn")).length, schedule: rows.filter(inGroup("schedule")).length } };
   }));
 
   // One choice for the medicines ticked in the worklist. Prices are never touched: they include the tax, and the pack's printed price rules.
@@ -129,9 +145,18 @@ export default async function pharmacyRoutes(app: FastifyInstance, { db }: { db:
     });
   });
 
+  // With `page`: one list of batches, `expired` or `soon`, with the number in each list and of medicines running low.
   app.get("/pharmacy/alerts", { preHandler: staffGuard("pharmacy:read") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => {
+      const q = z.object({ state: z.enum(["expired", "soon"]).default("expired"), ...pageParams }).parse(req.query);
       const today = startOfToday();
+      if (q.page) {
+        const onShelf = { ...inScope(req), qtyOnHand: { gt: 0 } };
+        const of = { expired: { ...onShelf, expiryDate: { lte: today } }, soon: { ...onShelf, expiryDate: { gt: today, lte: addDays(today, 60) } } };
+        const counts = { expired: await tx.stockBatch.count({ where: of.expired }), expiringSoon: await tx.stockBatch.count({ where: of.soon }), lowStock: await lowStockCount(tx, req.access!.branchIds) };
+        const rows = await tx.stockBatch.findMany({ where: of[q.state], include: { medicine: { select: { name: true, strength: true } }, branch: { select: { code: true } } }, orderBy: [{ expiryDate: "asc" }, { id: "asc" }], ...pageOf(q) });
+        return { rows, total: q.state === "expired" ? counts.expired : counts.expiringSoon, counts };
+      }
       const meds = await tx.medicine.findMany({ where: { active: true } });
       const totals = await stockTotals(tx, req.access!.branchIds);
       const lowStock = meds.filter((m) => (totals.get(m.id)?.onHand ?? 0) <= m.reorderLevel).map((m) => ({ id: m.id, name: m.name, strength: m.strength, onHand: totals.get(m.id)?.onHand ?? 0, reorderLevel: m.reorderLevel }));

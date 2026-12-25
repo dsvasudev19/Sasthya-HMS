@@ -10,6 +10,7 @@ import Select from '../../components/Select'
 import { Empty, Load, LoadError, Loading, Notice, Pill, Problem, Tabs } from '../../components/States'
 import { Button, Fact, Field, inputCls, Modal, numCls, PageHeader, rowCls, RowMenu, SearchBox, Table, toast, Toolbar } from '../../components/ui'
 import { api, printPdf } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fmtDate } from '../../lib/format'
 import { useOlder } from '../../lib/older'
 import { CodeField, DownloadButton, NumberInput, PILL, useSend, when } from './parts'
@@ -94,8 +95,8 @@ function Sets({ onLoad }: { onLoad: (id: string) => void }) {
   const ask = useAsk()
   const [f, setF] = useState({ q: '', status: '' })
   const [open, setOpen] = useState<null | 'new' | 'issue' | { edit: Set } | { view: string } | { back: { id: string; set: string } } | { give: string }>(null)
-  const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString()
-  const q = useQuery({ queryKey: ['cssd', 'sets', params], queryFn: () => api<Set[]>(`/cssd/sets?${params}`) })
+  const find = useDebounced(f.q.trim()), params = !!(find || f.status)
+  const q = usePaged<Set>(['cssd', 'sets'], '/cssd/sets', { q: find, status: f.status })
   const send = useSend('cssd', { said: 'Saved' }), w = can('cssd:write')
   return (
     <>
@@ -104,7 +105,7 @@ function Sets({ onLoad }: { onLoad: (id: string) => void }) {
         <Select className="!w-52" ariaLabel="Status" value={f.status} onChange={(status) => setF({ ...f, status })} options={[{ value: '', label: 'Any status' }, ...Object.entries(SET).map(([value, s]) => ({ value, label: s.label }))]} />
         {w && canStart('cssd') && <><Button variant="ghost" onClick={() => setOpen('new')}><Plus size={16} /> New set</Button><Button variant="ghost" onClick={() => setOpen('issue')}>Give out sets</Button></>}
       </Toolbar>
-      <Load q={q} what="The sets">{(rows) => (
+      <Load q={q} what="The sets">{({ rows }) => (
         <Table label="Instrument sets" minWidth={760} head={['Set', 'Department', 'Status', 'Sterile until', 'Where', { label: '', sr: 'Actions' }]} empty={rows.length === 0 && <Empty action={w && canStart('cssd') && !params ? <Button onClick={() => setOpen('new')}><Plus size={16} /> New set</Button> : undefined}>{params ? 'Nothing matches.' : 'No instrument sets yet. Add each tray or pack once and print its label. It then keeps the same number through every load and operation.'}</Empty>}>
           {rows.map((s) => (
             <tr key={s.id} className={rowCls} onClick={() => setOpen({ view: s.id })}>
@@ -117,6 +118,7 @@ function Sets({ onLoad }: { onLoad: (id: string) => void }) {
                 w && ['TO_PROCESS', 'RECALLED'].includes(s.status) && { label: 'Retire', danger: true, onSelect: () => void ask({ title: `Retire ${s.name}?`, body: 'It no longer appears in the lists. Its history stays.', yes: 'Retire the set', danger: true, run: () => send.mutateAsync({ path: `/cssd/sets/${s.id}`, method: 'PATCH', body: { active: false } }) }) }]} /></td>
             </tr>))}
         </Table>)}</Load>
+      {q.pager}
       {open === 'new' && <SetForm onClose={() => setOpen(null)} />}{open === 'issue' && <IssueForm onClose={() => setOpen(null)} />}
       {open && typeof open === 'object' && ('edit' in open ? <SetForm set={open.edit} onClose={() => setOpen(null)} /> : 'view' in open ? <SetView id={open.view} onClose={() => setOpen(null)} onLoad={(id) => { setOpen(null); onLoad(id) }} /> : 'back' in open ? <ReturnForm issue={open.back} onClose={() => setOpen(null)} /> : <IssueForm code={open.give} onClose={() => setOpen(null)} />)}
     </>

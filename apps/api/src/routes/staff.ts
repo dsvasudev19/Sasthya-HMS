@@ -7,6 +7,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
 import { holdVisit } from "../locks";
@@ -100,17 +101,36 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
       if (!p) throw httpError(404, "Patient not found");
       // An old link or a printed card with the number of a joined record: say where the patient is now.
       if (p.mergedInto) return { id: p.id, patientNo: p.patientNo, fullName: p.fullName, mergedInto: p.mergedInto };
-      const [coverage, appointments, invoices, open] = await Promise.all([
+      const [coverage, appointments, invoices, open, visitsTotal, billsTotal] = await Promise.all([
         hasPermission(req, "cards:read") ? coverageFor(tx, tenantId, id) : null,
         seesVisits ? tx.appointment.findMany({ where: { patientId: id, ...inAnyBranch(req) }, include: appointmentInclude, orderBy: { scheduledAt: "desc" }, take: 30 }) : [],
         seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req) }, orderBy: { createdAt: "desc" }, take: 30, select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true } }) : [],
         // What is owed counts every open bill, however old, not only the newest ones listed.
         seesBills ? tx.invoice.findMany({ where: { patientId: id, ...inAnyBranch(req), status: { in: ["UNPAID", "PARTIAL"] } }, select: { id: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true } }) : [],
+        seesVisits ? tx.appointment.count({ where: { patientId: id, ...inAnyBranch(req) } }) : 0,
+        seesBills ? tx.invoice.count({ where: { patientId: id, ...inAnyBranch(req) } }) : 0,
       ]);
       const owed = open.reduce((a, i) => a + dueOn(i), 0);
       const company = [...(await companyDue(tx, open.map((i) => i.id))).values()].reduce((a, b) => a + b, 0); // a company pays this, not the patient
       await noteView(tx, req, "patient.view", "patient", id);
-      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, outstandingPaise: seesBills ? Math.max(0, owed - company) : null, companyDuePaise: company, sees: { visits: seesVisits, bills: seesBills } };
+      return { ...patientFor(req, p), formerNos: p.formerRecords.map((f) => f.patientNo), coverage, appointments, invoices, visitsTotal, billsTotal, outstandingPaise: seesBills ? Math.max(0, owed - company) : null, companyDuePaise: company, sees: { visits: seesVisits, bills: seesBills } };
+    });
+  });
+
+  // All of one patient's visits and bills, a page at a time: the record above carries only the newest few.
+  const paged = z.object(pageParams);
+  app.get("/patients/:id/visits", { preHandler: [staffGuard("patients:read"), staffGuard("appointments:read")] }, async (req) => {
+    const { id } = idParam.parse(req.params), q = paged.parse(req.query), where = { patientId: id, ...inAnyBranch(req) };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!(await tx.patient.findFirst({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
+      return { total: await tx.appointment.count({ where }), rows: await tx.appointment.findMany({ where, include: appointmentInclude, orderBy: [{ scheduledAt: "desc" }, { id: "desc" }], ...pageOf(q) }) };
+    });
+  });
+  app.get("/patients/:id/bills", { preHandler: [staffGuard("patients:read"), staffGuard("billing:read")] }, async (req) => {
+    const { id } = idParam.parse(req.params), q = paged.parse(req.query), where = { patientId: id, ...inAnyBranch(req) };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!(await tx.patient.findFirst({ where: { id }, select: { id: true } }))) throw httpError(404, "Patient not found");
+      return { total: await tx.invoice.count({ where }), rows: await tx.invoice.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, creditedPaise: true, createdAt: true }, ...pageOf(q) }) };
     });
   });
 

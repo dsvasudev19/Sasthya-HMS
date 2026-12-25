@@ -13,6 +13,7 @@ import Choice from '../components/Choice'
 import Select from '../components/Select'
 import { Kpi } from '../components/charts'
 import { api } from '../lib/api'
+import { useDebounced, usePaged } from '../lib/paged'
 import { fmtDate, rupees } from '../lib/format'
 import { SCAN_STATUS, URGENCY, type Scan, type ScanStatus } from '../lib/imaging'
 import { when } from '../lib/lab'
@@ -43,10 +44,10 @@ export default function Radiology() {
   const findings = can('clinical:read', 'radiology:write', 'radiology:report', 'radiology:verify')
   const tabs = TABS.filter(([k]) => (k === 'alerts' ? findings : k === 'setup' ? can('settings:write', 'radiology:catalogue') : k === 'numbers' ? findings : true))
   const tab = tabs.find(([k]) => k === params.get('tab'))?.[0] ?? 'work', setTab = (t: Tab) => setParams(t === 'work' ? {} : { tab: t }, { replace: true })
-  const [status, setStatus] = useState<'' | ScanStatus>(''), [find, setFind] = useState(''), [q, setQ] = useState(''), [open, setOpen] = useState<string | null>(null), [adding, setAdding] = useState(false), [recent, setRecent] = useState<'open' | 'recent'>('open')
-  useEffect(() => { const t = setTimeout(() => setQ(find.trim()), 250); return () => clearTimeout(t) }, [find])
+  const [status, setStatus] = useState<'' | ScanStatus>(''), [find, setFind] = useState(''), [open, setOpen] = useState<string | null>(null), [adding, setAdding] = useState(false), [recent, setRecent] = useState<'open' | 'recent'>('open')
   useEffect(() => { const id = params.get('order'); if (id) { setParams({}, { replace: true }); setOpen(id) } }, [params, setParams])
-  const { data, error, refetch } = useQuery({ queryKey: ['scans', status, q], queryFn: () => api<Scan[]>(`/radiology/orders?${new URLSearchParams({ ...(status ? { status } : {}), ...(q ? { q } : {}) })}`), refetchInterval: 20_000, enabled: tab === 'work' })
+  const q = useDebounced(find.trim())
+  const list = usePaged<Scan>(['scans'], '/radiology/orders', { status, q }, { refetchInterval: 20_000, enabled: tab === 'work' }), { rows: data, error, refetch } = list
   const { data: stats } = useQuery({ queryKey: ['scan-stats', 30], queryFn: () => api<Stats>('/radiology/stats?days=30'), refetchInterval: 30_000 })
   const tiles: [ScanStatus, string][] = [['ORDERED', 'Waiting for a slot'], ['SCHEDULED', 'Booked'], ['ARRIVED', 'Patient is here'], ['PERFORMED', 'To report'], ['REPORTED', 'To verify']]
   return (
@@ -67,6 +68,7 @@ export default function Radiology() {
                 <td>{o.slotStart && ['SCHEDULED', 'ARRIVED'].includes(o.status) ? <>{when(o.slotStart)}<div className="text-xs text-muted">{o.room?.name}</div></> : <span className="text-muted">Ordered {fmtDate(o.createdAt)}</span>}</td>
                 <td>{o.invoice ? o.invoice.status === 'PAID' ? <span className="text-brand-700">Paid</span> : o.invoice.status === 'VOID' ? <span className="text-muted">Cancelled</span> : <span className="font-semibold text-red-600">{rupees(o.invoice.totalPaise - o.invoice.paidPaise)} due</span> : <span className="text-muted">{o.admissionId ? 'On the stay' : 'Not billed'}</span>}</td>
                 <td><Pill className={SCAN_STATUS[o.status][1]}>{SCAN_STATUS[o.status][0]}</Pill>{o.reportVersion > 1 && <span className="ml-2 text-xs font-semibold text-red-700">Amended</span>}</td></tr>)}</Table>)}
+          {list.pager}
         </>
       )}
       {open && <OrderModal key={open} id={open} onClose={() => setOpen(null)} />}{adding && <ScanOrderModal onClose={() => setAdding(false)} />}

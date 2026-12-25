@@ -8,6 +8,7 @@ import Select from '../../../components/Select'
 import { Empty, Load, Notice, Pill } from '../../../components/States'
 import { Button, Fact, Field, inputCls, Modal, rowCls, SearchBox, Table, Toolbar } from '../../../components/ui'
 import { api } from '../../../lib/api'
+import { useDebounced, usePaged } from '../../../lib/paged'
 import { ageOf } from '../../../lib/format'
 import { Check, Choose, filled, fmtDate, fmtWhen, FormModal, localNow, opts, toIso, useSave } from '../kit'
 import { DONATION_STATUS, Group, GroupPick, UNIT_STATUS, useSetup, useStaff } from './shared'
@@ -19,15 +20,16 @@ const standing = (d: { deferred: boolean; permanentlyDeferred: boolean; deferred
 
 export default function Donors({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
   const [search, setSearch] = useState(''), [open, setOpen] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['blood', 'donors', search], queryFn: () => api<Donor[]>(`/blood/donors?q=${encodeURIComponent(search)}`) })
+  const find = useDebounced(search.trim()), q = usePaged<Donor>(['blood', 'donors'], '/blood/donors', { q: find })
   return (
     <div>
       <Toolbar><SearchBox value={search} onChange={setSearch} placeholder="Name, phone or donor number" label="Search donors" className="w-full sm:w-80" /></Toolbar>
-      <Load q={q} what="The donors">{(rows) => (
-        <Table label="Donors" minWidth={740} head={['Donor', 'Group', 'Phone', { label: 'Donations', right: true }, 'Last time', 'Standing']} empty={!rows.length && <Empty>{search ? `No donor matches "${search}".` : 'No donors yet.'}</Empty>}>
+      <Load q={q} what="The donors">{({ rows }) => (
+        <Table label="Donors" minWidth={740} head={['Donor', 'Group', 'Phone', { label: 'Donations', right: true }, 'Last time', 'Standing']} empty={!rows.length && <Empty>{find ? `No donor matches "${find}".` : 'No donors yet.'}</Empty>}>
           {rows.map((d) => <tr key={d.id} className={rowCls} onClick={() => setOpen(d.id)}><td><button className="font-semibold text-brand-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpen(d.id) }}>{d.fullName}</button><span className="block text-xs text-muted">{d.donorNo}, {GENDER[d.gender]}, {ageOf(d.dateOfBirth)} y</span></td><td><Group abo={d.abo} rh={d.rh} /></td><td>{d.phone ?? '-'}</td><td className="text-right tabular-nums">{d.donations}</td><td className="whitespace-nowrap">{fmtDate(d.lastDonationAt)}</td><td>{standing(d)}</td></tr>)}
         </Table>
       )}</Load>
+      {q.pager}
       {adding && <AddDonor onClose={onAdded} onAdded={(id) => { onAdded(); setOpen(id) }} />}
       {open && <DonorModal id={open} onClose={() => setOpen(null)} />}
     </div>
@@ -119,16 +121,17 @@ const RESULT = [{ value: 'NON_REACTIVE', label: 'Non-reactive' }, { value: 'REAC
 
 export function Donations() {
   const { can } = useAuth(), setup = useSetup(), lists = setup.data?.lists, [open, setOpen] = useState('1'), [act, setAct] = useState<{ what: 'split' | 'test'; d: Donation } | null>(null)
-  const q = useQuery({ queryKey: ['blood', 'donations', open], queryFn: () => api<Donation[]>(`/blood/donations${open ? '?open=1' : ''}`) })
+  const q = usePaged<Donation>(['blood', 'donations'], '/blood/donations', { open })
   return (
     <div>
       <Toolbar><div className="w-52"><Select ariaLabel="Which donations" value={open} onChange={setOpen} options={[{ value: '1', label: 'Work to do' }, { value: '', label: 'All, newest first' }]} /></div></Toolbar>
-      <Load q={q} what="The donations">{(rows) => (
+      <Load q={q} what="The donations">{({ rows }) => (
         <Table label="Donations" minWidth={740} head={['Donation', 'Donor', 'Components', 'Infection tests', { label: '', sr: 'Actions' }]} empty={!rows.length && <Empty>{open ? 'Every donation has its components and tests.' : 'No donations yet.'}</Empty>}>
           {rows.map((d) => <tr key={d.id}><td className="font-semibold">{d.donationNo}<span className="block text-xs font-normal text-muted">{fmtWhen(d.collectedAt)}, {d.volumeMl} ml</span></td><td>{d.donor.fullName}<span className="block text-xs text-muted">{d.donor.donorNo}</span></td><td>{d.units.length ? d.units.map((u) => lists?.components[u.component]).join(', ') : <span className="text-amber-800">Not entered</span>}</td><td><Pill className={DONATION_STATUS[d.status]![1]}>{DONATION_STATUS[d.status]![0]}</Pill>{d.status === 'COLLECTED' && <span className="mt-1 block text-xs text-muted">{d.testsDone} of 5 entered</span>}</td>
             <td className="text-right"><div className="flex justify-end gap-2">{!d.units.length && !['REACTIVE', 'HELD'].includes(d.status) && <Button size="sm" variant="ghost" onClick={() => setAct({ what: 'split', d })}>Enter components</Button>}{can('blood:results') && <Button size="sm" variant="ghost" onClick={() => setAct({ what: 'test', d })}>{d.status === 'COLLECTED' ? 'Enter tests' : 'Tests'}</Button>}</div></td></tr>)}
         </Table>
       )}</Load>
+      {q.pager}
       {act?.what === 'split' && <Split d={act.d} onClose={() => setAct(null)} />}
       {act?.what === 'test' && <Tests d={act.d} onClose={() => setAct(null)} />}
     </div>

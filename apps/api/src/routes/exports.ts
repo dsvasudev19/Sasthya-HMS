@@ -9,6 +9,7 @@ import { staff, staffGuard, todayIst } from "../guards";
 import { addDays } from "../exports";
 import { hasPermission, need } from "../authz";
 import { httpError } from "../util";
+import { pageOf, pageParams } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -60,7 +61,15 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
     return csv(reply, `${name.toLowerCase()}-${q.from}-to-${q.to}`, toCsv(r.header, r.rows));
   });
 
-  app.get("/exports/schedules/list", { ...everyBranch, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportSchedule.findMany({ where: { report: { in: readable(req) } }, orderBy: { createdAt: "desc" } })));
+  app.get("/exports/schedules/list", { ...everyBranch, config: { care: "commercial" } }, async (req) => {
+    const p = z.object(pageParams).parse(req.query), where = { report: { in: readable(req) } };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!p.page) return tx.reportSchedule.findMany({ where, orderBy: { createdAt: "desc" } });
+      // The page on screen lists only what still runs.
+      const running = { ...where, active: true };
+      return { rows: await tx.reportSchedule.findMany({ where: running, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...pageOf(p) }), total: await tx.reportSchedule.count({ where: running }) };
+    });
+  });
   app.post("/exports/schedules", { ...everyBranch, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ name: z.string().trim().min(2).max(80), report, frequency: z.enum(["DAILY", "WEEKLY", "MONTHLY"]), notifyEmail: z.boolean().default(false) }).parse(req.body);
     await need(req, NEEDS[i.report]);
@@ -86,7 +95,14 @@ export default async function exportRoutes(app: FastifyInstance, { db }: { db: P
       return run;
     }));
   });
-  app.get("/exports/runs", { ...everyBranch, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, (tx) => tx.reportRun.findMany({ where: { report: { in: readable(req) } }, select: { id: true, report: true, fromDate: true, toDate: true, rows: true, createdAt: true, schedule: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 60 })));
+  app.get("/exports/runs", { ...everyBranch, config: { care: "commercial" } }, async (req) => {
+    const p = z.object(pageParams).parse(req.query), where = { report: { in: readable(req) } };
+    const select = { id: true, report: true, fromDate: true, toDate: true, rows: true, createdAt: true, schedule: { select: { name: true } } };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!p.page) return tx.reportRun.findMany({ where, select, orderBy: { createdAt: "desc" }, take: 60 });
+      return { rows: await tx.reportRun.findMany({ where, select, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...pageOf(p) }), total: await tx.reportRun.count({ where }) };
+    });
+  });
   app.get("/exports/runs/:id/download", { ...everyBranch, config: { care: "commercial" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const r = await withTenant(db, staff(req).tid, (tx) => tx.reportRun.findUnique({ where: { id } }));

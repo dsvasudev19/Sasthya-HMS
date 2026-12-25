@@ -10,6 +10,7 @@ import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
 import { noteView } from "../patients";
 import { unseal } from "../sealed";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -49,15 +50,20 @@ export default async function abdmRecordRoutes(app: FastifyInstance, { db, x }: 
     });
   });
 
-  const requestView = async (tenantId: string, where: object, take: number) => {
-    const rows = await withTenant(db, tenantId, (tx) => tx.abdmConsentRequest.findMany({ where, orderBy: { createdAt: "desc" }, take, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, artefacts: { include: { transfers: { orderBy: { createdAt: "desc" }, take: 1 }, _count: { select: { records: { where: { erasedAt: null } } } } } } } }));
+  const requestView = async (tenantId: string, where: object, take: number, skip = 0) => {
+    const rows = await withTenant(db, tenantId, (tx) => tx.abdmConsentRequest.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take, include: { patient: { select: { id: true, fullName: true, patientNo: true } }, artefacts: { include: { transfers: { orderBy: { createdAt: "desc" }, take: 1 }, _count: { select: { records: { where: { erasedAt: null } } } } } } } }));
     const who = await names(rows.map((r) => r.requestedBy));
     return rows.map((r) => ({
       id: r.id, status: r.status, purpose: r.purpose, hiTypes: r.hiTypes, from: r.dateFrom, to: r.dateTo, eraseAt: r.eraseAt, error: r.error, createdAt: r.createdAt, updatedAt: r.updatedAt, by: who.get(r.requestedBy) ?? null, patient: r.patient,
       hospitals: r.artefacts.map((a) => ({ id: a.id, name: a.hipName ?? a.hipId, status: a.status, until: a.expiry, held: a._count.records, transfer: a.transfers[0] ? { status: a.transfers[0].status, error: a.transfers[0].error, at: a.transfers[0].createdAt } : null })),
     }));
   };
-  app.get("/abdm/consent-requests", doctor, async (req) => requestView(staff(req).tid, z.object({ mine: z.enum(["true", "false"]).default("true") }).parse(req.query).mine === "true" ? { requestedBy: staff(req).sub } : {}, 100));
+  app.get("/abdm/consent-requests", doctor, async (req) => {
+    const q = z.object({ mine: z.enum(["true", "false"]).default("true"), ...pageParams }).parse(req.query), { tid: tenantId, sub } = staff(req), where = q.mine === "true" ? { requestedBy: sub } : {};
+    if (!q.page) return requestView(tenantId, where, 100);
+    const { skip, take } = pageOf(q);
+    return { rows: await requestView(tenantId, where, take, skip), total: await withTenant(db, tenantId, (tx) => tx.abdmConsentRequest.count({ where })) };
+  });
   app.get("/patients/:id/consent-requests", reading, async (req) => {
     const { id } = idParam.parse(req.params), tenantId = staff(req).tid;
     const p = await withTenant(db, tenantId, (tx) => tx.patient.findUnique({ where: { id }, select: { abhaAddress: true, abhaStatus: true } }));

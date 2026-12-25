@@ -1,13 +1,13 @@
 import { Empty, numCls, Table } from '@hms/ui-web'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
 import { Hold, MoneyNotice } from '../../components/Money'
 import { Load } from '../../components/States'
 import { Button, Field, inputCls, Modal } from '../../components/ui'
-import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
+import { usePaged } from '../../lib/paged'
 
 interface Cheque { kind: 'payment' | 'deposit' | 'company'; id: string; amountPaise: number; reference: string | null; receivedAt: string; number: string; customer: string }
 
@@ -32,15 +32,16 @@ function Decide({ c, outcome, onClose }: { c: Cheque; outcome: 'CLEARED' | 'BOUN
 /** Cheques taken but not yet in the bank account. Until they clear, the money can still disappear. */
 export default function Cheques() {
   const { can } = useAuth()
-  const q = useQuery({ queryKey: ['cheques'], queryFn: () => api<Cheque[]>('/billing/cheques') })
+  const q = usePaged<Cheque, { amountPaise: number }>(['cheques'], '/billing/cheques')
   const [act, setAct] = useState<{ c: Cheque; outcome: 'CLEARED' | 'BOUNCED' } | null>(null)
   if (!q.data) return <Load q={q} what="The cheques" />
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted">{q.data.length ? `${rupees(q.data.reduce((n, c) => n + c.amountPaise, 0))} in cheques is waiting for the bank.` : ''}</p>
-      <Table label="Cheques waiting for the bank" minWidth={720} head={['From', 'For', 'Cheque', 'Taken on', { label: 'Amount', right: true }, { label: '', sr: 'Actions' }]} empty={q.data.length === 0 && <Empty>No cheque is waiting for the bank.</Empty>}>{q.data.map((c) => (
+      <p className="text-sm text-muted">{q.total ? `${rupees(q.data.amountPaise)} in cheques is waiting for the bank.` : ''}</p>
+      <Table label="Cheques waiting for the bank" minWidth={720} head={['From', 'For', 'Cheque', 'Taken on', { label: 'Amount', right: true }, { label: '', sr: 'Actions' }]} empty={q.total === 0 && <Empty>No cheque is waiting for the bank.</Empty>}>{q.data.rows.map((c) => (
             <tr key={c.id}><td className="font-semibold">{c.customer}</td><td>{c.kind === 'deposit' ? 'Deposit ' : c.kind === 'company' ? 'Company payment ' : 'Bill '}{c.number}</td><td className="text-muted">{c.reference ?? '-'}</td><td className="text-muted">{fmtDate(c.receivedAt)}</td><td className={`${numCls} font-semibold`}>{rupees(c.amountPaise)}</td>
               <td className="text-right">{can('billing:close') && <span className="inline-flex gap-1"><Button size="sm" variant="ghost" onClick={() => setAct({ c, outcome: 'CLEARED' })}>Cleared</Button><Button size="sm" variant="ghost" className="!text-red-700" onClick={() => setAct({ c, outcome: 'BOUNCED' })}>Came back unpaid</Button></span>}</td></tr>))}</Table>
+      {q.pager}
       {act && <Decide {...act} onClose={() => setAct(null)} />}
     </div>
   )

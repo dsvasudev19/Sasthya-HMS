@@ -20,6 +20,7 @@ import { payLink } from "../payLinks";
 import { lockPatientMoney, moneyBetween, postingDay } from "../money";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { findBills } from "../search";
+import { pageOf, pageParams, searchParam } from "../paging";
 import { duesNow } from "../summary";
 import { httpError } from "../util";
 import { voidInvoice } from "../voids";
@@ -110,11 +111,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
 
   // ── credit notes ──
   app.get("/credit-notes", { preHandler: staffGuard("billing:read") }, async (req) => {
-    const q = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
-    return withTenant(db, staff(req).tid, (tx) => tx.creditNote.findMany({
-      where: { ...inScope(req), ...(q.q ? { OR: [{ noteNo: { contains: q.q, mode: "insensitive" } }, { invoice: { invoiceNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
-      select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, valuePaise: true, createdAt: true, withinTime: true, invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { createdAt: "desc" }, take: 100,
-    }));
+    const q = z.object({ q: searchParam, ...pageParams }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const where = { ...inScope(req), ...(q.q ? { OR: [{ noteNo: { contains: q.q, mode: "insensitive" as const } }, { invoice: { invoiceNo: { contains: q.q, mode: "insensitive" as const } } }] } : {}) };
+      const rows = await tx.creditNote.findMany({
+        where, select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, valuePaise: true, createdAt: true, withinTime: true, invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 100 }),
+      });
+      return q.page ? { rows, total: await tx.creditNote.count({ where }) } : rows;
+    });
   });
   app.get("/credit-notes/:id/pdf", { preHandler: staffGuard("billing:read") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
@@ -235,13 +240,20 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   app.get("/billing/advances", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const q = z.object({ q: searchParam, ...pageParams }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
-      return tx.patientAdvance.findMany({
-        where: inScope(req),
+      const has = (s: string) => ({ contains: s, mode: "insensitive" as const });
+      const where = { ...inScope(req), ...(q.q ? { OR: [{ receiptNo: has(q.q) }, { patient: { fullName: has(q.q) } }, { patient: { patientNo: has(q.q) } }] } : {}) };
+      const rows = await tx.patientAdvance.findMany({
+        where,
         include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } } },
-        orderBy: { createdAt: "desc" },
-        take: 100,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...(q.page ? pageOf(q) : { skip: 0, take: 100 }),
       });
+      if (!q.page) return rows;
+      // What is unused is counted over every deposit, whatever is searched for.
+      const unused = await tx.patientAdvance.aggregate({ where: { ...inScope(req), balancePaise: { gt: 0 } }, _sum: { balancePaise: true }, _count: { _all: true } });
+      return { rows, total: await tx.patientAdvance.count({ where }), balancePaise: unused._sum.balancePaise ?? 0, withBalance: unused._count._all };
     });
   });
 
@@ -428,8 +440,13 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   });
 
   app.get("/billing/closings", { preHandler: staffGuard("billing:read") }, async (req) => {
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.dailyClosing.findMany({ where: inScope(req), orderBy: [{ date: "desc" }, { closedAt: "desc" }], take: 30, include: { branch: { select: { code: true, name: true } } } }));
+    const q = z.object(pageParams).parse(req.query);
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.dailyClosing.findMany({ where: inScope(req), orderBy: [{ date: "desc" }, { closedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 30 }), include: { branch: { select: { code: true, name: true } } } }),
+      total: q.page ? await tx.dailyClosing.count({ where: inScope(req) }) : 0,
+    }));
     const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.closedBy, r.reopenedBy]).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-    return rows.map((c) => ({ ...c, closedByName: c.closedBy ? who.get(c.closedBy) ?? null : null, reopenedByName: c.reopenedBy ? who.get(c.reopenedBy) ?? null : null, differencePaise: c.countedCashPaise - c.expectedCashPaise }));
+    const out = rows.map((c) => ({ ...c, closedByName: c.closedBy ? who.get(c.closedBy) ?? null : null, reopenedByName: c.reopenedBy ? who.get(c.reopenedBy) ?? null : null, differencePaise: c.countedCashPaise - c.expectedCashPaise }));
+    return q.page ? { rows: out, total } : out;
   });
 }

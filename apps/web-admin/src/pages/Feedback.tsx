@@ -1,17 +1,17 @@
-import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Kpi, LineChart, Panel } from '../components/charts'
 import { Empty, Load } from '../components/States'
 import { PageHeader, Table } from '../components/ui'
-import { api } from '../lib/api'
 import { drName } from '../lib/doctors'
 import { fmtDate } from '../lib/format'
+import { usePaged } from '../lib/paged'
 
-interface F { days: number; sent: number; responses: number; responseRatePct: number; nps: number | null; average: number | null; promoters: number; passives: number; detractors: number; weeks: { weekEnding: string; responses: number; nps: number | null }[]; byDoctor: { doctorId: string; doctor: string | null; responses: number; nps: number | null; average: number }[]; comments: { id: string; score: number; comment: string; patient: string | null; at: string; context: string }[] }
+interface F { days: number; sent: number; responses: number; responseRatePct: number; nps: number | null; average: number | null; promoters: number; passives: number; detractors: number; weeks: { weekEnding: string; responses: number; nps: number | null }[]; byDoctor: { doctorId: string; doctor: string | null; responses: number; nps: number | null; average: number }[] }
+interface Comment { id: string; score: number; comment: string; patient: string | null; at: string; context: string }
 const CONTEXT: Record<string, string> = { VISIT: 'after a visit', ADMISSION: 'after a stay' }
 
 export default function Feedback() {
-  const q = useQuery({ queryKey: ['feedback'], queryFn: () => api<F>('/feedback') })
+  const q = usePaged<Comment, F>(['feedback'], '/feedback', {}, { size: 15 })
   return (
     <div className="space-y-5 pb-6">
       <PageHeader title="Feedback" sub={q.data ? `What patients answered in the last ${q.data.days} days.` : 'What patients answered after a visit or a stay.'} />
@@ -29,7 +29,8 @@ export default function Feedback() {
             {f.responses === 0 ? <div className="rounded-2xl ring-1 ring-line"><Empty>No answers yet. Patients answer in their app after a visit, or through a link that you send from their page under “More”.</Empty></div> : (
               <>
                 <Panel title="What patients wrote, the unhappiest first">
-                  {f.comments.length === 0 ? <p className="text-sm text-muted">Nobody has written a comment yet.</p> : <ul className="divide-y divide-line">{f.comments.map((c) => <li key={c.id} className="flex gap-3 py-3 text-sm first:pt-0 last:pb-0"><span className={clsx('grid size-9 shrink-0 place-items-center rounded-xl font-bold tabular-nums', c.score <= 6 ? 'bg-amber-100 text-amber-800' : 'bg-brand-100 text-brand-800')} title={`${c.score} of 10`}>{c.score}</span><div><p>{c.comment}</p><p className="mt-0.5 text-xs text-muted">{[c.patient ?? 'Name not given', CONTEXT[c.context], fmtDate(c.at)].filter(Boolean).join(', ')}</p></div></li>)}</ul>}
+                  {f.total === 0 ? <p className="text-sm text-muted">Nobody has written a comment yet.</p> : <ul className="divide-y divide-line">{f.rows.map((c) => <li key={c.id} className="flex gap-3 py-3 text-sm first:pt-0 last:pb-0"><span className={clsx('grid size-9 shrink-0 place-items-center rounded-xl font-bold tabular-nums', c.score <= 6 ? 'bg-amber-100 text-amber-800' : 'bg-brand-100 text-brand-800')} title={`${c.score} of 10`}>{c.score}</span><div><p>{c.comment}</p><p className="mt-0.5 text-xs text-muted">{[c.patient ?? 'Name not given', CONTEXT[c.context], fmtDate(c.at)].filter(Boolean).join(', ')}</p></div></li>)}</ul>}
+                  {q.pager}
                 </Panel>
                 <div className="grid gap-5 lg:grid-cols-2 [&>*]:min-w-0">
                   <Panel title="By doctor"><Table label="Answers by doctor" minWidth={420} dense head={['Doctor', { label: 'Answers', right: true }, { label: 'Average', right: true }, { label: 'Score', right: true }]} empty={f.byDoctor.length === 0 && <Empty>No answer is linked to a doctor yet.</Empty>}>{f.byDoctor.map((d) => <tr key={d.doctorId}><td className="font-medium">{drName(d.doctor)}</td><td className="text-right tabular-nums">{d.responses}</td><td className="text-right tabular-nums">{d.average}</td><td className="text-right tabular-nums">{d.nps ?? '-'}</td></tr>)}</Table></Panel>

@@ -12,6 +12,7 @@ import { fmtDate, rupees } from '../../lib/format'
 import { dueOf, inWords, useMoney } from '../../lib/money'
 import type { InvoicePayment } from '../../lib/types'
 import { medName } from './shared'
+import { useDebounced, usePaged } from '../../lib/paged'
 
 interface SaleRow { id: string; createdAt: string; invoice: { invoiceNo: string; totalPaise: number; paidPaise: number; refundedPaise: number; creditedPaise: number; status: string; customerName: string | null; patient: { fullName: string } | null } | null }
 interface SaleDetail { id: string; lines: { id: string; qty: number; unitPaise: number; returnedQty: number; medicine?: { name: string; strength: string | null } }[]; returns: { lines: { amountPaise: number }[] }[]; invoice: { invoiceNo: string; status: string; subtotalPaise: number; totalPaise: number; paidPaise: number; refundedPaise: number; creditedPaise: number; payments: InvoicePayment[]; refunds: { amountPaise: number; method: string; kind: string }[] } | null }
@@ -90,8 +91,9 @@ export default function Returns() {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null)
   const paper = useMutation({ mutationFn: notePdf })
-  const sales = useQuery({ queryKey: ['pos-sales', q], queryFn: () => api<SaleRow[]>(`/pos/sales${q ? `?q=${encodeURIComponent(q)}` : ''}`), enabled: tab === 'new', placeholderData: (d) => d })
-  const rets = useQuery({ queryKey: ['pos-returns'], queryFn: () => api<ReturnRow[]>('/pos/returns'), enabled: tab === 'history' })
+  const asked = useDebounced(q.trim())
+  const sales = usePaged<SaleRow>(['pos-sales'], '/pos/sales', { q: asked }, { enabled: tab === 'new' })
+  const rets = usePaged<ReturnRow>(['pos-returns'], '/pos/returns', {}, { enabled: tab === 'history' })
   return (
     <div>
       <PageHeader title="Returns" sub="Find the bill, say what came back, and give the money back the way it was paid." />
@@ -99,15 +101,17 @@ export default function Returns() {
       {tab === 'new' ? (
         <>
           <Toolbar><SearchBox autoFocus value={q} onChange={setQ} label="Find a sale" placeholder="Bill number, customer or mobile" className="w-96 max-sm:w-full" /><p className="text-sm text-muted">{q ? '' : 'Today’s sales are shown. Search for older ones.'}</p></Toolbar>
-          <Load q={sales} what="The sales">{(rows) => <Table label="Sales" head={['Bill', 'Customer', 'Date', { label: 'Total', right: true }, { label: 'Given back', right: true }, { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>{q ? `No sale matches “${q}”.` : 'Nothing was sold today.'}</Empty>}>
+          <Load q={sales} what="The sales">{({ rows }) => <Table label="Sales" head={['Bill', 'Customer', 'Date', { label: 'Total', right: true }, { label: 'Given back', right: true }, { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>{asked ? `No sale matches “${asked}”.` : 'Nothing was sold today.'}</Empty>}>
             {rows.map((s) => <tr key={s.id}><td className="font-medium">{s.invoice?.invoiceNo}</td><td>{s.invoice?.patient?.fullName ?? s.invoice?.customerName ?? <span className="text-muted">Walk-in</span>}</td><td className="whitespace-nowrap text-muted">{fmtDate(s.createdAt)}</td><td className={numCls}>{rupees(s.invoice?.totalPaise ?? 0)}</td><td className={`${numCls} text-muted`}>{s.invoice?.refundedPaise ? rupees(s.invoice.refundedPaise) : '-'}</td><td className="text-right">{s.invoice?.status === 'VOID' ? <span className="text-xs text-muted">Cancelled</span> : <Button size="sm" variant="ghost" onClick={() => setOpen(s.id)}>Return items</Button>}</td></tr>)}
           </Table>}</Load>
+          {sales.pager}
         </>
       ) : (
         <><Problem error={paper.error} />
-          <Load q={rets} what="Past returns">{(rows) => <Table label="Past returns" minWidth={860} head={['Return', 'Bill', 'Date', 'Reason', { label: 'Given back', right: true }, { label: 'Taken off the bill', right: true }, 'Credit note']} empty={rows.length ? undefined : <Empty>No returns yet.</Empty>}>
+          <Load q={rets} what="Past returns">{({ rows }) => <Table label="Past returns" minWidth={860} head={['Return', 'Bill', 'Date', 'Reason', { label: 'Given back', right: true }, { label: 'Taken off the bill', right: true }, 'Credit note']} empty={rows.length ? undefined : <Empty>No returns yet.</Empty>}>
             {rows.map((r) => <tr key={r.id}><td className="font-medium">{r.returnNo}</td><td className="text-muted">{r.dispense.invoice?.invoiceNo}</td><td className="whitespace-nowrap text-muted">{fmtDate(r.createdAt)}</td><td>{r.reason}</td><td className={numCls}>{r.amountPaise > 0 ? <>{rupees(r.amountPaise)}<span className="block text-xs text-muted">{inWords(r.refundMethod)}</span></> : '-'}</td><td className={numCls}>{r.creditPaise ? rupees(r.creditPaise) : '-'}</td><td>{r.creditNotes[0] ? <Button size="sm" variant="ghost" disabled={paper.isPending} onClick={() => paper.mutate(r.id)}><FileDown size={14} /> {r.creditNotes[0].noteNo}</Button> : <span className="text-muted">-</span>}</td></tr>)}
-          </Table>}</Load></>
+          </Table>}</Load>
+          {rets.pager}</>
       )}
       {open && <ReturnModal saleId={open} onClose={() => setOpen(null)} />}
     </div>

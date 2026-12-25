@@ -1,11 +1,12 @@
 import { Button, ConfirmModal, Empty, Fact, Field, fieldError, inputCls, Load, Modal, MoneyInput, Notice, numCls, PageHeader, Panel, Pill, Problem, restOf, RowMenu, Select, Table, toast, toPaise } from '@hms/ui-web'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BillingChoice, firstMonths, PRICE_STATE, priceDates, refreshPrices, termsText, UntilChoice, type Billing, type OffersPage, type OfferView } from '../components/Price'
 import { api } from '../lib/api'
 import { fmtDate, many, rupees, ymd } from '../lib/format'
+import { usePaged } from '../lib/paged'
 import { PLAN } from '../lib/words'
 
 const day = (iso: string) => iso.slice(0, 10)
@@ -81,23 +82,24 @@ function Offer({ o, onAct }: { o: OfferView; onAct: (what: 'on' | 'off' | 'edit'
 
 /** The lower prices we give new hospitals for their first months, and who has one. */
 export default function Offers() {
-  const qc = useQueryClient(), q = useQuery({ queryKey: ['offers'], queryFn: () => api<OffersPage>('/platform/offers') })
+  const qc = useQueryClient(), q = usePaged<OffersPage['hospitals'][number], { offers: OfferView[]; decide: OffersPage['hospitals'] }>(['offers'], '/platform/offers')
   const [act, setAct] = useState<{ what: 'on' | 'off' | 'edit' | 'new'; o: OfferView | null } | null>(null)
   return (
     <div>
       <PageHeader title="Offers" sub="A lower price on a plan for the first months of a new hospital. It starts when the free trial ends."><Button variant="ghost" onClick={() => setAct({ what: 'new', o: null })}><Plus size={16} /> Add an offer</Button></PageHeader>
-      <Load q={q} what="The offers">{(d) => { const decide = d.hospitals.filter((p) => p.decide); return (
+      <Load q={q} what="The offers">{(d) => { const decide = d.decide; return (
         <div className="space-y-6">
           {decide.length > 0 && <Notice title={`${many(decide.length, 'hospital')} waiting for a decision`}><ul className="list-disc space-y-0.5 pl-4">{decide.map((p) => <li key={p.id}><Link className="font-semibold underline" to={`/hospitals/${p.tenant.id}`}>{p.tenant.name}</Link>: {p.decide === 'NO_INVOICE' ? 'its invoice for the period paid ahead was cancelled' : p.termInvoice?.status === 'PAID' ? `paid ahead until ${fmtDate(p.endsOn)}, ended on ${fmtDate(p.endedOn)}` : 'ended while its invoice was still to be paid'}</li>)}</ul></Notice>}
           {d.offers.length === 0 ? <Empty>No offer has been added. New hospitals pay the normal price of their plan.</Empty> : d.offers.map((o) => <Offer key={o.id} o={o} onAct={(what, x) => setAct({ what, o: x })} />)}
           <section><h2 className="mb-3 font-semibold">Hospitals with a lower price</h2>
-            {d.hospitals.length === 0 ? <Empty>No hospital has a lower price yet. New hospitals get one by themselves while an offer is on, and you can give one from the page of a hospital.</Empty> : (
+            {d.total === 0 ? <Empty>No hospital has a lower price yet. New hospitals get one by themselves while an offer is on, and you can give one from the page of a hospital.</Empty> : (
               <Table label="Hospitals with a lower price" minWidth={760} head={['Hospital', 'Price', 'From and until', { label: 'Normal price after it', right: true }, 'Now']}>
-                {d.hospitals.map((p) => (
+                {d.rows.map((p) => (
                   <tr key={p.id}><td><Link className="font-semibold text-brand-700 hover:underline" to={`/hospitals/${p.tenant.id}`}>{p.tenant.name}</Link><span className="block text-xs text-muted">{PLAN[p.planCode]}, {p.offer}</span></td>
                     <td>{termsText(p)}</td><td>{priceDates(p)}{p.endedReason && <span className="block text-xs text-muted">{p.endedReason}</span>}</td><td className={numCls}>{rupees(Math.round(p.listPaise / p.months))} a month</td>
                     <td><Pill className={PRICE_STATE[p.state].cls}>{PRICE_STATE[p.state].label}</Pill></td></tr>))}
               </Table>)}
+            {q.pager}
           </section>
         </div>
       ) }}</Load>

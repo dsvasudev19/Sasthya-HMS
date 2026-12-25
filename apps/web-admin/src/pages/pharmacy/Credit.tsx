@@ -9,6 +9,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { inWords, onlyAmount, paiseOf, useMoney, type Tender } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 
 interface Row { patient: { id: string; fullName: string; phone: string | null; patientNo: string }; duePaise: number; bills: number; oldest: string }
 interface Detail { patient: Row['patient']; bills: { id: string; invoiceNo: string; createdAt: string; totalPaise: number; paidPaise: number; duePaise: number }[]; duePaise: number; recent: { id: string; amountPaise: number; method: string; receivedAt: string; invoice: { invoiceNo: string } }[] }
@@ -63,29 +64,30 @@ function Account({ id, onClose }: { id: string; onClose: () => void }) {
 
 /** Customers who bought on credit: who owes what, for how long, and a place to take their payment. */
 export default function Credit() {
-  const list = useQuery({ queryKey: ['receivables'], queryFn: () => api<Row[]>('/pharmacy/receivables') })
   const [open, setOpen] = useState<string | null>(null)
   const [find, setFind] = useState('')
+  const asked = useDebounced(find.trim())
+  const list = usePaged<Row, { customers: number; duePaise: number; oldCount: number; oldPaise: number }>(['receivables'], '/pharmacy/receivables', { q: asked })
   const isOld = (r: Row) => Date.now() - new Date(r.oldest).getTime() > 30 * 86_400_000
   return (
     <div>
       <PageHeader title="Customer credit" sub="Registered customers who took medicines and will pay later." />
       <Load q={list} what="Customer credit">{(data) => {
-        const old = data.filter(isOld), text = find.trim().toLowerCase()
-        const rows = data.filter((r) => !text || `${r.patient.fullName} ${r.patient.patientNo} ${r.patient.phone ?? ''}`.toLowerCase().includes(text))
+        const rows = data.rows
         return (
           <>
             <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <Kpi label="Owed to the pharmacy" value={rupees(data.reduce((a, r) => a + r.duePaise, 0))} sub={`${data.length} ${data.length === 1 ? 'customer' : 'customers'}`} />
-              <Kpi label="Bill open for over 30 days" value={old.length} tone={old.length ? 'warn' : 'plain'} sub={old.length ? `${rupees(old.reduce((a, r) => a + r.duePaise, 0))} owed by them` : 'nobody'} />
+              <Kpi label="Owed to the pharmacy" value={rupees(data.duePaise)} sub={`${data.customers} ${data.customers === 1 ? 'customer' : 'customers'}`} />
+              <Kpi label="Bill open for over 30 days" value={data.oldCount} tone={data.oldCount ? 'warn' : 'plain'} sub={data.oldCount ? `${rupees(data.oldPaise)} owed by them` : 'nobody'} />
             </div>
-            {data.length > 5 && <Toolbar><SearchBox value={find} onChange={setFind} label="Find a customer" placeholder="Name, number or mobile" className="w-80 max-sm:w-full" /></Toolbar>}
-            <Table label="Customers who owe" head={['Customer', 'Mobile', { label: 'Open bills', right: true }, 'Oldest bill', { label: 'Owes', right: true }, { label: '', sr: 'Actions' }]} empty={data.length === 0 ? <Empty>Nobody owes the pharmacy. To let someone pay later, link them as a registered patient at the counter.</Empty> : rows.length === 0 ? <Empty>No customer matches “{find}”.</Empty> : undefined}>
+            {data.customers > 5 && <Toolbar><SearchBox value={find} onChange={setFind} label="Find a customer" placeholder="Name, number or mobile" className="w-80 max-sm:w-full" /></Toolbar>}
+            <Table label="Customers who owe" head={['Customer', 'Mobile', { label: 'Open bills', right: true }, 'Oldest bill', { label: 'Owes', right: true }, { label: '', sr: 'Actions' }]} empty={data.customers === 0 ? <Empty>Nobody owes the pharmacy. To let someone pay later, link them as a registered patient at the counter.</Empty> : data.total === 0 ? <Empty>No customer matches “{asked}”.</Empty> : undefined}>
               {rows.map((r) => <tr key={r.patient.id}><td><span className="font-medium">{r.patient.fullName}</span><span className="block text-xs text-muted">{r.patient.patientNo}</span></td><td className="text-muted">{r.patient.phone ?? '-'}</td><td className={numCls}>{r.bills}</td><td className={isOld(r) ? 'font-medium text-amber-800' : 'text-muted'}>{fmtDate(r.oldest)}</td><td className={`${numCls} font-semibold`}>{rupees(r.duePaise)}</td><td className="text-right"><Button size="sm" variant="ghost" onClick={() => setOpen(r.patient.id)}>Take payment</Button></td></tr>)}
             </Table>
           </>
         )
       }}</Load>
+      {list.pager}
       {open && <Account id={open} onClose={() => setOpen(null)} />}
     </div>
   )

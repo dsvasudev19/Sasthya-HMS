@@ -2,7 +2,7 @@ import { Button, ConfirmModal, Empty, Field, inputCls, Load, Modal, Notice, numC
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useOlder } from '../lib/older'
+import { usePaged } from '../lib/paged'
 import { api, openFile } from '../lib/api'
 import { daysTo, fmtDate, fmtMonth, many, rupees, ymd } from '../lib/format'
 import { INVOICE } from '../lib/words'
@@ -75,7 +75,7 @@ export default function Invoices() {
   const qc = useQueryClient(), [params, setParams] = useSearchParams()
   const tab = (['PAID', 'VOID', 'ALL'].includes(params.get('status') ?? '') ? params.get('status') : 'DUE') as Inv['status'] | 'ALL'
   const [month, setMonth] = useState(lastMonths[0]!), [asking, setAsking] = useState<'make' | 'check' | null>(null)
-  const q = useOlder<Inv>(['p-invoices', tab], `/platform/invoices${tab === 'ALL' ? '' : `?status=${tab}`}`, (last) => ({ after: last.id }))
+  const q = usePaged<Inv, { sumPaise: number; lateCount: number; latePaise: number }>(['p-invoices'], '/platform/invoices', { status: tab === 'ALL' ? undefined : tab })
   const operator = useQuery({ queryKey: ['operator-profile'], queryFn: () => api<{ profile: { gstin: string | null } | null }>('/platform/operator-profile') })
   const [did, setDid] = useState<string | null>(null)
   return (
@@ -86,14 +86,13 @@ export default function Invoices() {
       {operator.data && !operator.data.profile?.gstin && <div className="mb-4"><Notice title="Our own GSTIN is not set">Our invoices carry no GST and are not tax invoices. If we are registered for GST, <Link className="font-semibold underline" to="/tax">enter the GSTIN</Link> before the next invoices are made.</Notice></div>}
       {did && <p role="status" className="mb-4 rounded-xl bg-brand-50 px-4 py-3 text-sm text-brand-800">{did}</p>}
       <div className="mb-4"><Tabs value={tab} onChange={(t) => setParams(t === 'DUE' ? {} : { status: t }, { replace: true })} tabs={[{ key: 'DUE', label: 'To be paid' }, { key: 'PAID', label: 'Paid' }, { key: 'VOID', label: 'Cancelled' }, { key: 'ALL', label: 'All' }]} /></div>
-      <Load q={q} what="The invoices">{(rows) => { const late = rows.filter((i) => i.status === 'DUE' && daysTo(i.dueDate) < 0); return (
+      <Load q={q} what="The invoices">{(d) => (
         <>
-          {tab === 'DUE' && rows.length > 0 && <Toolbar><p className="text-sm"><b>{rupees(rows.reduce((a, i) => a + i.totalPaise, 0))}</b> on {many(rows.length, 'invoice')}{late.length > 0 && <span className="text-red-600">, {rupees(late.reduce((a, i) => a + i.totalPaise, 0))} of it overdue</span>}</p></Toolbar>}
-          {rows.length === 0 ? <Empty>{tab === 'DUE' ? 'Every invoice has been paid.' : 'There are no invoices here.'}</Empty> : <InvoiceTable rows={[...rows].sort((a, b) => (tab === 'DUE' ? a.dueDate.localeCompare(b.dueDate) : 0))} />}
-          {q.more && <p className="mt-2 text-xs text-muted">The newest {rows.length} are shown and counted.</p>}
-          {q.older}
+          {tab === 'DUE' && d.total > 0 && <Toolbar><p className="text-sm"><b>{rupees(d.sumPaise)}</b> on {many(d.total, 'invoice')}{d.lateCount > 0 && <span className="text-red-600">, {rupees(d.latePaise)} of it overdue</span>}</p></Toolbar>}
+          {d.total === 0 ? <Empty>{tab === 'DUE' ? 'Every invoice has been paid.' : 'There are no invoices here.'}</Empty> : <InvoiceTable rows={d.rows} />}
         </>
-      ) }}</Load>
+      )}</Load>
+      {q.pager}
       {asking === 'make' && <ConfirmModal title="Make the invoices of a month" action="Make the invoices" onClose={() => setAsking(null)} onConfirm={() => api<{ created: number }>('/platform/invoices/generate', { method: 'POST', body: JSON.stringify({ month }) }).then((r) => { setDid(r.created ? `${many(r.created, 'invoice')} made for ${fmtMonth(month)}.` : `Every hospital already has its invoice for ${fmtMonth(month)}, or owes nothing for it.`); refreshAll(qc) })}>
         <p>This happens by itself on the first of the month. Use it only when that did not run. A hospital that already has an invoice for the month does not get a second one.</p>
         <Field label="Month"><Select value={month} onChange={setMonth} ariaLabel="Month" options={lastMonths.map((m) => ({ value: m, label: fmtMonth(m) }))} /></Field></ConfirmModal>}

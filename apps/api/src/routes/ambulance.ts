@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { addDaysTo, istDate, ymdSchema } from "@hms/contracts";
-import { nextSeq, withTenant, type AmbulanceTrip, type PrismaClient, type TenantTx } from "@hms/db";
+import { nextSeq, withTenant, type Prisma, type AmbulanceTrip, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
 import { OPEN_ER } from "../care";
 import { featureGate } from "../gates";
@@ -108,11 +109,12 @@ export default async function ambulanceRoutes(app: FastifyInstance, { db }: { db
   // ── calls ──
   const show = { vehicle: { select: { regNo: true, name: true, kind: true } }, driver: { select: { fullName: true, phone: true } }, patient: { select: { id: true, fullName: true, patientNo: true } }, erVisit: { select: { id: true, arrivalNo: true, status: true } }, invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true } } } as const;
   app.get("/ambulance/trips", read, async (req) => {
-    const q = z.object({ open: z.enum(["1", "0"]).default("1"), from: ymdSchema.optional(), q: z.string().trim().max(60).optional() }).parse(req.query);
-    return run(req, (tx) => tx.ambulanceTrip.findMany({
-      where: { ...inScope(req), ...(q.open === "1" ? { OR: [{ status: { notIn: ["CLOSED", "CANCELLED"] } }, { status: "CLOSED", billStatus: "OPEN" }] } : { status: { in: ["CLOSED", "CANCELLED"] } }), ...(q.q ? { AND: [{ OR: [{ patientLabel: { contains: q.q, mode: "insensitive" } }, { tripNo: { contains: q.q, mode: "insensitive" } }, { callerPhone: { contains: q.q } }] }] } : {}), ...(q.from ? { calledAt: { gte: new Date(`${q.from}T00:00:00+05:30`) } } : {}) },
-      include: show, orderBy: { calledAt: "desc" }, take: 100,
-    }));
+    const q = z.object({ open: z.enum(["1", "0"]).default("1"), from: ymdSchema.optional(), q: z.string().trim().max(60).optional(), ...pageParams }).parse(req.query);
+    const where: Prisma.AmbulanceTripWhereInput = { ...inScope(req), ...(q.open === "1" ? { OR: [{ status: { notIn: ["CLOSED", "CANCELLED"] } }, { status: "CLOSED", billStatus: "OPEN" }] } : { status: { in: ["CLOSED", "CANCELLED"] } }), ...(q.q ? { AND: [{ OR: [{ patientLabel: { contains: q.q, mode: "insensitive" } }, { tripNo: { contains: q.q, mode: "insensitive" } }, { callerPhone: { contains: q.q } }] }] } : {}), ...(q.from ? { calledAt: { gte: new Date(`${q.from}T00:00:00+05:30`) } } : {}) };
+    return run(req, async (tx) => {
+      const rows = await tx.ambulanceTrip.findMany({ where, include: show, orderBy: [{ calledAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 100 }) });
+      return q.page ? { rows, total: await tx.ambulanceTrip.count({ where }) } : rows;
+    });
   });
   app.get("/ambulance/trips/:id", read, async (req) => {
     const { id } = idParam.parse(req.params);

@@ -1,12 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { enqueue, messagingOn } from "@hms/notifications";
-import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { withTenant, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { checkIn } from "../appointments";
 import { holdVisit } from "../locks";
 import { featureGate, moduleOn } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { joinWindow, newRoom, noVideo, teleJoinUrl, videoService } from "../tele";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -93,17 +94,22 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
 
   // The tele-consultation desk: today and the next week, with who is waiting.
   app.get("/tele/schedule", { preHandler: staffGuard("appointments:read") }, async (req) => {
+    const q = z.object(pageParams).parse(req.query);
     // The whole of today: a visit nobody opened at its time still has to be answered.
     const from = startOfDay(todayIst());
     const to = new Date(Date.now() + 7 * 86_400_000);
     return withTenant(db, staff(req).tid, async (tx) => {
+      const where: Prisma.AppointmentWhereInput = { channel: "TELE", branchId: { in: req.access!.branchIds }, scheduledAt: { gte: from, lte: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } };
       const rows = await tx.appointment.findMany({
-        where: { channel: "TELE", branchId: { in: req.access!.branchIds }, scheduledAt: { gte: from, lte: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } },
+        where,
         include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, mode: true, patientJoinedAt: true, doctorJoinedAt: true } } },
-        orderBy: { scheduledAt: "asc" }, take: 100,
+        orderBy: [{ scheduledAt: "asc" }, { id: "asc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 100 }),
       });
       const now = Date.now();
-      return rows.map((a) => { const w = joinWindow(a.scheduledAt); return { ...a, canJoin: now >= w.from.getTime() && now <= w.to.getTime() }; });
+      const out = rows.map((a) => { const w = joinWindow(a.scheduledAt); return { ...a, canJoin: now >= w.from.getTime() && now <= w.to.getTime() }; });
+      if (!q.page) return out;
+      // Who is waiting is counted over the whole list: they may be on another page.
+      return { rows: out, total: await tx.appointment.count({ where }), waiting: await tx.appointment.count({ where: { AND: [where, { tele: { is: { status: "WAITING", patientJoinedAt: { not: null } } } }] } }) };
     });
   });
 }

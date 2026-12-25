@@ -1,23 +1,25 @@
 import { Empty, Kpi, LineChart, numCls, PageHeader, Panel, Table, Tabs, Toolbar } from '@hms/ui-web'
 import { istDate } from '@hms/contracts'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import Period, { usePeriod } from '../../components/Period'
 import Select from '../../components/Select'
-import { Load } from '../../components/States'
+import { Load, Problem } from '../../components/States'
 import { Button } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees, shortRupees } from '../../lib/format'
 import { methodLabel } from '../../lib/money'
+import { usePaged } from '../../lib/paged'
 import { everyDay } from '../../lib/period'
 import Registers from './Registers'
 import { csv } from './shared'
 
 interface Sales { bills: number; totalPaise: number; taxPaise: number; returnsPaise: number; returnsCount: number; netPaise: number; byDay: { day: string; totalPaise: number; bills: number }[]; byMethod: { method: string; totalPaise: number }[]; topItems: { medicineId: string; name: string; qty: number; revenuePaise: number; marginPaise: number | null }[]; marginPaise: number; marginPercent: number | null; marginCoversPercent: number }
-interface StockValue { items: { medicineId: string; name: string; qty: number; costValuePaise: number; sellingValuePaise: number; costUnknown: boolean }[]; costValuePaise: number; sellingValuePaise: number }
+interface Stocked { medicineId: string; name: string; qty: number; costValuePaise: number; sellingValuePaise: number; costUnknown: boolean }
+interface StockValue { unknown: number; costValuePaise: number; sellingValuePaise: number }
 interface Expiry { id: string; medicine: string; branch: string; batchNo: string; expiryDate: string; qtyOnHand: number; expired: boolean; atRiskPaise: number }
 const shortDay = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
 
@@ -53,18 +55,24 @@ function SalesReport() {
 }
 
 function StockReport() {
-  const q = useQuery({ queryKey: ['rep-stock'], queryFn: () => api<StockValue>('/pharmacy/reports/stock-value') })
+  const q = usePaged<Stocked, StockValue>(['rep-stock'], '/pharmacy/reports/stock-value')
+  // The spreadsheet holds every medicine, not only the page on screen.
+  const file = useMutation({
+    mutationFn: async () => {
+      const all = await api<{ items: Stocked[] }>('/pharmacy/reports/stock-value')
+      csv('stock-value.csv', [['Medicine', 'Units', 'At cost', 'At MRP'], ...all.items.map((i) => [i.name, i.qty, i.costValuePaise / 100, i.sellingValuePaise / 100])])
+    },
+  })
   return (
-    <Load q={q} what="The stock value">{(d) => {
-      const unknown = d.items.filter((i) => i.costUnknown).length
-      return (
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Kpi label="Stock at cost" value={rupees(d.costValuePaise)} sub={unknown ? `the cost of ${unknown} ${unknown === 1 ? 'medicine is' : 'medicines is'} not fully known` : `${d.items.length} medicines, in date`} /><Kpi label="Stock at MRP" value={rupees(d.sellingValuePaise)} sub="what it would sell for" /></div>
-          <Toolbar><Button variant="ghost" className="ml-auto" disabled={!d.items.length} onClick={() => csv('stock-value.csv', [['Medicine', 'Units', 'At cost', 'At MRP'], ...d.items.map((i) => [i.name, i.qty, i.costValuePaise / 100, i.sellingValuePaise / 100])])}><Download size={16} /> CSV</Button></Toolbar>
-          <Table label="Stock value" minWidth={520} head={['Medicine', { label: 'Units', right: true }, { label: 'At cost', right: true }, { label: 'At MRP', right: true }]} empty={d.items.length ? undefined : <Empty>No stock in date.</Empty>}>{d.items.map((i) => <tr key={i.medicineId}><td className="font-medium">{i.name}</td><td className={numCls}>{i.qty}</td><td className={numCls}>{i.costUnknown ? <span className="text-muted">{i.costValuePaise ? `over ${rupees(i.costValuePaise)}` : 'not known'}</span> : rupees(i.costValuePaise)}</td><td className={numCls}>{rupees(i.sellingValuePaise)}</td></tr>)}</Table>
-        </div>
-      )
-    }}</Load>
+    <Load q={q} what="The stock value">{(d) => (
+      <div className="space-y-4">
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><Kpi label="Stock at cost" value={rupees(d.costValuePaise)} sub={d.unknown ? `the cost of ${d.unknown} ${d.unknown === 1 ? 'medicine is' : 'medicines is'} not fully known` : `${d.total} medicines, in date`} /><Kpi label="Stock at MRP" value={rupees(d.sellingValuePaise)} sub="what it would sell for" /></div>
+        <Toolbar><Button variant="ghost" className="ml-auto" disabled={!d.total || file.isPending} onClick={() => file.mutate()}><Download size={16} /> CSV</Button></Toolbar>
+        <Problem error={file.error} />
+        <Table label="Stock value" minWidth={520} head={['Medicine', { label: 'Units', right: true }, { label: 'At cost', right: true }, { label: 'At MRP', right: true }]} empty={d.total ? undefined : <Empty>No stock in date.</Empty>}>{d.rows.map((i) => <tr key={i.medicineId}><td className="font-medium">{i.name}</td><td className={numCls}>{i.qty}</td><td className={numCls}>{i.costUnknown ? <span className="text-muted">{i.costValuePaise ? `over ${rupees(i.costValuePaise)}` : 'not known'}</span> : rupees(i.costValuePaise)}</td><td className={numCls}>{rupees(i.sellingValuePaise)}</td></tr>)}</Table>
+        {q.pager}
+      </div>
+    )}</Load>
   )
 }
 
@@ -72,14 +80,15 @@ function ExpiryReport() {
   const nav = useNavigate()
   const { can } = useAuth()
   const [days, setDays] = useState<'30' | '60' | '90' | '180'>('90')
-  const q = useQuery({ queryKey: ['rep-exp', days], queryFn: () => api<Expiry[]>(`/pharmacy/reports/expiry?days=${days}`), placeholderData: (d) => d })
+  const q = usePaged<Expiry, { atRiskPaise: number; expiredPaise: number }>(['rep-exp'], '/pharmacy/reports/expiry', { days })
   return (
     <>
       <Toolbar><div className="w-56"><Select value={days} onChange={setDays} ariaLabel="How far ahead" options={(['30', '60', '90', '180'] as const).map((d) => ({ value: d, label: `Expires within ${d} days` }))} /></div>{can('pharmacy:read') && <Button variant="ghost" className="ml-auto" onClick={() => nav('/pharmacy/inventory?view=expiry')}>Write off or send away</Button>}</Toolbar>
-      <Load q={q} what="The expiry list">{(rows) => (
+      <Load q={q} what="The expiry list">{(d) => (
         <>
-          <p className="mb-3 text-sm text-muted">{rows.length ? <>These batches cost <b className="text-ink">{rupees(rows.reduce((a, b) => a + b.atRiskPaise, 0))}</b>, of which <b className="text-ink">{rupees(rows.filter((b) => b.expired).reduce((a, b) => a + b.atRiskPaise, 0))}</b> has already expired.</> : ''}</p>
-          <Table label="Batches that expire" head={['Medicine', 'Branch', 'Batch', 'Expiry', { label: 'Units', right: true }, { label: 'Cost', right: true }]} empty={rows.length ? undefined : <Empty>Nothing expires within {days} days.</Empty>}>{rows.map((b) => <tr key={b.id}><td className="font-medium">{b.medicine}</td><td className="text-muted">{b.branch}</td><td>{b.batchNo}</td><td className={b.expired ? 'font-semibold text-red-700' : ''}>{fmtDate(b.expiryDate)}{b.expired && ', expired'}</td><td className={numCls}>{b.qtyOnHand}</td><td className={numCls}>{rupees(b.atRiskPaise)}</td></tr>)}</Table>
+          <p className="mb-3 text-sm text-muted">{d.total ? <>These batches cost <b className="text-ink">{rupees(d.atRiskPaise)}</b>, of which <b className="text-ink">{rupees(d.expiredPaise)}</b> has already expired.</> : ''}</p>
+          <Table label="Batches that expire" head={['Medicine', 'Branch', 'Batch', 'Expiry', { label: 'Units', right: true }, { label: 'Cost', right: true }]} empty={d.total ? undefined : <Empty>Nothing expires within {days} days.</Empty>}>{d.rows.map((b) => <tr key={b.id}><td className="font-medium">{b.medicine}</td><td className="text-muted">{b.branch}</td><td>{b.batchNo}</td><td className={b.expired ? 'font-semibold text-red-700' : ''}>{fmtDate(b.expiryDate)}{b.expired && ', expired'}</td><td className={numCls}>{b.qtyOnHand}</td><td className={numCls}>{rupees(b.atRiskPaise)}</td></tr>)}</Table>
+          {q.pager}
         </>
       )}</Load>
     </>

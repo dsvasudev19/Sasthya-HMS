@@ -1,4 +1,4 @@
-import { auditWords, AUDIT_GROUPS, Button, ConfirmModal, CopyBox, Empty, Fact, Field, fieldError, inputCls, Kpi, Load, LoadError, Loading, Modal, Notice, numCls, PageHeader, Panel, Pill, Problem, restOf, RowMenu, Select, Table, Tabs, toast, Toolbar, useLeaveWarning } from '@hms/ui-web'
+import { auditWords, AUDIT_GROUPS, Button, ConfirmModal, CopyBox, Empty, Fact, Field, fieldError, inputCls, Kpi, Load, LoadError, Loading, Modal, Notice, numCls, PageHeader, Panel, Pill, Problem, restOf, RowMenu, SearchBox, Select, Table, Tabs, toast, Toolbar, useLeaveWarning } from '@hms/ui-web'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
@@ -8,6 +8,7 @@ import { AddressFields, addressProblems, BLANK_ORG, orgBody, orgProblems, Regist
 import { HospitalPrice, type PriceView } from '../components/Price'
 import { ApiError, api } from '../lib/api'
 import { daysTo, fmtDate, fmtWhen, many, rupees, ymd } from '../lib/format'
+import { useDebounced, usePaged } from '../lib/paged'
 import { AGREEMENT, ENTITY, KIND, PLAN, roleWord, STATUS, whySuspended, type Status } from '../lib/words'
 import { OperatorTrail } from './Audit'
 import { InvoiceTable, type Inv } from './Invoices'
@@ -145,7 +146,8 @@ interface InviteAnswer { invite: Invite; link: string; temporaryPassword?: strin
 
 function PeopleTab({ id }: { id: string }) {
   const qc = useQueryClient()
-  const users = useQuery({ queryKey: ['tenant-users', id], queryFn: () => api<User[]>(`/platform/tenants/${id}/users`) }), invites = useQuery({ queryKey: ['tenant-invites', id], queryFn: () => api<Invite[]>(`/platform/tenants/${id}/invites`) })
+  const [find, setFind] = useState(''), search = useDebounced(find)
+  const users = usePaged<User>(['tenant-users', id], `/platform/tenants/${id}/users`, { q: search }), invites = useQuery({ queryKey: ['tenant-invites', id], queryFn: () => api<Invite[]>(`/platform/tenants/${id}/invites`) })
   const [handed, setHanded] = useState<Handed | null>(null), [asking, setAsking] = useState<{ what: 'reset' | 'second' | 'out'; u: User } | null>(null), [cancelling, setCancelling] = useState<Invite | null>(null), [inviting, setInviting] = useState(false)
   const done = () => { for (const k of ['tenant-users', 'tenant-invites', 'audit']) void qc.invalidateQueries({ queryKey: [k] }) }
   const show = (r: InviteAnswer) => { done(); setInviting(false); setHanded({ title: `Invitation for ${r.invite.name}`, link: r.link, expiresAt: r.invite.expiresAt, password: r.temporaryPassword, sent: r.delivery.to }) }
@@ -159,7 +161,8 @@ function PeopleTab({ id }: { id: string }) {
       {!!invites.data?.length && <Table label="Invitations not accepted yet" minWidth={520} head={['Invited, not joined yet', 'Link', { label: '', sr: 'Actions' }]}>{invites.data.map((i) => (
         <tr key={i.id}><td><span className="font-medium">{i.name}</span><span className="block text-xs text-muted">Organization admin · {[i.phone, i.email].filter(Boolean).join(' · ')}</span></td><td className={i.expired ? 'text-red-600' : 'text-muted'}>{i.expired ? 'ran out on' : 'works until'} {fmtDate(i.expiresAt)}</td>
           <td className="text-right"><span className="inline-flex gap-1.5"><Button size="sm" variant="ghost" disabled={renew.isPending} onClick={() => renew.mutate(i)}>New link</Button><Button size="sm" variant="ghost" onClick={() => setCancelling(i)}>Cancel</Button></span></td></tr>))}</Table>}
-      <Load q={users} what="The staff list">{(list) => list.length === 0 ? <Empty>Nobody has joined yet. The organization admin joins by accepting their invitation.</Empty> : (
+      <Toolbar><SearchBox value={find} onChange={setFind} placeholder="Name, mobile or email" label="Search staff" className="w-72 max-sm:w-full" /></Toolbar>
+      <Load q={users} what="The staff list">{({ rows: list, total }) => total === 0 ? <Empty>{search ? 'Nobody matches.' : 'Nobody has joined yet. The organization admin joins by accepting their invitation.'}</Empty> : (
         <Table label="Staff" minWidth={680} head={['Person', 'Roles', { label: 'Signed in on', right: true }, 'Last sign-in', { label: '', sr: 'Actions' }]}>
           {list.map((u) => (
             <tr key={u.identityId}><td><span className="font-medium">{u.name ?? 'No name'}</span><span className="block text-xs text-muted">{u.phone ?? u.email}</span>{u.paused && <Pill className="mt-1 bg-surface text-muted ring-1 ring-line">Access paused</Pill>}{u.mustChangePassword && !u.paused && <span className="block text-xs text-amber-700">Has to choose a new password</span>}</td>
@@ -168,6 +171,7 @@ function PeopleTab({ id }: { id: string }) {
           ))}
         </Table>
       )}</Load>
+      {users.pager}
       {asking?.what === 'reset' && <ConfirmModal title={`Password reset link for ${name(asking.u)}`} action="Make a link" reason={REASON} onClose={() => setAsking(null)} onConfirm={async (reason) => { const r = await act(asking.u, 'reset-password', { reason }); done(); setHanded({ title: `Reset link for ${name(asking.u)}`, link: r.link, expiresAt: r.expiresAt, sent: r.delivery.to }) }}><p>Check that it is really them: call back on a number already on file. If their account also opens another hospital, only they can reset it, from the sign-in page.</p></ConfirmModal>}
       {asking?.what === 'second' && <ConfirmModal title={`Reset two-step sign-in for ${name(asking.u)}?`} action="Reset it" danger reason={REASON} onClose={() => setAsking(null)} onConfirm={(reason) => act(asking.u, 'reset-mfa', { reason }).then(() => { toast('Two-step sign-in reset'); done() })}><p>Only for someone who has lost both their phone and their recovery codes. They are signed out everywhere, and only their password protects the account until they set it up again.</p></ConfirmModal>}
       {asking?.what === 'out' && <ConfirmModal title={`Sign ${name(asking.u)} out everywhere?`} action="Sign them out" onClose={() => setAsking(null)} onConfirm={() => act(asking.u, 'sign-out').then(() => { toast(`${name(asking.u)} is signed out`); done() })}><p>Every screen and phone they use for this hospital locks within seconds. They can sign in again with their password.</p></ConfirmModal>}
@@ -301,6 +305,11 @@ function AddAgreement({ id, onClose }: { id: string; onClose: () => void }) {
   )
 }
 
+function InvoicesTab({ id, name }: { id: string; name: string }) {
+  const q = usePaged<Inv>(['p-invoices', 'hospital', id], '/platform/invoices', { tenantId: id })
+  return <><Load q={q} what="The invoices">{({ rows, total }) => total === 0 ? <Empty>No invoice has been made for this hospital yet.</Empty> : <InvoiceTable rows={rows} hospital={name} />}</Load>{q.pager}</>
+}
+
 export default function HospitalDetail() {
   const { id = '' } = useParams(), [params, setParams] = useSearchParams()
   const asked = (params.get('tab') ?? '').toLowerCase(), tab = (TABS.find(([k]) => k === asked)?.[0] ?? 'account') as Tab
@@ -315,7 +324,7 @@ export default function HospitalDetail() {
         {tab === 'details' && <DetailsTab d={d} />}
         {tab === 'modules' && <ModulesTab id={id} />}
         {tab === 'people' && <PeopleTab id={id} />}
-        {tab === 'invoices' && (d.platformInvoices.length === 0 ? <Empty>No invoice has been made for this hospital yet.</Empty> : <><InvoiceTable rows={d.platformInvoices} hospital={d.name} />{d.platformInvoices.length === 24 && <p className="mt-2 text-xs text-muted">The last 24 are shown.</p>}</>)}
+        {tab === 'invoices' && <InvoicesTab id={id} name={d.name} />}
         {tab === 'usage' && <OrgAnalytics id={id} />}
         {tab === 'support' && <SupportTab d={d} />}
       </div>

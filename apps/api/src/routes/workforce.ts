@@ -1,5 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { pageParams } from "../paging";
+import { pageInGroups } from "../pageGroups";
 import { addDaysTo, leaveInput, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope } from "../authz";
@@ -129,11 +131,16 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     }));
   });
   app.get("/leave", { ...self, config: { care: "commercial" } }, async (req) => {
-    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.enum(["true", "false"]).optional() }).parse(req.query);
+    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.enum(["true", "false"]).optional(), ...pageParams }).parse(req.query);
     const all = hasPermission(req, "roster:read") && q.mine !== "true";
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.leaveRequest.findMany({ where: { ...(all ? {} : { identityId: staff(req).sub }), ...(q.status ? { status: q.status } : {}) }, orderBy: { createdAt: "desc" }, take: 100 }));
-    const who = await names(rows.map((r) => r.identityId));
-    return rows.map((r) => ({ ...r, name: who.get(r.identityId) ?? null }));
+    const where = { ...(all ? {} : { identityId: staff(req).sub }), ...(q.status ? { status: q.status } : {}) };
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => {
+      if (!q.page) return { rows: await tx.leaveRequest.findMany({ where, orderBy: { createdAt: "desc" }, take: 100 }), total: 0 };
+      // Those still waiting for an answer come first.
+      return pageInGroups([{ status: "PENDING" }, { status: { not: "PENDING" } }], q, (g) => tx.leaveRequest.count({ where: { AND: [where, g] } }), (g, skip, take) => tx.leaveRequest.findMany({ where: { AND: [where, g] }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take }));
+    });
+    const who = await names(rows.map((r) => r.identityId)), list = rows.map((r) => ({ ...r, name: who.get(r.identityId) ?? null }));
+    return q.page ? { rows: list, total } : list;
   });
   app.post("/leave/:id/decide", { ...manage, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);

@@ -22,6 +22,7 @@ import { getProfile, inpatientExempt, issueCreditNote, issuerOf, medicineLine } 
 import { prescribedBy } from "../rule65";
 import { financialYear } from "@hms/billing-core";
 import { httpError, prefixOf } from "../util";
+import { pageOf, pageParams } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 
@@ -89,19 +90,21 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
 
   // Recent sales (for reprints and returns), searchable by invoice number, customer or phone.
   app.get("/pos/sales", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {
-    const { q, date } = z.object({ q: z.string().trim().max(60).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).parse(req.query);
+    const p = z.object({ q: z.string().trim().max(60).optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), ...pageParams }).parse(req.query), { q, date } = p;
     const range = istDay(date ?? todayIst());
-    return withTenant(db, staff(req).tid, (tx) =>
-      tx.dispense.findMany({
-        where: {
-          ...inScope(req),
-          ...(q ? { invoice: { OR: [{ invoiceNo: { contains: q, mode: "insensitive" } }, { provisionalNo: { startsWith: q.toUpperCase() } }, { customerName: { contains: q, mode: "insensitive" } }, { customerPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" } } }] } } : { createdAt: { gte: range.from, lt: range.to } }),
-        },
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const where = {
+        ...inScope(req),
+        ...(q ? { invoice: { OR: [{ invoiceNo: { contains: q, mode: "insensitive" as const } }, { provisionalNo: { startsWith: q.toUpperCase() } }, { customerName: { contains: q, mode: "insensitive" as const } }, { customerPhone: { contains: q } }, { patient: { fullName: { contains: q, mode: "insensitive" as const } } }] } } : { createdAt: { gte: range.from, lt: range.to } }),
+      };
+      const rows = await tx.dispense.findMany({
+        where,
         include: { invoice: { select: { id: true, invoiceNo: true, status: true, totalPaise: true, paidPaise: true, refundedPaise: true, creditedPaise: true, customerName: true, patient: { select: { fullName: true } } } }, lines: true, returns: { select: { id: true, amountPaise: true } } },
-        orderBy: { createdAt: "desc" },
-        take: 60,
-      }),
-    );
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...(p.page ? pageOf(p) : { skip: 0, take: 60 }),
+      });
+      return p.page ? { rows, total: await tx.dispense.count({ where }) } : rows;
+    });
   });
 
   // The counter prints its own bill: a cashier needs this without needing access to billing.
@@ -204,7 +207,11 @@ export default async function posRoutes(app: FastifyInstance, { db }: { db: Pris
   });
 
   app.get("/pos/returns", { preHandler: staffGuard("pharmacy:returns") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.saleReturn.findMany({ where: inScope(req), include: { lines: true, creditNotes: { select: { id: true, noteNo: true } }, dispense: { select: { invoice: { select: { invoiceNo: true } } } } }, orderBy: { createdAt: "desc" }, take: 60 })),
+    withTenant(db, staff(req).tid, async (tx) => {
+      const q = z.object(pageParams).parse(req.query);
+      const rows = await tx.saleReturn.findMany({ where: inScope(req), include: { lines: true, creditNotes: { select: { id: true, noteNo: true } }, dispense: { select: { invoice: { select: { invoiceNo: true } } } } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 60 }) });
+      return q.page ? { rows, total: await tx.saleReturn.count({ where: inScope(req) }) } : rows;
+    }),
   );
 
   // The counter hands the credit note over with the refund, without needing to see the hospital's other bills.

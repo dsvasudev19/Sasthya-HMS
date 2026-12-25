@@ -14,6 +14,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, downloadFile, openFile } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { CONTRACT, fmtDay, isoDay, RELATION, relationLabel } from '../../lib/payers'
 import type { FeeItem } from '../../lib/types'
 import { CompanyModal, type Terms } from './Companies'
@@ -23,7 +24,8 @@ interface Member { id: string; employeeNo: string; fullName: string; relationshi
 interface Statement { id: string; statementNo: string; fromDate: string; toDate: string; issuedAt: string; dueOn: string; status: 'ISSUED' | 'CANCELLED'; totalPaise: number; duePaise: number; bills: number; overdue: boolean; cancelReason: string | null }
 interface Receipt { id: string; method: string; reference: string; receivedOn: string; amountPaise: number; tdsPaise: number; note: string | null; chequeStatus: 'PENDING' | 'CLEARED' | 'BOUNCED' | null; unmatchedPaise: number; unmatchedTdsPaise: number }
 interface Charge { id: string; patient: { id: string; fullName: string }; employeeNo: string | null; invoice: { id: string; invoiceNo: string; createdAt: string; totalPaise: number }; sharePaise: number; receivedPaise: number; writtenOffPaise: number; duePaise: number; letterNo: string | null; overLimit: boolean; overrideReason: string | null; statement: { id: string; statementNo: string } | null }
-interface Detail extends Terms { rates: Rate[]; members: Member[]; statements: Statement[]; receipts: Receipt[]; charges: Charge[] }
+/** The company without its long lists, which are read page by page. */
+interface Detail extends Terms { rates: Rate[]; loosePaise: number; counts: { bills: number; statements: number; receipts: number; people: number; employees: number } }
 
 const KINDS: Record<string, string> = { CONSULTATION: 'All consultations', SERVICE: 'All services', LAB: 'All lab tests', MEDICINE: 'All medicines', OTHER: 'All other charges' }
 const METHODS = [{ value: 'BANK_TRANSFER', label: 'Bank transfer' }, { value: 'CHEQUE', label: 'Cheque' }, { value: 'UPI', label: 'UPI' }, { value: 'CARD', label: 'Card' }, { value: 'CASH', label: 'Cash' }]
@@ -57,7 +59,10 @@ function MemberModal({ c, member: m, onClose }: { c: Detail; member?: Member; on
   const [many, setMany] = useState(false)
   const [paste, setPaste] = useState('')
   const [f, setF] = useState({ fullName: m?.fullName ?? '', employeeNo: m?.employeeNo ?? '', relationship: m?.relationship ?? 'SELF', employeeId: m?.employeeId ?? '', entitlement: m?.entitlement ?? '', percent: m?.companyPercent === null || !m ? '' : String(m.companyPercent), validUntil: m?.validUntil?.slice(0, 10) ?? '', active: m?.active ?? true })
-  const staff = c.members.filter((x) => x.relationship === 'SELF')
+  const [who, setWho] = useState(''), [picked, setPicked] = useState<Member | null>(null)
+  const asked = useDebounced(who.trim())
+  const found = useQuery({ queryKey: ['company', c.id, 'employees', asked], queryFn: () => api<{ rows: Member[]; total: number }>(`/companies/${c.id}/members?relationship=SELF&page=1&pageSize=50&q=${encodeURIComponent(asked)}`), enabled: !m && !many && f.relationship !== 'SELF', placeholderData: (d) => d })
+  const staff = [...(picked && !found.data?.rows.some((x) => x.id === picked.id) ? [picked] : []), ...(found.data?.rows ?? [])]
   const people = paste.split('\n').map((l) => l.split(/[,\t]/).map((x) => x.trim())).filter((l) => l.some(Boolean))
   const badLine = people.findIndex((l) => !l[0] || (l[1] ?? '').length < 2)
   const save = useMutation({
@@ -76,8 +81,9 @@ function MemberModal({ c, member: m, onClose }: { c: Detail; member?: Member; on
         {!m && <Tabs value={many ? 'many' : 'one'} onChange={(v) => setMany(v === 'many')} tabs={[{ key: 'one', label: 'One person' }, { key: 'many', label: 'Paste a list' }]} />}
         {many ? <Field label="Employee number, name, grade"><textarea className={inputCls} rows={8} value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={'One employee on each line, copied from a sheet.\nE101, Full name, Grade'} /><span className="mt-1 block text-xs font-normal text-muted">{badLine >= 0 ? `Line ${badLine + 1} needs an employee number and a name.` : `${people.length} ${people.length === 1 ? 'person' : 'people'}. Add dependants one at a time.`}</span></Field> : (
           <>
-            {!m && <Field label="This person is"><Select ariaLabel="This person is" value={f.relationship} onChange={(relationship) => setF({ ...f, relationship })} options={RELATION.filter((r) => r.value === 'SELF' || (c.coversDependants && staff.length > 0)).map((r) => ({ value: r.value, label: r.value === 'SELF' ? 'The employee' : `${r.label} of an employee` }))} /></Field>}
-            {!m && f.relationship !== 'SELF' && <Field label="Employee"><Select ariaLabel="Employee" value={f.employeeId} onChange={(employeeId) => setF({ ...f, employeeId })} placeholder="Choose the employee" options={staff.map((x) => ({ value: x.id, label: x.fullName, hint: x.employeeNo }))} /></Field>}
+            {!m && <Field label="This person is"><Select ariaLabel="This person is" value={f.relationship} onChange={(relationship) => setF({ ...f, relationship })} options={RELATION.filter((r) => r.value === 'SELF' || (c.coversDependants && c.counts.employees > 0)).map((r) => ({ value: r.value, label: r.value === 'SELF' ? 'The employee' : `${r.label} of an employee` }))} /></Field>}
+            {!m && f.relationship !== 'SELF' && c.counts.employees > 50 && <Field label="Find the employee"><input className={inputCls} placeholder="Name or employee number" value={who} onChange={(e) => setWho(e.target.value)} /></Field>}
+            {!m && f.relationship !== 'SELF' && <Field label="Employee"><Select ariaLabel="Employee" value={f.employeeId} onChange={(employeeId) => { setF({ ...f, employeeId }); setPicked(staff.find((x) => x.id === employeeId) ?? null) }} placeholder="Choose the employee" options={staff.map((x) => ({ value: x.id, label: x.fullName, hint: x.employeeNo }))} /></Field>}
             <Field label="Full name"><input className={inputCls} value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></Field>
             {!m && f.relationship === 'SELF' && <Field label="Employee number"><input className={inputCls} value={f.employeeNo} onChange={(e) => setF({ ...f, employeeNo: e.target.value })} /></Field>}
             <div className="grid gap-3 sm:grid-cols-2"><Field label="Company pays (%)"><input className={inputCls} inputMode="numeric" placeholder={`${c.companyPercent}, as agreed`} value={f.percent} onChange={(e) => { const v = e.target.value.replace(/\D/g, ''); if (Number(v) <= 100) setF({ ...f, percent: v }) }} /></Field><Field label="Covered until"><input type="date" className={inputCls} value={f.validUntil} onChange={(e) => setF({ ...f, validUntil: e.target.value })} /></Field></div>
@@ -97,18 +103,20 @@ function StatementModal({ c, onClose }: { c: Detail; onClose: () => void }) {
   const now = isoDay(), first = new Date(Date.UTC(Number(now.slice(0, 4)), Number(now.slice(5, 7)) - 1, 1))
   const [from, setFrom] = useState(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() - 1, 1)).toISOString().slice(0, 10))
   const [to, setTo] = useState(new Date(first.getTime() - 86_400_000).toISOString().slice(0, 10))
-  // The same India-time day the server files each bill under.
-  const ready = c.charges.filter((x) => { const d = isoDay(new Date(x.invoice.createdAt)); return !x.statement && x.duePaise > 0 && d >= from && d <= to })
+  // Counted by the server over every open bill, the same way the statement itself picks them.
+  const preview = useQuery({ queryKey: ['company', c.id, 'preview', from, to], queryFn: () => api<{ bills: number; duePaise: number }>(`/companies/${c.id}/statement-preview?from=${from}&to=${to}`), enabled: !!from && !!to && from <= to })
+  const ready = preview.data?.bills ?? 0
   const save = useMoney({ scope: `statement:${c.id}`, label: `Statement for ${c.name}`, path: `/companies/${c.id}/statements`, body: () => ({ from, to }), onSuccess: () => { refresh(); onClose() } })
   return (
     <Modal title="Make a statement" onClose={onClose}>
       <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.send() }}>
         <Hold m={save} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2"><Field label="Bills from"><input type="date" className={inputCls} value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field><Field label="To"><input type="date" className={inputCls} value={to} max={now} onChange={(e) => setTo(e.target.value)} /></Field></div>
-        <p className="rounded-xl bg-surface p-3 text-sm ring-1 ring-line">{ready.length ? <><b>{ready.length} bill{ready.length > 1 ? 's' : ''}</b>, {rupees(ready.reduce((a, x) => a + x.duePaise, 0))}. {c.name} will have {c.creditDays} days to pay.</> : 'No bill in these dates is waiting to go on a statement.'}</p>
+        <p className="rounded-xl bg-surface p-3 text-sm ring-1 ring-line">{preview.isLoading ? 'Counting…' : ready ? <><b>{ready} bill{ready > 1 ? 's' : ''}</b>, {rupees(preview.data!.duePaise)}. {c.name} will have {c.creditDays} days to pay.</> : 'No bill in these dates is waiting to go on a statement.'}</p>
         <p className="text-xs text-muted">Bills already on another statement are left out, so nothing is asked for twice.</p>
-        <Button type="submit" className="w-full" disabled={!from || !to || !ready.length}>{save.isPending ? 'Making…' : 'Make statement'}</Button>
+        <Button type="submit" className="w-full" disabled={!from || !to || !ready}>{save.isPending ? 'Making…' : 'Make statement'}</Button>
         </Hold>
+        <Problem error={preview.error} />
         <MoneyNotice m={save} />
       </form>
     </Modal>
@@ -118,7 +126,8 @@ function StatementModal({ c, onClose }: { c: Detail; onClose: () => void }) {
 function ReceiptModal({ c, onClose }: { c: Detail; onClose: () => void }) {
   const refresh = useRefresh(c.id)
   const [f, setF] = useState({ method: 'BANK_TRANSFER', reference: '', receivedOn: isoDay(), amount: '', tds: '', statementId: '', note: '' })
-  const total = toPaise(f.amount) + toPaise(f.tds), st = c.statements.filter((s) => s.status === 'ISSUED' && s.duePaise > 0), due = f.statementId ? st.find((s) => s.id === f.statementId)?.duePaise ?? 0 : c.ageing.totalPaise
+  const open = useQuery({ queryKey: ['company', c.id, 'open-statements'], queryFn: () => api<{ rows: Statement[] }>(`/companies/${c.id}/statements?open=true&page=1&pageSize=100`) })
+  const total = toPaise(f.amount) + toPaise(f.tds), st = open.data?.rows ?? [], due = f.statementId ? st.find((s) => s.id === f.statementId)?.duePaise ?? 0 : c.ageing.totalPaise
   const save = useMoney({ scope: `company-receipt:${c.id}`, label: `${rupees(total)} from ${c.name}`, path: `/companies/${c.id}/receipts`, body: () => ({ method: f.method, reference: f.reference.trim(), receivedOn: f.receivedOn, amountPaise: toPaise(f.amount), tdsPaise: toPaise(f.tds), note: f.note.trim() || undefined, statementId: f.statementId || undefined }), onSuccess: () => { refresh(); onClose() } })
   return (
     <Modal title={`Money received from ${c.name}`} onClose={onClose}>
@@ -172,17 +181,23 @@ export default function CompanyPage() {
   const [drop, setDrop] = useState<Statement | null>(null)
   const [bill, setBill] = useState<string | null>(null)
   const [find, setFind] = useState('')
-  const q = useQuery({ queryKey: ['company', id], queryFn: () => api<Detail>(`/companies/${id}`) })
+  const q = useQuery({ queryKey: ['company', id, 'brief'], queryFn: () => api<Detail>(`/companies/${id}?brief=true`) })
+  const asked = useDebounced(find.trim())
+  const shown = (['bills', 'statements', 'receipts', 'people', 'prices'] as const).find((t) => t === params.get('tab')) ?? 'bills'
+  const charges = usePaged<Charge>(['company', id], `/companies/${id}/charges`, {}, { enabled: shown === 'bills' })
+  const statements = usePaged<Statement>(['company', id], `/companies/${id}/statements`, {}, { enabled: shown === 'statements' })
+  const receipts = usePaged<Receipt>(['company', id], `/companies/${id}/receipts`, {}, { enabled: shown === 'receipts' })
+  const people = usePaged<Member>(['company', id], `/companies/${id}/members`, { q: asked }, { enabled: shown === 'people' })
   const cancel = useMutation({ mutationFn: (reason: string) => api(`/companies/statements/${drop!.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }), onSuccess: refresh })
   const match = useMutation({ mutationFn: (rid: string) => api(`/companies/receipts/${rid}/match`, { method: 'POST' }), onSuccess: refresh })
   const file = useMutation({ mutationFn: (s: { id: string; no: string; csv: boolean }) => (s.csv ? downloadFile(`/companies/statements/${s.id}/csv`, `${s.no}.csv`) : openFile(`/companies/statements/${s.id}/pdf`)) })
   const back = <Link to="/insurance?tab=companies" className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink"><ArrowLeft size={15} /> All companies</Link>
   if (q.isLoading) return <div className="space-y-4">{back}<Loading /></div>
   if (q.error || !q.data) return <div className="space-y-4">{back}<LoadError what="This company" error={q.error ?? new Error('')} retry={() => void q.refetch()} /></div>
-  const c = q.data, unpaid = c.charges.filter((x) => x.duePaise > 0), write = can('insurance:write'), manage = can('insurance:manage')
-  const tab = (['bills', 'statements', 'receipts', 'people', 'prices'] as const).find((t) => t === params.get('tab')) ?? 'bills'
-  const late = c.ageing.d30 + c.ageing.d60 + c.ageing.older, loose = c.receipts.reduce((a, r) => a + r.unmatchedPaise + r.unmatchedTdsPaise, 0)
-  const people = c.members.filter((m) => !find || `${m.fullName} ${m.employeeNo}`.toLowerCase().includes(find.toLowerCase()))
+  const c = q.data, write = can('insurance:write'), manage = can('insurance:manage')
+  const tab = shown, late = c.ageing.d30 + c.ageing.d60 + c.ageing.older, loose = c.loosePaise
+  /** The list of the tab on screen, while it is being read or has failed. */
+  const wait = (l: { rows?: unknown[]; error: Error | null; refetch: () => unknown }) => (l.rows ? null : l.error ? <LoadError what="This list" error={l.error} retry={() => void l.refetch()} /> : <Loading />)
   return (
     <div className="space-y-5 pb-6">
       <PageHeader back={<Link to="/insurance?tab=companies" className="inline-flex items-center gap-1.5 hover:text-ink"><ArrowLeft size={15} /> Companies</Link>} title={<>{c.name} <Pill className={CONTRACT[c.state].cls}>{CONTRACT[c.state].label}</Pill></>}
@@ -199,28 +214,32 @@ export default function CompanyPage() {
         <Kpi label="Received, not matched" value={rupees(loose)} tone={loose ? 'warn' : 'plain'} />
       </div>
       {c.creditLimitPaise !== null && c.owedPaise > c.creditLimitPaise && <p className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900 ring-1 ring-amber-200">Across all branches {c.name} owes {rupees(c.owedPaise)}, above the limit of {rupees(c.creditLimitPaise)}. New bills need a reason from someone who manages company accounts.</p>}
-      <Tabs<Tab> value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} tabs={[{ key: 'bills', label: 'Open bills', count: unpaid.length }, { key: 'statements', label: 'Statements', count: c.statements.length }, { key: 'receipts', label: 'Money received', count: c.receipts.length }, { key: 'people', label: 'Employees and dependants', count: c.members.length }, { key: 'prices', label: 'Agreed prices', count: c.rates.length }]} />
+      <Tabs<Tab> value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} tabs={[{ key: 'bills', label: 'Open bills', count: c.counts.bills }, { key: 'statements', label: 'Statements', count: c.counts.statements }, { key: 'receipts', label: 'Money received', count: c.counts.receipts }, { key: 'people', label: 'Employees and dependants', count: c.counts.people }, { key: 'prices', label: 'Agreed prices', count: c.rates.length }]} />
       <Problem error={match.error ?? file.error} />
 
-      {tab === 'bills' && (!unpaid.length ? <Empty>No open bills. A bill comes here when someone chooses this company on it.</Empty> : <Table label="Open bills" minWidth={680} head={head(['Bill', 'Patient', 'Statement', 'Company share', 'Received', 'Still due', ''], 3)}>{unpaid.map((x) => (
+      {tab === 'bills' && (wait(charges) ?? (!charges.total ? <Empty>No open bills. A bill comes here when someone chooses this company on it.</Empty> : <Table label="Open bills" minWidth={680} head={head(['Bill', 'Patient', 'Statement', 'Company share', 'Received', 'Still due', ''], 3)}>{charges.rows!.map((x) => (
         <tr key={x.id}><td className="whitespace-nowrap">{can('billing:read') ? <button className="font-semibold text-brand-700 hover:underline" onClick={() => setBill(x.invoice.id)}>{x.invoice.invoiceNo}</button> : <span className="font-semibold">{x.invoice.invoiceNo}</span>}<p className="text-xs text-muted">{fmtDate(x.invoice.createdAt)}</p></td><td className="min-w-32"><Link className="hover:underline" to={`/patients/${x.patient.id}`}>{x.patient.fullName}</Link><p className="text-xs text-muted">{[x.employeeNo, x.letterNo && `letter ${x.letterNo}`].filter(Boolean).join(' · ')}{x.overLimit && <span title={x.overrideReason ?? ''} className="text-amber-800"> · over the credit limit</span>}</p></td><td className="whitespace-nowrap">{x.statement?.statementNo ?? <span className="text-muted">Not sent</span>}</td><td className={numCls}>{rupees(x.sharePaise)}</td><td className={numCls}>{x.receivedPaise ? rupees(x.receivedPaise) : '-'}</td><td className={`${numCls} font-semibold`}>{rupees(x.duePaise)}</td><td className="text-right">{write && <Button size="sm" variant="ghost" onClick={() => setShort(x)}>Not paying</Button>}</td></tr>
-      ))}</Table>)}
+      ))}</Table>))}
+      {tab === 'bills' && charges.pager}
 
-      {tab === 'statements' && (!c.statements.length ? <Empty>No statement yet. Make one to ask {c.name} for a month's bills together.</Empty> : <Table label="Statements" minWidth={740} head={head(['Statement', 'Bills', 'Pay by', 'Total', 'Still due', ''], 3)}>{c.statements.map((s) => (
+      {tab === 'statements' && (wait(statements) ?? (!statements.total ? <Empty>No statement yet. Make one to ask {c.name} for a month's bills together.</Empty> : <Table label="Statements" minWidth={740} head={head(['Statement', 'Bills', 'Pay by', 'Total', 'Still due', ''], 3)}>{statements.rows!.map((s) => (
         <tr key={s.id} className={s.status === 'CANCELLED' ? 'text-muted' : undefined}><td><span className="font-semibold">{s.statementNo}</span><p className="text-xs text-muted">{fmtDay(s.fromDate)} to {fmtDay(s.toDate)}</p></td><td>{s.status === 'CANCELLED' ? <Pill className="bg-stone-200 text-stone-700">Cancelled</Pill> : s.bills}{s.cancelReason && <p className="text-xs">{s.cancelReason}</p>}</td><td className={clsx( s.overdue && s.duePaise > 0 && 'font-semibold text-red-700')}>{s.status === 'CANCELLED' ? '-' : `${fmtDay(s.dueOn)}${s.overdue && s.duePaise > 0 ? ', late' : ''}`}</td><td className={numCls}>{rupees(s.totalPaise)}</td><td className={`${numCls} font-semibold`}>{s.status === 'CANCELLED' ? '-' : s.duePaise ? rupees(s.duePaise) : 'Paid'}</td>
           <td><div className="flex justify-end gap-1.5"><Button size="sm" variant="ghost" aria-label={`Open ${s.statementNo}`} disabled={file.isPending} onClick={() => file.mutate({ id: s.id, no: s.statementNo, csv: false })}><FileDown size={14} /> PDF</Button><Button size="sm" variant="ghost" aria-label={`Download ${s.statementNo} as CSV`} disabled={file.isPending} onClick={() => file.mutate({ id: s.id, no: s.statementNo, csv: true })}><Download size={14} /> CSV</Button>{manage && s.status === 'ISSUED' && s.duePaise === s.totalPaise && <Button size="sm" variant="ghost" className="!text-red-700" onClick={() => setDrop(s)}>Cancel</Button>}</div></td></tr>
-      ))}</Table>)}
+      ))}</Table>))}
+      {tab === 'statements' && statements.pager}
 
-      {tab === 'receipts' && (!c.receipts.length ? <Empty>No money recorded from {c.name} yet.</Empty> : <Table label="Money received" minWidth={700} head={head(['Reference', 'Date', 'Received', 'Tax deducted', 'Not matched', ''], 2)}>{c.receipts.map((r) => (
+      {tab === 'receipts' && (wait(receipts) ?? (!receipts.total ? <Empty>No money recorded from {c.name} yet.</Empty> : <Table label="Money received" minWidth={700} head={head(['Reference', 'Date', 'Received', 'Tax deducted', 'Not matched', ''], 2)}>{receipts.rows!.map((r) => (
         <tr key={r.id}><td className="font-medium">{r.reference}<p className="text-xs font-normal text-muted">{[METHODS.find((m) => m.value === r.method)?.label, r.chequeStatus === 'PENDING' ? 'not cleared yet' : r.chequeStatus === 'BOUNCED' ? 'came back unpaid' : '', r.note].filter(Boolean).join(' · ')}</p></td><td>{fmtDay(r.receivedOn)}</td><td className={numCls}>{rupees(r.amountPaise)}</td><td className={numCls}>{r.tdsPaise ? rupees(r.tdsPaise) : '-'}</td><td className={clsx(numCls, r.unmatchedPaise + r.unmatchedTdsPaise > 0 && 'font-semibold text-amber-800')}>{r.unmatchedPaise + r.unmatchedTdsPaise ? rupees(r.unmatchedPaise + r.unmatchedTdsPaise) : '-'}</td><td className="text-right">{write && r.unmatchedPaise + r.unmatchedTdsPaise > 0 && c.ageing.totalPaise > 0 && <Button size="sm" variant="ghost" disabled={match.isPending} onClick={() => match.mutate(r.id)}>Match to open bills</Button>}</td></tr>
-      ))}</Table>)}
+      ))}</Table>))}
+      {tab === 'receipts' && receipts.pager}
 
       {tab === 'people' && (
         <div className="space-y-3">
-          {c.members.length > 0 && <div className="flex gap-2"><SearchBox label="Find a person" placeholder="Name or employee number" value={find} onChange={setFind} className="w-72 max-sm:w-full" />{write && <Button className="ml-auto" onClick={() => setModal('member')}><Plus size={15} /> Add people</Button>}</div>}
-          {!c.members.length ? <Empty action={write ? <Button onClick={() => setModal('member')}><Plus size={15} /> Add people</Button> : undefined}>Add the people {c.name} pays for. Only they can be billed to the company.</Empty> : !people.length ? <Empty>Nobody matches "{find}".</Empty> : <Table label="Employees and dependants" minWidth={760} head={head(['Name', 'Employee no.', 'Entitlement', 'Company pays', 'Patient record', ''], 5)}>{people.map((m) => (
+          {c.counts.people > 0 && <div className="flex gap-2"><SearchBox label="Find a person" placeholder="Name or employee number" value={find} onChange={setFind} className="w-72 max-sm:w-full" />{write && <Button className="ml-auto" onClick={() => setModal('member')}><Plus size={15} /> Add people</Button>}</div>}
+          {!c.counts.people ? <Empty action={write ? <Button onClick={() => setModal('member')}><Plus size={15} /> Add people</Button> : undefined}>Add the people {c.name} pays for. Only they can be billed to the company.</Empty> : wait(people) ?? (!people.total ? <Empty>Nobody matches "{find}".</Empty> : <Table label="Employees and dependants" minWidth={760} head={head(['Name', 'Employee no.', 'Entitlement', 'Company pays', 'Patient record', ''], 5)}>{people.rows!.map((m) => (
             <tr key={m.id} className={m.active ? undefined : 'text-muted'}><td className={clsx( m.employeeId && 'pl-9')}><span className="font-medium">{m.fullName}</span>{m.employeeId && <span className="text-muted">, {relationLabel(m.relationship).toLowerCase()}</span>}{!m.active ? <Pill className="ml-2 bg-stone-200 text-stone-700">Not covered</Pill> : m.validUntil && <p className="text-xs text-muted">until {fmtDay(m.validUntil)}</p>}</td><td>{m.employeeNo}</td><td>{m.entitlement ?? '-'}</td><td>{m.companyPercent ?? c.companyPercent}%</td><td>{m.patient ? <Link className="text-brand-700 hover:underline" to={`/patients/${m.patient.id}`}>{m.patient.patientNo}</Link> : <span className="text-muted">On first bill</span>}</td><td className="text-right">{write && <Button size="sm" variant="ghost" aria-label={`Edit ${m.fullName}`} onClick={() => setMember(m)}>Edit</Button>}</td></tr>
-          ))}</Table>}
+          ))}</Table>)}
+          {people.pager}
         </div>
       )}
 

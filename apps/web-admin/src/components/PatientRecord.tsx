@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Camera, ClipboardList, FileText, FlaskConical, HeartPulse, Pencil, Pill, Printer, Radiation, Stethoscope, Trash2, Video } from 'lucide-react'
 import { useState } from 'react'
@@ -9,6 +9,7 @@ import { extraText, type ExtraValue } from '@hms/contracts'
 import { api, openFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
 import { SCAN_STATUS, type ScanStatus } from '../lib/imaging'
+import { usePaged } from '../lib/paged'
 import AbhaStatus, { formatAbha } from './AbhaStatus'
 import PatientAllergies from './AllergyEditor'
 import DocThumb from './DocThumb'
@@ -28,10 +29,9 @@ type Ev =
   | { type: 'EXTERNAL'; at: string; id: string; title: string | null; hiType: string | null; source: string; receivedAt: string; eraseAt: string }
 interface History {
   patient: { id: string; fullName: string; bloodGroup: string | null; allergies: string[]; chronicConditions: string[]; clinicalNotes: string | null; abhaNumber: string | null; abhaAddress: string | null; abhaStatus: string | null }
-  events: Ev[]
   vitals: ({ at: string } & Record<string, number | string>)[]
   problems: { code: string | null; text: string; certainty: string; first: string; last: string; times: number; where: string }[]
-  counts: { visits: number; labs: number; documents: number }
+  counts: { visits: number; labs: number; documents: number; outside: number }
 }
 
 const FLAG_CLS: Record<string, string> = { LOW: 'text-amber-700', HIGH: 'text-amber-700', CRITICAL_LOW: 'font-bold text-red-600', CRITICAL_HIGH: 'font-bold text-red-600', NORMAL: 'text-brand-700' }
@@ -105,12 +105,13 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
   const [scanning, setScanning] = useState(false)
   const [editing, setEditing] = useState(false)
   const [outside, setOutside] = useState<string | null>(null)
-  const { data: h, isLoading, error, refetch } = useQuery({ queryKey: ['patient-history', patientId, excludeAppointmentId], queryFn: () => api<History>(`/patients/${patientId}/history${excludeAppointmentId ? `?exclude=${excludeAppointmentId}` : ''}`) })
-  const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => { void qc.invalidateQueries({ queryKey: ['patient-history'] }); toast('Hidden from the record') } })
+  const list = usePaged<Ev, History>(['patient-history', patientId], `/patients/${patientId}/history`, { exclude: excludeAppointmentId }), { data: h, isLoading, error, refetch } = list
+  const files = usePaged<DocRow>(['patient-docs', patientId], `/patients/${patientId}/documents`, {}, { enabled: tab === 'files' && can('documents:read') })
+  const remove = useMutation({ mutationFn: (v: { id: string; reason: string }) => api(`/documents/${v.id}`, { method: 'DELETE', body: JSON.stringify({ reason: v.reason }) }), onSuccess: () => { for (const k of ['patient-history', 'patient-docs', 'documents']) void qc.invalidateQueries({ queryKey: [k] }); toast('Hidden from the record') } })
   const rx = useMutation({ mutationFn: (visit: string) => openFile(`/consultations/${visit}/prescription.pdf`) })
   if (isLoading) return <Loading>Loading the record…</Loading>
   if (error || !h) return <LoadError error={error} retry={() => void refetch()} what="The record" />
-  const docs = h.events.filter((e): e is Extract<Ev, { type: 'DOCUMENT' }> => e.type === 'DOCUMENT')
+  const docs = files.rows ?? []
   const p = h.patient
   const series = (k: string) => h.vitals.filter((v) => typeof v[k] === 'number').map((v) => ({ at: v.at as string, v: v[k] as number }))
   const canDocs = can('documents:write')
@@ -132,13 +133,13 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
       {keepsRecords && h.problems.length > 0 && <section className="rounded-2xl p-4 ring-1 ring-line"><h3 className="mb-1.5 text-sm font-semibold">Problems</h3><ul className="space-y-1 text-xs">{h.problems.slice(0, 12).map((x) => <li key={`${x.code}${x.text}`} className="flex gap-2"><span className="min-w-0 flex-1">{x.code && <span className="mr-1.5 font-mono font-bold text-brand-700">{x.code}</span>}{x.text}{x.certainty === 'SUSPECTED' && <span className="text-amber-700"> (suspected)</span>}</span><span className="shrink-0 text-muted">{fmtDate(x.last)}{x.times > 1 ? `, ${x.times}×` : ''}</span></li>)}</ul></section>}
 
       <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1"><Tabs value={tab} onChange={setTab} tabs={[{ key: 'timeline', label: 'History', count: h.counts.visits }, { key: 'vitals', label: 'Vitals' }, { key: 'files', label: 'Files', count: docs.length }, ...(abdm ? [{ key: 'outside' as const, label: 'Other hospitals', count: h.events.filter((e) => e.type === 'EXTERNAL').length }] : [])]} /></div>
+        <div className="min-w-0 flex-1"><Tabs value={tab} onChange={setTab} tabs={[{ key: 'timeline', label: 'History', count: h.counts.visits }, { key: 'vitals', label: 'Vitals' }, { key: 'files', label: 'Files', count: h.counts.documents }, ...(abdm ? [{ key: 'outside' as const, label: 'Other hospitals', count: h.counts.outside }] : [])]} /></div>
         {canDocs && <Button variant="ghost" size="sm" onClick={() => setScanning(true)}><Camera size={15} /> Add a paper</Button>}
       </div>
 
       {tab === 'timeline' && (
-        <ol className="space-y-3">
-          {h.events.map((e) => {
+        <div><ol className="space-y-3">
+          {h.rows.map((e) => {
             if (e.type === 'VISIT') return (
               <li key={`v${e.id}`} className="rounded-2xl p-4 ring-1 ring-line">
                 <div className="flex flex-wrap items-center gap-2 text-sm"><Stethoscope size={15} className="text-brand-700" /><b>{fmtDate(e.at)}</b>
@@ -177,8 +178,8 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
               <li key={`f${e.id}`}><button onClick={() => setViewing(e)} className="flex w-full items-center gap-3 rounded-2xl p-4 text-left ring-1 ring-line hover:bg-brand-50"><FileText size={16} className="text-amber-700" /><span className="min-w-0 flex-1"><b className="block truncate text-sm">{e.title}</b><span className="text-xs text-muted">{fmtDate(e.at)} · {KIND_LABEL[e.kind]}{e.fromPatient ? ' · sent by the patient' : e.uploadedByName ? ` · ${e.uploadedByName}` : ''}</span></span></button></li>
             )
           })}
-          {h.events.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-2" size={22} />Nothing on record yet.</li>}
-        </ol>
+          {h.total === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted"><ClipboardList className="mx-auto mb-2" size={22} />Nothing on record yet.</li>}
+        </ol>{list.pager}</div>
       )}
 
       {tab === 'vitals' && (
@@ -193,16 +194,16 @@ export default function PatientRecord({ patientId, excludeAppointmentId, classNa
         )
       )}
 
-      {tab === 'files' && (
-        <ul className="grid gap-3">
+      {tab === 'files' && (files.isLoading && can('documents:read') ? <Loading /> : files.error ? <LoadError error={files.error} retry={() => void files.refetch()} what="The files" /> :
+        <div><ul className="grid gap-3">
           {docs.map((d) => (
             <li key={d.id} className="flex items-center gap-3 rounded-2xl p-3 ring-1 ring-line">
-              <button onClick={() => setViewing(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><DocThumb id={d.id} mimeType={d.mimeType} className="size-14" /><span className="min-w-0"><b className="block truncate text-sm">{d.title}</b><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.at)}</span></span></button>
+              <button onClick={() => setViewing(d)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><DocThumb id={d.id} mimeType={d.mimeType} className="size-14" /><span className="min-w-0"><b className="block truncate text-sm">{d.title}</b><span className="text-xs text-muted">{KIND_LABEL[d.kind]} · {fmtDate(d.createdAt)}</span></span></button>
               {canDocs && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label={`Hide ${d.title}`} onClick={() => void ask({ title: `Hide “${d.title}” from the record?`, body: 'The file is kept, and an administrator can still find it.', yes: 'Hide it', danger: true, input: { label: 'Why?', placeholder: 'Belongs to another patient' } }).then((reason) => reason && remove.mutate({ id: d.id, reason }))}><Trash2 size={15} /></button>}
             </li>
           ))}
           {docs.length === 0 && <li className="rounded-2xl bg-surface py-10 text-center text-sm text-muted sm:col-span-2">No files yet. Scan the paper prescription a patient brings, or upload outside reports.</li>}
-        </ul>
+        </ul>{files.pager}</div>
       )}
       {tab === 'outside' && <OutsideRecords patientId={patientId} />}
       <Problem error={remove.error ?? rx.error} />

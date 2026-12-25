@@ -10,6 +10,7 @@ import { Empty, Load, LoadError, Tabs } from '../../components/States'
 import { Button, PageHeader, rowCls, RowMenu, SearchBox, Table, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { AdmitModal } from './Admit'
 import { useOverview, type Bed, type Ward } from './wards'
 import { WardBeds, Watchlist } from './Board'
@@ -20,17 +21,16 @@ import { CareSettings, WardModal } from './Setup'
 
 interface Row { id: string; admissionNo: string; status: string; admittedAt: string; dischargedAt: string | null; dischargeType: string | null; reason: string; expectedDischargeOn: string | null; patient: { id: string; fullName: string; patientNo: string }; doctorName: string | null; ward: string | null; bedCode: string | null }
 type View = 'board' | 'due' | 'in' | 'out'
-const LIMIT = 100
 
 function Stays({ out }: { out: boolean }) {
   const { branchId } = useAuth(), nav = useNavigate(), [q, setQ] = useState('')
-  const list = useQuery({ queryKey: ['ipd', 'list', out, q, branchId], queryFn: () => api<Row[]>(`/ipd/admissions?${new URLSearchParams({ status: out ? 'DISCHARGED' : 'ADMITTED', limit: String(LIMIT), ...(q.trim() ? { q: q.trim() } : {}) })}`), placeholderData: (d) => d })
+  const list = usePaged<Row>(['ipd', 'list', branchId], '/ipd/admissions', { status: out ? 'DISCHARGED' : 'ADMITTED', q: useDebounced(q).trim() })
   return (
     <>
       <Toolbar><SearchBox className="w-full sm:w-96" value={q} onChange={setQ} label="Search stays" placeholder="Name, patient number or admission number" /></Toolbar>
-      {!list.data ? <Load q={list} what="The list" /> : (
-        <Table label={out ? 'Discharged patients' : 'Patients in hospital'} minWidth={860} head={['Patient', 'Bed', 'Doctor', out ? 'Discharged' : 'In hospital', 'Reason']} empty={!list.data.length && <Empty>{q ? 'Nobody matches this search.' : out ? 'Nobody has been discharged yet.' : 'Nobody is admitted. Admit a patient from the bed board.'}</Empty>}>
-          {list.data.map((r) => (
+      {!list.rows ? <Load q={list} what="The list" /> : (
+        <Table label={out ? 'Discharged patients' : 'Patients in hospital'} minWidth={860} head={['Patient', 'Bed', 'Doctor', out ? 'Discharged' : 'In hospital', 'Reason']} empty={!list.rows.length && <Empty>{q ? 'Nobody matches this search.' : out ? 'Nobody has been discharged yet.' : 'Nobody is admitted. Admit a patient from the bed board.'}</Empty>}>
+          {list.rows.map((r) => (
             <tr key={r.id} className={rowCls} onClick={() => nav(`/ipd/${r.id}`)}>
               <td><Link to={`/ipd/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-semibold hover:text-brand-700 hover:underline">{r.patient.fullName}</Link><span className="block text-xs text-muted">{r.patient.patientNo} · {r.admissionNo}</span></td>
               <td>{r.ward ? `${r.ward}, ${r.bedCode}` : '-'}</td><td>{dr(r.doctorName)}</td>
@@ -38,7 +38,7 @@ function Stays({ out }: { out: boolean }) {
             </tr>))}
         </Table>
       )}
-      {list.data?.length === LIMIT && <p className="mt-2 text-xs text-muted">The {out ? 'latest' : 'first'} {LIMIT} are shown. Search to find the others.</p>}
+      {list.pager}
     </>
   )
 }
@@ -48,8 +48,8 @@ export default function Ipd() {
   const [params, setParams] = useSearchParams(), asked = params.get('view') as View | null
   const view: View = asked && ['due', 'in', 'out'].includes(asked) && (asked !== 'due' || clinical) ? asked : 'board'
   const [admit, setAdmit] = useState<{ bed?: Bed } | null>(null), [ward, setWard] = useState<{ ward?: Ward } | null>(null), [setup, setSetup] = useState(false), [only, setOnly] = useState('ALL')
-  const unbilled = useQuery({ queryKey: ['unbilled', '30', branchId], queryFn: () => api<{ items: { finalBill?: boolean }[] }>('/billing/unbilled?days=30'), enabled: can('billing:read') })
-  const toBill = unbilled.data?.items.filter((i) => i.finalBill).length ?? 0
+  const unbilled = useQuery({ queryKey: ['unbilled', 'finals', branchId], queryFn: () => api<{ finalBills: number }>('/billing/unbilled?days=30&page=1&pageSize=1'), enabled: can('billing:read') })
+  const toBill = unbilled.data?.finalBills ?? 0
   const overview = useOverview(), o = overview.data
   if (!o) return <Load q={overview} what="The bed board" />
   const wards = o.wards.filter((w) => w.active), care = wards.flatMap((w) => w.beds.flatMap((b) => b.admission?.care ?? []))

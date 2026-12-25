@@ -7,6 +7,7 @@ import Select from '../../components/Select'
 import { Empty, Load, Notice, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, Table, toast } from '../../components/ui'
 import { api } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { refreshLab, when } from '../../lib/lab'
 import type { LabTest } from '../../lib/types'
 
@@ -55,16 +56,16 @@ export default function Machines({ onOpen }: { onOpen: (orderId: string) => void
 
 function Exceptions({ onOpen, onCodes }: { onOpen: (orderId: string) => void; onCodes: (machine: string) => void }) {
   const qc = useQueryClient(), ask = useAsk(), { can } = useAuth()
-  const q = useQuery({ queryKey: ['lab-machines', 'exceptions'], queryFn: () => api<{ more: boolean; results: Lost[] }>('/lab/machine-results'), refetchInterval: 30_000 })
+  const list = usePaged<Lost>(['lab-machines', 'exceptions'], '/lab/machine-results', {}, { refetchInterval: 30_000 })
   const again = useMutation({ mutationFn: (r: Lost) => send<{ placed: boolean; orderId: string | null; words: string | null }>('POST', `/lab/machine-results/${r.id}/retry`), onSuccess: (r) => { refreshLab(qc); if (r.placed) toast(r.orderId ? 'It is beside its order now' : 'Kept as a control'); else toast(`Still not placed: ${r.words}`, 'bad') }, onError: (e) => toast(e.message, 'bad') })
   const explain = (r: Lost) => ['CODE', 'UNIT'].includes(r.why ?? '') && !r.machineEnded
   return (
     <section>
       <h2 className="font-semibold">Values that belong nowhere yet</h2>
       <p className="mb-3 max-w-2xl text-muted">A value is matched by the label on the tube only. Put the cause right and try again, or put it aside with a reason. It is never given to a patient by guess.</p>
-      <Load q={q} what="These values">{(d) => (<>
-        <Table label="Values that belong nowhere yet" minWidth={680} head={['Label', 'Sent', 'Why it waits', { label: '', sr: 'Actions', right: true }]} empty={!d.results.length && <Empty>Everything the analysers sent has its place.</Empty>}>
-          {d.results.map((r) => (
+      <Load q={list} what="These values">{(d) => (<>
+        <Table label="Values that belong nowhere yet" minWidth={680} head={['Label', 'Sent', 'Why it waits', { label: '', sr: 'Actions', right: true }]} empty={!d.rows.length && <Empty>Everything the analysers sent has its place.</Empty>}>
+          {d.rows.map((r) => (
             <tr key={r.id}>
               <td><b className="font-semibold">{r.label || 'None'}</b><span className="block text-xs text-muted">{r.machine}, {when(r.observedAt ?? r.receivedAt)}</span></td>
               <td>{r.codeName ?? r.code}: <b className="font-semibold tabular-nums">{r.rawValue} {r.rawUnit}</b>{r.codeName && r.codeName !== r.code && <span className="block text-xs text-muted">Code {r.code}</span>}</td>
@@ -81,7 +82,7 @@ function Exceptions({ onOpen, onCodes }: { onOpen: (orderId: string) => void; on
             </tr>
           ))}
         </Table>
-        {d.more && <p className="mt-2 text-muted">The newest 200 are shown. Older ones follow when these are dealt with.</p>}
+        {list.pager}
       </>)}</Load>
     </section>
   )

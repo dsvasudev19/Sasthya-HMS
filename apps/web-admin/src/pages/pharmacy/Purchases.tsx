@@ -15,19 +15,20 @@ import { api, openFile } from '../../lib/api'
 import { readDraft, useDraft } from '../../lib/drafts'
 import { fmtDate, rupees } from '../../lib/format'
 import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
-import type { Medicine } from '../../lib/types'
+import { usePaged } from '../../lib/paged'
 import { medName } from './shared'
 import { useSuppliers } from './Suppliers'
 
 interface Suggestion { medicineId: string; name: string; onHand: number; reorderLevel: number; suggestedQty: number; lastCostPaise: number }
 export interface PO { id: string; poNo: string; status: 'DRAFT' | 'ORDERED' | 'PARTIAL' | 'RECEIVED' | 'CLOSED' | 'CANCELLED'; receivedPercent: number; closeReason: string | null; createdAt: string; supplier: { name: string }; supplierId: string; lines: { id: string; medicineId: string; qty: number; receivedQty: number; pendingQty: number; costPaise: number }[]; notes: string | null }
-interface GRN { id: string; grnNo: string; billNo: string | null; totalPaise: number; paidPaise: number; createdAt: string; supplier: { name: string }; lines: { id: string; medicineId: string; batchNo: string; expiryDate: string; qty: number; freeQty: number; costPaise: number; mrpPaise: number | null }[] }
+interface GRN { id: string; grnNo: string; billNo: string | null; totalPaise: number; paidPaise: number; createdAt: string; supplier: { name: string }; lines: { id: string; medicine?: Named; batchNo: string; expiryDate: string; qty: number; freeQty: number; costPaise: number; mrpPaise: number | null }[] }
 const STATE: Record<PO['status'], [string, string]> = {
   DRAFT: ['Not sent yet', 'bg-surface text-muted ring-1 ring-line'], ORDERED: ['Ordered', 'bg-sky-50 text-sky-800'], PARTIAL: ['Partly received', 'bg-amber-50 text-amber-800'],
   RECEIVED: ['Received', 'bg-brand-50 text-brand-800'], CLOSED: ['Closed short', 'bg-surface text-muted ring-1 ring-line'], CANCELLED: ['Cancelled', 'bg-surface text-muted ring-1 ring-line'],
 }
 const OPEN = ['DRAFT', 'ORDERED', 'PARTIAL']
-const useNames = () => { const { data } = useQuery({ queryKey: ['medicines', 'all'], queryFn: () => api<Medicine[]>('/medicines?all=1') }); return (id: string) => { const m = data?.find((x) => x.id === id); return m ? medName(m) : 'Medicine' } }
+type Named = { name: string; strength: string | null }
+const named = (m?: Named) => (m ? medName(m) : 'Medicine')
 
 interface OrderLine { medicineId: string; name: string; qty: string; cost: string }
 
@@ -69,18 +70,17 @@ function OrderModal({ seed, onClose, onPlaced }: { seed: OrderLine[]; onClose: (
   )
 }
 
-interface OrderDetail extends PO { receipts: { id: string; grnNo: string; createdAt: string; billNo: string | null }[] }
+interface OrderDetail extends Omit<PO, 'lines'> { lines: (PO['lines'][number] & { medicine?: Named })[]; receipts: { id: string; grnNo: string; createdAt: string; billNo: string | null }[] }
 
 /** What was ordered, what has come and what is still due, line by line, with the deliveries it came in. */
 function OrderLines({ id }: { id: string }) {
-  const name = useNames()
   const q = useQuery({ queryKey: ['purchase-orders', id], queryFn: () => api<OrderDetail>(`/purchase-orders/${id}`) })
   return (
     <tr className="bg-surface/60"><td colSpan={7}>
       <Load q={q} what="The order">{(o) => (
         <div className="space-y-3">
           <table className="w-full max-w-2xl text-sm [&_td]:!px-0 [&_td]:!py-1"><thead className="text-xs text-muted"><tr><th className="!px-0 !py-1 text-left font-semibold">Medicine</th><th className="!p-1 text-right font-semibold">Ordered</th><th className="!p-1 text-right font-semibold">Received</th><th className="!p-1 text-right font-semibold">Still due</th></tr></thead>
-            <tbody>{o.lines.map((l) => <tr key={l.id}><td>{name(l.medicineId)}</td><td className={numCls}>{l.qty}</td><td className={numCls}>{l.receivedQty}</td><td className={clsx(numCls, l.pendingQty > 0 ? 'font-semibold text-ink' : 'text-muted')}>{l.pendingQty}</td></tr>)}</tbody></table>
+            <tbody>{o.lines.map((l) => <tr key={l.id}><td>{named(l.medicine)}</td><td className={numCls}>{l.qty}</td><td className={numCls}>{l.receivedQty}</td><td className={clsx(numCls, l.pendingQty > 0 ? 'font-semibold text-ink' : 'text-muted')}>{l.pendingQty}</td></tr>)}</tbody></table>
           <p className="text-xs text-muted">{o.receipts.length ? `Deliveries: ${o.receipts.map((r) => `${r.grnNo} on ${fmtDate(r.createdAt)}${r.billNo ? ` (bill ${r.billNo})` : ''}`).join(', ')}` : 'Nothing has arrived yet.'}{o.notes ? ` Note: ${o.notes}` : ''}</p>
         </div>
       )}</Load>
@@ -91,21 +91,23 @@ const Opener = ({ open, onClick, children }: { open: boolean; onClick: () => voi
 
 type Tab = 'reorder' | 'orders' | 'receipts'
 export default function Purchases() {
-  const qc = useQueryClient(), nav = useNavigate(), ask = useAsk(), name = useNames()
+  const qc = useQueryClient(), nav = useNavigate(), ask = useAsk()
   const { branchId } = useAuth()
   const [params, setParams] = useSearchParams()
   const asked = params.get('tab'), tab: Tab = asked === 'orders' || asked === 'receipts' ? asked : 'reorder'
   const [order, setOrder] = useState<OrderLine[] | null>(null)
-  const sug = useQuery({ queryKey: ['reorder'], queryFn: () => api<Suggestion[]>('/pharmacy/reorder-suggestions') })
-  const orders = useQuery({ queryKey: ['purchase-orders'], queryFn: () => api<PO[]>('/purchase-orders') })
-  const grns = useQuery({ queryKey: ['goods-receipts'], queryFn: () => api<GRN[]>('/goods-receipts'), enabled: tab === 'receipts' })
+  const sug = usePaged<Suggestion>(['reorder'], '/pharmacy/reorder-suggestions')
+  const orders = usePaged<PO, { open: number }>(['purchase-orders'], '/purchase-orders')
+  const grns = usePaged<GRN>(['goods-receipts'], '/goods-receipts', {}, { enabled: tab === 'receipts' })
   const [shown, setShown] = useState<string | null>(null)
-  const [picked, setPicked] = useState<Set<string>>(new Set())
+  // What is ticked is remembered with its figures, so that it stays ticked from one page to the next.
+  const [picked, setPicked] = useState<Map<string, Suggestion>>(new Map())
+  const every = useMutation({ mutationFn: () => api<Suggestion[]>('/pharmacy/reorder-suggestions'), onSuccess: (all) => setPicked(new Map(all.map((s) => [s.medicineId, s]))) })
   const half = useDraft(`receive:${branchId}:new`)
   const act = useMutation({ mutationFn: (v: { id: string; what: 'order' | 'cancel' | 'close'; reason?: string; said: string }) => api(`/purchase-orders/${v.id}/${v.what}`, { method: 'POST', body: JSON.stringify(v.reason ? { reason: v.reason } : {}) }), onSuccess: (_, v) => { toast(v.said); void qc.invalidateQueries({ queryKey: ['purchase-orders'] }) } })
   const paper = useMutation({ mutationFn: (o: PO) => openFile(`/purchase-orders/${o.id}/pdf`) })
   const toLines = (rows: Suggestion[]): OrderLine[] => rows.map((s) => ({ medicineId: s.medicineId, name: s.name, qty: String(s.suggestedQty), cost: String(s.lastCostPaise / 100) }))
-  const waiting = orders.data?.filter((o) => OPEN.includes(o.status)).length
+  const waiting = orders.data?.open
   const receive = (o?: PO) => nav(`/pharmacy/purchases/receive${o ? `?po=${o.id}` : ''}`)
   const menu = (o: PO) => [
     { label: 'Open the order (PDF)', hint: 'To print or send to the supplier', onSelect: () => paper.mutate(o) },
@@ -120,21 +122,22 @@ export default function Purchases() {
         <Button onClick={() => receive()}><PackagePlus size={16} /> Receive goods</Button>
       </PageHeader>
       {!!half && <p role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-200"><span className="mr-auto">A delivery with {readDraft<{ lines: unknown[] }>(`receive:${branchId}:new`)?.lines.length ?? 0} lines is half typed in. It is not in stock yet.</span><Button size="sm" variant="ghost" onClick={() => receive()}>Go on with it</Button></p>}
-      <div className="mb-4"><Tabs value={tab} onChange={(t) => { act.reset(); setParams(t === 'reorder' ? {} : { tab: t }) }} tabs={[{ key: 'reorder', label: 'To order', count: sug.data?.length, alert: true }, { key: 'orders', label: 'Orders', count: waiting }, { key: 'receipts', label: 'Goods received' }]} /></div>
-      <Problem error={act.error ?? paper.error} />
-      {tab === 'reorder' && <Load q={sug} what="The list of what to order">{(rows) => (
+      <div className="mb-4"><Tabs value={tab} onChange={(t) => { act.reset(); setParams(t === 'reorder' ? {} : { tab: t }) }} tabs={[{ key: 'reorder', label: 'To order', count: sug.data?.total, alert: true }, { key: 'orders', label: 'Orders', count: waiting }, { key: 'receipts', label: 'Goods received' }]} /></div>
+      <Problem error={act.error ?? paper.error ?? every.error} />
+      {tab === 'reorder' && <Load q={sug} what="The list of what to order">{({ rows, total }) => (
         <>
           <Toolbar><p className="mr-auto max-w-2xl text-sm text-muted">Medicines at or below their reorder level in this branch. The quantity suggested brings each to twice that level.</p>
-            <Button variant="ghost" disabled={picked.size === 0} onClick={() => setOrder(toLines(rows.filter((s) => picked.has(s.medicineId))))}>{picked.size ? `Order ${picked.size} ${picked.size === 1 ? 'medicine' : 'medicines'}` : 'Tick what to order'}</Button></Toolbar>
-          <Table label="Medicines to order" head={[{ label: rows.length > 0 && <input type="checkbox" className="size-4" aria-label="Tick all" checked={picked.size === rows.length} onChange={(e) => setPicked(new Set(e.target.checked ? rows.map((s) => s.medicineId) : []))} />, className: 'w-10' }, 'Medicine', { label: 'In stock', right: true }, { label: 'Reorder at', right: true }, { label: 'Suggested', right: true }, { label: 'Last cost of one', right: true }]} empty={rows.length ? undefined : <Empty>Nothing is running low.</Empty>}>
+            <Button variant="ghost" disabled={picked.size === 0} onClick={() => setOrder(toLines([...picked.values()]))}>{picked.size ? `Order ${picked.size} ${picked.size === 1 ? 'medicine' : 'medicines'}` : 'Tick what to order'}</Button></Toolbar>
+          <Table label="Medicines to order" head={[{ label: total > 0 && <input type="checkbox" className="size-4" aria-label="Tick all" disabled={every.isPending} checked={picked.size === total} onChange={(e) => (e.target.checked ? every.mutate() : setPicked(new Map()))} />, className: 'w-10' }, 'Medicine', { label: 'In stock', right: true }, { label: 'Reorder at', right: true }, { label: 'Suggested', right: true }, { label: 'Last cost of one', right: true }]} empty={total ? undefined : <Empty>Nothing is running low.</Empty>}>
             {rows.map((s) => (
-              <tr key={s.medicineId}><td><input type="checkbox" className="size-4" aria-label={`Order ${s.name}`} checked={picked.has(s.medicineId)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(s.medicineId); else n.delete(s.medicineId); setPicked(n) }} /></td>
+              <tr key={s.medicineId}><td><input type="checkbox" className="size-4" aria-label={`Order ${s.name}`} checked={picked.has(s.medicineId)} onChange={(e) => { const n = new Map(picked); if (e.target.checked) n.set(s.medicineId, s); else n.delete(s.medicineId); setPicked(n) }} /></td>
                 <td className="font-medium">{s.name}</td><td className={numCls}>{s.onHand === 0 ? <Pill className="bg-red-50 text-red-700">Out</Pill> : s.onHand}</td><td className={`${numCls} text-muted`}>{s.reorderLevel}</td><td className={numCls}>{s.suggestedQty}</td><td className={`${numCls} text-muted`}>{rupees(s.lastCostPaise)}</td></tr>
             ))}
           </Table>
+          {sug.pager}
         </>
       )}</Load>}
-      {tab === 'orders' && <Load q={orders} what="The orders">{(list) => (
+      {tab === 'orders' && <Load q={orders} what="The orders">{({ rows: list }) => (
         <>
           <Table label="Purchase orders" minWidth={760} head={['Order', 'Supplier', 'Date', { label: 'Items', right: true }, { label: 'Value', right: true }, 'State', { label: '', sr: 'Actions' }]} empty={list.length ? undefined : <Empty>No purchase orders yet. Start one from “To order”.</Empty>}>
             {list.map((o) => {
@@ -147,21 +150,21 @@ export default function Purchases() {
               )
             })}
           </Table>
-          {list.length >= 80 && <p className="mt-2 text-xs text-muted">The last 80 orders are shown.</p>}
+          {orders.pager}
         </>
       )}</Load>}
-      {tab === 'receipts' && <Load q={grns} what="The deliveries">{(list) => (
+      {tab === 'receipts' && <Load q={grns} what="The deliveries">{({ rows: list }) => (
         <>
           <Table label="Goods received" minWidth={760} head={['Receipt', 'Supplier', 'Bill no.', 'Received', { label: 'Items', right: true }, { label: 'Total', right: true }, { label: 'Still to pay', right: true }]} empty={list.length ? undefined : <Empty>No deliveries yet.</Empty>}>
             {list.map((g) => (
               <Fragment key={g.id}><tr><td><Opener open={shown === g.id} onClick={() => setShown(shown === g.id ? null : g.id)}>{g.grnNo}</Opener></td><td>{g.supplier.name}</td><td className="text-muted">{g.billNo ?? '-'}</td><td className="whitespace-nowrap text-muted">{fmtDate(g.createdAt)}</td><td className={numCls}>{g.lines.length}</td><td className={numCls}>{rupees(g.totalPaise)}</td><td className={numCls}>{g.paidPaise >= g.totalPaise ? <span className="text-muted">Paid</span> : rupees(g.totalPaise - g.paidPaise)}</td></tr>
-                {shown === g.id && <tr className="bg-surface/60"><td colSpan={7}><ul className="max-w-2xl space-y-1 text-sm">{g.lines.map((l) => <li key={l.id} className="flex justify-between gap-4"><span>{name(l.medicineId)} <span className="text-xs text-muted">batch {l.batchNo}, expires {fmtDate(l.expiryDate)}</span></span><span className="whitespace-nowrap tabular-nums">{l.qty}{l.freeQty > 0 && ` + ${l.freeQty} free`} × {rupees(l.costPaise)}{l.mrpPaise !== null && <span className="text-muted">, MRP {rupees(l.mrpPaise)}</span>}</span></li>)}</ul></td></tr>}</Fragment>
+                {shown === g.id && <tr className="bg-surface/60"><td colSpan={7}><ul className="max-w-2xl space-y-1 text-sm">{g.lines.map((l) => <li key={l.id} className="flex justify-between gap-4"><span>{named(l.medicine)} <span className="text-xs text-muted">batch {l.batchNo}, expires {fmtDate(l.expiryDate)}</span></span><span className="whitespace-nowrap tabular-nums">{l.qty}{l.freeQty > 0 && ` + ${l.freeQty} free`} × {rupees(l.costPaise)}{l.mrpPaise !== null && <span className="text-muted">, MRP {rupees(l.mrpPaise)}</span>}</span></li>)}</ul></td></tr>}</Fragment>
             ))}
           </Table>
-          {list.length >= 80 && <p className="mt-2 text-xs text-muted">The last 80 deliveries are shown. Older ones are in each supplier’s account.</p>}
+          {grns.pager}
         </>
       )}</Load>}
-      {order && <OrderModal seed={order} onClose={() => setOrder(null)} onPlaced={() => { setOrder(null); setPicked(new Set()); setParams({ tab: 'orders' }) }} />}
+      {order && <OrderModal seed={order} onClose={() => setOrder(null)} onPlaced={() => { setOrder(null); setPicked(new Map()); setParams({ tab: 'orders' }) }} />}
     </div>
   )
 }

@@ -7,6 +7,7 @@ import { useAuth } from '../../auth'
 import { listModules, type ModuleUse } from '../../components/AccountNotices'
 import { Button } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate, rupees } from '../../lib/format'
 
 interface Amount { paise: number; gstPaise: number; totalPaise: number }
@@ -99,6 +100,7 @@ function Plans({ s, canChange }: { s: Subscription; canChange: boolean }) {
 export default function Plan() {
   const { can } = useAuth()
   const q = useQuery({ queryKey: ['subscription'], queryFn: () => api<Subscription>('/subscription') })
+  const invoices = usePaged<Subscription['invoices'][number]>(['subscription'], '/subscription', {}, { size: 12 })
   const pay = useMutation({ mutationFn: (id: string) => api<{ url: string }>(`/subscription/invoices/${id}/pay-link`, { method: 'POST', body: '{}' }), onSuccess: (r) => { window.open(r.url, '_blank', 'noopener') } })
   const pdf = useMutation({ mutationFn: (id: string) => openFile(`/subscription/invoices/${id}/pdf`) })
   const manages = can('subscription:manage')
@@ -116,8 +118,8 @@ export default function Plan() {
         <Plans s={s} canChange={manages} />
         <section>
           <h2 className="mb-3 font-semibold">Invoices from Swasthya</h2>
-          <Table label="Invoices from Swasthya" minWidth={600} head={['Invoice', 'For', 'Pay by', 'Status', { label: 'Total', right: true }, { label: '', sr: 'Actions' }]} empty={s.invoices.length ? undefined : <Empty>No invoices yet. The first one comes in the month after your trial ends.</Empty>}>
-            {s.invoices.map((i) => (
+          <Table label="Invoices from Swasthya" minWidth={600} head={['Invoice', 'For', 'Pay by', 'Status', { label: 'Total', right: true }, { label: '', sr: 'Actions' }]} empty={invoices.total ? undefined : <Empty>{invoices.rows ? 'No invoices yet. The first one comes in the month after your trial ends.' : 'Loading…'}</Empty>}>
+            {(invoices.rows ?? []).map((i) => (
               <tr key={i.id}>
                 <td className="font-semibold">{i.invoiceNo}</td><td>{period(i)}</td><td className="text-muted">{fmtDate(i.dueDate)}</td>
                 <td><Pill className={i.status === 'PAID' ? 'bg-brand-100 text-brand-700' : i.status === 'DUE' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-600'}>{{ PAID: 'Paid', DUE: 'Due', VOID: 'Cancelled' }[i.status]}</Pill></td>
@@ -126,7 +128,8 @@ export default function Plan() {
               </tr>
             ))}
           </Table>
-          <Problem error={pay.error ?? pdf.error} />
+          {invoices.pager}
+          <Problem error={invoices.error ?? pay.error ?? pdf.error} />
           <p className="mt-2 text-xs text-muted">{s.onlinePayments ? 'Pay online with UPI, card or net banking. An account that was locked is opened again as soon as the payment arrives.' : 'Pay by UPI or bank transfer and send the reference to Swasthya support. An account that was locked is opened again as soon as the payment is recorded.'}</p>
         </section>
       </div>

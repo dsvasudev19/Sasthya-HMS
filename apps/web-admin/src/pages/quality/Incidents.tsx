@@ -9,6 +9,7 @@ import Select from '../../components/Select'
 import { Empty, Load, LoadError, Loading, Notice, Pill, Problem } from '../../components/States'
 import { Button, Fact, Field, inputCls, Modal, rowCls, Table, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate } from '../../lib/format'
 import { useOlder } from '../../lib/older'
 import type { PatientRow } from '../../lib/types'
@@ -62,10 +63,10 @@ const Rows = ({ rows, label, empty, onOpen, owner }: { rows: Row[]; label: strin
 )
 
 export function Mine({ onOpen }: { onOpen: (id: string) => void }) {
-  const q = useQuery({ queryKey: ['quality', 'mine'], queryFn: () => api<{ reported: Row[]; toLookInto: Row[] }>('/quality/incidents/mine') })
+  const q = usePaged<Row, { toLookInto: Row[] }>(['quality', 'mine'], '/quality/incidents/mine')
   return <Load q={q} what="Your reports">{(d) => <div className="space-y-6">
     {d.toLookInto.length > 0 && <section><h2 className="mb-2 font-semibold">For you to look into</h2><Rows label="For you to look into" rows={d.toLookInto} empty="" onOpen={onOpen} /></section>}
-    <section><h2 className="mb-2 font-semibold">Reported by you</h2><Rows label="Reported by you" rows={d.reported} empty="Nothing under your name. Anybody on the staff can report what went wrong or nearly did; it takes a minute." onOpen={onOpen} /></section>
+    <section><h2 className="mb-2 font-semibold">Reported by you</h2><Rows label="Reported by you" rows={d.rows} empty="Nothing under your name. Anybody on the staff can report what went wrong or nearly did; it takes a minute." onOpen={onOpen} />{q.pager}</section>
   </div>}</Load>
 }
 

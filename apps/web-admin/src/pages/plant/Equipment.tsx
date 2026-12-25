@@ -9,12 +9,13 @@ import Select from '../../components/Select'
 import { Empty, Load, LoadError, Loading, Notice, Pill, Problem, Tabs } from '../../components/States'
 import { Button, Field, inputCls, Modal, numCls, PageHeader, rowCls, SearchBox, Table, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fmtDate, rupees } from '../../lib/format'
 import { useOlder } from '../../lib/older'
 import { AssetForm } from './AssetForm'
 import Incidents from './Incidents'
 import { JobModal } from './Job'
-import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Asset, type Job, type Overview } from './equipment'
+import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Asset, type Job, type Overview } from './shared'
 import { CodeField, DownloadButton, PILL, useSend } from './parts'
 
 interface Looked { assetNo: string; name: string; make: string | null; model: string | null; department: string | null; location: string | null; status: string; openFault: { workNo: string; reportedAt: string } | null }
@@ -88,7 +89,7 @@ function Register() {
   const nav = useNavigate()
   const [f, setF] = useState({ q: '', status: '', category: '' })
   const [adding, setAdding] = useState(false)
-  const query = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString()
+  const find = useDebounced(f.q.trim()), query = new URLSearchParams(Object.entries({ ...f, q: find }).filter(([, v]) => v)).toString()
   const q = useOlder<Asset>(['equipment', 'assets', query], `/equipment/assets?${query}`, 200)
   const add = can('equipment:write') && canStart('equipment')
   return (
@@ -155,8 +156,7 @@ interface ReportRow { id: string; assetNo: string; name: string; category: strin
 function Report() {
   const today = new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)
   const [f, setF] = useState({ from: new Date(Date.now() + 19_800_000 - 89 * 86_400_000).toISOString().slice(0, 10), to: today })
-  const q = useQuery({ queryKey: ['equipment', 'report', f], queryFn: () => api<{ rows: ReportRow[] }>(`/equipment/report?from=${f.from}&to=${f.to}`), enabled: !!f.from && !!f.to })
-  const sort = (r: ReportRow[]) => [...r].sort((a, b) => (a.uptimePct ?? 101) - (b.uptimePct ?? 101) || b.totalPaise - a.totalPaise)
+  const q = usePaged<ReportRow, { sums: Record<'countedHours' | 'downHours' | 'breakdowns' | 'planned' | 'totalPaise', number> }>(['equipment', 'report'], '/equipment/report', f, { enabled: !!f.from && !!f.to })
   return (
     <>
       <Toolbar>
@@ -165,17 +165,18 @@ function Report() {
         <DownloadButton path={`/equipment/export/uptime?from=${f.from}&to=${f.to}`} name={`equipment-uptime-${f.from}-to-${f.to}.csv`}>Uptime and cost</DownloadButton>
         <DownloadButton path={`/equipment/export/service?from=${f.from}&to=${f.to}`} name={`equipment-service-${f.from}-to-${f.to}.csv`}>Service history</DownloadButton>
       </Toolbar>
-      <Load q={q} what="The report">{({ rows }) => {
-        const counted = rows.reduce((s, r) => s + r.countedHours, 0), down = rows.reduce((s, r) => s + r.downHours, 0)
+      <Load q={q} what="The report">{({ rows, sums }) => {
+        const counted = sums.countedHours, down = sums.downHours
         return (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Kpi label="Uptime, all equipment" value={counted >= 1 ? `${(((counted - down) / counted) * 100).toFixed(1)}%` : '-'} /><Kpi label="Breakdowns reported" value={rows.reduce((s, r) => s + r.breakdowns, 0)} /><Kpi label="Planned jobs done" value={rows.reduce((s, r) => s + r.planned, 0)} /><Kpi label="Spent" value={rupees(rows.reduce((s, r) => s + r.totalPaise, 0))} sub="labour, parts and contracts" /></div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4"><Kpi label="Uptime, all equipment" value={counted >= 1 ? `${(((counted - down) / counted) * 100).toFixed(1)}%` : '-'} /><Kpi label="Breakdowns reported" value={sums.breakdowns} /><Kpi label="Planned jobs done" value={sums.planned} /><Kpi label="Spent" value={rupees(sums.totalPaise)} sub="labour, parts and contracts" /></div>
             <Table label="Uptime and cost" minWidth={860} head={['Equipment', { label: 'Uptime', right: true }, { label: 'Hours out of order', right: true }, { label: 'Breakdowns', right: true }, { label: 'Labour and parts', right: true }, { label: 'Contract share', right: true }, { label: 'Total', right: true }]} empty={rows.length === 0 && <Empty>No equipment in the register yet.</Empty>}>
-              {sort(rows).map((r) => <tr key={r.id}><td><Link to={`/equipment/${r.id}`} className="font-semibold text-brand-700 hover:underline">{r.name}</Link> <span className="text-xs text-muted">{r.assetNo}</span></td><td className={numCls}>{r.uptimePct === null ? '-' : `${r.uptimePct}%`}</td><td className={numCls}>{r.downHours.toLocaleString('en-IN')}</td><td className={numCls}>{r.breakdowns}</td><td className={numCls}>{rupees(r.labourPaise + r.partsPaise)}</td><td className={numCls}>{rupees(r.contractPaise)}</td><td className={numCls}>{rupees(r.totalPaise)}</td></tr>)}
+              {rows.map((r) => <tr key={r.id}><td><Link to={`/equipment/${r.id}`} className="font-semibold text-brand-700 hover:underline">{r.name}</Link> <span className="text-xs text-muted">{r.assetNo}</span></td><td className={numCls}>{r.uptimePct === null ? '-' : `${r.uptimePct}%`}</td><td className={numCls}>{r.downHours.toLocaleString('en-IN')}</td><td className={numCls}>{r.breakdowns}</td><td className={numCls}>{rupees(r.labourPaise + r.partsPaise)}</td><td className={numCls}>{rupees(r.contractPaise)}</td><td className={numCls}>{rupees(r.totalPaise)}</td></tr>)}
             </Table>
             <p className="text-xs text-muted">A machine counts from the day it was installed, or entered here when that is not known, until it is condemned. The price of a contract is spread evenly over its length.</p>
           </div>)
       }}</Load>
+      {q.pager}
     </>
   )
 }

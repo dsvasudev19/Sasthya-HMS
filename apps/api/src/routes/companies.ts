@@ -6,7 +6,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { authorize, inScope, need } from "../authz";
 import { createInvoice, feeTax, recordPayment } from "../billing";
 import { today } from "../claims";
-import { allocateReceipt, billToCompany, chargeDue, checkCompanyCash, companyOwes, companyShare, contractLines, issueStatement, lockAccount } from "../companies";
+import { allocateReceipt, billToCompany, chargeDue, checkCompanyCash, companyOwes, companyShare, contractLines, issueStatement, lockAccount, statementCharges } from "../companies";
 import { addCredit, cleanRef, rupees } from "../credits";
 import { allowDiscount, belowList, usedOn } from "../discounts";
 import { cell, CSV_BOM, toCsv } from "../exports";
@@ -15,6 +15,7 @@ import { once } from "../idempotency";
 import { staff, staffGuard } from "../guards";
 import { statementPdf, type StatementPaper } from "../payerPdf";
 import { httpError, prefixOf } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
@@ -69,24 +70,112 @@ export default async function companyRoutes(app: FastifyInstance, { db }: { db: 
     return Promise.all(rows.map(async ({ tenantId: _t, _count, members, payer, ...a }) => ({ ...a, name: payer.name, creditDays: payer.creditDays, active: payer.active, state: contractState({ ...a, payer }), members: _count.members, owedPaise: await companyOwes(tx, a.id), ageing: age.get(a.id) ?? none, member: members[0] ?? null })));
   }));
 
+  const memberRows = async (tx: TenantTx, where: object, page: { skip?: number; take: number }) =>
+    (await tx.companyMember.findMany({ where, include: { patient: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: [{ employeeNo: "asc" }, { employeeId: { sort: "asc", nulls: "first" } }, { fullName: "asc" }, { id: "asc" }], ...page })).map(({ tenantId: _x, ...m }) => m);
+  const statementInclude = { lines: { where: { live: true }, include: { charge: { select: { sharePaise: true, receivedPaise: true, writtenOffPaise: true } } } } } as const;
+  const statementRow = <T extends { tenantId: string; status: string; dueOn: Date; lines: { charge: Parameters<typeof chargeDue>[0] }[] }>({ tenantId: _x, lines: l, ...s }: T) =>
+    ({ ...s, bills: l.length, duePaise: l.reduce((x, y) => x + chargeDue(y.charge), 0), overdue: s.status === "ISSUED" && s.dueOn < today() });
+  const chargeInclude = { patient: { select: { id: true, fullName: true } }, member: { select: { employeeNo: true } }, invoice: { select: { id: true, invoiceNo: true, createdAt: true, totalPaise: true, status: true } }, statementLines: { where: { live: true }, include: { statement: { select: { id: true, statementNo: true } } } } } as const;
+  const chargeRows = async (tx: TenantTx, where: object, take?: number) => (await tx.companyCharge.findMany({ where, include: chargeInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take }))
+    .map((c) => ({ id: c.id, patient: c.patient, employeeNo: c.member?.employeeNo ?? null, invoice: c.invoice, sharePaise: c.sharePaise, receivedPaise: c.receivedPaise, writtenOffPaise: c.writtenOffPaise, duePaise: chargeDue(c), letterNo: c.letterNo, overLimit: c.overLimit, overrideReason: c.overrideReason, statement: c.statementLines[0]?.statement ?? null }));
+  /** The open charges that still have something to pay, newest first. */
+  const openCharges = async (tx: TenantTx, req: FastifyRequest, accountId: string) =>
+    (await tx.companyCharge.findMany({ where: { accountId, ...inScope(req), status: "OPEN" }, select: { id: true, sharePaise: true, receivedPaise: true, writtenOffPaise: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] })).filter((c) => chargeDue(c) > 0).map((c) => c.id);
+
+  // `brief` leaves out the lists that grow, which the screen reads page by page below, and counts them instead.
   app.get("/companies/:id", read, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+    const { brief } = z.object({ brief: z.enum(["true"]).optional() }).parse(req.query);
     const { tenantId: _t, payer, ...a } = await account(tx, idParam.parse(req.params).id);
-    const [rates, members, statements, receipts, charges, age] = [
-      await tx.companyRate.findMany({ where: { accountId: a.id }, include: { feeItem: { select: { id: true, name: true, pricePaise: true, kind: true } } }, orderBy: { createdAt: "asc" } }),
-      await tx.companyMember.findMany({ where: { accountId: a.id }, include: { patient: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: [{ employeeNo: "asc" }, { employeeId: { sort: "asc", nulls: "first" } }, { fullName: "asc" }], take: 2000 }),
-      await tx.companyStatement.findMany({ where: { accountId: a.id, ...inScope(req) }, include: { lines: { where: { live: true }, include: { charge: { select: { sharePaise: true, receivedPaise: true, writtenOffPaise: true } } } } }, orderBy: { issuedAt: "desc" }, take: 60 }),
-      await tx.companyReceipt.findMany({ where: { accountId: a.id, ...inScope(req) }, orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }], take: 60 }),
-      await tx.companyCharge.findMany({ where: { accountId: a.id, ...inScope(req), status: "OPEN" }, include: { patient: { select: { id: true, fullName: true } }, member: { select: { employeeNo: true } }, invoice: { select: { id: true, invoiceNo: true, createdAt: true, totalPaise: true, status: true } }, statementLines: { where: { live: true }, include: { statement: { select: { id: true, statementNo: true } } } } }, orderBy: { createdAt: "desc" }, take: 300 }),
-      (await ageing(tx, req, a.id)).get(a.id) ?? none,
-    ];
+    const rates = await tx.companyRate.findMany({ where: { accountId: a.id }, include: { feeItem: { select: { id: true, name: true, pricePaise: true, kind: true } } }, orderBy: { createdAt: "asc" } });
+    const head = {
+      ...a, name: payer.name, active: payer.active, creditDays: payer.creditDays, contactEmail: payer.contactEmail, contactPhone: payer.contactPhone, state: contractState({ ...a, payer }),
+      owedPaise: await companyOwes(tx, a.id), ageing: (await ageing(tx, req, a.id)).get(a.id) ?? none, rates: rates.map(({ tenantId: _x, ...r }) => r),
+    };
+    const theirs = { accountId: a.id, ...inScope(req) };
+    if (brief) {
+      const loose = await tx.companyReceipt.aggregate({ where: { ...theirs, OR: [{ chequeStatus: null }, { chequeStatus: { not: "BOUNCED" } }] }, _sum: { amountPaise: true, matchedPaise: true, tdsPaise: true, matchedTdsPaise: true } });
+      return {
+        ...head,
+        loosePaise: (loose._sum.amountPaise ?? 0) - (loose._sum.matchedPaise ?? 0) + (loose._sum.tdsPaise ?? 0) - (loose._sum.matchedTdsPaise ?? 0),
+        counts: { bills: (await openCharges(tx, req, a.id)).length, statements: await tx.companyStatement.count({ where: theirs }), receipts: await tx.companyReceipt.count({ where: theirs }), people: await tx.companyMember.count({ where: { accountId: a.id } }), employees: await tx.companyMember.count({ where: { accountId: a.id, relationship: "SELF" } }) },
+      };
+    }
     return {
-      ...a, name: payer.name, active: payer.active, creditDays: payer.creditDays, contactEmail: payer.contactEmail, contactPhone: payer.contactPhone, state: contractState({ ...a, payer }), owedPaise: await companyOwes(tx, a.id), ageing: age,
-      rates: rates.map(({ tenantId: _x, ...r }) => r), members: members.map(({ tenantId: _x, ...m }) => m),
-      statements: statements.map(({ tenantId: _x, lines: l, ...s }) => ({ ...s, bills: l.length, duePaise: l.reduce((x, y) => x + chargeDue(y.charge), 0), overdue: s.status === "ISSUED" && s.dueOn < today() })),
-      receipts: receipts.map(({ tenantId: _x, ...r }) => receiptView(r)),
-      charges: charges.map((c) => ({ id: c.id, patient: c.patient, employeeNo: c.member?.employeeNo ?? null, invoice: c.invoice, sharePaise: c.sharePaise, receivedPaise: c.receivedPaise, writtenOffPaise: c.writtenOffPaise, duePaise: chargeDue(c), letterNo: c.letterNo, overLimit: c.overLimit, overrideReason: c.overrideReason, statement: c.statementLines[0]?.statement ?? null })),
+      ...head,
+      members: await memberRows(tx, { accountId: a.id }, { take: 2000 }),
+      statements: (await tx.companyStatement.findMany({ where: theirs, include: statementInclude, orderBy: { issuedAt: "desc" }, take: 60 })).map(statementRow),
+      receipts: (await tx.companyReceipt.findMany({ where: theirs, orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }], take: 60 })).map(({ tenantId: _x, ...r }) => receiptView(r)),
+      charges: await chargeRows(tx, { ...theirs, status: "OPEN" }, 300),
     };
   }));
+
+  // `for` a patient: the people a bill of theirs can go on, which is those covered and either not yet linked to a patient or linked to this one.
+  app.get("/companies/:id/members", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const q = z.object({ q: searchParam, for: z.string().uuid().optional(), relationship: z.enum(["SELF"]).optional(), ...pageParams }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      await account(tx, id);
+      const has = (s: string) => ({ contains: s, mode: "insensitive" as const });
+      const where = { accountId: id, ...(q.relationship ? { relationship: q.relationship } : {}), AND: [
+        ...(q.for ? [{ active: true }, { OR: [{ patientId: null }, { patientId: q.for }] }] : []),
+        ...(q.q ? [{ OR: [{ fullName: has(q.q) }, { employeeNo: has(q.q) }] }] : []),
+      ] };
+      if (!q.page) return memberRows(tx, where, { take: 2000 });
+      return { rows: await memberRows(tx, where, pageOf(q)), total: await tx.companyMember.count({ where }) };
+    });
+  });
+
+  app.get("/companies/:id/charges", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const q = z.object(pageParams).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      await account(tx, id);
+      const ids = await openCharges(tx, req, id);
+      if (!q.page) return chargeRows(tx, { id: { in: ids } });
+      const { skip, take } = pageOf(q);
+      return { rows: await chargeRows(tx, { id: { in: ids.slice(skip, skip + take) } }), total: ids.length };
+    });
+  });
+
+  // `open`: only those the company still owes something on, for choosing what a payment is for.
+  app.get("/companies/:id/statements", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const q = z.object({ open: z.enum(["true"]).optional(), ...pageParams }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      await account(tx, id);
+      const where = { accountId: id, ...inScope(req), ...(q.open ? { status: "ISSUED" } : {}) }, orderBy = [{ issuedAt: "desc" as const }, { id: "desc" as const }];
+      if (q.open) {
+        const open = (await tx.companyStatement.findMany({ where, include: statementInclude, orderBy })).map(statementRow).filter((s) => s.duePaise > 0);
+        if (!q.page) return open;
+        const { skip, take } = pageOf(q);
+        return { rows: open.slice(skip, skip + take), total: open.length };
+      }
+      const rows = (await tx.companyStatement.findMany({ where, include: statementInclude, orderBy, ...(q.page ? pageOf(q) : { skip: 0, take: 60 }) })).map(statementRow);
+      return q.page ? { rows, total: await tx.companyStatement.count({ where }) } : rows;
+    });
+  });
+
+  // What a statement for these days would hold, in the branch being worked in, before it is made.
+  app.get("/companies/:id/statement-preview", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      await account(tx, id); // before the dates are read: a stranger is told "not found", whatever they sent
+      const i = z.object({ from: day, to: day }).parse(req.query);
+      const charges = await statementCharges(tx, { accountId: id, branchId: req.access!.branchId, ...i });
+      return { bills: charges.length, duePaise: charges.reduce((a, c) => a + chargeDue(c), 0) };
+    });
+  });
+
+  app.get("/companies/:id/receipts", read, async (req) => {
+    const { id } = idParam.parse(req.params);
+    const q = z.object(pageParams).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      await account(tx, id);
+      const where = { accountId: id, ...inScope(req) };
+      const rows = (await tx.companyReceipt.findMany({ where, orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 60 }) })).map(({ tenantId: _x, ...r }) => receiptView(r));
+      return q.page ? { rows, total: await tx.companyReceipt.count({ where }) } : rows;
+    });
+  });
 
   // A company is a payer first: adding one here, or in the payer list, makes the same account.
   app.post("/companies", { ...manage, config: { care: "normal" } }, async (req, reply) => {

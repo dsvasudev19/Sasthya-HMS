@@ -14,6 +14,7 @@ import { holdCare, holdPatient } from "../locks";
 import { istYear, staff, staffGuard } from "../guards";
 import { inUse, noteView } from "../patients";
 import { requireAnswers, runCheck, view, type Acknowledgements } from "../safety";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 import { acknowledgements, checkOrder, giveNowInput, inForce, recordDose, writeOrder } from "../wardMedicines";
 
@@ -204,8 +205,12 @@ export default async function erRoutes(app: FastifyInstance, { db }: { db: Prism
   });
 
   app.get("/er/visits", read, async (req) => {
-    const q = z.object({ q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80) }).parse(req.query);
-    return withTenant(db, staff(req).tid, async (tx) => (await tx.erVisit.findMany({ where: { ...inScope(req), status: { notIn: ["WAITING", "IN_TREATMENT", "OBSERVATION"] }, ...(q.q ? { OR: [{ patientLabel: { contains: q.q, mode: "insensitive" } }, { arrivalNo: { contains: q.q, mode: "insensitive" } }] } : {}) }, orderBy: { arrivedAt: "desc" }, take: q.limit })).map((v) => visible(req, v)));
+    const q = z.object({ q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80), ...pageParams }).parse(req.query);
+    const where: Prisma.ErVisitWhereInput = { ...inScope(req), status: { notIn: ["WAITING", "IN_TREATMENT", "OBSERVATION"] }, ...(q.q ? { OR: [{ patientLabel: { contains: q.q, mode: "insensitive" } }, { arrivalNo: { contains: q.q, mode: "insensitive" } }] } : {}) };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const rows = (await tx.erVisit.findMany({ where, orderBy: [{ arrivedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: q.limit }) })).map((v) => visible(req, v));
+      return q.page ? { rows, total: await tx.erVisit.count({ where }) } : rows;
+    });
   });
 
   app.get("/er/visits/:id", read, async (req) => {

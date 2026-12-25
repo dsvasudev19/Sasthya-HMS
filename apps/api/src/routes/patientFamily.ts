@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { familyAddInput, familyRequestInput, languageSchema, patientRequestDecision, patientRequestInput, readBirth, type Relation } from "@hms/contracts";
-import { nextSeq, withTenant, type PrismaClient } from "@hms/db";
+import { nextSeq, withTenant, type Prisma, type PrismaClient } from "@hms/db";
 import { consumeOtp, mask } from "../authCodes";
 import { deleteAppAccount, emptySignIn, leaveHospital } from "../appAccounts";
 import { onceFromPhone } from "../deviceEntries";
@@ -11,6 +11,7 @@ import { patient, patientGuard, staff, staffGuard } from "../guards";
 import { eachHospital, knowsPerson, listed, mayOpen, mySelf, patientWrites, peopleAt, registeredUnder } from "../patientAccess";
 import { inUse, patientBrief, possibleDuplicates } from "../patients";
 import { endSessions } from "../session";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const uuid = z.string().uuid();
@@ -200,19 +201,23 @@ export default async function patientFamilyRoutes(app: FastifyInstance, { db, se
 
   const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: [...new Set(ids.filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, phone: true } })).map((i) => [i.id, i]));
   app.get("/patient-requests", { preHandler: staffGuard("patients:write") }, async (req) => {
-    const { view } = z.object({ view: z.enum(["open", "answered"]).default("open") }).parse(req.query);
+    const query = z.object({ view: z.enum(["open", "answered"]).default("open"), ...pageParams }).parse(req.query), { view, page } = query;
+    const where: Prisma.PatientRequestWhereInput = { status: view === "open" ? "OPEN" : { in: ["DONE", "REFUSED"] } };
+    let total = 0;
     const rows = await withTenant(db, staff(req).tid, async (tx) => {
-      const rows = await tx.patientRequest.findMany({ where: { status: view === "open" ? "OPEN" : { in: ["DONE", "REFUSED"] } }, include: { patient: { select: patientBrief }, linked: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: view === "open" ? { createdAt: "asc" } : { decidedAt: "desc" }, take: 100 });
+      if (page) total = await tx.patientRequest.count({ where });
+      const rows = await tx.patientRequest.findMany({ where, include: { patient: { select: patientBrief }, linked: { select: { id: true, fullName: true, patientNo: true } } }, orderBy: view === "open" ? [{ createdAt: "asc" }, { id: "asc" }] : [{ decidedAt: "desc" }, { id: "desc" }], ...(page ? pageOf(query) : { skip: 0, take: 100 }) });
       return Promise.all(rows.map(async (r) => ({
         r, // Records that could be the person meant, for whoever checks it. They still have to make sure with the patient.
         candidates: r.kind !== "FAMILY_LINK" || r.status !== "OPEN" ? [] : await tx.patient.findMany({ where: { ...inUse, NOT: { id: r.patientId }, OR: [...(r.memberPatientNo ? [{ patientNo: { equals: r.memberPatientNo, mode: "insensitive" as const } }] : []), { fullName: { equals: r.memberName!, mode: "insensitive" as const } }] }, select: patientBrief, take: 5 }),
       })));
     });
     const who = await names(rows.flatMap(({ r }) => [r.identityId, r.decidedBy]));
-    return rows.map(({ r, candidates }) => ({
+    const out = rows.map(({ r, candidates }) => ({
       id: r.id, kind: r.kind, title: REQUEST_NAME[r.kind], note: r.note, relation: r.relation, memberName: r.memberName, memberPatientNo: r.memberPatientNo, status: r.status, answer: r.answer, createdAt: r.createdAt, decidedAt: r.decidedAt,
       decidedByName: who.get(r.decidedBy ?? "")?.fullName ?? null, patient: r.patient, linked: r.linked, signedInWith: who.get(r.identityId)?.phone ? mask("PHONE", who.get(r.identityId)!.phone!) : null, candidates,
     }));
+    return page ? { rows: out, total } : out;
   });
 
   app.post("/patient-requests/:id/decide", { config: { care: "continue" }, preHandler: staffGuard("patients:write") }, async (req) => {

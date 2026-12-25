@@ -16,6 +16,7 @@ import { Load, Notice, Problem } from '../../components/States'
 import { HSN_HINT, HsnInput, hsnReady } from '../../components/TaxFields'
 import { ISSUE, RATE_ISSUES, scheduleBadge, SCHEDULE_OPTIONS, taxText, treatmentInput, treatmentOf, treatmentOptions, type ScheduleClass, type Treatment } from '../../lib/tax'
 import { onlyAmount, paiseOf, useMoney } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import type { Batch, Medicine } from '../../lib/types'
 import MedicineImport from './MedicineImport'
 import TaxCheck, { useGoodsTax } from './TaxCheck'
@@ -137,19 +138,20 @@ function StockModal({ med, onClose }: { med: Medicine; onClose: () => void }) {
 }
 
 interface OnShelf { id: string; medicineId: string; batchNo: string; expiryDate: string; qtyOnHand: number; costPaise: number | null; branch: { code: string }; medicine: { name: string; strength: string | null } }
-interface Alerts { expiringSoon: OnShelf[]; expired: OnShelf[] }
+interface Counts { expired: number; expiringSoon: number; lowStock: number }
 
 /** Expired and soon to expire, oldest first, with what to do about each batch beside it. */
 function ExpiryView() {
   const { can, me, hasFeature } = useAuth()
   const nav = useNavigate()
-  const q = useQuery({ queryKey: ['pharmacy-alerts'], queryFn: () => api<Alerts>('/pharmacy/alerts') })
+  const gone = usePaged<OnShelf>(['pharmacy-alerts'], '/pharmacy/alerts', { state: 'expired' })
+  const soon = usePaged<OnShelf>(['pharmacy-alerts'], '/pharmacy/alerts', { state: 'soon' })
   const [off, setOff] = useState<{ b: Shelf; expired: boolean } | null>(null)
   const move = can('pharmacy:transfer') && hasFeature('pharmacy') && (me?.branches.length ?? 0) > 1
-  const list = (title: string, sub: string, rows: OnShelf[], expired: boolean) => (
+  const list = (title: string, sub: string, l: typeof gone, expired: boolean) => (
     <section>
       <h2 className="text-sm font-semibold">{title}</h2><p className="mb-2 text-sm text-muted">{sub}</p>
-      <Table label={title} head={['Medicine', 'Batch', 'Branch', 'Expiry', { label: 'In stock', right: true }, { label: 'Cost', right: true }, { label: '', sr: 'Actions' }]} empty={rows.length ? undefined : <Empty>{expired ? 'Nothing on the shelf has expired.' : 'Nothing expires in the next 60 days.'}</Empty>}>
+      <Load q={l} what="The expiry list">{({ rows, total }) => <Table label={title} head={['Medicine', 'Batch', 'Branch', 'Expiry', { label: 'In stock', right: true }, { label: 'Cost', right: true }, { label: '', sr: 'Actions' }]} empty={total ? undefined : <Empty>{expired ? 'Nothing on the shelf has expired.' : 'Nothing expires in the next 60 days.'}</Empty>}>
         {rows.map((b) => (
           <tr key={b.id}><td className="font-medium">{medName(b.medicine)}</td><td>{b.batchNo}</td><td className="text-muted">{b.branch.code}</td><td className={clsx('whitespace-nowrap', expired && 'font-semibold text-red-700')}>{fmtDate(b.expiryDate)}</td><td className={numCls}>{b.qtyOnHand}</td><td className={numCls}>{b.costPaise === null ? '-' : rupees(b.costPaise * b.qtyOnHand)}</td>
             <td><span className="flex justify-end gap-2">
@@ -157,21 +159,19 @@ function ExpiryView() {
               {can('pharmacy:write') && <Button size="sm" variant="ghost" onClick={() => setOff({ expired, b: { id: b.id, medicineId: b.medicineId, name: medName(b.medicine), batchNo: b.batchNo, expiryDate: b.expiryDate, qtyOnHand: b.qtyOnHand, branch: b.branch.code } })}>Write off</Button>}
             </span></td></tr>
         ))}
-      </Table>
+      </Table>}</Load>
+      {l.pager}
     </section>
   )
   return (
-    <Load q={q} what="The expiry list">{(d) => (
-      <div className="space-y-6">
-        {list('Expired', 'The counter does not sell these. Take them off the shelf, then write them off.', d.expired, true)}
-        {list('Expires within 60 days', 'The counter sells the batch that expires first by itself.', d.expiringSoon, false)}
-        {off && <WriteOff b={off.b} expired={off.expired} onClose={() => setOff(null)} />}
-      </div>
-    )}</Load>
+    <div className="space-y-6">
+      {list('Expired', 'The counter does not sell these. Take them off the shelf, then write them off.', gone, true)}
+      {list('Expires within 60 days', 'The counter sells the batch that expires first by itself.', soon, false)}
+      {off && <WriteOff b={off.b} expired={off.expired} onClose={() => setOff(null)} />}
+    </div>
   )
 }
 
-const PAGE = 100
 type View = 'all' | 'low' | 'expiry' | 'tax'
 export default function Inventory() {
   const { can, hasFeature } = useAuth()
@@ -180,35 +180,48 @@ export default function Inventory() {
   const asked = params.get('view') === 'alerts' ? 'expiry' : params.get('view')
   const view: View = asked === 'low' || asked === 'expiry' || asked === 'tax' ? asked : 'all'
   const [q, setQ] = useState('')
-  const [shown, setShown] = useState(PAGE)
   const [editing, setEditing] = useState<Medicine | 'new' | null>(null)
   const [stock, setStock] = useState<Medicine | null>(null)
   const [importing, setImporting] = useState(false)
-  const list = useQuery({ queryKey: ['medicines', 'inventory', q, view], queryFn: () => api<Medicine[]>(`/medicines?all=1${q ? `&q=${encodeURIComponent(q)}` : ''}${view === 'low' ? '&low=1' : ''}`), enabled: view === 'all' || view === 'low', placeholderData: (d) => d })
-  const alerts = useQuery({ queryKey: ['pharmacy-alerts'], queryFn: () => api<Alerts & { lowStock: unknown[] }>('/pharmacy/alerts') })
-  const data = list.data ?? []
-  const unsettled = data.filter((m) => m.active && m.taxIssues.some((i) => RATE_ISSUES.includes(i))).length
-  const download = () => csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...data.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])
+  const find = useDebounced(q.trim())
+  const asking = { all: '1', q: find, low: view === 'low' ? '1' : '' }
+  const list = usePaged<Medicine, { unsettled: number }>(['medicines', 'inventory'], '/medicines', asking, { enabled: view === 'all' || view === 'low' })
+  const alerts = useQuery({ queryKey: ['pharmacy-alerts', 'counts'], queryFn: () => api<{ counts: Counts }>('/pharmacy/alerts?page=1&pageSize=1') })
+  const data = list.rows ?? [], counts = alerts.data?.counts
+  const unsettled = list.data?.unsettled ?? 0
+  // The spreadsheet holds every medicine that matches, not only the page on screen.
+  const download = useMutation({
+    mutationFn: async () => {
+      const all: Medicine[] = []
+      for (let page = 1; ; page++) {
+        const got = await api<{ rows: Medicine[]; total: number }>(`/medicines?${new URLSearchParams(Object.entries(asking).filter(([, v]) => v))}&page=${page}&pageSize=100`)
+        all.push(...got.rows)
+        if (!got.rows.length || all.length >= got.total) break
+      }
+      csv('stock.csv', [['Medicine', 'Form', 'Price', 'GST', 'HSN', 'Schedule', 'On hand', 'Next expiry', 'Barcode', 'Rack'], ...all.map((m) => [medName(m), m.form, m.pricePaise / 100, taxText(m), m.hsnCode ?? '', m.scheduleClass === 'NONE' ? '' : scheduleBadge(m.scheduleClass)!, m.onHand, m.nextExpiry?.slice(0, 10) ?? '', m.barcode ?? '', m.rack ?? ''])])
+    },
+  })
   return (
     <div>
       <PageHeader title="Inventory" sub="Medicines, batches and expiry in the branch you are viewing.">
         {can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import</Button>}
         {can('pharmacy:write') && <Button onClick={() => setEditing('new')}><Plus size={16} /> Add medicine</Button>}
       </PageHeader>
-      <div className="mb-4"><Tabs value={view} onChange={(v) => { setShown(PAGE); setParams(v === 'all' ? {} : { view: v }) }} tabs={[{ key: 'all', label: 'All medicines' }, { key: 'low', label: 'Low stock', count: alerts.data?.lowStock.length, alert: true }, { key: 'expiry', label: 'Expiry', count: (alerts.data?.expired.length ?? 0) + (alerts.data?.expiringSoon.length ?? 0), alert: true }, { key: 'tax', label: 'Tax check' }]} /></div>
+      <div className="mb-4"><Tabs value={view} onChange={(v) => { setParams(v === 'all' ? {} : { view: v }) }} tabs={[{ key: 'all', label: 'All medicines' }, { key: 'low', label: 'Low stock', count: counts?.lowStock, alert: true }, { key: 'expiry', label: 'Expiry', count: (counts?.expired ?? 0) + (counts?.expiringSoon ?? 0), alert: true }, { key: 'tax', label: 'Tax check' }]} /></div>
       {view === 'expiry' ? <ExpiryView /> : view === 'tax' ? <TaxCheck /> : (
         <>
           {unsettled > 0 && <div className="mb-4"><Notice title={`${unsettled} ${unsettled === 1 ? 'medicine needs' : 'medicines need'} a GST rate`}>Bills carry the wrong GST, or none, until someone confirms it. <button className="font-semibold underline underline-offset-2" onClick={() => setParams({ view: 'tax' })}>Open the tax check</button></Notice></div>}
           <Toolbar>
-            <SearchBox value={q} onChange={(v) => { setQ(v); setShown(PAGE) }} label="Find a medicine" placeholder="Name, generic name or barcode" className="w-96 max-sm:w-full" />
+            <SearchBox value={q} onChange={setQ} label="Find a medicine" placeholder="Name, generic name or barcode" className="w-96 max-sm:w-full" />
             <span className="ml-auto flex gap-2">
-              <Button variant="ghost" disabled={!data.length} onClick={download}><Download size={16} /> CSV</Button>
+              <Button variant="ghost" disabled={!data.length || download.isPending} onClick={() => download.mutate()}><Download size={16} /> CSV</Button>
               {view === 'low' && can('pharmacy:purchase') && hasFeature('pharmacy') && <Button disabled={!data.length} onClick={() => nav('/pharmacy/purchases')}><ClipboardList size={16} /> Order these</Button>}
             </span>
           </Toolbar>
+          <Problem error={download.error} />
           <Load q={list} what="The medicines">{() => <Table label="Medicines" minWidth={820} head={['Medicine', { label: 'Price', right: true }, 'GST', 'Rack', 'Next expiry', { label: 'In stock', right: true }, { label: '', sr: 'Actions' }]}
             empty={data.length ? undefined : q ? <Empty>No medicine matches “{q}”.</Empty> : view === 'low' ? <Empty>Nothing is at or below its reorder level.</Empty> : <Empty action={can('pharmacy:write') && <Button variant="ghost" onClick={() => setImporting(true)}><Upload size={16} /> Import your list</Button>}>No medicines yet. Add them one by one, or import the list from your old software.</Empty>}>
-            {data.slice(0, shown).map((m) => (
+            {data.map((m) => (
               <tr key={m.id} className={clsx(rowCls, !m.active && 'text-muted')} onClick={() => setStock(m)}>
                 <td><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-500">{medName(m)}</button><Schedule c={m.scheduleClass} />{!m.active && <span className="ml-2 text-xs text-muted">not sold</span>}<span className="block text-xs text-muted">{[m.genericName, m.manufacturer].filter(Boolean).join(' · ') || m.form.toLowerCase()}</span></td>
                 <td className={numCls}>{rupees(m.pricePaise)}{m.packSize > 1 && <span className="block text-xs text-muted">{rupees(m.pricePaise * m.packSize)} a {m.packLabel}</span>}</td>
@@ -219,7 +232,7 @@ export default function Inventory() {
               </tr>
             ))}
           </Table>}</Load>
-          {data.length > shown && <Button variant="ghost" className="mt-3 w-full" onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, data.length - shown)} more of {data.length}</Button>}
+          {list.pager}
         </>
       )}
       {editing && <MedicineModal med={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}

@@ -13,6 +13,7 @@ import { cancelTerms, cover, packageLine, priceItems, recordUse, releaseUses, sa
 import { lockPatientMoney } from "../money";
 import { checkRate } from "../tax";
 import { httpError, prefixOf } from "../util";
+import { pageOf, pageParams } from "../paging";
 import { voidInvoice } from "../voids";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -106,9 +107,13 @@ export default async function packageRoutes(app: FastifyInstance, { db }: { db: 
   };
   app.get("/patients/:id/packages", read, async (req) => { const { id } = idParam.parse(req.params); return withTenant(db, staff(req).tid, async (tx) => (await tx.patientPackage.findMany({ where: { patientId: id, ...inScope(req) }, include: saleInclude, orderBy: { soldAt: "desc" }, take: 50 })).map(saleView)); });
   app.get("/package-sales", read, async (req) => {
-    const q = z.object({ state: z.enum(["ACTIVE", "EXPIRED", "COMPLETED", "CANCELLED"]).optional(), packageId: z.string().uuid().optional(), q: text(60).optional() }).parse(req.query);
+    const q = z.object({ state: z.enum(["ACTIVE", "EXPIRED", "COMPLETED", "CANCELLED"]).optional(), packageId: z.string().uuid().optional(), q: text(60).optional(), ...pageParams }).parse(req.query);
     const now = new Date(`${todayIst()}T00:00:00Z`);
-    return withTenant(db, staff(req).tid, async (tx) => (await tx.patientPackage.findMany({ where: { ...inScope(req), ...(q.packageId ? { packageId: q.packageId } : {}), ...(q.state === "EXPIRED" ? { status: "ACTIVE", expiresOn: { lt: now } } : q.state === "ACTIVE" ? { status: "ACTIVE", expiresOn: { gte: now } } : q.state ? { status: q.state } : {}), ...(q.q ? { OR: [{ saleNo: { contains: q.q, mode: "insensitive" as const } }, { patient: { fullName: { contains: q.q, mode: "insensitive" as const } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" as const } } }] } : {}) }, include: saleInclude, orderBy: { soldAt: "desc" }, take: 200 })).map(saleView));
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const where = { ...inScope(req), ...(q.packageId ? { packageId: q.packageId } : {}), ...(q.state === "EXPIRED" ? { status: "ACTIVE", expiresOn: { lt: now } } : q.state === "ACTIVE" ? { status: "ACTIVE", expiresOn: { gte: now } } : q.state ? { status: q.state } : {}), ...(q.q ? { OR: [{ saleNo: { contains: q.q, mode: "insensitive" as const } }, { patient: { fullName: { contains: q.q, mode: "insensitive" as const } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" as const } } }] } : {}) };
+      const rows = (await tx.patientPackage.findMany({ where, include: saleInclude, orderBy: [{ soldAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 200 }) })).map(saleView);
+      return q.page ? { rows, total: await tx.patientPackage.count({ where }) } : rows;
+    });
   });
   app.get("/package-sales/:id", read, async (req) => {
     const { id } = idParam.parse(req.params);

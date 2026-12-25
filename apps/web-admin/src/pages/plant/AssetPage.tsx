@@ -13,7 +13,7 @@ import { fmtDate, rupees } from '../../lib/format'
 import { AssetForm } from './AssetForm'
 import { FaultForm } from './Equipment'
 import { JobModal } from './Job'
-import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Asset, type Job } from './equipment'
+import { ASSET_STATUS, JOB_KIND, JOB_STATUS, type Asset, type Job } from './shared'
 import { NumberInput, PILL, Section, span, useSend, when } from './parts'
 
 interface Schedule { id: string; kind: string; title: string; every: number; unit: 'DAY' | 'WEEK' | 'MONTH'; nextDue: string; active: boolean; assignedTo: string | null; assigneeName: string | null; vendor: string | null }

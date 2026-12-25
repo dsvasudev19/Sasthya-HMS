@@ -7,6 +7,7 @@ import { featureGate } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { allergyView, prescriberReasons, runCheck, setAllergies, view } from "../safety";
 import { httpError } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 
@@ -67,8 +68,17 @@ export default async function safetyRoutes(app: FastifyInstance, { db }: { db: P
     return { a: x.value, b: y.value, aLabel: x.label, bLabel: y.label };
   };
 
-  app.get("/safety/rules", { preHandler: staffGuard("clinical:read") }, async (req) =>
-    withTenant(db, staff(req).tid, async (tx) => withNames(tx, await tx.interactionRule.findMany({ orderBy: [{ active: "desc" }, { createdAt: "desc" }], take: 500 }))));
+  app.get("/safety/rules", { preHandler: staffGuard("clinical:read") }, async (req) => {
+    const f = z.object({ ...pageParams, q: searchParam }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const orderBy = [{ active: "desc" as const }, { createdAt: "desc" as const }, { id: "desc" as const }];
+      if (!f.page) return withNames(tx, await tx.interactionRule.findMany({ orderBy, take: 500 }));
+      // Every word typed has to be somewhere in the rule.
+      const where = { AND: (f.q ?? "").split(/\s+/).filter(Boolean).map((w) => ({ OR: (["aLabel", "bLabel", "advice", "source"] as const).map((k) => ({ [k]: { contains: w, mode: "insensitive" as const } })) })) };
+      const rows = await withNames(tx, await tx.interactionRule.findMany({ where, orderBy, ...pageOf(f) }));
+      return { rows, total: await tx.interactionRule.count({ where }), on: await tx.interactionRule.count({ where: { active: true } }), all: await tx.interactionRule.count() };
+    });
+  });
 
   app.post("/safety/rules", { config: { care: "always" }, preHandler: staffGuard("clinical:safety") }, async (req, reply) => {
     const input = interactionRuleInput.parse(req.body);

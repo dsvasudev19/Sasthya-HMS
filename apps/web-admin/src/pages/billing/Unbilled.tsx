@@ -1,5 +1,5 @@
 import { Table } from '@hms/ui-web'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2 } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -13,11 +13,12 @@ import { Button, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
+import { usePaged } from '../../lib/paged'
 import { FinalBillModal } from '../ipd/Account'
 
 type Type = 'CONSULTATION' | 'ER' | 'OT' | 'LAB' | 'IMAGING' | 'PHARMACY' | 'IPD'
 interface Item { type: Type; id: string; at: string; patient: { id: string | null; name: string; patientNo: string | null }; what: string; doctor: string | null; pendingPaise: number; branch: string | null; /** A patient who has gone home without the final bill. */ finalBill?: boolean }
-interface List { items: Item[]; count: number; pendingPaise: number; may: { bill: boolean; waive: boolean } }
+interface List { count: number; pendingPaise: number; may: { bill: boolean; waive: boolean } }
 const TYPE: Record<Type, string> = { CONSULTATION: 'Visit', ER: 'Emergency', OT: 'Operation', LAB: 'Lab', IMAGING: 'Scan', PHARMACY: 'Pharmacy', IPD: 'Inpatient' }
 
 /** Emergency visits and operations can have charges added right here; the other kinds already know their price. */
@@ -49,7 +50,8 @@ export default function Unbilled() {
   const [days, setDays] = useState<'7' | '30' | '90' | '180'>('30')
   const [billing, setBilling] = useState<Item | null>(null)
   const [invoice, setInvoice] = useState<string | null>(null)
-  const { data, isLoading, error, refetch } = useQuery({ queryKey: ['unbilled', days], queryFn: () => api<List>(`/billing/unbilled?days=${days}`) })
+  const list = usePaged<Item, List>(['unbilled'], '/billing/unbilled', { days })
+  const { data, isLoading, error, refetch } = list
   const none = useMutation({ mutationFn: (v: { item: Item; reason: string }) => api(`/billing/unbilled/${v.item.type}/${v.item.id}/no-charge`, { method: 'POST', body: JSON.stringify({ reason: v.reason }) }), onSettled: () => qc.invalidateQueries({ queryKey: ['unbilled'] }) })
   const settle = async (item: Item) => {
     const shop = item.type === 'PHARMACY'
@@ -63,11 +65,11 @@ export default function Unbilled() {
         <div className="w-40"><Select value={days} onChange={setDays} ariaLabel="How far back" options={[{ value: '7', label: 'Last 7 days' }, { value: '30', label: 'Last 30 days' }, { value: '90', label: 'Last 90 days' }, { value: '180', label: 'Last 6 months' }]} /></div>
       </div>
       <Problem error={none.error} />
-      {isLoading ? <Loading /> : error || !data ? <LoadError error={error} retry={() => void refetch()} what="The list" /> : data.items.length === 0 ? (
+      {isLoading ? <Loading /> : error || !data ? <LoadError error={error} retry={() => void refetch()} what="The list" /> : data.total === 0 ? (
         <p className="rounded-2xl bg-surface py-12 text-center text-sm text-muted"><CheckCircle2 className="mx-auto mb-2 text-emerald-600" size={24} />Everything in this period has been billed or settled.</p>
       ) : (
         <Table label="Care not billed yet" minWidth={720} head={['Date', 'Patient', 'What was done', { label: 'Noted so far', right: true }, { label: '', sr: 'Actions' }]}>
-              {data.items.map((i) => (
+              {data.rows.map((i) => (
                 <tr key={`${i.type}${i.id}`}>
                   <td className="whitespace-nowrap text-muted">{fmtDate(i.at)}</td>
                   <td>{i.patient.id ? <Link to={`/patients/${i.patient.id}`} className="font-medium hover:underline">{i.patient.name}</Link> : <span className="font-medium">{i.patient.name}</span>}<span className="block text-xs text-muted">{i.patient.patientNo ?? 'No patient record'}{i.branch ? ` · ${i.branch}` : ''}</span></td>
@@ -81,6 +83,7 @@ export default function Unbilled() {
               ))}
             </Table>
       )}
+      {list.pager}
       {billing?.finalBill && <FinalBillModal stay={{ id: billing.id, patient: { id: billing.patient.id!, fullName: billing.patient.name } }} onClose={() => setBilling(null)} />}
       {billing && !billing.finalBill && <BillModal item={billing} onClose={() => setBilling(null)} onBilled={(id) => { setBilling(null); setInvoice(id) }} />}
       {invoice && <InvoiceModal invoiceId={invoice} onClose={() => setInvoice(null)} />}

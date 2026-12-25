@@ -18,6 +18,7 @@ import { seal } from "../sealed";
 import type { FileStore } from "../storage";
 import { httpError } from "../util";
 import schemeRoutes from "./schemes";
+import { pageOf, pageParams } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
@@ -166,16 +167,36 @@ export default async function insuranceRoutes(app: FastifyInstance, { db, store,
   };
 
   app.get("/insurance/claims", read, async (req) => {
-    const q = z.object({ status: z.string().optional(), stage: z.enum(["preauth", "queries", "admitted", "to_submit", "with_payer", "money", "decide", "done"]).optional(), payerId: z.string().uuid().optional(), patientId: z.string().uuid().optional(), admissionId: z.string().uuid().optional(), open: z.enum(["true", "false"]).optional(), q: text(60).optional(), limit: z.coerce.number().int().min(1).max(500).default(200) }).parse(req.query);
+    const q = z.object({ status: z.string().optional(), stage: z.enum(["preauth", "queries", "admitted", "to_submit", "with_payer", "money", "decide", "done"]).optional(), payerId: z.string().uuid().optional(), patientId: z.string().uuid().optional(), admissionId: z.string().uuid().optional(), open: z.enum(["true", "false"]).optional(), q: text(60).optional(), limit: z.coerce.number().int().min(1).max(500).default(200), payTo: z.enum(["HOSPITAL", "PATIENT"]).optional(), ...pageParams }).parse(req.query);
     const IN: Record<Stage, string[]> = { preauth: ["PREAUTH_PENDING", "ENHANCEMENT_PENDING"], queries: ["PREAUTH_QUERY", "ENHANCEMENT_QUERY", "QUERY"], admitted: ["PREAUTH_APPROVED"], to_submit: ["DRAFT", "PREAUTH_APPROVED"], with_payer: ["SUBMITTED", "APPEAL"], money: ["APPROVED"], decide: ["REJECTED", "PREAUTH_REJECTED", "SETTLED"], done: ["SETTLED", "CLOSED"] };
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.claim.findMany({
-      where: { ...inScope(req), ...(q.stage ? { status: { in: IN[q.stage] } } : q.status ? { status: q.status } : q.open === "true" ? { status: { notIn: ["SETTLED", ...CLAIM_OVER] } } : {}), ...(q.payerId ? { payerId: q.payerId } : {}), ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.admissionId ? { admissionId: q.admissionId } : {}),
-        ...(q.q ? { OR: [{ claimNo: { contains: q.q, mode: "insensitive" } }, { payerClaimNo: { contains: q.q, mode: "insensitive" } }, { preauthNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
-      include: listInclude, orderBy: { createdAt: "desc" }, take: q.limit,
-    }));
-    const out = rows.map((c) => view(c as Row));
-    return q.stage ? out.filter((c) => c.stage === q.stage) : out;
+    const where = { ...inScope(req), ...(q.stage ? { status: { in: IN[q.stage] } } : q.status ? { status: q.status } : q.open === "true" ? { status: { notIn: ["SETTLED", ...CLAIM_OVER] } } : {}), ...(q.payerId ? { payerId: q.payerId } : {}), ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.admissionId ? { admissionId: q.admissionId } : {}), ...(q.payTo ? { payTo: q.payTo } : {}),
+      ...(q.q ? { OR: [{ claimNo: { contains: q.q, mode: "insensitive" as const } }, { payerClaimNo: { contains: q.q, mode: "insensitive" as const } }, { preauthNo: { contains: q.q, mode: "insensitive" as const } }, { patient: { fullName: { contains: q.q, mode: "insensitive" as const } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" as const } } }] } : {}) };
+    if (!q.page) {
+      const rows = await withTenant(db, staff(req).tid, (tx) => tx.claim.findMany({ where, include: listInclude, orderBy: { createdAt: "desc" }, take: q.limit }));
+      const out = rows.map((c) => view(c as Row));
+      return q.stage ? out.filter((c) => c.stage === q.stage) : out;
+    }
+    // A page has to be cut by the database, so what `stageOf` works out from a claim is said here as a condition.
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const stage = q.stage ? await atStage(tx, req, q.stage) : {};
+      const all = { AND: [where, stage] };
+      const rows = await tx.claim.findMany({ where: all, include: listInclude, orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...pageOf(q) });
+      return { rows: rows.map((c) => view(c as Row)), total: await tx.claim.count({ where: all }) };
+    });
   });
+  /** The claims of a step that shares a status with another step. Keep in line with `stageOf`. */
+  const atStage = async (tx: TenantTx, req: FastifyRequest, stage: Stage): Promise<Prisma.ClaimWhereInput> => {
+    const billed: Prisma.ClaimWhereInput = { OR: [{ invoiceId: { not: null } }, { admission: { is: { invoiceId: { not: null } } } }] };
+    if (stage === "admitted") return { invoiceId: null, OR: [{ admissionId: null }, { admission: { is: { invoiceId: null } } }] };
+    if (stage === "to_submit") return { OR: [{ status: "DRAFT" }, billed] };
+    if (stage !== "decide" && stage !== "done") return {};
+    // Settled, but with an amount the payer did not pay that nobody has put on the patient or written off.
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT c.id FROM hms.claims c JOIN hms.claim_deductions d ON d.claim_id = c.id
+      WHERE c.status = 'SETTLED' AND c.pay_to = 'HOSPITAL' AND c.branch_id = ANY(${req.access!.branchIds}::uuid[])
+      GROUP BY c.id HAVING sum(d.amount_paise - d.patient_paise - d.written_off_paise - d.recovered_paise) > 0`;
+    const toDecide = rows.map((r) => r.id);
+    return stage === "decide" ? { OR: [{ status: { not: "SETTLED" } }, { id: { in: toDecide } }] } : { id: { notIn: toDecide } };
+  };
 
   interface Past { payerId: string; status: string; n: number; paise: number; settled: number; tds: number; disallowed: number; decided: number; preauthN: number; preauthDays: number; decideN: number; decideDays: number; settleN: number; settleDays: number }
   const OVER = Prisma.sql`(c.status IN ('SETTLED', 'CLOSED', 'REJECTED', 'PREAUTH_REJECTED') AND NOT EXISTS (SELECT 1 FROM hms.claim_queries q WHERE q.claim_id = c.id AND q.answered_at IS NULL)
@@ -520,10 +541,15 @@ export default async function insuranceRoutes(app: FastifyInstance, { db, store,
     return { ...remittanceView(after), matchedLines: lines.length - repeated, repeatedLines: repeated };
   };
   app.get("/insurance/remittances", read, async (req) => {
-    const q = z.object({ payerId: z.string().uuid().optional(), open: z.enum(["true", "false"]).optional() }).parse(req.query);
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.payerRemittance.findMany({ where: { ...inScope(req), ...(q.payerId ? { payerId: q.payerId } : {}) }, include: { payer: { select: { id: true, name: true } }, _count: { select: { settlements: true } } }, orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }], take: 200 }));
-    const out = rows.map(({ _count, ...r }) => ({ ...remittanceView(r), payer: r.payer, lines: _count.settlements }));
-    return q.open === "true" ? out.filter((r) => r.unmatchedPaise > 0 || r.unmatchedTdsPaise > 0) : out;
+    const q = z.object({ payerId: z.string().uuid().optional(), open: z.enum(["true", "false"]).optional(), ...pageParams }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const f = tx.payerRemittance.fields;
+      const where = { ...inScope(req), ...(q.payerId ? { payerId: q.payerId } : {}), ...(q.page && q.open === "true" ? { OR: [{ matchedPaise: { lt: f.amountPaise } }, { matchedTdsPaise: { lt: f.tdsPaise } }] } : {}) };
+      const rows = await tx.payerRemittance.findMany({ where, include: { payer: { select: { id: true, name: true } }, _count: { select: { settlements: true } } }, orderBy: [{ receivedOn: "desc" }, { createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 200 }) });
+      const out = rows.map(({ _count, ...r }) => ({ ...remittanceView(r), payer: r.payer, lines: _count.settlements }));
+      if (q.page) return { rows: out, total: await tx.payerRemittance.count({ where }) };
+      return q.open === "true" ? out.filter((r) => r.unmatchedPaise > 0 || r.unmatchedTdsPaise > 0) : out;
+    });
   });
   app.get("/insurance/remittances/:id", read, async (req) => {
     const { id } = idParam.parse(req.params);

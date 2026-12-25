@@ -6,7 +6,7 @@ import { Problem } from '../../components/States'
 import { Button, inputCls, toast, useLeaveWarning } from '../../components/ui'
 import { ApiError } from '../../lib/api'
 import { CellModal, type Opened } from './CellModal'
-import { FLUID, hourName, numeric, post, refreshStay, signed, when, type Cell, type FluidRow, type Sheet } from './icu'
+import { FLUID, hourName, numeric, post, refreshStay, signed, when, type Cell, type FluidRow, type Sheet } from './shared'
 
 const HOUR = 3_600_000
 type RowKey = string

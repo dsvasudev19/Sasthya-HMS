@@ -13,6 +13,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { inWords, methodLabel, onlyAmount, paiseOf, useMoney } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import type { PatientAdvance } from '../../lib/types'
 
 interface Detail extends PatientAdvance {
@@ -88,18 +89,17 @@ export default function Deposits() {
   const [term, setTerm] = useState('')
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['advances'], queryFn: () => api<PatientAdvance[]>('/billing/advances') })
-  const t = term.trim().toLowerCase()
-  const rows = (q.data ?? []).filter((a) => !t || [a.receiptNo, a.patient?.fullName, a.patient?.patientNo].some((x) => x?.toLowerCase().includes(t)))
+  const find = useDebounced(term.trim())
+  const q = usePaged<PatientAdvance, { balancePaise: number; withBalance: number }>(['advances'], '/billing/advances', { q: find })
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <SearchBox value={term} onChange={setTerm} placeholder="Receipt number or patient" label="Find a deposit" className="w-72" /><span className="mr-auto text-sm text-muted">{q.data ? `${rupees(q.data.reduce((n, a) => n + a.balancePaise, 0))} unused on ${q.data.filter((a) => a.balancePaise > 0).length} deposits` : ''}</span>
+        <SearchBox value={term} onChange={setTerm} placeholder="Receipt number or patient" label="Find a deposit" className="w-72" /><span className="mr-auto text-sm text-muted">{q.data ? `${rupees(q.data.balancePaise)} unused on ${q.data.withBalance} deposits` : ''}</span>
         {can('billing:write') && <Button onClick={() => setAdding(true)}><Plus size={18} /> Take a deposit</Button>}
       </div>
       {!q.data ? <Load q={q} what="The deposits" /> : (
-        <Table label="Deposits" minWidth={720} head={['Receipt', 'Patient', 'Date', { label: 'Taken', right: true }, { label: 'Unused', right: true }, 'Paid by']} empty={rows.length === 0 && <Empty>{t ? 'No deposit matches.' : 'No deposits taken yet.'}</Empty>}>
-              {rows.map((a) => (
+        <Table label="Deposits" minWidth={720} head={['Receipt', 'Patient', 'Date', { label: 'Taken', right: true }, { label: 'Unused', right: true }, 'Paid by']} empty={q.total === 0 && <Empty>{find ? 'No deposit matches.' : 'No deposits taken yet.'}</Empty>}>
+              {q.data.rows.map((a) => (
                 <tr key={a.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setOpen(a.id)}>
                   <td><button className="font-semibold text-brand-800 hover:underline">{a.receiptNo}</button></td>
                   <td><p className="font-medium">{a.patient?.fullName ?? '-'}</p><p className="text-xs text-muted">{a.patient?.patientNo}</p></td>
@@ -111,6 +111,7 @@ export default function Deposits() {
               ))}
             </Table>
       )}
+      {q.pager}
       {adding && <NewAdvanceModal onClose={() => setAdding(false)} />}
       {open && <DepositModal id={open} onClose={() => setOpen(null)} />}
     </div>

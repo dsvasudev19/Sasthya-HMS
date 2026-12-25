@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, toast } from '../../components/ui'
 import { fmtDate } from '../../lib/format'
-import { post, refreshStay, when, type Answer, type Stay } from './icu'
+import { post, refreshStay, when, type Answer, type Stay } from './shared'
 
 const SHIFTS = [['MORNING', 'Morning'], ['EVENING', 'Evening'], ['NIGHT', 'Night']] as const, SAY = { DONE: 'Done', NOT_DONE: 'Not done', NOT_NEEDED: 'Not needed' } as const
 const shiftNow = () => { const h = new Date().getHours(); return h >= 8 && h < 14 ? 'MORNING' : h >= 14 && h < 20 ? 'EVENING' : 'NIGHT' }

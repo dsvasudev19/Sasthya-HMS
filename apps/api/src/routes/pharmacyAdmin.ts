@@ -13,6 +13,7 @@ import { staff, staffGuard } from "../guards";
 import { receiveBatch, startOfToday } from "../stock";
 import { medicineTax } from "./pharmacy";
 import { httpError } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const UUID = /^[0-9a-f-]{36}$/;
 
@@ -72,6 +73,7 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
 
   // ── customer credit: who owes the pharmacy, and taking their payments ──
   app.get("/pharmacy/receivables", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {
+    const q = z.object({ q: searchParam, ...pageParams }).parse(req.query);
     const rows = await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.tenant_id', ${staff(req).tid}, true)`;
       const out = new Map<string, { duePaise: number; bills: number; oldest: Date }>();
@@ -83,7 +85,12 @@ export default async function pharmacyAdminRoutes(app: FastifyInstance, { db }: 
     });
     const ids = [...rows.keys()];
     const people = await db.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${staff(req).tid}, true)`; return tx.patient.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, phone: true, patientNo: true } }); });
-    return people.map((patient) => ({ patient, ...rows.get(patient.id)! })).sort((a, b) => b.duePaise - a.duePaise);
+    const all = people.map((patient) => ({ patient, ...rows.get(patient.id)! })).sort((a, b) => b.duePaise - a.duePaise || (a.patient.id < b.patient.id ? -1 : 1));
+    if (!q.page) return all;
+    // What is owed is worked out bill by bill, so it is added up here and cut to the page. The totals are over every customer, whatever is searched for.
+    const text = q.q?.toLowerCase(), found = all.filter((r) => !text || `${r.patient.fullName} ${r.patient.patientNo} ${r.patient.phone ?? ""}`.toLowerCase().includes(text));
+    const old = all.filter((r) => Date.now() - r.oldest.getTime() > 30 * 86_400_000), sum = (l: typeof all) => l.reduce((n, r) => n + r.duePaise, 0), { skip, take } = pageOf(q);
+    return { rows: found.slice(skip, skip + take), total: found.length, customers: all.length, duePaise: sum(all), oldCount: old.length, oldPaise: sum(old) };
   });
 
   app.get("/pharmacy/receivables/:patientId", { preHandler: staffGuard("pharmacy:pos") }, async (req) => {

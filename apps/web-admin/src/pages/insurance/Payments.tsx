@@ -11,6 +11,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fmtDay, isoDay, STATUS_LABEL, type ClaimRow, type Payer } from '../../lib/payers'
 
 interface Remittance { id: string; reference: string; receivedOn: string; amountPaise: number; tdsPaise: number; unmatchedPaise: number; unmatchedTdsPaise: number; note: string | null; payer: { id: string; name: string } }
@@ -49,7 +50,8 @@ function MatchModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [lines, setLines] = useState<Record<string, Line>>({})
   const [find, setFind] = useState('')
   const r = useQuery({ queryKey: ['remittances', id], queryFn: () => api<Detail>(`/insurance/remittances/${id}`) })
-  const claims = useQuery({ queryKey: ['claims', 'to-match', r.data?.payer.id], queryFn: () => api<ClaimRow[]>(`/insurance/claims?stage=money&payerId=${r.data!.payer.id}`), enabled: !!r.data })
+  const asked = useDebounced(find.trim())
+  const claims = usePaged<ClaimRow>(['claims', 'to-match'], '/insurance/claims', { stage: 'money', payTo: 'HOSPITAL', payerId: r.data?.payer.id, q: asked }, { size: 10, enabled: !!r.data })
   const picked = Object.entries(lines).filter(([, l]) => toPaise(l.amount) + toPaise(l.tds) > 0)
   const save = useMoney({
     scope: `insurer-payment:${id}`, label: 'Matching a payment to claims', path: `/insurance/remittances/${id}/lines`, body: () => ({ lines: picked.map(([claimId, l]) => ({ claimId, amountPaise: toPaise(l.amount), tdsPaise: toPaise(l.tds), final: l.final, reason: l.final ? l.reason.trim() : undefined })) }),
@@ -60,7 +62,7 @@ function MatchModal({ id, onClose }: { id: string; onClose: () => void }) {
   const money = picked.reduce((a, [, l]) => a + toPaise(l.amount), 0), tds = picked.reduce((a, [, l]) => a + toPaise(l.tds), 0)
   const left = d.unmatchedPaise - money, leftTds = d.unmatchedTdsPaise - tds
   const open = d.unmatchedPaise > 0 || d.unmatchedTdsPaise > 0
-  const list = (claims.data ?? []).filter((c) => c.payTo === 'HOSPITAL' && `${c.claimNo} ${c.payerClaimNo ?? ''} ${c.patient.fullName}`.toLowerCase().includes(find.toLowerCase()))
+  const list = claims.rows ?? []
   const set = (cid: string, p: Partial<Line>) => setLines({ ...lines, [cid]: { ...{ amount: '', tds: '', final: false, reason: '' }, ...lines[cid], ...p } })
   const noReason = picked.some(([, l]) => l.final && l.reason.trim().length < 3)
   return (
@@ -71,7 +73,7 @@ function MatchModal({ id, onClose }: { id: string; onClose: () => void }) {
         {open && can('insurance:write') && (
           <section className="space-y-3">
             <div className="flex flex-wrap items-center gap-3"><h3 className="mr-auto font-semibold">Claims waiting for money from {d.payer.name}</h3><input aria-label="Find a claim" className={`${inputCls} max-w-60`} placeholder="Claim number or patient" value={find} onChange={(e) => setFind(e.target.value)} /></div>
-            {claims.isLoading ? <Loading /> : claims.error ? <LoadError what="Claims" error={claims.error} retry={() => void claims.refetch()} /> : list.length === 0 ? <Empty>No approved claim of theirs is waiting for money.</Empty> : (
+            {claims.isLoading ? <Loading /> : claims.error ? <LoadError what="Claims" error={claims.error} retry={() => void claims.refetch()} /> : list.length === 0 ? <Empty>{asked ? 'No claim matches.' : 'No approved claim of theirs is waiting for money.'}</Empty> : (
               <ul className="space-y-2">{list.map((c) => {
                 const l = lines[c.id], got = l ? toPaise(l.amount) + toPaise(l.tds) : 0, short = c.outstandingPaise - got
                 return (
@@ -88,6 +90,7 @@ function MatchModal({ id, onClose }: { id: string; onClose: () => void }) {
                 )
               })}</ul>
             )}
+            {claims.pager}
             {(left < 0 || leftTds < 0) && <p role="alert" className="text-red-600">These lines come to more than the payment.</p>}
             <MoneyNotice m={save} />
             <Button className="w-full" disabled={!picked.length || left < 0 || leftTds < 0 || noReason || save.isPending || save.unsure} onClick={() => save.send()}>{save.isPending ? 'Matching…' : picked.length ? `Match ${rupees(money)} to ${picked.length} claim${picked.length > 1 ? 's' : ''}` : 'Enter what each claim received'}</Button>
@@ -102,13 +105,13 @@ export default function Payments() {
   const { can } = useAuth()
   const [adding, setAdding] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['remittances'], queryFn: () => api<Remittance[]>('/insurance/remittances') })
+  const q = usePaged<Remittance>(['remittances'], '/insurance/remittances')
   const add = can('insurance:write') ? <Button onClick={() => setAdding(true)}><Plus size={15} /> Record a payment</Button> : undefined
   return (
     <div className="space-y-3">
-      {q.isLoading ? <Loading /> : q.error ? <LoadError what="Payments" error={q.error} retry={() => void q.refetch()} /> : !q.data?.length ? <Empty action={add}>When an insurer pays many claims in one transfer, record it here and match it claim by claim.</Empty> : (
+      {q.isLoading ? <Loading /> : q.error ? <LoadError what="Payments" error={q.error} retry={() => void q.refetch()} /> : !q.total ? <Empty action={add}>When an insurer pays many claims in one transfer, record it here and match it claim by claim.</Empty> : (
         <><div className="flex justify-end">{add}</div>
-          <Table label="Payments from insurers" minWidth={720} head={['Date', 'From', 'Reference', { label: 'Received', right: true }, { label: 'Tax deducted', right: true }, { label: 'Not matched', right: true }, { label: '', sr: 'Actions' }]}>{q.data.map((r) => <tr key={r.id}><td className="text-muted">{fmtDay(r.receivedOn)}</td><td className="font-semibold">{r.payer.name}</td><td>{r.reference}</td><td className={numCls}>{rupees(r.amountPaise)}</td><td className={numCls}>{r.tdsPaise ? rupees(r.tdsPaise) : '-'}</td><td className={numCls}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? <Pill className="bg-amber-100 text-amber-800">{rupees(r.unmatchedPaise + r.unmatchedTdsPaise)}</Pill> : <span className="text-muted">All matched</span>}</td><td className="text-right"><Button size="sm" variant="ghost" onClick={() => setOpen(r.id)}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? 'Match' : 'Open'}</Button></td></tr>)}</Table></>
+          <Table label="Payments from insurers" minWidth={720} head={['Date', 'From', 'Reference', { label: 'Received', right: true }, { label: 'Tax deducted', right: true }, { label: 'Not matched', right: true }, { label: '', sr: 'Actions' }]}>{q.rows?.map((r) => <tr key={r.id}><td className="text-muted">{fmtDay(r.receivedOn)}</td><td className="font-semibold">{r.payer.name}</td><td>{r.reference}</td><td className={numCls}>{rupees(r.amountPaise)}</td><td className={numCls}>{r.tdsPaise ? rupees(r.tdsPaise) : '-'}</td><td className={numCls}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? <Pill className="bg-amber-100 text-amber-800">{rupees(r.unmatchedPaise + r.unmatchedTdsPaise)}</Pill> : <span className="text-muted">All matched</span>}</td><td className="text-right"><Button size="sm" variant="ghost" onClick={() => setOpen(r.id)}>{r.unmatchedPaise + r.unmatchedTdsPaise > 0 ? 'Match' : 'Open'}</Button></td></tr>)}</Table>{q.pager}</>
       )}
       {adding && <NewPayment onClose={() => setAdding(false)} onDone={(id) => { setAdding(false); setOpen(id) }} />}
       {open && <MatchModal id={open} onClose={() => setOpen(null)} />}

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useOlder } from '../lib/older'
+import { useDebounced } from '../lib/paged'
 import type { PriceView } from '../components/Price'
 import { daysTo, fmtDate, many, rupees } from '../lib/format'
 import { INVOICE, KIND, PLAN, STATUS, whySuspended, type Status } from '../lib/words'
@@ -13,8 +14,8 @@ const note = (t: Row) => t.status === 'TRIAL' && t.trialEndsAt ? (daysTo(t.trial
 export default function Hospitals() {
   const nav = useNavigate(), [params, setParams] = useSearchParams()
   const asked = params.get('status') ?? '', status = (asked in STATUS ? asked : '') as '' | Status
-  const [q, setQ] = useState('')
-  const list = useOlder<Row>(['hospitals', q.trim(), status], `/platform/tenants?${new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}), ...(status ? { status } : {}) })}`, (last) => ({ before: `${last.createdAt}~${last.id}` }))
+  const [q, setQ] = useState(''), find = useDebounced(q).trim()
+  const list = useOlder<Row>(['hospitals', find, status], `/platform/tenants?${new URLSearchParams({ ...(find ? { q: find } : {}), ...(status ? { status } : {}) })}`, (last) => ({ before: `${last.createdAt}~${last.id}` }))
   return (
     <div>
       <PageHeader title="Hospitals" sub="Every hospital, clinic and pharmacy that uses Swasthya."><Button onClick={() => nav('/hospitals/new')}><Plus size={16} /> Set up a hospital</Button></PageHeader>

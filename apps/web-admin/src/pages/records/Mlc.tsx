@@ -7,6 +7,7 @@ import Select from '../../components/Select'
 import { Empty, LoadError, Loading, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, rowCls, SearchBox, Table, Toolbar } from '../../components/ui'
 import { api, openFile } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fmtDate } from '../../lib/format'
 import { localInput } from '../../lib/imaging'
 import { when } from '../../lib/lab'
@@ -67,11 +68,12 @@ function View({ id, onClose }: { id: string; onClose: () => void }) {
 
 export default function Mlc() {
   const [pending, setPending] = useState(false), [find, setFind] = useState(''), [open, setOpen] = useState<string | null>(null), [adding, setAdding] = useState(false)
-  const { data, error, refetch } = useQuery({ queryKey: ['records', 'mlc-list', pending], queryFn: () => api<Case[]>(`/records/mlc?${pending ? 'pending=true' : 'from=2000-01-01'}`) })
-  const q = find.trim().toLowerCase(), rows = (data ?? []).filter((c) => !q || `${c.mlcNo} ${c.patient?.fullName ?? c.patientLabel} ${c.policeRef ?? ''}`.toLowerCase().includes(q))
+  const q = useDebounced(find.trim())
+  const list = usePaged<Case>(['records', 'mlc-list'], '/records/mlc', pending ? { pending: true, q } : { from: '2000-01-01', q }), { rows, error, refetch } = list
   return (
     <div className="space-y-4"><Toolbar><SearchBox label="Search the register" value={find} onChange={setFind} placeholder="Name, MLC number, police reference" className="w-80" /><Select className="!w-48" ariaLabel="Which cases" value={pending ? 'pending' : 'all'} onChange={(v) => setPending(v === 'pending')} options={[{ value: 'all', label: 'All cases' }, { value: 'pending', label: 'Police not told' }]} /><Button className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Enter a case</Button></Toolbar>
-      {error ? <LoadError error={error} retry={() => void refetch()} what="The register" /> : !data ? <Loading /> : rows.length === 0 ? <Empty>{pending ? 'The police have been told in every case.' : 'No medico-legal cases.'}</Empty> : <Table label="Medico-legal register" minWidth={640} head={['Number', 'Person', 'Nature', 'Examined', 'Police']}>{rows.map((c) => <tr key={c.id} className={rowCls} onClick={() => setOpen(c.id)}><td><button type="button" className="font-semibold outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(c.id) }}>{c.mlcNo}</button></td><td>{c.patient?.fullName ?? c.patientLabel}</td><td>{MLC_NATURE[c.nature]}</td><td>{fmtDate(c.examinedAt)}<div className="text-xs text-muted">{c.examinedByName}</div></td><td>{c.intimatedAt ? <>{c.policeStation}<div className="text-xs text-muted">{fmtDate(c.intimatedAt)}</div></> : <span className="font-semibold text-red-600">Not told yet</span>}</td></tr>)}</Table>}
+      {error ? <LoadError error={error} retry={() => void refetch()} what="The register" /> : !rows ? <Loading /> : rows.length === 0 ? <Empty>{q ? `No case matches “${q}”.` : pending ? 'The police have been told in every case.' : 'No medico-legal cases.'}</Empty> : <Table label="Medico-legal register" minWidth={640} head={['Number', 'Person', 'Nature', 'Examined', 'Police']}>{rows.map((c) => <tr key={c.id} className={rowCls} onClick={() => setOpen(c.id)}><td><button type="button" className="font-semibold outline-none focus-visible:underline" onClick={(e) => { e.stopPropagation(); setOpen(c.id) }}>{c.mlcNo}</button></td><td>{c.patient?.fullName ?? c.patientLabel}</td><td>{MLC_NATURE[c.nature]}</td><td>{fmtDate(c.examinedAt)}<div className="text-xs text-muted">{c.examinedByName}</div></td><td>{c.intimatedAt ? <>{c.policeStation}<div className="text-xs text-muted">{fmtDate(c.intimatedAt)}</div></> : <span className="font-semibold text-red-600">Not told yet</span>}</td></tr>)}</Table>}
+      {list.pager}
       {open && <View id={open} onClose={() => setOpen(null)} />}{adding && <MlcForm onClose={() => setAdding(false)} />}
     </div>
   )

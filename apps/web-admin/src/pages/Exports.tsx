@@ -12,6 +12,7 @@ import { Load, Problem } from '../components/States'
 import { Button, Field, inputCls, Modal } from '../components/ui'
 import { api, downloadFile } from '../lib/api'
 import { fmtDate } from '../lib/format'
+import { usePaged } from '../lib/paged'
 import { fieldError, restOf } from '../lib/unsaved'
 
 interface Rep { key: string; label: string }
@@ -30,8 +31,8 @@ export default function Exports() {
   const [params] = useSearchParams()
   const everyBranch = can('branches:all'), period = usePeriod('last'), { from, to } = period
   const reports = useQuery({ queryKey: ['export-reports'], queryFn: () => api<Rep[]>('/exports/reports') })
-  const scheds = useQuery({ queryKey: ['export-scheds'], queryFn: () => api<Sched[]>('/exports/schedules/list'), enabled: everyBranch })
-  const runs = useQuery({ queryKey: ['export-runs'], queryFn: () => api<Run[]>('/exports/runs'), enabled: everyBranch })
+  const scheds = usePaged<Sched>(['export-scheds'], '/exports/schedules/list', {}, { size: 10, enabled: everyBranch })
+  const runs = usePaged<Run>(['export-runs'], '/exports/runs', {}, { size: 10, enabled: everyBranch })
   const [adding, setAdding] = useState(false)
   const get = useMutation({ mutationFn: (v: { path: string; name: string }) => downloadFile(v.path, v.name) })
   const run = useMutation({ mutationFn: (s: Sched) => api(`/exports/schedules/${s.id}/run`, { method: 'POST', body: '{}' }), onSuccess: (_, s) => { toast(`“${s.name}” is ready to download`); for (const k of ['export-runs', 'export-scheds']) void qc.invalidateQueries({ queryKey: [k] }) } })
@@ -58,15 +59,15 @@ export default function Exports() {
           <div className="mb-3 flex flex-wrap items-center gap-3"><div className="mr-auto"><h2 className="font-semibold">Scheduled reports</h2><p className="text-sm text-muted">Reports for the whole hospital that are made on a fixed day and wait here.</p></div><Button variant="ghost" onClick={() => setAdding(true)}><Plus size={16} /> Schedule a report</Button></div>
           <Problem error={run.error ?? stop.error} />
           <div className="grid items-start gap-5 xl:grid-cols-2">
-            <Load q={scheds} what="The schedules">{(list) => { const on = list.filter((s) => s.active); return (
+            <div><Load q={scheds} what="The schedules">{({ rows: on }) => (
               <Table label="Scheduled reports" minWidth={420} head={['Report', 'When', { label: '', sr: 'Actions' }]} empty={on.length ? undefined : <Empty>Nothing is scheduled.</Empty>}>
                 {on.map((s) => <tr key={s.id}><td><span className="font-medium">{s.name}</span><span className="block text-xs text-muted">{label(s.report)}{s.notifyEmail ? ', tells you by email' : ''}</span></td><td className="text-muted">{FREQ[s.frequency]}{s.lastRunAt && <span className="block text-xs">last made {fmtDate(s.lastRunAt)}</span>}</td><td className="text-right"><RowMenu label={`Actions for ${s.name}`} items={[{ label: 'Make it now', disabled: run.isPending, onSelect: () => run.mutate(s) }, { label: 'Stop it', danger: true, onSelect: () => void ask({ title: `Stop “${s.name}”?`, body: 'Reports already made stay in the list.', yes: 'Stop it', danger: true }).then((v) => v !== null && stop.mutate(s)) }]} /></td></tr>)}
-              </Table>) }}</Load>
-            <Load q={runs} what="The finished reports">{(list) => (
+              </Table>)}</Load>{scheds.pager}</div>
+            <div><Load q={runs} what="The finished reports">{({ rows: list }) => (
               <Table label="Ready to download" minWidth={420} head={['Ready', { label: 'Rows', right: true }, { label: '', sr: 'Actions' }]} empty={list.length ? undefined : <Empty>Reports appear here once they are made.</Empty>}>
                 {list.map((r) => <tr key={r.id}><td><span className="font-medium">{label(r.report)}</span>{r.schedule && <Pill className="ml-2 bg-surface text-muted ring-1 ring-line">{r.schedule.name}</Pill>}<span className="block text-xs text-muted">{fmtDate(r.fromDate)} to {fmtDate(r.toDate)}</span></td><td className={numCls}>{r.rows}</td><td className="text-right"><Button size="sm" variant="ghost" disabled={!!busy} aria-label={`Download ${label(r.report)}, ${fmtDate(r.fromDate)}`} onClick={() => get.mutate({ path: `/exports/runs/${r.id}/download`, name: `${r.report.toLowerCase()}-${r.fromDate.slice(0, 10)}.csv` })}><Download size={14} /></Button></td></tr>)}
               </Table>
-            )}</Load>
+            )}</Load>{runs.pager}</div>
           </div>
         </section>
       )}

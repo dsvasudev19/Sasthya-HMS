@@ -170,7 +170,7 @@ function Visit({ b }: { b: ConsultationBundle }) {
           {mainPart}
           {here || signed ? <PatientScans patient={{ id: p.id, fullName: p.fullName }} from={{ appointmentId: a.id }} canOrder={here && doctor && !signed} /> : null}
         </div>
-        <aside aria-label="Patient record" className={clsx('min-w-0 xl:col-start-2', tele && 'xl:row-start-2')}><SidePanel q={record} onScan={onScan} /></aside>
+        <aside aria-label="Patient record" className={clsx('min-w-0 xl:col-start-2', tele && 'xl:row-start-2')}><SidePanel q={record} patientId={p.id} exclude={a.id} onScan={onScan} /></aside>
       </div>
       {scanning && <ScanModal patientId={p.id} patientName={p.fullName} appointmentId={a.id} onClose={() => setScanning(false)} />}
       {allergies && <AllergyEditor patientId={p.id} onClose={() => setAllergies(false)} />}

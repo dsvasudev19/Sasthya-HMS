@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { addDaysTo, handoverInput, istDate, needleStickInput, strikeOut, WASTE_ACCIDENTS, WASTE_CATEGORIES, WASTE_COLOURS, WASTE_HOURS, wasteAccidentInput, wasteAccidentPatch, wasteBagInput, wasteSettingsInput, ymdSchema, type WasteCategory, type WasteColour, type WasteSettings } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
@@ -30,10 +31,16 @@ export default async function wasteRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── the daily register ──
   app.get("/waste/bags", read, async (req) => {
-    const q = z.object({ date: ymdSchema.optional() }).parse(req.query), date = q.date ?? istDate();
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.wasteBag.findMany({ where: { ...inScope(req), collectedAt: range(date, date) }, include: { handover: { select: { handoverNo: true } } }, orderBy: { collectedAt: "desc" }, take: 2000 }));
-    const who = await namesOf(db, rows.map((r) => r.recordedBy));
-    return { date, totals: totals(rows.filter((r) => !r.voidedAt)), bags: rows.map((r) => ({ ...r, ...bagView(r), recordedByName: who.get(r.recordedBy) ?? null })) };
+    const q = z.object({ date: ymdSchema.optional(), ...pageParams }).parse(req.query), date = q.date ?? istDate();
+    const where = { ...inScope(req), collectedAt: range(date, date) };
+    const { rows, total, sums } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.wasteBag.findMany({ where, include: { handover: { select: { handoverNo: true } } }, orderBy: [{ collectedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 2000 }) }),
+      total: q.page ? await tx.wasteBag.count({ where }) : 0,
+      sums: q.page ? await tx.wasteBag.groupBy({ by: ["colour"], where: { ...where, ...live }, _sum: { grams: true }, _count: { _all: true } }) : [],
+    }));
+    const who = await namesOf(db, rows.map((r) => r.recordedBy)), bags = rows.map((r) => ({ ...r, ...bagView(r), recordedByName: who.get(r.recordedBy) ?? null }));
+    if (q.page) return { date, rows: bags, total, totals: Object.fromEntries(COLOURS.map((c) => { const s = sums.find((x) => x.colour === c); return [c, { bags: s?._count._all ?? 0, grams: s?._sum.grams ?? 0 }]; })) };
+    return { date, totals: totals(rows.filter((r) => !r.voidedAt)), bags };
   });
   /** Everything still in the storeroom, oldest first. */
   app.get("/waste/waiting", read, async (req) => {

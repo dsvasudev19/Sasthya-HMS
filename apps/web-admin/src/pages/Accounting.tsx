@@ -11,6 +11,7 @@ import { Load, LoadError, Loading, Notice, Problem, Tabs } from '../components/S
 import { Button, Field, inputCls } from '../components/ui'
 import { api, ApiError, downloadFile } from '../lib/api'
 import { fmtDate, fmtTime, rupees } from '../lib/format'
+import { usePaged } from '../lib/paged'
 
 interface Ledger { key: string; name: string | null; suggested: string; group: string; optional: boolean }
 interface CheckResult {
@@ -101,7 +102,7 @@ function Ledgers({ list }: { list: Ledger[] }) {
 /** The hospital's money as vouchers for the accountant's software, checked against the GST summary and the day book before it leaves. */
 export default function Accounting() {
   const [tab, setTab] = useState<'files' | 'ledgers' | 'made'>('files')
-  const ledgers = useQuery({ queryKey: ['accounting-ledgers'], queryFn: () => api<{ next: string | null; ledgers: Ledger[] }>('/accounting/ledgers') }), made = useQuery({ queryKey: ['accounting-made'], queryFn: () => api<Made[]>('/accounting/exports'), enabled: tab === 'made' })
+  const ledgers = useQuery({ queryKey: ['accounting-ledgers'], queryFn: () => api<{ next: string | null; ledgers: Ledger[] }>('/accounting/ledgers') }), made = usePaged<Made>(['accounting-made'], '/accounting/exports', {}, { enabled: tab === 'made' })
   return (
     <div className="pb-6">
       <PageHeader title="Files for the accountant" sub="Sales, tax, money, deposits and purchases as vouchers, for Tally or other accounting software." back={<Link className="hover:underline" to="/exports">Exports</Link>} />
@@ -110,10 +111,10 @@ export default function Accounting() {
       <div className="mt-5">
         {tab === 'files' && <Load q={ledgers} what="The ledgers">{(l) => <Files key={l.next ?? ''} ledgers={l} onLedgers={() => setTab('ledgers')} />}</Load>}
         {tab === 'ledgers' && <Load q={ledgers} what="The ledgers">{(l) => <Ledgers key={JSON.stringify(l.ledgers.map((x) => x.name))} list={l.ledgers} />}</Load>}
-        {tab === 'made' && <Load q={made} what="The earlier files">{(list) => (
-          <Table label="Earlier files" minWidth={680} head={['Days', 'File', { label: 'Vouchers', right: true }, { label: 'Total', right: true }, 'Made']} empty={list.length ? undefined : <Empty>Files appear here once they are made, with who made them.</Empty>}>
+        {tab === 'made' && <Load q={made} what="The earlier files">{({ rows: list, total }) => (
+          <><Table label="Earlier files" minWidth={680} head={['Days', 'File', { label: 'Vouchers', right: true }, { label: 'Total', right: true }, 'Made']} empty={total ? undefined : <Empty>Files appear here once they are made, with who made them.</Empty>}>
             {list.map((m) => <tr key={m.id}><td className="font-medium">{fmtDate(m.from)}{m.to !== m.from && ` to ${fmtDate(m.to)}`}</td><td>{m.format === 'TALLY' ? 'Tally' : 'Spreadsheet'}<span className="block text-xs text-muted">{FORM[m.detail]}{m.withNames ? ', with patients’ names' : ''}</span></td><td className={numCls}>{m.vouchers}</td><td className={numCls}>{rupees(m.totalPaise)}</td><td>{fmtDate(m.at)}, {fmtTime(m.at)}<span className="block text-xs text-muted">{m.by}</span></td></tr>)}
-          </Table>
+          </Table>{made.pager}</>
         )}</Load>}
       </div>
     </div>

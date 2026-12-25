@@ -9,7 +9,8 @@ import Select from '../../../components/Select'
 import { Empty, Load, Notice, Pill } from '../../../components/States'
 import { Button, Fact, Field, inputCls, Modal, RowMenu, SearchBox, Table, Toolbar } from '../../../components/ui'
 import { api } from '../../../lib/api'
-import { Check, filled, fmtDate, fmtWhen, FormModal, opts, useSave } from '../kit'
+import { useDebounced, usePaged } from '../../../lib/paged'
+import { Check, fmtDate, fmtWhen, FormModal, opts, useSave } from '../kit'
 import { DONATION_STATUS, Group, GroupPick, ISSUE_STATUS, UNIT_STATUS, useSetup, type Setup } from './shared'
 
 interface Summary { stock: { component: string; groups: { group: string; free: number; reserved: number }[] }[]; onShelf: number; quarantine: number; expired: number; expiringSoon: number; openRequests: number; emergencies: number; withPatients: number; reactionsToReview: number; issuedThisMonth: { component: string; units: number }[] }
@@ -23,7 +24,7 @@ export default function Stock() {
   const [f, setF] = useState({ component: '', q: '' })
   const [releasing, setReleasing] = useState<Unit | null>(null), [open, setOpen] = useState<string | null>(null)
   const sum = useQuery({ queryKey: ['blood', 'summary'], queryFn: () => api<Summary>('/blood/summary'), refetchInterval: 60_000 })
-  const list = useQuery({ queryKey: ['blood', 'units', view, f], queryFn: () => api<Unit[]>(`/blood/units?${new URLSearchParams({ status: view, ...filled(f) } as Record<string, string>)}`) })
+  const find = useDebounced(f.q.trim()), list = usePaged<Unit>(['blood', 'units'], '/blood/units', { status: view, component: f.component, q: find })
   const names = setup.data?.lists.components ?? {}
   const discard = (u: Unit) => ask({ title: `Discard bag ${u.unitNo}?`, body: 'It leaves the stock for good and goes into the discard register.', yes: 'Discard the bag', danger: true, input: { label: 'Why it is discarded', placeholder: 'Leaking, clots, past its date' }, run: async (reason) => { await api(`/blood/units/${u.id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) }); void sum.refetch(); void list.refetch() } })
   return (
@@ -47,8 +48,8 @@ export default function Stock() {
           <div className="w-52"><Select ariaLabel="Which bags" value={view} onChange={setView} options={opts(VIEWS)} /></div>
           <div className="w-52"><Select ariaLabel="Component" value={f.component} onChange={(component) => setF({ ...f, component })} options={[{ value: '', label: 'All components' }, ...opts(names)]} /></div>
         </Toolbar>
-        <Load q={list} what="The list of bags">{(rows) => (
-          <Table label="Bags" minWidth={740} head={['Bag', 'Group', 'Component', 'Good until', 'State', { label: '', sr: 'Actions' }]} empty={!rows.length && <Empty>{f.q ? `No bag matches "${f.q}".` : view === 'EXPIRED' ? 'Nothing is past its date.' : view === 'QUARANTINE' ? 'No bag is waiting for release.' : 'No bags here.'}</Empty>}>
+        <Load q={list} what="The list of bags">{({ rows }) => (
+          <Table label="Bags" minWidth={740} head={['Bag', 'Group', 'Component', 'Good until', 'State', { label: '', sr: 'Actions' }]} empty={!rows.length && <Empty>{find ? `No bag matches "${find}".` : view === 'EXPIRED' ? 'Nothing is past its date.' : view === 'QUARANTINE' ? 'No bag is waiting for release.' : 'No bags here.'}</Empty>}>
             {rows.map((u) => { const [label, tone] = UNIT_STATUS[u.status]!; return (
               <tr key={u.id}>
                 <td><button className="font-semibold text-brand-700 underline-offset-2 hover:underline" onClick={() => setOpen(u.id)}>{u.unitNo}</button><span className="block text-xs text-muted">{u.sourceCentre ?? 'Collected here'}{u.location ? ` · ${u.location}` : ''}</span></td>
@@ -59,6 +60,7 @@ export default function Stock() {
               </tr>) })}
           </Table>
         )}</Load>
+        {list.pager}
       </div>
       {releasing && <Release u={releasing} onClose={() => setReleasing(null)} />}
       {open && <Trace id={open} names={names} onClose={() => setOpen(null)} />}

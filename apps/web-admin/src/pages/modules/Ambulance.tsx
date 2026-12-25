@@ -10,6 +10,7 @@ import Select from '../../components/Select'
 import { Empty, Load, Notice, Pill, Problem, Tabs } from '../../components/States'
 import { Button, Field, inputCls, PageHeader, RowMenu, SearchBox, Table, toast, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { rupees } from '../../lib/format'
 import { useMoney } from '../../lib/money'
 import type { PatientRow } from '../../lib/types'
@@ -163,10 +164,10 @@ function Bill({ t, onClose }: { t: Trip; onClose: () => void }) {
 
 const BILL: Record<string, string> = { OPEN: 'Not charged yet', BILLED: 'On a bill', ON_CARE: 'On the hospital bill', NO_CHARGE: 'No charge' }
 function Past() {
-  const [search, setSearch] = useState(''), q = useQuery({ queryKey: ['ambulance', 'trips', 'past', search], queryFn: () => api<Trip[]>(`/ambulance/trips?open=0&q=${encodeURIComponent(search)}`) })
-  return <div><Toolbar><SearchBox value={search} onChange={setSearch} placeholder="Name, call number or phone" label="Search past calls" className="w-full sm:w-80" /></Toolbar><Load q={q} what="The past calls">{(rows) => (
+  const [text, setText] = useState(''), search = useDebounced(text.trim()), q = usePaged<Trip>(['ambulance', 'trips', 'past'], '/ambulance/trips', { open: 0, q: search })
+  return <div><Toolbar><SearchBox value={text} onChange={setText} placeholder="Name, call number or phone" label="Search past calls" className="w-full sm:w-80" /></Toolbar><Load q={q} what="The past calls">{({ rows }) => (
     <Table label="Past calls" minWidth={740} head={['Call', 'Patient', 'From and to', 'Vehicle', { label: 'Km', right: true }, 'Charge']} empty={!rows.length && <Empty>{search ? `No call matches "${search}".` : 'No past calls.'}</Empty>}>{rows.map((t) => <tr key={t.id}><td className="font-semibold">{t.tripNo}<span className="block text-xs font-normal text-muted">{fmtWhen(t.calledAt)}</span></td><td>{t.patientLabel}{t.status === 'CANCELLED' && <span className="block text-xs text-muted">Cancelled: {t.cancelReason}</span>}</td><td className="max-w-72">{t.pickup}<span className="block text-xs text-muted">to {t.destination}</span></td><td>{t.vehicle?.regNo ?? '-'}<span className="block text-xs text-muted">{t.driver?.fullName}</span></td><td className="text-right tabular-nums">{t.distanceKm ?? '-'}</td><td>{t.invoice ? `${rupees(t.invoice.totalPaise)}, ${t.invoice.invoiceNo}` : BILL[t.billStatus]}{t.billStatus === 'NO_CHARGE' && t.status !== 'CANCELLED' && <span className="block text-xs text-muted">{t.billReason}</span>}</td></tr>)}</Table>
-  )}</Load></div>
+  )}</Load>{q.pager}</div>
 }
 
 function Fleet() {

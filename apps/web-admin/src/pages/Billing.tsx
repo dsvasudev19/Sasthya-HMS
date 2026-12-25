@@ -93,12 +93,12 @@ export default function Billing({ pharmacy = false }: { pharmacy?: boolean }) {
   const [params, setParams] = useSearchParams()
   // The desk makes bills and takes money. Cheques, payments without a bill and discounts are for whoever may settle them.
   const see = can('billing:read'), settles = can('billing:close'), decides = can('billing:discount_approve', 'billing:close')
-  const cheques = useQuery({ queryKey: ['cheques'], queryFn: () => api<unknown[]>('/billing/cheques'), enabled: settles })
-  const online = useQuery({ queryKey: ['unmatched', 'OPEN'], queryFn: () => api<unknown[]>('/billing/unmatched?status=OPEN'), enabled: settles })
+  const cheques = useQuery({ queryKey: ['cheques', 'count'], queryFn: () => api<{ total: number }>('/billing/cheques?page=1&pageSize=1'), enabled: settles })
+  const online = useQuery({ queryKey: ['unmatched', 'count'], queryFn: () => api<{ total: number }>('/billing/unmatched?status=OPEN&page=1&pageSize=1'), enabled: settles })
   const asks = useAsks(decides)
-  const waiting = useQuery({ queryKey: ['unbilled', '30'], queryFn: () => api<{ count: number; pendingPaise: number }>('/billing/unbilled?days=30'), enabled: see && !pharmacy })
+  const waiting = useQuery({ queryKey: ['unbilled', 'count'], queryFn: () => api<{ count: number; pendingPaise: number }>('/billing/unbilled?days=30&page=1&pageSize=1'), enabled: see && !pharmacy })
   const parts: { k: Tab; label: string; show: boolean; n?: number }[] = [
-    { k: 'cheques', label: 'Cheques', show: settles, n: cheques.data?.length }, { k: 'unmatched', label: 'Online payments without a bill', show: settles, n: online.data?.length },
+    { k: 'cheques', label: 'Cheques', show: settles, n: cheques.data?.total }, { k: 'unmatched', label: 'Online payments without a bill', show: settles, n: online.data?.total },
     { k: 'discounts', label: 'Discounts', show: decides, n: asks.data?.filter((a) => !a.mine).length }, { k: 'notes', label: 'Credit notes', show: see },
   ]
   const follow = parts.filter((p) => p.show), waitingFor = follow.reduce((a, p) => a + (p.n ?? 0), 0)

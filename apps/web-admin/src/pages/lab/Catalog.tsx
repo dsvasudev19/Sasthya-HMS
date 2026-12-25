@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../../auth'
@@ -6,6 +6,7 @@ import Select from '../../components/Select'
 import { Empty, Load, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, numCls, SearchBox, Table, toast, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { rupees } from '../../lib/format'
 import type { LabRange, LabTest } from '../../lib/types'
 
@@ -129,15 +130,13 @@ export default function Catalog() {
   const [edit, setEdit] = useState<LabTest | null>(null)
   const [adding, setAdding] = useState(false)
   const [text, setText] = useState('')
-  const q = useQuery({ queryKey: ['lab-tests'], queryFn: () => api<LabTest[]>('/lab/tests') })
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  const find = useDebounced(text.trim()), q = usePaged<LabTest>(['lab-tests'], '/lab/tests', { q: find })
   return (
     <>
       <Toolbar><SearchBox value={text} onChange={setText} label="Find a test" placeholder="Test, code or department" className="w-full sm:w-80" />{mayEdit && <Button variant="ghost" className="ml-auto" onClick={() => setAdding(true)}><Plus size={16} /> Add a test</Button>}</Toolbar>
-      <Load q={q} what="The test list">{(all) => {
-        const rows = all.filter((t) => words.every((w) => `${t.name} ${t.code} ${t.department ?? ''}`.toLowerCase().includes(w)))
+      <Load q={q} what="The test list">{({ rows }) => {
         return (
-          <Table label="Lab tests" minWidth={820} head={['Test', 'Sample', 'Normal range', 'Critical', { label: 'Report in', right: true }, { label: 'Price', right: true }, { label: '', sr: 'Action' }]} empty={rows.length === 0 ? <Empty>{all.length ? `No test matches “${text.trim()}”.` : 'No tests yet. Add the ones your laboratory runs.'}</Empty> : undefined}>
+          <Table label="Lab tests" minWidth={820} head={['Test', 'Sample', 'Normal range', 'Critical', { label: 'Report in', right: true }, { label: 'Price', right: true }, { label: '', sr: 'Action' }]} empty={rows.length === 0 ? <Empty>{find ? `No test matches “${find}”.` : 'No tests yet. Add the ones your laboratory runs.'}</Empty> : undefined}>
             {rows.map((t) => (
               <tr key={t.id}>
                 <td><b className="font-semibold">{t.name}</b><span className="block text-xs text-muted">{[t.code, t.department, t.method].filter(Boolean).join(' · ')}</span></td>
@@ -152,6 +151,7 @@ export default function Catalog() {
           </Table>
         )
       }}</Load>
+      {q.pager}
       {edit && <EditTestModal test={edit} onClose={() => setEdit(null)} />}
       {adding && <NewTestModal onClose={() => setAdding(false)} />}
     </>

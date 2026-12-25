@@ -9,7 +9,7 @@ import { Button, Field, inputCls, Modal, RowMenu, Table, toast } from '../../com
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import { put } from '../ipd/care'
-import { numeric, post, refreshStay, when, type Scale } from './icu'
+import { numeric, post, refreshStay, when, type Scale } from './shared'
 
 interface Settings { everyMinutes: number; lateMinutes: number; againMinutes: number; limits: Limit[]; sedation: Scale | null; labTests: Partial<Record<LabKind, string>>; ventilatorFees: Partial<Record<VentKind, { feeItemId: string; per: 'DAY' | 'HOUR' }>> }
 type LabKind = 'platelets' | 'bilirubin' | 'creatinine'

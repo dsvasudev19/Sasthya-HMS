@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Building2, KeyRound, Link2, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserCog } from 'lucide-react'
 import { useState, type FormEvent, type ReactNode } from 'react'
+import { useDebounced, usePaged } from '../lib/paged'
 import { grants, useAuth } from '../auth'
 import { api } from '../lib/api'
 import { fmtDate } from '../lib/format'
@@ -138,8 +139,9 @@ export default function TeamDirectory() {
   const { data: roleList } = useRoles()
   const roleLabel = (r: string) => roleList?.find((x) => x.key === r)?.name ?? roleName(r)
   const { data: allBranches } = useQuery({ queryKey: ['branches-manage'], queryFn: () => api<BranchRow[]>('/branches/manage'), enabled: can('branches:manage') })
-  const team = useQuery({ queryKey: ['team'], queryFn: () => api<Team>('/team') })
   const [query, setQuery] = useState(''), [role, setRole] = useState(''), [state, setState] = useState('')
+  const find = useDebounced(query)
+  const team = usePaged<Member, Omit<Team, 'members'> & { idle: number }>(['team'], '/team', { q: find, role, state })
   const [adding, setAdding] = useState(false)
   const [invited, setInvited] = useState<Invited | null>(null)
   const [resetLink, setResetLink] = useState<{ name: string; r: { link: string; expiresAt: string; delivery: Delivery } } | null>(null)
@@ -154,10 +156,7 @@ export default function TeamDirectory() {
   const put = (m: Member, path: string, body: object, method = 'PUT') => api(`/team/${m.identityId}${path}`, { method, body: JSON.stringify(body) }).then(done)
 
   if (!team.data) return <Load q={team} what="The staff list" />
-  const { members, invites, seats, messaging } = team.data
-  const idle = members.filter((m) => m.idle && !m.paused)
-  const q = query.toLowerCase().trim()
-  const shown = members.filter((m) => (!q || [m.name, m.email, m.phone, ...m.roles.map(roleLabel)].some((x) => x?.toLowerCase().includes(q))) && (!role || m.roles.includes(role)) && (!state || (state === 'idle' ? m.idle && !m.paused : state === 'paused' ? m.paused : !m.paused)))
+  const { rows: shown, invites, seats, messaging, idle } = team.data
   const full = seats.limit !== null && seats.used >= seats.limit
 
   return (
@@ -166,11 +165,11 @@ export default function TeamDirectory() {
         <SearchBox value={query} onChange={setQuery} placeholder="Name, mobile, email or role" label="Search staff" className="w-72" />
         <div className="w-44"><Select value={role} onChange={setRole} ariaLabel="Role" options={[{ value: '', label: 'Every role' }, ...(roleList ?? []).filter((r) => r.members > 0).map((r) => ({ value: r.key, label: r.name, hint: String(r.members) }))]} /></div>
         <div className="w-52"><Select value={state} onChange={setState} ariaLabel="Access" options={[{ value: '', label: 'Any access' }, { value: 'on', label: 'Can sign in' }, { value: 'paused', label: 'Access paused' }, { value: 'idle', label: 'Unused for 30 days' }]} /></div>
-        <span className="ml-auto text-sm text-muted">{members.length} {members.length === 1 ? 'person' : 'people'}{seats.limit !== null && `, ${seats.used} of ${seats.limit.toLocaleString('en-IN')} accounts used`}</span>
+        <span className="ml-auto text-sm text-muted">{seats.members} {seats.members === 1 ? 'person' : 'people'}{seats.limit !== null && `, ${seats.used} of ${seats.limit.toLocaleString('en-IN')} accounts used`}</span>
         <Button onClick={() => setAdding(true)} disabled={full}><Plus size={16} /> Invite someone</Button>
       </Toolbar>
       {full && <Notice title="Every staff account in your plan is used">Remove someone who has left, cancel an invitation, or change the plan under Settings.</Notice>}
-      {idle.length > 0 && !state && <Notice title={`${idle.length} ${idle.length === 1 ? 'account has' : 'accounts have'} not been used for 30 days`}>Remove or pause the ones nobody needs. <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setState('idle')}>Show them</button></Notice>}
+      {idle > 0 && !state && <Notice title={`${idle} ${idle === 1 ? 'account has' : 'accounts have'} not been used for 30 days`}>Remove or pause the ones nobody needs. <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setState('idle')}>Show them</button></Notice>}
       <Problem error={renew.error} />
 
       {invites.length > 0 && (
@@ -213,6 +212,7 @@ export default function TeamDirectory() {
           )
         })}
       </Table>
+      {team.pager}
 
       {adding && <InviteModal branches={branches} messaging={messaging} onClose={() => setAdding(false)} onInvited={(r) => { done(); setAdding(false); setInvited(r) }} />}
       {editing?.what === 'roles' && <EditModal title={`Roles for ${editing.m.name ?? 'this person'}`} note="The change reaches their open screens within seconds. They are not signed out." ready={draft.length > 0} save={() => put(editing.m, '/roles', { roles: draft })} onClose={() => setEditing(null)}><RoleChips value={draft} onChange={setDraft} /></EditModal>}

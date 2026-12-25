@@ -4,7 +4,7 @@ import { useAsk } from '../../components/Ask'
 import { Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, toast } from '../../components/ui'
 import { fmtDate } from '../../lib/format'
-import { post, refreshStay, when, type Stay } from './icu'
+import { post, refreshStay, when, type Stay } from './shared'
 
 const OUTCOME = { MET: ['Met', 'bg-brand-100 text-brand-800'], NOT_MET: ['Not met', 'bg-amber-100 text-amber-900'], DROPPED: ['Dropped', 'bg-surface text-muted ring-1 ring-line'] } as const
 /** What the day is for, and the round. The round is an ordinary round note of the stay, so it is in the notes and the discharge as well. */

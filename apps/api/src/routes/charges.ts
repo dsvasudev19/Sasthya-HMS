@@ -12,6 +12,7 @@ import { once } from "../idempotency";
 import { finalBillInput, lockAdmission, raiseFinalBill, stayAccount, stayDays } from "../ipdBill";
 import { checkRate } from "../tax";
 import { httpError, prefixOf } from "../util";
+import { pageOf, pageParams, searchParam } from "../paging";
 
 const idParam = z.object({ id: z.string().uuid() });
 const DAY = 86_400_000;
@@ -30,9 +31,30 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   app.get("/charge-items", { preHandler: staffGuard("billing:read", "er:treat", "ot:write", "ipd:write") }, async (req) =>
     withTenant(db, staff(req).tid, async (tx) => (await tx.feeItem.findMany({ where: { active: true, category: { not: "CONSULTATION" } }, orderBy: [{ category: "asc" }, { name: "asc" }] })).map((f) => ({ id: f.id, code: f.code, name: f.name, category: f.category, pricePaise: f.pricePaise }))),
   );
-  app.get("/price-list", { preHandler: staffGuard("billing:read") }, async (req) =>
-    withTenant(db, staff(req).tid, async (tx) => ({ categories: FEE_CATEGORIES, items: (await tx.feeItem.findMany({ orderBy: [{ active: "desc" }, { category: "asc" }, { name: "asc" }] })).map((f) => ({ ...f, builtIn: /^(CONSULT|ER|OT|IPD)_/.test(f.code), required: CONSULT_CODES.includes(f.code) })) })),
-  );
+  const priceRow = (f: FeeItem) => ({ ...f, builtIn: /^(CONSULT|ER|OT|IPD)_/.test(f.code), required: CONSULT_CODES.includes(f.code) });
+  app.get("/price-list", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const f = z.object({ ...pageParams, q: searchParam, off: z.enum(["true", "false"]).optional() }).parse(req.query);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!f.page) return { categories: FEE_CATEGORIES, items: (await tx.feeItem.findMany({ orderBy: [{ active: "desc" }, { category: "asc" }, { name: "asc" }] })).map(priceRow) };
+      const like = { contains: f.q, mode: "insensitive" as const };
+      const where = { ...(f.off === "true" ? {} : { active: true }), ...(f.q ? { OR: [{ name: like }, { sacCode: like }] } : {}) };
+      // Pages follow the order the list is shown in, category by category, which the alphabet does not give.
+      const per = new Map((await tx.feeItem.groupBy({ by: ["category"], where, _count: true })).map((x) => [x.category, x._count]));
+      let { skip, take } = pageOf({ page: f.page, pageSize: f.pageSize }), total = 0;
+      const rows: ReturnType<typeof priceRow>[] = [];
+      for (const category of Object.keys(FEE_CATEGORIES)) {
+        const n = per.get(category) ?? 0;
+        total += n;
+        if (skip >= n) { skip -= n; continue; }
+        if (take > 0 && n > 0) {
+          const got = await tx.feeItem.findMany({ where: { ...where, category }, orderBy: [{ active: "desc" }, { name: "asc" }, { id: "asc" }], skip, take });
+          rows.push(...got.map(priceRow)); take -= got.length; skip = 0;
+        }
+      }
+      const [off, unpriced, all] = [await tx.feeItem.count({ where: { active: false } }), await tx.feeItem.count({ where: { active: true, pricePaise: 0, code: { notIn: CONSULT_CODES } } }), await tx.feeItem.count()];
+      return { rows, total, off, unpriced, all };
+    });
+  });
   // One list, with what each item costs, its place under GST and its service code.
   app.post("/price-list", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
     const { taxCategory, gstPercent, ...input } = feeItemInput.parse(req.body);
@@ -259,9 +281,13 @@ export default async function chargeRoutes(app: FastifyInstance, { db }: { db: P
   };
 
   app.get("/billing/unbilled", { preHandler: staffGuard("billing:read") }, async (req) => {
-    const { days } = z.object({ days: z.coerce.number().int().min(1).max(180).default(30) }).parse(req.query);
+    const q = z.object({ days: z.coerce.number().int().min(1).max(180).default(30), ...pageParams }).parse(req.query), { days } = q;
     const items = await withTenant(db, staff(req).tid, (tx) => findUnbilled(tx, req, days));
-    return { days, items, count: items.length, pendingPaise: items.reduce((a, i) => a + i.pendingPaise, 0), may: { bill: hasPermission(req, "billing:write"), waive: hasPermission(req, "billing:close") } };
+    const all = { days, count: items.length, pendingPaise: items.reduce((a, i) => a + i.pendingPaise, 0), finalBills: items.filter((i) => "finalBill" in i && i.finalBill).length, may: { bill: hasPermission(req, "billing:write"), waive: hasPermission(req, "billing:close") } };
+    if (!q.page) return { ...all, items };
+    // The list is gathered from several kinds of record, so it is put together here and cut to the page.
+    const { skip, take } = pageOf(q);
+    return { ...all, rows: items.slice(skip, skip + take), total: items.length };
   });
 
   const typed = z.object({ type: z.enum(TYPES), id: z.string().uuid() });

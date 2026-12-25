@@ -9,6 +9,7 @@ import Select from '../../../components/Select'
 import { Empty, Load, Notice, Pill, Problem } from '../../../components/States'
 import { Button, Fact, Field, inputCls, PageHeader, rowCls, Table, toast, Toolbar } from '../../../components/ui'
 import { api, openFile } from '../../../lib/api'
+import { usePaged } from '../../../lib/paged'
 import { ageText } from '../../../lib/format'
 import { useMoney } from '../../../lib/money'
 import { Choose, fmtDate, fmtWhen, FormModal, localNow, toIso, useSave } from '../kit'
@@ -18,12 +19,12 @@ interface Row { id: string; requestNo: string; component: string; quantity: numb
 
 export default function Requests({ patientId }: { patientId?: string }) {
   const go = useNavigate(), setup = useSetup(), [status, setStatus] = useState('OPEN')
-  const q = useQuery({ queryKey: ['blood', 'requests', status, patientId], queryFn: () => api<Row[]>(`/blood/requests?status=${status}${patientId ? `&patientId=${patientId}` : ''}`), refetchInterval: 30_000 })
+  const q = usePaged<Row>(['blood', 'requests'], '/blood/requests', { status, patientId }, { refetchInterval: 30_000 })
   const names = setup.data?.lists.components ?? {}
   return (
     <div>
       {!patientId && <Toolbar><div className="w-44"><Select ariaLabel="Which requests" value={status} onChange={setStatus} options={[{ value: 'OPEN', label: 'Open' }, { value: 'DONE', label: 'All sent' }, { value: 'CANCELLED', label: 'Cancelled' }]} /></div></Toolbar>}
-      <Load q={q} what="The requests">{(rows) => (
+      <Load q={q} what="The requests">{({ rows }) => (
         <Table label="Requests for blood" minWidth={740} head={['Request', 'Patient', 'Asked for', 'How soon', { label: 'Sent', right: true }, 'State']} empty={!rows.length && <Empty>{patientId ? 'No blood has been asked for.' : status === 'OPEN' ? 'No request is waiting.' : 'Nothing here yet.'}</Empty>}>
           {rows.map((r) => (
             <tr key={r.id} className={rowCls} onClick={() => go(`/blood/requests/${r.id}`)}>
@@ -36,6 +37,7 @@ export default function Requests({ patientId }: { patientId?: string }) {
             </tr>))}
         </Table>
       )}</Load>
+      {q.pager}
     </div>
   )
 }

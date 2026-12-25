@@ -13,6 +13,7 @@ import { belongsOnlyTo, startReset } from "../resets";
 import { clearSessionCache, endSessions } from "../session";
 import { limit, RULES, throttleKey } from "../throttle";
 import { logAccess } from "./access";
+import { pageOf, pageParams, searchParam } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -28,8 +29,8 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     if (!hasPermission(req, "branches:all") && ids.some((id) => !mine.has(id))) throw httpError(403, "You can give access only to branches you work in yourself");
   };
 
-  const list = async (tenantId: string) => {
-    const rows = await db.tenantMembership.findMany({ where: { tenantId }, include: { identity: true }, orderBy: { createdAt: "asc" } });
+  const list = async (tenantId: string, ids?: string[]) => {
+    const rows = await db.tenantMembership.findMany({ where: { tenantId, ...(ids ? { identityId: { in: ids } } : {}) }, include: { identity: true }, orderBy: { createdAt: "asc" } });
     const branches = await db.staffBranch.findMany({ where: { tenantId } });
     const seen = new Map((await db.session.groupBy({ by: ["identityId"], where: { tenantId, identityId: { in: rows.map((m) => m.identityId) } }, _max: { lastActiveAt: true } })).map((x) => [x.identityId, x._max.lastActiveAt]));
     const month = new Date(Date.now() - 30 * 86_400_000);
@@ -42,10 +43,39 @@ export default async function teamRoutes(app: FastifyInstance, d: AuthDeps) {
     return [...by.values()];
   };
 
+  /** One page of staff: who matches is worked out by the database, one person however many roles they hold. */
+  const pageOfStaff = async (tenantId: string, f: { page?: number; pageSize: number; q?: string; role?: string; state?: "on" | "paused" | "idle" }) => {
+    const month = new Date(Date.now() - 30 * 86_400_000);
+    const unused: Prisma.TenantMembershipWhereInput[] = [{ pausedAt: null, createdAt: { lt: month } }, { identity: { sessions: { none: { tenantId, lastActiveAt: { gte: month } } } } }];
+    // A person matches when any of their role rows does, so each condition is asked about the person, not the row.
+    const has = (w: Prisma.TenantMembershipWhereInput): Prisma.TenantMembershipWhereInput => ({ identity: { memberships: { some: { tenantId, ...w } } } });
+    const and: Prisma.TenantMembershipWhereInput[] = [];
+    if (f.q) {
+      const like = { contains: f.q, mode: "insensitive" as const };
+      const named = (await db.tenantRole.findMany({ where: { tenantId, name: like }, select: { key: true } })).map((r) => r.key);
+      and.push({ OR: [has({ displayName: like }), has({ displayName: null, identity: { fullName: like } }), { identity: { email: like } }, { identity: { phone: like } }, has({ role: { in: named } })] });
+    }
+    if (f.role) and.push(has({ role: f.role }));
+    if (f.state === "on") and.push({ pausedAt: null });
+    if (f.state === "paused") and.push({ pausedAt: { not: null } });
+    if (f.state === "idle") and.push(...unused);
+    const by = ["identityId"] as ["identityId"], where = { tenantId, AND: and };
+    const [found, all, idle] = await Promise.all([
+      db.tenantMembership.groupBy({ by, where, _min: { createdAt: true }, orderBy: [{ _min: { createdAt: "asc" } }, { identityId: "asc" }], ...pageOf(f) }),
+      db.tenantMembership.groupBy({ by, where }),
+      db.tenantMembership.groupBy({ by, where: { tenantId, AND: unused } }),
+    ]);
+    const ids = found.map((x) => x.identityId), members = await list(tenantId, ids);
+    return { rows: ids.flatMap((id) => members.filter((m) => m.identityId === id)), total: all.length, idle: idle.length };
+  };
+
   app.get("/team", { preHandler: staffGuard("team:manage") }, async (req) => {
     const tenantId = staff(req).tid;
-    const [members, invites, seat] = await Promise.all([list(tenantId), db.staffInvite.findMany({ where: { tenantId, acceptedAt: null, revokedAt: null, createdAt: { gt: new Date(Date.now() - 60 * 86_400_000) } }, orderBy: { createdAt: "desc" } }), seats(db, tenantId)]);
-    return { members, invites: invites.map(inviteView), seats: seat, messaging: d.live };
+    const f = z.object({ ...pageParams, q: searchParam, role: z.string().max(40).optional(), state: z.enum(["on", "paused", "idle"]).optional() }).parse(req.query);
+    const [found, invites, seat] = await Promise.all([f.page ? pageOfStaff(tenantId, f) : list(tenantId), db.staffInvite.findMany({ where: { tenantId, acceptedAt: null, revokedAt: null, createdAt: { gt: new Date(Date.now() - 60 * 86_400_000) } }, orderBy: { createdAt: "desc" } }), seats(db, tenantId)]);
+    const rest = { invites: invites.map(inviteView), seats: seat, messaging: d.live };
+    // `seats.members` is everyone with a sign-in here, whatever the search shows.
+    return Array.isArray(found) ? { members: found, ...rest } : { ...found, ...rest };
   });
 
   // Asks someone to join. They become staff only when they accept, with their own password. The answer never says whether they already use Swasthya.

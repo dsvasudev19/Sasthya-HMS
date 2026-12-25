@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { getLabSettings } from "@hms/db/lab";
 import { inScope } from "../authz";
@@ -132,8 +133,10 @@ export default async function labQcRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── a note about the machines ──
   app.get("/lab/qc/notes", see, async (req) => {
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.labQcNote.findMany({ where: { branchId: req.access!.branchId }, orderBy: { writtenAt: "desc" }, take: 50, include: { machine: { select: { name: true } } } })), who = await staffNames(db, rows.map((r) => r.writtenBy));
-    return rows.map((r) => ({ id: r.id, text: r.text, machine: r.machine?.name ?? null, at: r.writtenAt, by: who(r.writtenBy) }));
+    const p = z.object(pageParams).parse(req.query), where = { branchId: req.access!.branchId };
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({ rows: await tx.labQcNote.findMany({ where, orderBy: [{ writtenAt: "desc" }, { id: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 50 }), include: { machine: { select: { name: true } } } }), total: p.page ? await tx.labQcNote.count({ where }) : 0 }));
+    const who = await staffNames(db, rows.map((r) => r.writtenBy)), notes = rows.map((r) => ({ id: r.id, text: r.text, machine: r.machine?.name ?? null, at: r.writtenAt, by: who(r.writtenBy) }));
+    return p.page ? { rows: notes, total } : notes;
   });
   app.post("/lab/qc/notes", bench, async (req, reply) => {
     const i = z.object({ text: said, machineId: z.string().uuid().nullable().default(null) }).parse(req.body), { tid: tenantId, sub } = staff(req), branchId = req.access!.branchId;

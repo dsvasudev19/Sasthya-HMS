@@ -17,6 +17,7 @@ import { KIND_LABEL, SALE_STATE, WARD_KIND, type CarePackage, type ItemKind, typ
 import { fmtDay } from '../lib/payers'
 import { treatmentInput, treatmentOf, treatmentOptions, type Treatment } from '../lib/tax'
 import type { FeeItem, LabTest, TaxSetup } from '../lib/types'
+import { useDebounced, usePaged } from '../lib/paged'
 
 interface Row { kind: ItemKind; ref: string; value: string }
 const ITEM_KIND: { value: ItemKind; label: string }[] = [{ value: 'FEE', label: 'Service or visit' }, { value: 'LAB_TEST', label: 'Lab test' }, { value: 'ROOM_DAY', label: 'Room days' }, { value: 'MEDICINE', label: 'Medicines up to' }]
@@ -115,15 +116,17 @@ function Sold() {
   const [state, setState] = useState('ACTIVE')
   const [find, setFind] = useState('')
   const [open, setOpen] = useState<string | null>(null)
-  const q = useQuery({ queryKey: ['package-sales', state, find], queryFn: () => api<Sale[]>(`/package-sales?${new URLSearchParams({ ...(state ? { state } : {}), ...(find.trim() ? { q: find.trim() } : {}) })}`) })
+  const asked = useDebounced(find.trim())
+  const q = usePaged<Sale>(['package-sales'], '/package-sales', { state, q: asked })
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2"><SearchBox label="Find a sold package" placeholder="Patient or package number" value={find} onChange={setFind} className="w-72 max-sm:w-full" /><div className="w-44"><Select ariaLabel="State" value={state} onChange={setState} options={[{ value: '', label: 'All' }, ...Object.entries(SALE_STATE).map(([value, x]) => ({ value, label: x.label }))]} /></div></div>
-      {q.isLoading ? <Loading /> : q.error ? <LoadError what="Sold packages" error={q.error} retry={() => void q.refetch()} /> : !q.data?.length ? <Empty>{find || state ? 'No sold package matches.' : 'No package has been sold yet. Sell one from the patient’s page.'}</Empty> : (
-        <Table label="Sold packages" minWidth={780} head={['Patient', 'Package', 'Used', 'Good until', 'Bill', 'State']}>{q.data.map((s) => (
+      {q.isLoading ? <Loading /> : q.error ? <LoadError what="Sold packages" error={q.error} retry={() => void q.refetch()} /> : !q.total ? <Empty>{asked || state ? 'No sold package matches.' : 'No package has been sold yet. Sell one from the patient’s page.'}</Empty> : (
+        <Table label="Sold packages" minWidth={780} head={['Patient', 'Package', 'Used', 'Good until', 'Bill', 'State']}>{q.rows?.map((s) => (
             <tr key={s.id} className={rowCls} onClick={() => setOpen(s.id)}><td><Link className="font-semibold hover:underline" to={`/patients/${s.patient.id}`} onClick={(e) => e.stopPropagation()}>{s.patient.fullName}</Link><p className="text-xs text-muted">{s.patient.patientNo}</p></td><td><button className="rounded text-left font-medium outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{s.name}</button><p className="text-xs text-muted">{s.saleNo} · {fmtDate(s.soldAt)}</p></td><td className="w-40"><Progress sale={s} /><p className="mt-1 text-xs text-muted">{s.progressPct}%</p></td><td>{fmtDay(s.expiresOn)}</td><td>{s.invoice ? <>{s.invoice.invoiceNo}{s.invoice.totalPaise > s.invoice.paidPaise && s.invoice.status !== 'VOID' && <p className="text-xs text-muted">{rupees(s.invoice.totalPaise - s.invoice.paidPaise)} due</p>}</> : 'At discharge'}</td><td><Pill className={SALE_STATE[s.state].cls}>{SALE_STATE[s.state].label}</Pill></td></tr>
           ))}</Table>
       )}
+      {q.pager}
       {open && <SaleModal id={open} onClose={() => setOpen(null)} />}
     </div>
   )

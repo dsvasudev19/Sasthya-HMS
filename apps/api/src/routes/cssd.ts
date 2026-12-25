@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { addDaysTo, cycleInput, cycleRecall, cycleRelease, cycleResults, issueInput, istDate, returnInput, setInput, setPatch, STERILISING, steriliserInput, steriliserPatch } from "@hms/contracts";
 import { withTenant, type InstrumentSet, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { inScope } from "../authz";
@@ -18,14 +19,22 @@ export default async function cssdRoutes(app: FastifyInstance, { db }: { db: Pri
 
   // ── sets ──
   app.get("/cssd/sets", read, async (req) => {
-    const q = z.object({ q: z.string().trim().max(60).optional(), status: z.enum(["TO_PROCESS", "IN_CYCLE", "STERILE", "ISSUED", "RECALLED", "EXPIRED"]).optional(), all: z.enum(["1"]).optional() }).parse(req.query);
+    const q = z.object({ q: z.string().trim().max(60).optional(), status: z.enum(["TO_PROCESS", "IN_CYCLE", "STERILE", "ISSUED", "RECALLED", "EXPIRED"]).optional(), all: z.enum(["1"]).optional(), ...pageParams }).parse(req.query);
     const today = toDate(istDate())!;
-    const rows = await withTenant(db, staff(req).tid, async (tx) => {
-      const sets = await tx.instrumentSet.findMany({ where: { ...inScope(req), ...(q.all ? {} : { active: true }), ...(q.status ? { status: q.status === "EXPIRED" ? "STERILE" : q.status } : {}), ...(q.q ? { OR: [{ setNo: { contains: q.q, mode: "insensitive" } }, { name: { contains: q.q, mode: "insensitive" } }, { department: { contains: q.q, mode: "insensitive" } }] } : {}) }, orderBy: { setNo: "asc" }, take: 1000 });
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => {
+      const where: Prisma.InstrumentSetWhereInput = { ...inScope(req), ...(q.all ? {} : { active: true }), ...(q.status ? { status: q.status === "EXPIRED" ? "STERILE" : q.status } : {}), ...(q.q ? { OR: [{ setNo: { contains: q.q, mode: "insensitive" } }, { name: { contains: q.q, mode: "insensitive" } }, { department: { contains: q.q, mode: "insensitive" } }] } : {}) };
+      // "Sterile" and "past the date" are told apart by the date of the pack, so the database has to know which packs are past it before it can cut a page.
+      if (q.page && (q.status === "STERILE" || q.status === "EXPIRED")) {
+        const current = (await tx.instrumentSet.findMany({ where, select: { currentPackId: true } })).map((s) => s.currentPackId).filter((x): x is string => !!x);
+        const past = (await tx.sterilePack.findMany({ where: { id: { in: current }, sterileUntil: { lt: today } }, select: { id: true } })).map((p) => p.id);
+        where.AND = q.status === "EXPIRED" ? { currentPackId: { in: past } } : { OR: [{ currentPackId: null }, { currentPackId: { notIn: past } }] };
+      }
+      const sets = await tx.instrumentSet.findMany({ where, orderBy: { setNo: "asc" }, ...(q.page ? pageOf(q) : { skip: 0, take: 1000 }) });
       const packs = new Map((await tx.sterilePack.findMany({ where: { id: { in: sets.map((s) => s.currentPackId).filter((x): x is string => !!x) } }, include: { cycle: { select: { id: true, cycleNo: true } } } })).map((p) => [p.id, p]));
       const out = new Map((await tx.sterileIssue.findMany({ where: { setId: { in: sets.map((s) => s.id) }, returnedAt: null }, select: { id: true, setId: true, toKind: true, toName: true, issuedAt: true } })).map((i) => [i.setId, i]));
-      return sets.map((s) => setView(s, packs.get(s.currentPackId ?? ""), out.get(s.id), today));
+      return { rows: sets.map((s) => setView(s, packs.get(s.currentPackId ?? ""), out.get(s.id), today)), total: q.page ? await tx.instrumentSet.count({ where }) : 0 };
     });
+    if (q.page) return { rows, total };
     return q.status === "EXPIRED" ? rows.filter((r) => r.expired) : q.status === "STERILE" ? rows.filter((r) => !r.expired) : rows;
   });
   app.post("/cssd/sets", { ...write, config: { care: "normal" } }, async (req, reply) => {

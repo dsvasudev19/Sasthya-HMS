@@ -11,6 +11,7 @@ import { allergyViews } from "../safety";
 import { idleMinutes } from "../security";
 import { startOfToday } from "../stock";
 import { issuerOf } from "../tax";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 import { drName, quoteVisit, seeingPatients } from "../visits";
 import { hashToken } from "@hms/auth";
@@ -34,9 +35,14 @@ export default async function offlineRoutes(app: FastifyInstance, { db, secret }
     });
   });
   app.get("/offline/computers", { preHandler: staffGuard("offline:manage") }, async (req) => {
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.offlineComputer.findMany({ where: inScope(req), select: { id: true, code: true, label: true, createdAt: true, createdBy: true, lastContactAt: true, waiting: true, endedAt: true, branch: { select: { id: true, name: true } }, people: { select: { identityId: true, lastFilledAt: true } } }, orderBy: [{ endedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }], take: 200 }));
-    const who = await names(rows.flatMap((r) => [r.createdBy, ...r.people.map((p) => p.identityId)]));
-    return rows.map(({ people, createdBy, ...r }) => ({ ...r, by: who.get(createdBy) ?? null, people: people.map((p) => ({ name: who.get(p.identityId) ?? null, lastFilledAt: p.lastFilledAt })) }));
+    const p = z.object(pageParams).parse(req.query);
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.offlineComputer.findMany({ where: inScope(req), select: { id: true, code: true, label: true, createdAt: true, createdBy: true, lastContactAt: true, waiting: true, endedAt: true, branch: { select: { id: true, name: true } }, people: { select: { identityId: true, lastFilledAt: true } } }, orderBy: [{ endedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }, { id: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 200 }) }),
+      total: p.page ? await tx.offlineComputer.count({ where: inScope(req) }) : 0,
+    }));
+    const who = await names(rows.flatMap((r) => [r.createdBy, ...r.people.map((x) => x.identityId)]));
+    const shownRows = rows.map(({ people, createdBy, ...r }) => ({ ...r, by: who.get(createdBy) ?? null, people: people.map((x) => ({ name: who.get(x.identityId) ?? null, lastFilledAt: x.lastFilledAt })) }));
+    return p.page ? { rows: shownRows, total } : shownRows;
   });
   app.post("/offline/computers", { config: { care: "normal" }, preHandler: staffGuard("offline:manage") }, async (req, reply) => {
     const { label } = z.object({ label: z.string().trim().min(2).max(60) }).parse(req.body), { tid: tenantId, sub } = staff(req);
@@ -119,11 +125,13 @@ export default async function offlineRoutes(app: FastifyInstance, { db, secret }
   });
   /** One's own; with the right to settle, everybody's in the branch. Those that need somebody come first, the newest first within each. */
   app.get("/offline/entries", { preHandler: staffGuard("offline:use", "offline:settle") }, async (req) => {
-    const { show } = z.object({ show: z.enum(["open", "all"]).default("open") }).parse(req.query), { tid: tenantId, sub } = staff(req);
+    const q = z.object({ show: z.enum(["open", "all"]).default("open"), ...pageParams }).parse(req.query), { show, page } = q, { tid: tenantId, sub } = staff(req);
     const where = { ...inScope(req), ...(hasPermission(req, "offline:settle") ? {} : { actorId: sub }) }, open = { ...where, status: { in: ["HELD", "LOOK"] } };
-    const { rows, waiting } = await withTenant(db, tenantId, async (tx) => ({ waiting: await tx.offlineEntry.count({ where: open }), rows: await tx.offlineEntry.findMany({ where: show === "open" ? open : where, include: shown, omit: { fingerprint: true }, orderBy: { capturedAt: "desc" }, take: 200 }) }));
+    const listed = show === "open" ? open : where;
+    const { rows, waiting, total } = await withTenant(db, tenantId, async (tx) => ({ waiting: await tx.offlineEntry.count({ where: open }), total: page ? await tx.offlineEntry.count({ where: listed }) : 0, rows: await tx.offlineEntry.findMany({ where: listed, include: shown, omit: { fingerprint: true }, orderBy: [{ capturedAt: "desc" }, { id: "desc" }], ...(page ? pageOf(q) : { skip: 0, take: 200 }) }) }));
     const who = await names(rows.flatMap((r) => [r.actorId, r.settledBy]));
-    return { waiting, entries: rows.map((r) => ({ ...r, by: who.get(r.actorId) ?? null, settledByName: r.settledBy ? who.get(r.settledBy) ?? null : null })) };
+    const out = rows.map((r) => ({ ...r, by: who.get(r.actorId) ?? null, settledByName: r.settledBy ? who.get(r.settledBy) ?? null : null }));
+    return page ? { rows: out, total, waiting } : { waiting, entries: out };
   });
   const settle = z.discriminatedUnion("do", [z.object({ do: z.literal("APPLY"), choices: choicesInput.default({}) }), z.object({ do: z.literal("DISMISS"), note: z.string().trim().min(10, "Say why nothing is made of it, in at least ten letters").max(500) }), z.object({ do: z.literal("SEEN"), note: z.string().trim().max(500).optional() })]);
   app.post("/offline/entries/:id/settle", { config: { care: "always" }, preHandler: staffGuard("offline:use", "offline:settle") }, async (req) => settleEntry(db, req, idParam.parse(req.params).id, settle.parse(req.body)));

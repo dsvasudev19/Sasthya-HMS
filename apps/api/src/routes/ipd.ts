@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { enqueue, messagingOn } from "@hms/notifications";
 import { randomBytes } from "node:crypto";
-import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { withTenant, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { ageOn } from "@hms/clinical-safety/news2";
 import { admit, stayInput } from "../admissions";
 import { hasPermission, inScope, may, need } from "../authz";
@@ -22,6 +22,7 @@ import { closedStay, latestPlan, saveReadings, vitals, watch } from "../observat
 import { noteView } from "../patients";
 import { requireAnswers, runCheck, snapshot } from "../safety";
 import { headOf } from "../tax";
+import { pageOf, pageParams } from "../paging";
 import { httpError, prefixOf } from "../util";
 import { acknowledgements, dueDoses, stopAll } from "../wardMedicines";
 import { dischargeSummaryPdf } from "../wardPdf";
@@ -132,14 +133,17 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
 
   // ── admissions ──
   app.get("/ipd/admissions", read, async (req) => {
-    const q = z.object({ status: z.enum(["ADMITTED", "DISCHARGED", "CANCELLED"]).default("ADMITTED"), q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80), patientId: z.string().uuid().optional() }).parse(req.query);
+    const q = z.object({ status: z.enum(["ADMITTED", "DISCHARGED", "CANCELLED"]).default("ADMITTED"), q: z.string().trim().max(60).optional(), limit: z.coerce.number().int().min(1).max(200).default(80), patientId: z.string().uuid().optional(), ...pageParams }).parse(req.query);
+    const where: Prisma.AdmissionWhereInput = { ...inScope(req), status: q.status, ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.q ? { OR: [{ admissionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) };
+    const total = q.page ? await withTenant(db, staff(req).tid, (tx) => tx.admission.count({ where })) : 0;
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.admission.findMany({
-      where: { ...inScope(req), status: q.status, ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.q ? { OR: [{ admissionNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }, { patient: { patientNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+      where,
       include: { patient: { select: { id: true, fullName: true, patientNo: true, gender: true, dateOfBirth: true, dobEstimated: true, allergies: true, allergyStatus: true } }, bed: { include: { ward: { select: { name: true } } } } },
-      orderBy: q.status === "ADMITTED" ? { admittedAt: "asc" } : { dischargedAt: "desc" }, take: q.limit,
+      orderBy: q.status === "ADMITTED" ? [{ admittedAt: "asc" }, { id: "asc" }] : [{ dischargedAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: q.limit }),
     }));
     const who = await names(rows.map((r) => r.doctorId));
-    return rows.map((r) => ({ id: r.id, admissionNo: r.admissionNo, status: r.status, admittedAt: r.admittedAt, dischargedAt: r.dischargedAt, dischargeType: r.dischargeType, reason: r.reason, expectedDischargeOn: r.expectedDischargeOn, patient: r.patient, doctorId: r.doctorId, doctorName: who.get(r.doctorId) ?? null, ward: r.bed?.ward.name ?? null, bedCode: r.bed?.code ?? null }));
+    const out = rows.map((r) => ({ id: r.id, admissionNo: r.admissionNo, status: r.status, admittedAt: r.admittedAt, dischargedAt: r.dischargedAt, dischargeType: r.dischargeType, reason: r.reason, expectedDischargeOn: r.expectedDischargeOn, patient: r.patient, doctorId: r.doctorId, doctorName: who.get(r.doctorId) ?? null, ward: r.bed?.ward.name ?? null, bedCode: r.bed?.code ?? null }));
+    return q.page ? { rows: out, total } : out;
   });
 
   app.post("/ipd/admissions", { ...write, config: { care: admissionCare } }, async (req, reply) => {

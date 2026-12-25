@@ -10,6 +10,7 @@ import Select from '../../components/Select'
 import { Empty, Load, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, Table, toast } from '../../components/ui'
 import { api, openFile, downloadFile } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { when } from '../../lib/lab'
 import type { LabTest } from '../../lib/types'
 
@@ -162,14 +163,15 @@ function Month() {
 }
 
 function Notes({ d, enter }: { d: Data; enter: boolean }) {
-  const qc = useQueryClient(), q = useQuery({ queryKey: ['lab-qc', 'notes'], queryFn: () => api<{ id: string; text: string; machine: string | null; at: string; by: string | null }[]>('/lab/qc/notes') }), [text, setText] = useState(''), [machineId, setMachine] = useState('')
+  const qc = useQueryClient(), q = usePaged<{ id: string; text: string; machine: string | null; at: string; by: string | null }>(['lab-qc', 'notes'], '/lab/qc/notes', {}, { size: 10 }), [text, setText] = useState(''), [machineId, setMachine] = useState('')
   const save = useMutation({ mutationFn: () => send('POST', '/lab/qc/notes', { text: text.trim(), machineId: machineId || null }), onSuccess: () => { setText(''); fresh(qc); toast('Written down') } })
   return (
     <section>
       <Head title="Notes on the machines" sub="Service, new reagent, calibration, in a sentence. They stand on the month's paper." />
       {enter && <form className="mb-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim().length >= 3 && !save.isPending) save.mutate() }}>{d.machines.length > 0 && <Select className="!w-48" value={machineId} onChange={setMachine} ariaLabel="About which machine" options={[{ value: '', label: 'The laboratory' }, ...d.machines.map((m) => ({ value: m.id, label: m.name }))]} />}<input className={`${inputCls} min-w-56 flex-1`} aria-label="Note" placeholder="What was done" maxLength={500} value={text} onChange={(e) => setText(e.target.value)} /><Button type="submit" variant="ghost" disabled={text.trim().length < 3 || save.isPending}>{save.isPending ? 'Saving…' : 'Write it down'}</Button></form>}
       <Problem error={save.error} />
-      <Load q={q} what="The notes">{(l) => (l.length ? <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">{l.map((n) => <li key={n.id} className="px-4 py-2.5"><span>{n.text}</span><span className="block text-xs text-muted">{[n.machine, n.by, when(n.at)].filter(Boolean).join(' · ')}</span></li>)}</ul> : <p className="text-muted">Nothing written down yet.</p>)}</Load>
+      <Load q={q} what="The notes">{({ rows: l }) => (l.length ? <ul className="divide-y divide-line rounded-2xl ring-1 ring-line">{l.map((n) => <li key={n.id} className="px-4 py-2.5"><span>{n.text}</span><span className="block text-xs text-muted">{[n.machine, n.by, when(n.at)].filter(Boolean).join(' · ')}</span></li>)}</ul> : <p className="text-muted">Nothing written down yet.</p>)}</Load>
+      {q.pager}
     </section>
   )
 }

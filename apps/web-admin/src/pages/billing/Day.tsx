@@ -10,6 +10,7 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate, rupees } from '../../lib/format'
 import { methodLabel, onlyAmount, paiseOf, useMoney } from '../../lib/money'
+import { usePaged } from '../../lib/paged'
 import type { Closing, Collections } from '../../lib/types'
 
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
@@ -94,7 +95,7 @@ export default function Day() {
   const [date, setDate] = useState(/^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today() ? asked : today())
   const [reopen, setReopen] = useState<Closing | null>(null)
   const q = useQuery({ queryKey: ['collections', date, branchId], queryFn: () => api<Collections>(`/billing/collections?date=${date}`) })
-  const history = useQuery({ queryKey: ['closings', branchId], queryFn: () => api<Closing[]>('/billing/closings') })
+  const history = usePaged<Closing>(['closings', branchId], '/billing/closings', {}, { size: 10 })
   const d = q.data
   const kind = (k: string) => d?.byKind[k] ?? 0
   return (
@@ -123,15 +124,16 @@ export default function Day() {
       )}
       <section>
         <h3 className="mb-2 text-sm font-semibold">Recent closings</h3>
-        {!history.data ? <Load q={history} what="The closings" /> : history.data.length === 0 ? <p className="text-sm text-muted">No day has been closed yet.</p> : (
+        {!history.data ? <Load q={history} what="The closings" /> : history.total === 0 ? <p className="text-sm text-muted">No day has been closed yet.</p> : (
           <Table label="Recent closings" minWidth={760} head={['Day', { label: 'Received', right: true }, { label: 'Cash expected', right: true }, { label: 'Cash counted', right: true }, { label: 'Difference', right: true }, 'Closed by']}>
-                {history.data.map((c) => (
+                {history.data.rows.map((c) => (
                   <tr key={c.id} className={c.reopenedAt ? 'text-muted' : ''}><td><button className="font-semibold text-brand-700 hover:underline" onClick={() => setDate(c.date.slice(0, 10))}>{fmtDate(c.date)}</button>{branchId === 'all' && c.branch ? <span className="block text-xs text-muted">{c.branch.name}</span> : null}</td><td className={numCls}>{signed(c.totalCollectedPaise)}</td><td className={numCls}>{signed(c.expectedCashPaise)}</td><td className={numCls}>{rupees(c.countedCashPaise)}</td>
                     <td className={numCls}><Diff d={c.differencePaise} /></td>
                     <td>{c.closedByName ?? '-'}{c.reopenedAt && <span className="block text-xs text-amber-800">Opened again by {c.reopenedByName ?? 'staff'}: {c.reopenReason}</span>}</td></tr>
                 ))}
               </Table>
         )}
+        {history.pager}
       </section>
       {reopen && <Reopen c={reopen} onClose={() => setReopen(null)} />}
     </div>

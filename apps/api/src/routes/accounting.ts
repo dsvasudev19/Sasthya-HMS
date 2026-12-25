@@ -6,6 +6,7 @@ import { addDays } from "../exports";
 import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
 import { httpError } from "../util";
+import { pageOf, pageParams } from "../paging";
 
 const ymd = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/);
 const what = z.object({ from: ymd.optional(), to: ymd.optional(), sinceLast: z.enum(["true", "false"]).optional(), detail: z.enum(["DAY", "BILL"]).default("DAY") });
@@ -73,8 +74,13 @@ export default async function accountingRoutes(app: FastifyInstance, { db }: { d
     return reply.header("content-type", i.format === "TALLY" ? "application/xml; charset=utf-8" : "text/csv; charset=utf-8").header("cache-control", "private, no-store").header("content-disposition", `attachment; filename="${i.format.toLowerCase()}-${r.from}-to-${r.to}.${ext}"`).send(body);
   });
   app.get("/accounting/exports", { config: { care: "commercial" }, preHandler: guard }, async (req) => {
-    const rows = await withTenant(db, staff(req).tid, (tx) => tx.accountingExport.findMany({ orderBy: { createdAt: "desc" }, take: 50 }));
+    const q = z.object(pageParams).parse(req.query);
+    const { rows, total } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.accountingExport.findMany({ orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 50 }) }),
+      total: q.page ? await tx.accountingExport.count() : 0,
+    }));
     const people = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.createdBy))] } }, select: { id: true, fullName: true } })).map((p) => [p.id, p.fullName]));
-    return rows.map((r) => ({ id: r.id, from: r.fromDate.toISOString().slice(0, 10), to: r.toDate.toISOString().slice(0, 10), format: r.format, detail: r.detail, withNames: r.withNames, vouchers: r.vouchers, totalPaise: Number(r.totalPaise), at: r.createdAt, by: people.get(r.createdBy) ?? "Staff" }));
+    const out = rows.map((r) => ({ id: r.id, from: r.fromDate.toISOString().slice(0, 10), to: r.toDate.toISOString().slice(0, 10), format: r.format, detail: r.detail, withNames: r.withNames, vouchers: r.vouchers, totalPaise: Number(r.totalPaise), at: r.createdAt, by: people.get(r.createdBy) ?? "Staff" }));
+    return q.page ? { rows: out, total } : out;
   });
 }

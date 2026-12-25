@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { newRefreshToken } from "@hms/auth";
 import { AstmError, ordersFor } from "@hms/device-messages/astm";
 import { ackFor, Hl7Error } from "@hms/device-messages/hl7";
@@ -91,10 +92,12 @@ export default async function labMachineRoutes(app: FastifyInstance, { db }: { d
 
   // ── what belongs nowhere yet ──
   app.get("/lab/machine-results", see, async (req) => withTenant(db, staff(req).tid, async (tx) => {
-    const { view } = z.object({ view: z.enum(["open", "done"]).default("open") }).parse(req.query);
-    const rows = await tx.labMachineResult.findMany({ where: { status: view === "open" ? "EXCEPTION" : { in: ["DISMISSED", "REPEAT"] }, ...inScope(req) }, include: { machine: { select: { name: true, endedAt: true } }, order: { select: { orderNo: true } } }, orderBy: { receivedAt: "desc" }, take: 200 });
+    const { view, ...p } = z.object({ view: z.enum(["open", "done"]).default("open"), ...pageParams }).parse(req.query);
+    const where = { status: view === "open" ? "EXCEPTION" : { in: ["DISMISSED", "REPEAT"] }, ...inScope(req) };
+    const rows = await tx.labMachineResult.findMany({ where, include: { machine: { select: { name: true, endedAt: true } }, order: { select: { orderNo: true } } }, orderBy: [{ receivedAt: "desc" }, { id: "desc" }], ...(p.page ? pageOf(p) : { skip: 0, take: 200 }) });
     const names = await tx.labMachineCode.findMany({ where: { machineId: { in: [...new Set(rows.map((r) => r.machineId))] } }, select: { machineId: true, code: true, seenName: true } });
-    return { more: rows.length === 200, results: rows.map(({ tenantId: _t, fingerprint: _f, machine, order, ...r }) => ({ ...r, machine: machine.name, machineEnded: !!machine.endedAt, orderNo: order?.orderNo ?? null, codeName: names.find((n) => n.machineId === r.machineId && n.code === r.code)?.seenName ?? null, words: r.why ? WHY[r.why as Why] : null })) };
+    const results = rows.map(({ tenantId: _t, fingerprint: _f, machine, order, ...r }) => ({ ...r, machine: machine.name, machineEnded: !!machine.endedAt, orderNo: order?.orderNo ?? null, codeName: names.find((n) => n.machineId === r.machineId && n.code === r.code)?.seenName ?? null, words: r.why ? WHY[r.why as Why] : null }));
+    return p.page ? { rows: results, total: await tx.labMachineResult.count({ where }) } : { more: rows.length === 200, results };
   }));
   const one = async (tx: TenantTx, req: FastifyRequest, status: string) => {
     const { id } = idParam.parse(req.params), r = await tx.labMachineResult.findFirst({ where: { id, ...inScope(req) } });

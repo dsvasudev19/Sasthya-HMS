@@ -2,7 +2,7 @@ import { PageHeader, SearchBox, Table, numCls, rowCls } from '@hms/ui-web'
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth'
 import { Kpi } from '../../components/charts'
@@ -11,6 +11,7 @@ import { Empty, Loading, LoadError, Pill, Tabs } from '../../components/States'
 import { Button } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
+import { useDebounced, usePaged } from '../../lib/paged'
 import { fmtDay, STAGES, STATUS_LABEL, STATUS_TONE, type ClaimRow, type Payer, type Stage } from '../../lib/payers'
 import Companies from './Companies'
 import NewClaim from './NewClaim'
@@ -26,11 +27,10 @@ const nil = (v: number) => (v ? rupees(v) : '-')
 function Worklist({ counts, stage, setStage }: { counts?: Partial<Record<Stage, number>>; stage: Stage | 'all'; setStage: (s: Stage | 'all') => void }) {
   const go = useNavigate()
   const [q, setQ] = useState('')
-  const [dq, setDq] = useState('')
   const [payerId, setPayerId] = useState('')
-  useEffect(() => { const t = setTimeout(() => setDq(q.trim()), 250); return () => clearTimeout(t) }, [q])
+  const dq = useDebounced(q.trim())
   const payers = useQuery({ queryKey: ['payers'], queryFn: () => api<Payer[]>('/insurance/payers') })
-  const list = useQuery({ queryKey: ['claims', stage, dq, payerId], queryFn: () => api<ClaimRow[]>(`/insurance/claims?${new URLSearchParams({ ...(stage === 'all' ? {} : { stage }), ...(dq ? { q: dq } : {}), ...(payerId ? { payerId } : {}) })}`) })
+  const list = usePaged<ClaimRow>(['claims'], '/insurance/claims', { stage: stage === 'all' ? '' : stage, q: dq, payerId })
   const s = STAGES.find((x) => x.key === stage)
   return (
     <div className="grid gap-5 lg:grid-cols-[15rem_1fr]">
@@ -42,8 +42,8 @@ function Worklist({ counts, stage, setStage }: { counts?: Partial<Record<Stage, 
       </nav>
       <div className="min-w-0 space-y-3">
         <div className="flex flex-wrap gap-2"><SearchBox label="Find a claim" placeholder="Claim number or patient" value={q} onChange={setQ} className="w-72 max-sm:w-full" /><div className="w-56"><Select ariaLabel="Insurer" value={payerId} onChange={setPayerId} options={[{ value: '', label: 'Every insurer' }, ...(payers.data ?? []).filter((p) => p.kind !== 'CORPORATE').map((p) => ({ value: p.id, label: p.name }))]} /></div></div>
-        {list.isLoading ? <Loading /> : list.error ? <LoadError what="Claims" error={list.error} retry={() => void list.refetch()} /> : !list.data?.length ? <Empty>{dq || payerId ? 'No claim matches.' : s?.empty ?? 'No claim has been raised yet.'}</Empty> : (
-          <Table label="Claims" minWidth={700} head={['Claim', 'Patient', 'Insurer', 'Where it stands', { label: 'Amount', right: true }, { label: 'Age', right: true }]}>{list.data.map((c) => (
+        {list.isLoading ? <Loading /> : list.error ? <LoadError what="Claims" error={list.error} retry={() => void list.refetch()} /> : !list.rows?.length ? <Empty>{dq || payerId ? 'No claim matches.' : s?.empty ?? 'No claim has been raised yet.'}</Empty> : (
+          <Table label="Claims" minWidth={700} head={['Claim', 'Patient', 'Insurer', 'Where it stands', { label: 'Amount', right: true }, { label: 'Age', right: true }]}>{list.rows.map((c) => (
               <tr key={c.id} className={rowCls} onClick={() => go(`/insurance/claims/${c.id}`)}>
                 <td><button className="font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-300" onClick={(e) => { e.stopPropagation(); go(`/insurance/claims/${c.id}`) }}>{c.claimNo}</button><p className="text-xs text-muted">{c.kind === 'CASHLESS' ? 'Cashless' : 'Reimbursement'}</p></td>
                 <td>{c.patient.fullName}<p className="text-xs text-muted">{c.patient.patientNo}</p></td>
@@ -53,6 +53,7 @@ function Worklist({ counts, stage, setStage }: { counts?: Partial<Record<Stage, 
                 <td className="text-muted">{c.ageDays === 0 ? 'Today' : `${c.ageDays} day${c.ageDays > 1 ? 's' : ''}`}</td>
               </tr>))}</Table>
         )}
+        {list.pager}
       </div>
     </div>
   )

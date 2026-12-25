@@ -11,6 +11,7 @@ import Select from '../../components/Select'
 import { Empty, Load, LoadError, Loading, Notice, Pill, Problem, Tabs } from '../../components/States'
 import { Button, Fact, Field, inputCls, Modal, numCls, PageHeader, RowMenu, Table, toast, Toolbar } from '../../components/ui'
 import { api, printPdf } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate, fmtTime } from '../../lib/format'
 import { useOlder } from '../../lib/older'
 import { CodeField, DownloadButton, kg, localNow, NumberInput, PILL, useSend, when } from './parts'
@@ -60,10 +61,10 @@ function Totals5({ t }: { t: Totals }) {
 function Day() {
   const { can } = useAuth()
   const [date, setDate] = useState(istDate())
-  const q = useQuery({ queryKey: ['waste', 'day', date], queryFn: () => api<{ totals: Totals; bags: Bag[] }>(`/waste/bags?date=${date}`), enabled: !!date })
+  const q = usePaged<Bag, { totals: Totals }>(['waste', 'day', date], '/waste/bags', { date }, { enabled: !!date })
   return (
     <><Toolbar><label className="flex items-center gap-2 text-sm">Day <input type="date" className={`${inputCls} !w-44`} max={istDate()} value={date} onChange={(e) => setDate(e.target.value)} /></label><span className="mr-auto" /><DownloadButton path={`/waste/export/register?from=${date.slice(0, 8)}01&to=${date}`} name={`waste-register-to-${date}.csv`}>Register, month to this day</DownloadButton></Toolbar>
-      <Load q={q} what="The register">{(d) => <><Totals5 t={d.totals} /><Table label={`Waste on ${fmtDate(date)}`} minWidth={820} head={HEAD} empty={d.bags.length === 0 && <Empty>No waste entered for this day. Weigh each bag as it is collected.</Empty>}>{d.bags.map((b) => <BagRow key={b.id} b={b} w={can('waste:write')} />)}</Table></>}</Load></>
+      <Load q={q} what="The register">{(d) => <><Totals5 t={d.totals} /><Table label={`Waste on ${fmtDate(date)}`} minWidth={820} head={HEAD} empty={d.rows.length === 0 && <Empty>No waste entered for this day. Weigh each bag as it is collected.</Empty>}>{d.rows.map((b) => <BagRow key={b.id} b={b} w={can('waste:write')} />)}</Table></>}</Load>{q.pager}</>
   )
 }
 

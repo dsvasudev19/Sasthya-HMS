@@ -6,7 +6,7 @@ import { withTenant, type PrismaClient } from "@hms/db";
 import { enforceBilling, generateInvoices, startPrices, tenantUsage } from "@hms/db/platform-billing";
 import { asPrice, followAccount, livePrice, lockTenant, stateOf } from "@hms/db/plan-offers";
 import { clearTenantCache } from "../gates";
-import { platformGuard, platformUser, startOfDay } from "../guards";
+import { platformGuard, platformUser, startOfDay, todayIst } from "../guards";
 import { patientsInCare } from "../moduleUse";
 import { needsDecision, priceView, priceWords } from "../planPrices";
 import { platformInvoicePdf } from "../platformInvoice";
@@ -14,6 +14,7 @@ import { gstRules } from "../tax";
 import { settlePlatformInvoice } from "../platformPay";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { httpError, inTurns } from "../util";
+import { pageOf, pageParams } from "../paging";
 import { operatorAudit, tellHospital } from "./platformOps";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -62,17 +63,19 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
   // The newest 200; `before` (the "since" and id of the last one on screen) asks for older ones.
   app.get("/platform/tenants", async (req) => {
-    const { q, status, before, limit } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200), q: z.string().trim().max(60).optional(), status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional() }).parse(req.query);
+    const { q, status, before, limit, open, ...p } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200), q: z.string().trim().max(60).optional(), status: z.enum(["TRIAL", "ACTIVE", "SUSPENDED", "CLOSED"]).optional(), /** Everything that is not closed, for choosing who an announcement is for. */ open: z.enum(["true"]).optional(), ...pageParams }).parse(req.query);
+    const where = { ...(status ? { status } : open ? { status: { not: "CLOSED" as const } } : {}), ...(q ? { name: { contains: q, mode: "insensitive" as const } } : {}) };
     const tenants = await db.tenant.findMany({
-      where: { ...(status ? { status } : {}), ...(q ? { name: { contains: q, mode: "insensitive" } } : {}), ...olderThan(before) },
+      where: { ...where, ...olderThan(before) },
       include: { memberships: { select: { identityId: true } }, platformInvoices: { orderBy: { periodStart: "desc" }, take: 1 }, planPrices: true },
-      orderBy: NEWEST_FIRST, take: limit,
+      orderBy: NEWEST_FIRST, ...(p.page ? pageOf(p) : { take: limit }),
     });
-    return inTurns(tenants, async (t) => ({
+    const rows = await inTurns(tenants, async (t) => ({
       id: t.id, name: t.name, slug: t.slug, kind: t.kind, status: t.status, planCode: t.planCode, trialEndsAt: t.trialEndsAt, createdAt: t.createdAt, suspendedReason: t.suspendedReason, billingGraceUntil: t.billingGraceUntil, handoverUntil: t.handoverUntil,
       staff: new Set(t.memberships.map((m) => m.identityId)).size, patients: await patientCount(t.id), lastInvoice: t.platformInvoices[0] ? { status: t.platformInvoices[0].status, totalPaise: t.platformInvoices[0].totalPaise, dueDate: t.platformInvoices[0].dueDate } : null,
       price: ((p) => (p ? priceView(p, t) : null))(livePrice(t.planPrices)),
     }));
+    return p.page ? { rows, total: await db.tenant.count({ where }) } : rows;
   });
 
   app.get("/platform/tenants/:id", async (req) => {
@@ -157,7 +160,12 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
   // ── GST rules for every hospital: dated, sourced, added and ended but never rewritten ──
   const dateOnly = (s: string) => new Date(`${s}T00:00:00Z`);
-  app.get("/platform/gst-rules", async () => db.gstRule.findMany({ orderBy: [{ kind: "asc" }, { effectiveFrom: "desc" }, { label: "asc" }] }));
+  app.get("/platform/gst-rules", async (req) => {
+    const { kind, ...p } = z.object({ kind: z.string().max(40).optional(), ...pageParams }).parse(req.query);
+    const where = kind ? { kind: kind as never } : {}, orderBy = [{ kind: "asc" as const }, { effectiveFrom: "desc" as const }, { label: "asc" as const }, { id: "asc" as const }];
+    if (!p.page) return db.gstRule.findMany({ where, orderBy });
+    return { rows: await db.gstRule.findMany({ where, orderBy, ...pageOf(p) }), total: await db.gstRule.count({ where }) };
+  });
   app.post("/platform/gst-rules", { config: { care: "open" } }, async (req, reply) => {
     const input = gstRuleInput.parse(req.body);
     const from = dateOnly(input.effectiveFrom), to = input.effectiveTo ? dateOnly(input.effectiveTo) : null;
@@ -189,8 +197,18 @@ export default async function platformRoutes(app: FastifyInstance, { db }: { db:
 
   // ── Swasthya's invoices to hospitals ──
   app.get("/platform/invoices", async (req) => {
-    const { status, after } = z.object({ /** The last one on screen: gives the 200 after it. */ after: z.string().uuid().optional(), status: z.enum(["DUE", "PAID", "VOID"]).optional() }).parse(req.query);
-    return db.platformInvoice.findMany({ where: status ? { status } : {}, include: { tenant: { select: { id: true, name: true } } }, orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: 200, ...(after ? { cursor: { id: after }, skip: 1 } : {}) });
+    const { status, after, tenantId, ...p } = z.object({ /** The last one on screen: gives the 200 after it. */ after: z.string().uuid().optional(), status: z.enum(["DUE", "PAID", "VOID"]).optional(), tenantId: z.string().uuid().optional(), ...pageParams }).parse(req.query);
+    const where = { ...(status ? { status } : {}), ...(tenantId ? { tenantId } : {}) }, include = { tenant: { select: { id: true, name: true } } };
+    const newest = [{ periodStart: "desc" as const }, { createdAt: "desc" as const }, { id: "desc" as const }];
+    if (!p.page) return db.platformInvoice.findMany({ where, include, orderBy: newest, take: 200, ...(after ? { cursor: { id: after }, skip: 1 } : {}) });
+    // What is still to be paid is read with the longest overdue first; the sums are over every match, not the page.
+    const late = { AND: [where, { status: "DUE" as const, dueDate: { lt: new Date(`${todayIst()}T00:00:00Z`) } }] };
+    const [rows, sum, overdue] = await Promise.all([
+      db.platformInvoice.findMany({ where, include, orderBy: status === "DUE" ? [{ dueDate: "asc" }, ...newest] : newest, ...pageOf(p) }),
+      db.platformInvoice.aggregate({ where, _count: true, _sum: { totalPaise: true } }),
+      db.platformInvoice.aggregate({ where: late, _count: true, _sum: { totalPaise: true } }),
+    ]);
+    return { rows, total: sum._count, sumPaise: sum._sum.totalPaise ?? 0, lateCount: overdue._count, latePaise: overdue._sum.totalPaise ?? 0 };
   });
 
   app.post("/platform/invoices/generate", { config: { care: "open" } }, async (req) => {

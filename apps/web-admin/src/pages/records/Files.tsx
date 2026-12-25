@@ -12,6 +12,7 @@ import Select from '../../components/Select'
 import { Empty, LoadError, Loading, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, rowCls, SearchBox, Table, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
+import { usePaged } from '../../lib/paged'
 import { fmtDate } from '../../lib/format'
 import { drName, when } from '../../lib/lab'
 import { day, DISCHARGE, refreshRecords, type CaseFile, type FileDetail } from '../../lib/records'
@@ -112,11 +113,11 @@ export default function Files({ onOpen }: { onOpen: (id: string) => void }) {
 /** What each doctor still owes, the most overdue first. */
 export function Missing({ onOpen }: { onOpen: (id: string) => void }) {
   const qc = useQueryClient(), { can } = useAuth()
-  interface G { doctorId: string; doctorName: string | null; overdue: number; items: { id: string; fileId: string; label: string; patient: { fullName: string }; admissionNo: string; dueAt: string; overdue: boolean; reminders: number }[] }
-  const { data, error, refetch } = useQuery({ queryKey: ['records', 'missing'], queryFn: () => api<G[]>('/records/deficiencies') })
+  interface G { doctorId: string; doctorName: string | null; open: number; overdue: number; items: { id: string; fileId: string; label: string; patient: { fullName: string }; admissionNo: string; dueAt: string; overdue: boolean; reminders: number }[] }
+  const list = usePaged<G>(['records', 'missing'], '/records/deficiencies'), { rows: data, error, refetch } = list
   const remind = useMutation({ mutationFn: (id: string) => post(`/records/deficiencies/${id}/remind`), onSuccess: () => refreshRecords(qc) })
   if (error) return <LoadError error={error} retry={() => void refetch()} what="The list" />
   if (!data) return <Loading />
   if (!data.length) return <Empty>Nothing is waiting with a doctor.</Empty>
-  return <div className="space-y-4"><Problem error={remind.error} />{data.map((g) => <section key={g.doctorId} className="rounded-2xl p-4 text-sm ring-1 ring-line"><h2 className="mb-2 font-semibold">{g.doctorName ? drName(g.doctorName) : 'Unknown'} <span className="font-normal text-muted">{g.items.length} open{g.overdue ? `, ${g.overdue} overdue` : ''}</span></h2><ul className="divide-y divide-line">{g.items.map((i) => <li key={i.id} className="flex flex-wrap items-center gap-3 py-2"><span className="min-w-0 flex-1"><button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onOpen(i.fileId)}>{i.admissionNo}</button> {i.patient.fullName}: {i.label}</span><span className={clsx('text-xs', i.overdue ? 'font-semibold text-red-600' : 'text-muted')}>due {fmtDate(i.dueAt)}{i.reminders ? `, reminded ${i.reminders}×` : ''}</span>{can('records:manage') && <Button variant="ghost" className="!px-3 !py-1.5" disabled={remind.isPending} onClick={() => remind.mutate(i.id)}>Remind</Button>}</li>)}</ul></section>)}</div>
+  return <div className="space-y-4"><Problem error={remind.error} />{data.map((g) => <section key={g.doctorId} className="rounded-2xl p-4 text-sm ring-1 ring-line"><h2 className="mb-2 font-semibold">{g.doctorName ? drName(g.doctorName) : 'Unknown'} <span className="font-normal text-muted">{g.open} open{g.overdue ? `, ${g.overdue} overdue` : ''}</span></h2><ul className="divide-y divide-line">{g.items.map((i) => <li key={i.id} className="flex flex-wrap items-center gap-3 py-2"><span className="min-w-0 flex-1"><button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => onOpen(i.fileId)}>{i.admissionNo}</button> {i.patient.fullName}: {i.label}</span><span className={clsx('text-xs', i.overdue ? 'font-semibold text-red-600' : 'text-muted')}>due {fmtDate(i.dueAt)}{i.reminders ? `, reminded ${i.reminders}×` : ''}</span>{can('records:manage') && <Button variant="ghost" className="!px-3 !py-1.5" disabled={remind.isPending} onClick={() => remind.mutate(i.id)}>Remind</Button>}</li>)}</ul></section>)}{list.pager}</div>
 }

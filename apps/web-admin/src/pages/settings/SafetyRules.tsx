@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import clsx from 'clsx'
 import { CheckCheck, Pencil, Plus } from 'lucide-react'
 import { useState } from 'react'
@@ -9,6 +9,7 @@ import { Empty, Load, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, SearchBox, Table, toast, Toolbar } from '../../components/ui'
 import { api } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
+import { useDebounced, usePaged } from '../../lib/paged'
 
 type Severity = 'CONTRAINDICATED' | 'SERIOUS' | 'CAUTION'
 interface Rule { id: string; a: string; b: string; aLabel: string; bLabel: string; severity: Severity; advice: string; source: string; active: boolean; enteredBy: string; enteredByName: string | null; reviewedByName: string | null; reviewedAt: string | null; createdAt: string }
@@ -54,25 +55,23 @@ export default function SafetyRules() {
   const [open, setOpen] = useState<Rule | 'new' | null>(null)
   const ask = useAsk()
   const [text, setText] = useState('')
-  const q = useQuery({ queryKey: ['safety-rules'], queryFn: () => api<Rule[]>('/safety/rules') })
+  const find = useDebounced(text)
+  const q = usePaged<Rule, { on: number; all: number }>(['safety-rules'], '/safety/rules', { q: find })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['safety-rules'] }) }
   const toggle = useMutation({ mutationFn: (r: Rule) => api(`/safety/rules/${r.id}`, { method: 'PATCH', body: JSON.stringify({ active: !r.active }) }), onSuccess: (_, r) => { toast(r.active ? 'Rule switched off' : 'Rule switched on'); refresh() } })
   const review = useMutation({ mutationFn: (r: Rule) => api(`/safety/rules/${r.id}/review`, { method: 'POST' }), onSuccess: () => { toast('Marked as reviewed by you'); refresh() } })
   const flip = async (r: Rule) => { if (!r.active || (await ask({ title: 'Switch this rule off?', body: `${r.aLabel} with ${r.bLabel} will give no warning until it is switched on again.`, yes: 'Switch it off', danger: true })) !== null) toggle.mutate(r) }
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
   return (
     <div className="space-y-4">
       <div className="max-w-3xl space-y-1 text-sm">
         <h2 className="text-lg font-semibold">Interaction rules</h2>
-        <p className="text-muted">Interactions are checked only against the rules your hospital has entered here{q.data ? `, now ${q.data.filter((r) => r.active).length}` : ''}. No interaction list is built in, so a pair without a rule gives no warning. Allergies and repeated ingredients are always checked.</p>
+        <p className="text-muted">Interactions are checked only against the rules your hospital has entered here{q.data ? `, now ${q.data.on}` : ''}. No interaction list is built in, so a pair without a rule gives no warning. Allergies and repeated ingredients are always checked.</p>
         <p className="text-muted">A rule works as soon as it is added. Have a second clinician review it.</p>
       </div>
       <Toolbar><SearchBox value={text} onChange={setText} label="Find a rule" placeholder="Medicine, group or advice" className="w-full sm:w-80" /><Button className="ml-auto" onClick={() => setOpen('new')}><Plus size={16} /> Add a rule</Button></Toolbar>
       <Problem error={toggle.error ?? review.error} />
-      <Load q={q} what="The rules">{(all) => {
-        const rows = all.filter((r) => words.every((w) => `${r.aLabel} ${r.bLabel} ${r.advice} ${r.source}`.toLowerCase().includes(w)))
-        return (
-          <Table label="Interaction rules" minWidth={720} head={['Medicines', 'How serious', 'What the prescriber is told', 'Review', { label: '', sr: 'Actions' }]} empty={!rows.length ? <Empty>{all.length ? 'No rule matches.' : 'No rules yet. Add the interactions your drug and therapeutics committee wants flagged.'}</Empty> : undefined}>
+      <Load q={q} what="The rules">{({ rows, all }) => (
+          <Table label="Interaction rules" minWidth={720} head={['Medicines', 'How serious', 'What the prescriber is told', 'Review', { label: '', sr: 'Actions' }]} empty={!rows.length ? <Empty>{all ? 'No rule matches.' : 'No rules yet. Add the interactions your drug and therapeutics committee wants flagged.'}</Empty> : undefined}>
             {rows.map((r) => (
               <tr key={r.id} className={clsx('[&_td]:!align-top', !r.active && 'text-muted')}>
                 <td><b className="font-semibold">{r.aLabel}</b><span className="block">with <b className="font-semibold">{r.bLabel}</b></span></td>
@@ -86,8 +85,8 @@ export default function SafetyRules() {
               </tr>
             ))}
           </Table>
-        )
-      }}</Load>
+      )}</Load>
+      {q.pager}
       {open && <RuleModal rule={open === 'new' ? null : open} onClose={() => setOpen(null)} />}
     </div>
   )

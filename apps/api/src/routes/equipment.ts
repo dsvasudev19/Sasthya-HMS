@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import multipart from "@fastify/multipart";
 import { z } from "zod";
+import { pageOf, pageParams } from "../paging";
 import { addDaysTo, ASSET_CATEGORIES, ASSET_FILE_KINDS, assetInput, assetPatch, assetStatusInput, condemnDecision, condemnInput, faultInput, istDate, partInput, scheduleInput, schedulePatch, workAct, type AssetFileKind } from "@hms/contracts";
 import { withTenant, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { inAnyBranch, inScope } from "../authz";
@@ -394,8 +395,13 @@ export default async function equipmentRoutes(app: FastifyInstance, { db, store 
     return { working, down, openWork: open, urgentWork: urgent, overdue, dueSoon, condemnAsks: asks, theatres };
   }));
   app.get("/equipment/report", read, async (req) => {
-    const q = period.parse(req.query);
-    return { ...q, rows: await withTenant(db, staff(req).tid, (tx) => uptimeReport(tx, scoped(req), q.from, q.to)) };
+    const q = period.parse(req.query), p = z.object(pageParams).parse(req.query);
+    const rows = await withTenant(db, staff(req).tid, (tx) => uptimeReport(tx, scoped(req), q.from, q.to));
+    if (!p.page) return { ...q, rows };
+    // Uptime is worked out for every machine before the worst can be put first; the totals are over all of them.
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0), { skip, take } = pageOf(p);
+    const sorted = [...rows].sort((a, b) => (a.uptimePct ?? 101) - (b.uptimePct ?? 101) || b.totalPaise - a.totalPaise);
+    return { ...q, rows: sorted.slice(skip, skip + take), total: rows.length, sums: { countedHours: sum((r) => r.countedHours), downHours: sum((r) => r.downHours), breakdowns: sum((r) => r.breakdowns), planned: sum((r) => r.planned), totalPaise: sum((r) => r.totalPaise) } };
   });
   app.get("/equipment/export/:sheet", read, async (req, reply) => {
     const { sheet } = z.object({ sheet: z.enum(["register", "uptime", "service"]) }).parse(req.params);

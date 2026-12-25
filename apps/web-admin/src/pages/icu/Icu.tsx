@@ -10,7 +10,7 @@ import { PageHeader } from '../../components/ui'
 import { api } from '../../lib/api'
 import { dr, inWords, minutesFrom, unansweredFor, type AlertInfo } from '../ipd/care'
 import { crossedText } from '../ipd/Observations'
-import { signed, when, type Person } from './icu'
+import { signed, when, type Person } from './shared'
 import Setup from './Setup'
 
 interface Value { value: number | null; choice: string | null; at: string; fromCuff?: boolean; out: boolean }

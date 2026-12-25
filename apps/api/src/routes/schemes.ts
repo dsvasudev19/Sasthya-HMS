@@ -17,6 +17,7 @@ import { unseal } from "../sealed";
 import type { FileStore } from "../storage";
 import { headOf } from "../tax";
 import { httpError } from "../util";
+import { pageOf, pageParams } from "../paging";
 
 const STEP: Record<string, string> = { ADMITTED: "Admitted", PREAUTH_ASKED: "Pre-authorisation asked", PREAUTH_DECIDED: "Pre-authorisation answered", DISCHARGED: "Discharged", SENT: "Claim sent", DECIDED: "Claim answered", PAID: "Paid" };
 const stamp = (d: Date | null) => (d ? `${dayOf(d)}, ${d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" })}` : "-");
@@ -42,12 +43,12 @@ export default async function schemeRoutes(app: FastifyInstance, { db, store, se
   const scheme = async (tx: TenantTx, id: string) => { const p = await tx.payer.findUnique({ where: { id } }); if (!p) throw httpError(404, "Payer not found"); if (p.kind !== "GOVERNMENT") throw httpError(400, "Only a government scheme has a package list"); return p; };
 
   app.get("/insurance/payers/:id/packages", read, async (req) => {
-    const { id } = idParam.parse(req.params), q = z.object({ q: z.string().trim().max(80).optional(), all: z.enum(["true"]).optional() }).parse(req.query);
+    const { id } = idParam.parse(req.params), q = z.object({ q: z.string().trim().max(80).optional(), all: z.enum(["true"]).optional(), ...pageParams }).parse(req.query);
     return withTenant(db, staff(req).tid, async (tx) => {
       await scheme(tx, id);
       const has = q.q ? { contains: q.q, mode: "insensitive" as const } : undefined, where = { payerId: id, ...(q.all ? {} : { active: true }), ...(has ? { OR: [{ code: has }, { name: has }, { specialty: has }] } : {}) };
-      const [total, rows] = [await tx.schemePackage.count({ where }), await tx.schemePackage.findMany({ where, orderBy: { code: "asc" }, take: 200, select: { id: true, code: true, name: true, specialty: true, ratePaise: true, active: true, updatedAt: true } })];
-      return { total, packages: rows };
+      const [total, rows] = [await tx.schemePackage.count({ where }), await tx.schemePackage.findMany({ where, orderBy: { code: "asc" }, ...(q.page ? pageOf(q) : { skip: 0, take: 200 }), select: { id: true, code: true, name: true, specialty: true, ratePaise: true, active: true, updatedAt: true } })];
+      return q.page ? { total, rows } : { total, packages: rows };
     });
   });
   // The list as the hospital has it from its scheme. A code that is there already gets the new name and rate; claims keep the rate they were made with.

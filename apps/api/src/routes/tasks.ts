@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { taskInput, taskPatch } from "@hms/contracts";
-import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+import { withTenant, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
 import { effectivePlan, readOnlyReason } from "@hms/billing-core";
 import { dueOn } from "../billing";
 import { hasPermission, inScope, may, need, seesResults } from "../authz";
@@ -16,6 +16,7 @@ import { wardInbox } from "../wardInbox";
 import { alertScope, findAlerts, labInbox, valueText } from "../labAlerts";
 import { moduleInbox } from "../moduleInbox";
 import { imagingInbox, seesFindings } from "../imaging";
+import { pageOf, pageParams } from "../paging";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -109,18 +110,23 @@ export default async function taskRoutes(app: FastifyInstance, { db }: { db: Pri
   });
 
   app.get("/tasks", { preHandler: staffGuard() }, async (req) => {
-    const q = z.object({ scope: z.enum(["mine", "all", "created"]).default("mine"), status: z.enum(["OPEN", "DONE", "CANCELLED", "ALL"]).default("OPEN"), patientId: z.string().uuid().optional() }).parse(req.query);
+    const q = z.object({ scope: z.enum(["mine", "all", "created"]).default("mine"), status: z.enum(["OPEN", "DONE", "CANCELLED", "ALL"]).default("OPEN"), patientId: z.string().uuid().optional(), ...pageParams }).parse(req.query);
     if (q.scope === "all") await need(req, "tasks:manage");
     const me = staff(req).sub;
-    const rows = await withTenant(db, staff(req).tid, (tx) =>
-      tx.task.findMany({
-        where: { ...(q.status === "ALL" ? {} : { status: q.status }), ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.scope === "mine" ? { assignedTo: me } : q.scope === "created" ? { createdBy: me } : {}), OR: [{ branchId: null }, { branchId: { in: req.access!.branchIds } }] },
+    const where: Prisma.TaskWhereInput = { ...(q.status === "ALL" ? {} : { status: q.status }), ...(q.patientId ? { patientId: q.patientId } : {}), ...(q.scope === "mine" ? { assignedTo: me } : q.scope === "created" ? { createdBy: me } : {}), OR: [{ branchId: null }, { branchId: { in: req.access!.branchIds } }] };
+    const { rows, total, overdue } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.task.findMany({
+        where,
         include: { patient: { select: { id: true, fullName: true, patientNo: true } } },
-        orderBy: [{ status: "asc" }, { dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }], take: 200,
+        orderBy: [{ status: "asc" }, { dueAt: { sort: "asc", nulls: "last" } }, { createdAt: "desc" }, { id: "desc" }], ...(q.page ? pageOf(q) : { skip: 0, take: 200 }),
       }),
-    );
+      // Counted over the whole list, not only the page on screen.
+      total: q.page ? await tx.task.count({ where }) : 0,
+      overdue: q.page ? await tx.task.count({ where: { AND: [where, { status: "OPEN", dueAt: { lt: new Date() } }] } }) : 0,
+    }));
     const names = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.assignedTo, r.createdBy]).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-    return rows.map((r) => ({ ...r, assigneeName: r.assignedTo ? names.get(r.assignedTo) ?? null : null, creatorName: names.get(r.createdBy) ?? null, overdue: r.status === "OPEN" && !!r.dueAt && r.dueAt < new Date() }));
+    const out = rows.map((r) => ({ ...r, assigneeName: r.assignedTo ? names.get(r.assignedTo) ?? null : null, creatorName: names.get(r.createdBy) ?? null, overdue: r.status === "OPEN" && !!r.dueAt && r.dueAt < new Date() }));
+    return q.page ? { rows: out, total, overdue } : out;
   });
 
   app.post("/tasks", { config: { care: "normal" }, preHandler: staffGuard() }, async (req, reply) => {
