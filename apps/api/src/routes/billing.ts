@@ -1,85 +1,99 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { closingInput, createInvoiceInput, paymentInput, profileInput, refundInput, updateFeeInput } from "@hms/contracts";
-import { taxInside, type PaymentGateway } from "@hms/billing-core";
-import { enqueueManual } from "@hms/notifications";
-import { effectivePlan, hasFeature } from "@hms/billing-core";
+import { closingInput, createInvoiceInput, logoInput, profileInput, refundInput, voidInput, ymdSchema } from "@hms/contracts";
+import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
+import { enqueue, messagingOn } from "@hms/notifications";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { adjustPatientAdvance, createInvoice, createPatientAdvance, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
+import { adjustPatientAdvance, createInvoice, createPatientAdvance, dueOn, feeTax, invoiceInclude, istDay, recordPayment, refundInvoice } from "../billing";
 import { authorize, inScope } from "../authz";
-import { advanceReceiptPdf, gstInvoicePdf, patientInvoicePdf, thermalReceiptPdf } from "../pdf";
-import { loadPharmBill } from "../pharmBill";
+import { depositCare } from "../care";
+import { loadBill, loadCreditNote, loadPharmBill } from "../pharmBill";
+import { checkRate, getProfile, gstRules, issuerOf, logoOf, taxBreakup } from "../tax";
+import { barcodePng } from "../codes";
+import { a4BillPdf, advanceReceiptPdf, creditNotePdf, rollReceiptPdf } from "../taxPdf";
+import { allowDiscount, belowList, usedOn } from "../discounts";
+import { assertPatientPart, companyDue, rupees, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
+import { once } from "../idempotency";
+import { payLink } from "../payLinks";
+import { lockPatientMoney, moneyBetween, postingDay } from "../money";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { findBills } from "../search";
+import { duesNow } from "../summary";
+import { httpError } from "../util";
+import { voidInvoice } from "../voids";
 
-const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
-const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(todayIst()) });
-
-export interface Profile { legalName: string; address: string; phone: string; gstin: string; upiVpa: string; drugLicence: string }
-
-async function getProfile(tx: TenantTx, tenantId: string, fallbackName: string): Promise<Profile> {
-  const row = await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } });
-  return { legalName: fallbackName, address: "", phone: "", gstin: "", upiVpa: "", drugLicence: "", ...((row?.value as Partial<Profile> | undefined) ?? {}) };
-}
-
-/** GST per rate with the CGST/SGST split, scaled for any discount. */
-export function taxBreakup(inv: { subtotalPaise: number; totalPaise: number; lines: { amountPaise: number; gstPercent: number }[] }) {
-  const byRate = new Map<number, number>();
-  for (const l of inv.lines) if (l.gstPercent > 0) byRate.set(l.gstPercent, (byRate.get(l.gstPercent) ?? 0) + l.amountPaise);
-  return [...byRate.entries()].map(([rate, gross]) => {
-    const net = inv.subtotalPaise === 0 ? 0 : Math.round((gross * inv.totalPaise) / inv.subtotalPaise);
-    const tax = taxInside(net, rate);
-    const cgst = Math.floor(tax / 2);
-    return { gstPercent: rate, taxablePaise: net - tax, cgstPaise: cgst, sgstPaise: tax - cgst };
-  });
-}
+/** Today is worked out for each request: a value made when the server started would still be yesterday's after midnight. */
+const dateQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(() => todayIst()) });
 
 export default async function billingRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
-  // ── price list ──
+  // What can be put on a bill. The list itself is kept under /price-list (routes/charges.ts).
   app.get("/fee-items", { preHandler: staffGuard("billing:read") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.feeItem.findMany({ where: { active: true }, orderBy: { name: "asc" } })),
   );
 
-  app.patch("/fee-items/:id", { preHandler: staffGuard("billing:close") }, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const { pricePaise } = updateFeeInput.parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const item = await tx.feeItem.update({ where: { id }, data: { pricePaise } });
-      await tx.auditLog.create({ data: { tenantId: staff(req).tid, actorIdentityId: staff(req).sub, action: "fee.update", entity: "fee_item", entityId: id, meta: { pricePaise } } });
-      return item;
-    });
-  });
+  // The choices behind every tax box, with the notification each comes from, and what still needs a decision.
+  app.get("/billing/tax-setup", { preHandler: staffGuard("billing:read") }, async (req) =>
+    withTenant(db, staff(req).tid, async (tx) => {
+      const rules = await gstRules(tx), now = new Date(), today = inForce(rules, now);
+      const { seller } = await issuerOf(tx, staff(req).tid, req.access!.branchId);
+      const room = today.find((r) => r.kind === "ROOM_RENT");
+      const open = await tx.feeItem.count({ where: { active: true, taxCategory: "UNSPECIFIED" } });
+      return {
+        status: seller.status, gstin: seller.gstin, stateCode: seller.stateCode, sacChoices: SAC_CHOICES, serviceRates: ratesFor(rules, "SERVICE_RATE", now), goodsRates: ratesFor(rules, "GOODS_RATE", now),
+        roomRent: room ? { ratePercent: room.ratePercent, thresholdPaise: room.thresholdPaise, exemptWardKinds: room.exemptWardKinds, source: room.source, sourceUrl: room.sourceUrl } : null, undecidedItems: open,
+      };
+    }),
+  );
 
   // ── invoices ──
   app.get("/invoices", { preHandler: staffGuard("billing:read") }, async (req) => {
     const q = z.object({
-      status: z.enum(["UNPAID", "PARTIAL", "PAID", "VOID"]).optional(),
+      /** DUE is everything still to be paid, in part or in full. BILLED is every bill but the cancelled ones: what the reports count. */
+      status: z.enum(["DUE", "BILLED", "UNPAID", "PARTIAL", "PAID", "REFUNDED", "VOID"]).optional(),
       patientId: z.string().uuid().optional(),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      date: ymdSchema.optional(), from: ymdSchema.optional(), to: ymdSchema.optional(),
+      /** Bills of this doctor's visits and admissions. */
+      doctorId: z.string().uuid().optional(),
+      discounted: z.literal("1").optional(),
       q: z.string().trim().max(60).optional(),
+      before: beforeParam,
     }).parse(req.query);
-    const range = q.date ? istDay(q.date) : null;
-    return withTenant(db, staff(req).tid, (tx) =>
-      tx.invoice.findMany({
-        where: {
-          ...(q.status ? { status: q.status } : {}),
-          ...(q.patientId ? { patientId: q.patientId } : {}),
-          ...inScope(req),
-          ...(range ? { createdAt: { gte: range.from, lt: range.to } } : {}),
-          ...(q.q ? { OR: [{ invoiceNo: { contains: q.q, mode: "insensitive" } }, { patient: { fullName: { contains: q.q, mode: "insensitive" } } }] } : {}),
-        },
+    const first = q.date ?? q.from, last = q.date ?? q.to;
+    const range = first || last ? { ...(first ? { gte: istDay(first).from } : {}), ...(last ? { lt: istDay(last).to } : {}) } : null;
+    const where = {
+      ...(q.status === "DUE" ? { status: { in: ["UNPAID" as const, "PARTIAL" as const] } } : q.status === "BILLED" ? { status: { not: "VOID" as const } } : q.status ? { status: q.status } : {}),
+      ...(q.discounted ? { discountPaise: { gt: 0 } } : {}),
+      ...(q.patientId ? { patientId: q.patientId } : {}),
+      ...inScope(req),
+      ...(range ? { AND: [{ createdAt: range }, olderThan(q.before)] } : olderThan(q.before)),
+    };
+    return withTenant(db, staff(req).tid, async (tx) => {
+      const stays = q.doctorId ? (await tx.admission.findMany({ where: { doctorId: q.doctorId, invoiceId: { not: null } }, select: { invoiceId: true } })).map((a) => a.invoiceId!) : [];
+      if (q.doctorId) Object.assign(where, { OR: [{ appointment: { doctorId: q.doctorId } }, { id: { in: stays } }] });
+      const bills = await tx.invoice.findMany({
+        where: q.q ? { id: { in: await findBills(tx, staff(req).tid, q.q, where, 100) } } : where,
         include: { patient: { select: { id: true, fullName: true, patientNo: true } }, branch: { select: { code: true, name: true } } },
-        orderBy: { createdAt: "desc" },
+        orderBy: NEWEST_FIRST,
         take: 100,
-      }),
-    );
+      });
+      // What the desk may ask the patient for: a company's part is left out.
+      const theirs = await companyDue(tx, bills.map((b) => b.id));
+      return bills.map((b) => ({ ...b, patientDuePaise: Math.max(0, dueOn(b) - (theirs.get(b.id) ?? 0)) }));
+    });
   });
+
+  // What is still to come in on every open bill, from patients and from companies.
+  app.get("/billing/dues", { preHandler: staffGuard("billing:read") }, async (req) => withTenant(db, staff(req).tid, (tx) => duesNow(tx, req.access!.branchIds)));
 
   app.get("/invoices/:id", { preHandler: staffGuard("billing:read") }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return withTenant(db, staff(req).tid, async (tx) => {
-      const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: invoiceInclude });
-      return { ...inv, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway };
+      const inv = await tx.invoice.findFirstOrThrow({ where: { id, ...inScope(req) }, include: { ...invoiceInclude, creditNotes: { select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, createdAt: true, withinTime: true }, orderBy: { createdAt: "asc" } } } });
+      const { seller } = await issuerOf(tx, tenant.id, inv.branchId);
+      return { ...inv, duePaise: dueOn(inv), title: DOC_TITLE[inv.docType as DocType | "INVOICE"], seller: inv.seller ?? seller, hospital: await getProfile(tx, tenant.id, tenant.name), taxBreakup: taxBreakup(inv), gatewayEnabled: !!gateway, payers: await whoPays(tx, inv) };
     });
   });
 
@@ -87,69 +101,85 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { format } = z.object({ format: z.enum(["a4", "thermal"]).default("a4") }).parse(req.query);
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
-    const data = await withTenant(db, tenant.id, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { ...invoiceInclude, branch: { select: { name: true, address: true, phone: true } } } });
-      if (!inv) throw httpError(404, "Invoice not found");
-      const profile = await getProfile(tx, tenant.id, tenant.name);
-      // A pharmacy sale prints as a GST bill with batch, expiry and HSN; everything else as the plain invoice.
-      return { inv, profile, pharm: inv.source === "PHARMACY" ? await loadPharmBill(db, tx, tenant, id, req.access!.branchIds, profile) : null };
-    });
-    const { inv, profile, pharm } = data;
-    if (pharm) {
-      const out = await (format === "thermal" ? thermalReceiptPdf(pharm.bill, pharm.seller) : gstInvoicePdf(pharm.bill, pharm.seller));
-      return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(out);
-    }
-    const pdf = await patientInvoicePdf(inv as never, { name: profile.legalName, branchName: inv.branch.name, address: profile.address || inv.branch.address, phone: profile.phone || inv.branch.phone, gstin: profile.gstin });
-    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${inv.invoiceNo}.pdf"`).send(pdf);
+    // A pharmacy sale also shows batch, expiry and maker; everything else about the paper is the same.
+    const bill = await withTenant(db, tenant.id, async (tx) => (await loadPharmBill(db, tx, tenant, id, req.access!.branchIds)) ?? loadBill(db, tx, tenant, id, req.access!.branchIds));
+    const code = await barcodePng(bill.number, { height: 8, scale: 2 });
+    const pdf = await (format === "thermal" ? rollReceiptPdf(bill, code) : a4BillPdf(bill, code));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${bill.number}.pdf"`).header("cache-control", "private, no-store").send(pdf);
   });
 
-  app.post("/invoices", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  // ── credit notes ──
+  app.get("/credit-notes", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const q = z.object({ q: z.string().trim().max(60).optional() }).parse(req.query);
+    return withTenant(db, staff(req).tid, (tx) => tx.creditNote.findMany({
+      where: { ...inScope(req), ...(q.q ? { OR: [{ noteNo: { contains: q.q, mode: "insensitive" } }, { invoice: { invoiceNo: { contains: q.q, mode: "insensitive" } } }] } : {}) },
+      select: { id: true, noteNo: true, kind: true, reason: true, totalPaise: true, valuePaise: true, createdAt: true, withinTime: true, invoice: { select: { id: true, invoiceNo: true, customerName: true, patient: { select: { fullName: true } } } } }, orderBy: { createdAt: "desc" }, take: 100,
+    }));
+  });
+  app.get("/credit-notes/:id/pdf", { preHandler: staffGuard("billing:read") }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const note = await withTenant(db, staff(req).tid, (tx) => loadCreditNote(tx, id, req.access!.branchIds));
+    return reply.header("content-type", "application/pdf").header("content-disposition", `inline; filename="${note.number}.pdf"`).header("cache-control", "private, no-store").send(await creditNotePdf(note, await barcodePng(note.number, { height: 8, scale: 2 })));
+  });
+
+  app.post("/invoices", { config: { care: "normal" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const input = createInvoiceInput.parse(req.body);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const created = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.patient.findUnique({ where: { id: input.patientId } }))) throw httpError(404, "Patient not found");
-      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId } }))) throw httpError(404, "Appointment not found");
+      if (input.appointmentId && !(await tx.appointment.findFirst({ where: { id: input.appointmentId, patientId: input.patientId, ...inScope(req) } }))) throw httpError(404, "Appointment not found");
+      // A visit has one bill of its own, and this takes its place: without the fee on it, the visit would never be charged.
+      if (input.appointmentId && !input.lines.some((l) => l.kind === "CONSULTATION")) throw httpError(400, "Put the consultation on the bill of a visit, or make this bill without the visit");
       const subtotal = input.lines.reduce((a, l) => a + l.quantity * l.unitPaise, 0);
-      authorize(req, "billing:write", { discountPercent: subtotal ? Math.round((input.discountPaise / subtotal) * 100) : 0, amountPaise: subtotal - input.discountPaise });
-      return createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: { id: req.access!.branchId, code: req.access!.branchCode }, source: "MANUAL", createdBy: staff(req).sub, ...input });
+      if (input.discountPaise > subtotal) throw httpError(400, "Discount cannot be more than the bill");
+      const fees = await tx.feeItem.findMany({ where: { id: { in: input.lines.flatMap((l) => l.feeItemId ?? []) } } });
+      const lines = [];
+      for (const { feeItemId, taxCategory, gstPercent, ...l } of input.lines) {
+        const fee = feeItemId ? fees.find((f) => f.id === feeItemId) : undefined;
+        if (feeItemId && !fee) throw httpError(404, "Price list item not found");
+        lines.push({ ...l, ...(await checkRate(tx, l.kind === "MEDICINE" ? "GOODS_RATE" : "SERVICE_RATE", { taxCategory, gstPercent })), ...feeTax(fee) });
+      }
+      const allowed = await allowDiscount(req, tx, { context: "BILL", permission: "billing:write", subtotalPaise: subtotal, discountPaise: input.discountPaise, ...(await belowList(tx, input.lines)), reason: input.discountReason, approvalId: input.discountApprovalId, patientId: input.patientId });
+      const inv = await createInvoice(tx, { tenantId, tenantPrefix: tenant.slug.slice(0, 3).toUpperCase(), branch: { id: req.access!.branchId, code: req.access!.branchCode }, source: "MANUAL", createdBy: staff(req).sub, ...input, lines, discountReason: allowed.reason, discountApprovedBy: allowed.approvedBy });
+      await usedOn(tx, allowed, inv.id);
+      // A price below the list is a discount without the name, so it leaves the same trail.
+      if (allowed.reason && input.discountPaise === 0) await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.below_list", entity: "invoice", entityId: inv.id, meta: { reason: allowed.reason, approvedBy: allowed.approvedBy ?? null } } });
+      return inv;
     });
-    return reply.code(201).send(created);
   });
 
-  app.post("/invoices/:id/payments", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/invoices/:id/payments", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const bodySchema = z.object({
+    const one = z.object({
       amountPaise: z.number().int().min(1),
       method: z.enum(["CASH", "UPI", "CARD", "INSURANCE", "CHEQUE", "BANK_TRANSFER", "ADVANCE"]),
       reference: z.string().trim().max(80).optional(),
     });
-    const input = bodySchema.parse(req.body);
+    // One payment, or one visit to the counter paid in several ways: all of it is saved or none.
+    const input = z.union([z.object({ payments: z.array(one).min(1).max(4) }), one.transform((p) => ({ payments: [p] }))]).parse(req.body);
+    const total = input.payments.reduce((a, p) => a + p.amountPaise, 0);
     const tenantId = staff(req).tid;
-    const updated = await withTenant(db, tenantId, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
-      if (!inv) throw httpError(404, "Invoice not found");
-      authorize(req, "billing:write", { amountPaise: input.amountPaise });
-
-      if (input.method === "ADVANCE") {
-        if (!inv.patientId) throw httpError(400, "Cannot pay from advance for walk-in customer without patient profile");
-        await adjustPatientAdvance(tx, tenantId, id, inv.patientId, input.amountPaise, staff(req).sub);
-      } else {
-        await recordPayment(tx, tenantId, id, {
-          amountPaise: input.amountPaise,
-          method: input.method,
-          reference: input.reference,
-          receivedBy: staff(req).sub,
-        });
+    return once(db, req, reply, 201, async (tx) => {
+      const found = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { patientId: true } });
+      if (!found) throw httpError(404, "Invoice not found");
+      authorize(req, "billing:write", { amountPaise: total });
+      await lockPatientMoney(tx, tenantId, found.patientId); // then read: what a company takes on at this moment is no longer the patient's to pay
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id } });
+      await assertPatientPart(tx, inv, total);
+      for (const p of input.payments) {
+        if (p.method === "ADVANCE") {
+          if (!inv.patientId) throw httpError(400, "Cannot pay from advance for walk-in customer without patient profile");
+          await adjustPatientAdvance(tx, tenantId, id, inv.patientId, p.amountPaise, staff(req).sub);
+        } else await recordPayment(tx, tenantId, id, { amountPaise: p.amountPaise, method: p.method, reference: p.reference, receivedBy: staff(req).sub });
       }
       return tx.invoice.findUniqueOrThrow({ where: { id }, include: invoiceInclude });
     });
-    return reply.code(201).send(updated);
   });
 
   // ── Patient Advances / Deposits ──
 
-  app.post("/patients/:id/advances", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/patients/:id/advances", { config: { care: depositCare }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const body = z.object({
       amountPaise: z.number().int().min(100),
@@ -159,12 +189,14 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     }).parse(req.body);
 
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       const patient = await tx.patient.findUnique({ where: { id } });
       if (!patient) throw httpError(404, "Patient not found");
+      authorize(req, "billing:write", { amountPaise: body.amountPaise });
 
       const adv = await createPatientAdvance(tx, {
         tenantId,
+        branchId: req.access!.branchId,
         patientId: id,
         amountPaise: body.amountPaise,
         method: body.method,
@@ -184,7 +216,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
         },
       });
 
-      return reply.code(201).send(adv);
+      return adv;
     });
   });
 
@@ -205,6 +237,7 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
   app.get("/billing/advances", { preHandler: staffGuard("billing:read") }, async (req) => {
     return withTenant(db, staff(req).tid, async (tx) => {
       return tx.patientAdvance.findMany({
+        where: inScope(req),
         include: { patient: { select: { id: true, fullName: true, patientNo: true, phone: true } } },
         orderBy: { createdAt: "desc" },
         take: 100,
@@ -216,36 +249,15 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const profile = await db.tenantProfile.findUnique({ where: { tenantId } });
-
-    const adv = await withTenant(db, tenantId, async (tx) => {
-      return tx.patientAdvance.findUnique({
-        where: { id },
-        include: { patient: { select: { fullName: true, patientNo: true, phone: true } } },
-      });
-    });
+    const { adv, seller, logo } = await withTenant(db, tenantId, async (tx) => ({
+      adv: await tx.patientAdvance.findUnique({ where: { id }, include: { patient: { select: { fullName: true, patientNo: true, phone: true } } } }),
+      seller: (await issuerOf(tx, tenantId, req.access!.branchId)).seller, logo: await logoOf(tx, tenantId),
+    }));
     if (!adv) throw httpError(404, "Advance receipt not found");
-
     const pdf = await advanceReceiptPdf({
-      hospital: {
-        name: profile?.legalName || tenant.name,
-        address: profile?.addressLine1,
-        phone: profile?.contactPhone,
-        gstin: profile?.gstin,
-      },
-      receiptNo: adv.receiptNo,
-      createdAt: adv.createdAt,
-      patient: {
-        name: adv.patient.fullName,
-        patientNo: adv.patient.patientNo,
-        phone: adv.patient.phone,
-      },
-      amountPaise: adv.amountPaise,
-      balancePaise: adv.balancePaise,
-      method: adv.method,
-      reference: adv.reference,
-      notes: adv.notes,
-    });
+      seller, logo, receiptNo: adv.receiptNo, createdAt: adv.createdAt, patient: { name: adv.patient.fullName, patientNo: adv.patient.patientNo, phone: adv.patient.phone },
+      amountPaise: adv.amountPaise, balancePaise: adv.balancePaise, method: adv.method, reference: adv.reference, notes: adv.notes,
+    }, await barcodePng(adv.receiptNo, { height: 8, scale: 2 }));
 
     return reply
       .header("content-type", "application/pdf")
@@ -253,34 +265,32 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       .send(pdf);
   });
 
-  // Void is only possible before any money is taken. Refunds are handled outside the system for now.
-  app.post("/invoices/:id/void", { preHandler: staffGuard("billing:close") }, async (req) => {
+  // Void is only possible before any money is taken; medicines given out on the bill have to be back first (voids.ts).
+  app.post("/invoices/:id/void", { config: { care: "normal" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const input = voidInput.parse(req.body ?? {});
     const tenantId = staff(req).tid;
-    return withTenant(db, tenantId, async (tx) => {
-      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) } });
+    return once(db, req, reply, 200, async (tx) => {
+      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { totalPaise: true } });
       if (!inv) throw httpError(404, "Invoice not found");
       authorize(req, "billing:close", { amountPaise: inv.totalPaise });
-      if (inv.status === "VOID") throw httpError(409, "Already void");
-      if (inv.paidPaise > 0) throw httpError(409, "Money has been collected on this invoice, so it cannot be voided");
-      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.void", entity: "invoice", entityId: id } });
-      return tx.invoice.update({ where: { id }, data: { status: "VOID", voidedAt: new Date() }, include: invoiceInclude });
+      const { returnedToStock } = await voidInvoice(tx, { tenantId, invoiceId: id, by: staff(req).sub, ...input });
+      return { ...(await tx.invoice.findUniqueOrThrow({ where: { id }, include: invoiceInclude })), returnedToStock };
     });
   });
 
   // ── refunds: owner or admin, only up to what was paid, always with a reason ──
-  app.post("/invoices/:id/refunds", { preHandler: staffGuard("billing:refund") }, async (req, reply) => {
+  app.post("/invoices/:id/refunds", { config: { care: "normal" }, preHandler: staffGuard("billing:refund") }, async (req, reply) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const input = refundInput.parse(req.body);
     const tenantId = staff(req).tid;
-    const updated = await withTenant(db, tenantId, async (tx) => {
+    return once(db, req, reply, 201, async (tx) => {
       if (!(await tx.invoice.findFirst({ where: { id, ...inScope(req) }, select: { id: true } }))) throw httpError(404, "Invoice not found");
       authorize(req, "billing:refund", { amountPaise: input.amountPaise });
       await refundInvoice(tx, { tenantId, invoiceId: id, ...input, by: staff(req).sub });
       await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "invoice.refund", entity: "invoice", entityId: id, meta: { ...input } } });
       return tx.invoice.findUniqueOrThrow({ where: { id }, include: invoiceInclude });
     });
-    return reply.code(201).send(updated);
   });
 
   // ── hospital profile: name, address, GSTIN and UPI id for receipts ──
@@ -288,92 +298,138 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
     return withTenant(db, tenant.id, (tx) => getProfile(tx, tenant.id, tenant.name));
   });
-  app.put("/settings/profile", { preHandler: staffGuard("settings:write") }, async (req) => {
+  app.put("/settings/profile", { config: { care: "normal" }, preHandler: staffGuard("settings:write") }, async (req) => {
     const input = profileInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
-      await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "profile" } }, update: { value: { ...input } }, create: { tenantId, key: "profile", value: { ...input } } });
-      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.profile", entity: "tenant_settings" } });
-      return input;
+      // A form that does not know the newer fields leaves them as they were. Without a GSTIN the hospital is no longer "registered", and the other way round.
+      const old = (await tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "profile" } } }))?.value as Record<string, unknown> | undefined;
+      const sent = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+      const value = { ...old, ...sent } as Record<string, unknown> & { gstin: string; gstStatus?: string };
+      if (input.gstin && value.gstStatus !== "COMPOSITION") value.gstStatus = "REGISTERED";
+      if (!input.gstin && value.gstStatus !== "UNREGISTERED") delete value.gstStatus;
+      if (input.gstin) value["stateCode"] = input.gstin.slice(0, 2);
+      if (input.cardTax) await checkRate(tx, "SERVICE_RATE", input.cardTax);
+      await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "profile" } }, update: { value: value as object }, create: { tenantId, key: "profile", value: value as object } });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.profile", entity: "tenant_settings", meta: { gstin: value.gstin, gstStatus: value.gstStatus ?? null } } });
+      return value;
+    });
+  });
+
+  // The logo on printed papers: a small PNG or JPEG, kept with the hospital's settings.
+  app.get("/settings/logo", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const tenantId = staff(req).tid;
+    const row = await withTenant(db, tenantId, (tx) => tx.tenantSetting.findUnique({ where: { tenantId_key: { tenantId, key: "logo" } } }));
+    return { image: (row?.value as { image?: string | null } | undefined)?.image ?? null };
+  });
+  app.put("/settings/logo", { config: { care: "normal" }, bodyLimit: 400_000, preHandler: staffGuard("settings:write") }, async (req) => {
+    const { image } = logoInput.parse(req.body);
+    const tenantId = staff(req).tid;
+    return withTenant(db, tenantId, async (tx) => {
+      await tx.tenantSetting.upsert({ where: { tenantId_key: { tenantId, key: "logo" } }, update: { value: { image } }, create: { tenantId, key: "logo", value: { image } } });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "settings.logo", entity: "tenant_settings", meta: { removed: image === null } } });
+      return { image };
     });
   });
 
   // ── online payment link (gateway) ──
-  app.post("/invoices/:id/payment-link", { preHandler: staffGuard("billing:write") }, async (req, reply) => {
+  app.post("/invoices/:id/payment-link", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
     if (!gateway) throw httpError(503, "Online payments are not set up for this deployment");
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const { sendSms } = z.object({ sendSms: z.boolean().default(false) }).parse(req.body ?? {});
     const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
-    return withTenant(db, tenant.id, async (tx) => {
+    const { url, amountPaise, invoice: inv } = await payLink(db, gateway, req, tenant, async (tx) => {
       const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
       if (!inv) throw httpError(404, "Invoice not found");
-      const due = inv.totalPaise - inv.paidPaise;
-      if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this invoice");
-      const link = await gateway.createPaymentLink({
-        amountPaise: due, reference: inv.id, description: `${tenant.name} bill ${inv.invoiceNo}`, customerName: inv.patient?.fullName ?? inv.customerName ?? undefined,
-        customerPhone: (inv.patient?.phone ?? inv.customerPhone) ? `+91${inv.patient?.phone ?? inv.customerPhone}` : undefined, notes: { tenantId: tenant.id, invoiceId: inv.id },
-      });
-      await tx.paymentLink.create({ data: { tenantId: tenant.id, invoiceId: inv.id, gatewayRef: link.gatewayRef, url: link.url, amountPaise: due } });
+      return inv;
+    });
+    return once(db, req, reply, 201, async (tx) => {
       let sms = false;
-      if (sendSms && inv.patientId && hasFeature(effectivePlan(tenant), "messaging")) sms = await enqueueManual(tx, { tenantId: tenant.id, patientId: inv.patientId!, text: `${tenant.name}: pay your bill ${inv.invoiceNo} of Rs ${(due / 100).toFixed(2)} online: ${link.url}` });
-      return reply.code(201).send({ url: link.url, amountPaise: due, smsQueued: sms });
+      if (sendSms && inv.patientId && (await messagingOn(tx, tenant))) sms = await enqueue(tx, { tenantId: tenant.id, patientId: inv.patientId, template: "PAYMENT_LINK", dedupeKey: `pay-link:${randomUUID()}`, vars: () => ({ hospital: tenant.name, billNo: inv.invoiceNo, amount: (amountPaise / 100).toFixed(2), link: url }) });
+      return { url, amountPaise, smsAsked: sendSms, smsQueued: sms };
     });
   });
 
   // ── daily collections and cash closing (per branch) ──
-  // Payments and refunds belong to the branch of their invoice.
-  const payWhere = (req: Parameters<typeof inScope>[0], from: Date, to: Date) => ({ receivedAt: { gte: from, lt: to }, invoice: inScope(req) });
-  const refWhere = (req: Parameters<typeof inScope>[0], from: Date, to: Date) => ({ createdAt: { gte: from, lt: to }, invoice: inScope(req) });
-
+  // Adds up money by the day it counts for and the way it came in: bills, deposits and refunds alike. See MOVES in ../money.
   app.get("/billing/collections", { preHandler: staffGuard("billing:read") }, async (req) => {
     const { date } = dateQuery.parse(req.query);
     const { from, to } = istDay(date);
     return withTenant(db, staff(req).tid, async (tx) => {
-      const payments = await tx.payment.groupBy({ by: ["method"], where: payWhere(req, from, to), _sum: { amountPaise: true }, _count: { _all: true } });
-      const refunds = await tx.refund.groupBy({ by: ["method"], where: refWhere(req, from, to), _sum: { amountPaise: true } });
-      const byMethod = { CASH: 0, UPI: 0, CARD: 0, INSURANCE: 0, CHEQUE: 0, BANK_TRANSFER: 0 } as Record<string, number>;
-      for (const p of payments) byMethod[p.method] = p._sum.amountPaise ?? 0;
-      const refunded = refunds.reduce((a, r) => a + (r._sum.amountPaise ?? 0), 0);
-      for (const r of refunds) byMethod[r.method] = (byMethod[r.method] ?? 0) - (r._sum.amountPaise ?? 0); // money handed back is not collected
-      const issued = await tx.invoice.aggregate({ where: { createdAt: { gte: from, lt: to }, status: { not: "VOID" }, ...inScope(req) }, _sum: { totalPaise: true, paidPaise: true }, _count: { _all: true } });
-      const closing = req.access!.viewingAll ? null : await tx.dailyClosing.findUnique({ where: { tenantId_branchId_date: { tenantId: staff(req).tid, branchId: req.access!.branchId, date: new Date(`${date}T00:00:00Z`) } } });
+      const day = await moneyBetween(tx, req.access!.branchIds, date, date);
+      const used = await tx.payment.aggregate({ where: { kind: "ADVANCE", businessDate: new Date(`${date}T00:00:00Z`), ...inScope(req) }, _sum: { amountPaise: true } });
+      const issued = await tx.invoice.aggregate({ where: { createdAt: { gte: from, lt: to }, status: { not: "VOID" }, ...inScope(req) }, _sum: { totalPaise: true }, _count: { _all: true } });
+      // A bill that was refunded or paid owes nothing, whatever its figures.
+      const owed = await tx.invoice.aggregate({ where: { createdAt: { gte: from, lt: to }, status: { in: ["UNPAID", "PARTIAL"] }, ...inScope(req) }, _sum: { totalPaise: true, paidPaise: true, creditedPaise: true } });
+      const one = !req.access!.viewingAll;
+      const closing = one ? await tx.dailyClosing.findFirst({ where: { branchId: req.access!.branchId, date: new Date(`${date}T00:00:00Z`), reopenedAt: null } }) : null;
+      const openShifts = await tx.posShift.count({ where: { ...inScope(req), closedAt: null } });
       return {
         date,
-        branch: req.access!.viewingAll ? "all" : req.access!.branchCode,
-        collectedPaise: Object.values(byMethod).reduce((a, b) => a + b, 0),
-        refundedPaise: refunded,
-        byMethod,
-        paymentCount: payments.reduce((a, p) => a + p._count._all, 0),
+        branch: one ? req.access!.branchCode : "all",
+        collectedPaise: day.receivedPaise - day.refundedPaise,
+        refundedPaise: day.refundedPaise,
+        byMethod: day.byMethod,
+        byKind: day.byKind,
+        /** Deposits used on bills this day. Not money of this day: it was counted when each deposit was received. */
+        depositsUsedPaise: used._sum.amountPaise ?? 0,
+        paymentCount: day.count,
         invoicesIssued: issued._count._all,
         billedPaise: issued._sum.totalPaise ?? 0,
-        outstandingPaise: (issued._sum.totalPaise ?? 0) - (issued._sum.paidPaise ?? 0),
+        outstandingPaise: (owed._sum.totalPaise ?? 0) - (owed._sum.paidPaise ?? 0) - (owed._sum.creditedPaise ?? 0),
+        openShifts,
         closing,
+        /** Where money taken right now is counted: later than today once today is closed. */
+        postingTo: one ? await postingDay(tx, req.access!.branchId, todayIst()) : null,
       };
     });
   });
 
-  // Each branch closes its own day against its own cash drawer.
-  app.post("/billing/closings", { preHandler: staffGuard("billing:close") }, async (req, reply) => {
+  // Each branch closes its own day against its own cash drawer. The lock waits for payments being saved, so none is left out, and none can
+  // slip into the day afterwards (post_on_open_day in the database).
+  const lockDay = (tx: TenantTx, tenantId: string, branchId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`day:${tenantId}:${branchId}`}, 0))`;
+  app.post("/billing/closings", { config: { care: "always" }, preHandler: staffGuard("billing:close") }, async (req, reply) => {
     const input = closingInput.parse(req.body);
-    const tenantId = staff(req).tid;
-    const { from, to } = istDay(input.date);
-    const here = { ...req, access: { ...req.access!, branchIds: [req.access!.branchId] } } as typeof req;
-    const closing = await withTenant(db, tenantId, async (tx) => {
-      const pay = await tx.payment.groupBy({ by: ["method"], where: payWhere(here, from, to), _sum: { amountPaise: true } });
-      const ref = await tx.refund.groupBy({ by: ["method"], where: refWhere(here, from, to), _sum: { amountPaise: true } });
-      const cash = (pay.find((p) => p.method === "CASH")?._sum.amountPaise ?? 0) - (ref.find((r) => r.method === "CASH")?._sum.amountPaise ?? 0);
-      const total = pay.reduce((a, p) => a + (p._sum.amountPaise ?? 0), 0) - ref.reduce((a, r) => a + (r._sum.amountPaise ?? 0), 0);
-      return tx.dailyClosing.create({
-        data: { tenantId, branchId: req.access!.branchId, date: new Date(`${input.date}T00:00:00Z`), expectedCashPaise: cash, countedCashPaise: input.countedCashPaise, totalCollectedPaise: total, notes: input.notes, closedBy: staff(req).sub },
-      });
+    if (input.date > todayIst()) throw httpError(400, "A day can be closed only once it has come");
+    const tenantId = staff(req).tid, branchId = req.access!.branchId;
+    return once(db, req, reply, 201, async (tx) => {
+      await lockDay(tx, tenantId, branchId);
+      const day = await moneyBetween(tx, [branchId], input.date, input.date);
+      const openShifts = await tx.posShift.count({ where: { branchId, closedAt: null } });
+      if (openShifts && !input.openShiftsOk) throw httpError(409, `${openShifts} pharmacy counter${openShifts > 1 ? "s have" : " has"} a shift open. Close ${openShifts > 1 ? "them" : "it"} first, or confirm that you are closing the day with ${openShifts > 1 ? "them" : "it"} open.`, { code: "OPEN_SHIFTS", openShifts });
+      if (await tx.dailyClosing.count({ where: { branchId, date: new Date(`${input.date}T00:00:00Z`), reopenedAt: null } })) throw httpError(409, "This day is already closed");
+      const off = Object.entries({ CASH: input.countedCashPaise, ...input.counted }).filter(([m, v]) => v !== (day.byMethod[m] ?? 0));
+      if (off.length && (input.notes ?? "").length < 3) throw httpError(409, `${off.map(([m, v]) => { const by = v! - (day.byMethod[m] ?? 0); return `${m === "CASH" ? "Cash" : m === "BANK_TRANSFER" ? "Bank transfer" : m === "UPI" ? "UPI" : m.charAt(0) + m.slice(1).toLowerCase()} is ${rupees(Math.abs(by))} ${by < 0 ? "short" : "over"}`; }).join(", ")}. Write what explains the difference`, { code: "DIFFERENCE" });
+      const closing = await tx.dailyClosing.create({
+        data: {
+          tenantId, branchId, date: new Date(`${input.date}T00:00:00Z`), expectedCashPaise: day.byMethod["CASH"] ?? 0, countedCashPaise: input.countedCashPaise, totalCollectedPaise: day.receivedPaise - day.refundedPaise,
+          basis: "ALL_MONEY", expected: { ...day.byMethod }, counted: { CASH: input.countedCashPaise, ...input.counted }, openShifts, notes: input.notes, closedBy: staff(req).sub,
+        },
+      }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This day is already closed"); throw e; });
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "day.close", entity: "daily_closing", entityId: closing.id, meta: { date: input.date, expected: day.byMethod, counted: { CASH: input.countedCashPaise, ...input.counted } } } });
+      return { ...closing, differencePaise: closing.countedCashPaise - closing.expectedCashPaise };
     });
-    return reply.code(201).send({ ...closing, differencePaise: closing.countedCashPaise - closing.expectedCashPaise });
   });
 
-  app.get("/billing/closings", { preHandler: staffGuard("billing:read") }, async (req) =>
-    withTenant(db, staff(req).tid, async (tx) => {
-      const rows = await tx.dailyClosing.findMany({ where: inScope(req), orderBy: { date: "desc" }, take: 30, include: { branch: { select: { code: true, name: true } } } });
-      return rows.map((c) => ({ ...c, differencePaise: c.countedCashPaise - c.expectedCashPaise }));
-    }),
-  );
+  // Opening a closed day again is rare and leaves a trail: the first closing stays on record with who reopened it and why.
+  app.post("/billing/closings/:id/reopen", { config: { care: "normal" }, preHandler: staffGuard("billing:reopen") }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { reason } = z.object({ reason: z.string().trim().min(10, "Write at least 10 letters on why the day is opened again").max(300) }).parse(req.body);
+    const tenantId = staff(req).tid;
+    return once(db, req, reply, 200, async (tx) => {
+      const c = await tx.dailyClosing.findFirst({ where: { id, ...inScope(req) } });
+      if (!c) throw httpError(404, "Closing not found");
+      await lockDay(tx, tenantId, c.branchId);
+      const done = await tx.dailyClosing.updateMany({ where: { id, reopenedAt: null }, data: { reopenedAt: new Date(), reopenedBy: staff(req).sub, reopenReason: reason } });
+      if (done.count === 0) throw httpError(409, "This day has already been opened again");
+      await tx.auditLog.create({ data: { tenantId, actorIdentityId: staff(req).sub, action: "day.reopen", entity: "daily_closing", entityId: id, meta: { date: c.date.toISOString().slice(0, 10), reason, expectedCashPaise: c.expectedCashPaise, countedCashPaise: c.countedCashPaise } } });
+      return tx.dailyClosing.findUniqueOrThrow({ where: { id } });
+    });
+  });
+
+  app.get("/billing/closings", { preHandler: staffGuard("billing:read") }, async (req) => {
+    const rows = await withTenant(db, staff(req).tid, (tx) => tx.dailyClosing.findMany({ where: inScope(req), orderBy: [{ date: "desc" }, { closedAt: "desc" }], take: 30, include: { branch: { select: { code: true, name: true } } } }));
+    const who = new Map((await db.identity.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.closedBy, r.reopenedBy]).filter(Boolean) as string[])] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+    return rows.map((c) => ({ ...c, closedByName: c.closedBy ? who.get(c.closedBy) ?? null : null, reopenedByName: c.reopenedBy ? who.get(c.reopenedBy) ?? null : null, differencePaise: c.countedCashPaise - c.expectedCashPaise }));
+  });
 }

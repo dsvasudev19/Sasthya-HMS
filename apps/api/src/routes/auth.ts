@@ -1,230 +1,209 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { generateOtp, hashOtp, hashPassword, passwordProblem, primaryRole, safeEqualHex, verifyPassword, type Role } from "@hms/auth";
+import { generateOtp, hashOtp, hashPassword, passwordProblem, safeEqualHex, type Role } from "@hms/auth";
 import { loginInput, otpRequestInput, otpVerifyInput, signupInput } from "@hms/contracts";
 import { TRIAL_DAYS } from "@hms/billing-core";
-import { featuresOf, tenantInfo } from "../gates";
+import type { Identity } from "@hms/db";
+import { render, toE164India } from "@hms/notifications";
+import { consumeOtp, limitCodeRequests, notice, takeCode, type AuthDeps } from "../authCodes";
 import { platformFlags } from "../flags";
-import { logEvent } from "../syslog";
+import { authenticate, COOKIE, CSRF_HEADER, endSessions, handoverOpen, PLATFORM_COOKIE, renewSession, sessionOf, startSession, type Client } from "../session";
+import { acceptInvite, firstSignIn, isFor, openInviteById } from "../invites";
+import { verifySecondFactor } from "../mfa";
 import { provisionTenant } from "../provision";
-import { ensureDefaultCardPlans, ensureDefaultFeeItems, ensureDefaultLabTests } from "@hms/db/defaults";
-import { withTenant, type PrismaClient } from "@hms/db";
-import { ensureMainBranch, ensureSystemRoles } from "@hms/db/access";
-import { branchesFor, permissionsFor } from "../authz";
-import { render, toE164India, type MessageProvider } from "@hms/notifications";
-import { revokeAllFor, revokeFamily, rotateRefreshToken, startSession, COOKIE, CSRF_HEADER, PLATFORM_COOKIE } from "../session";
-import { enrolled, securityState } from "../security";
-import { lockedFor, verifySecondFactor } from "../mfa";
+import { clientOf, passwordMark, signInKit, type Ticket } from "../signIn";
+import { accountHint, logEvent } from "../syslog";
 import { httpError } from "../util";
 
-const clientOf = (b: unknown): "web" | "mobile" => ((b as { client?: string } | undefined)?.client === "mobile" ? "mobile" : "web");
+export { tenantView } from "../signIn";
 
-export const tenantView = (features: string[], t: { id: string; kind?: "HOSPITAL" | "CLINIC" | "PHARMACY"; name: string; planCode: "PAY_PER_PATIENT" | "STARTER" | "UNLIMITED"; status: "TRIAL" | "ACTIVE" | "SUSPENDED" | "CLOSED"; trialEndsAt: Date | null; suspendedReason: string | null }) => ({
-  id: t.id, name: t.name, kind: t.kind ?? "HOSPITAL", plan: t.planCode, status: t.status, trialEndsAt: t.trialEndsAt, suspendedReason: t.suspendedReason, features,
-});
+const perMinute = (max: number) => ({ max, timeWindow: "1 minute" });
+/** Signing in counts by address, and a whole hospital, or a mobile operator's customers, can share one. This is room for a change of shift; guessing is stopped by the counters per person and place in throttle.ts. */
+const shiftChange = perMinute(40);
 
-export default async function authRoutes(app: FastifyInstance, { db, secret, provider }: { db: PrismaClient; secret: string; provider: MessageProvider }) {
-  const staffSession = async (reply: FastifyReply, identityId: string, tenantId: string, client: "web" | "mobile", familyId?: string) => {
-    const identity = await db.identity.findUniqueOrThrow({ where: { id: identityId } });
-    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: tenantId } });
-    const roles = (await db.tenantMembership.findMany({ where: { identityId, tenantId } })).map((m) => m.role as Role);
-    if (roles.length === 0 || tenant.status === "CLOSED") throw httpError(403, "No active hospital for this account");
-    const role = primaryRole(roles);
-    const s = await startSession(app, db, reply, { identityId, kind: "staff", tenantId, roles, client, familyId, claims: { kind: "staff", sub: identityId, tid: tenantId, role, roles } });
-    const claims = { kind: "staff" as const, sub: identityId, tid: tenantId, role, roles };
-    return {
-      ...s,
-      user: { id: identity.id, name: identity.fullName, role, roles },
-      tenant: tenantView(featuresOf(await tenantInfo(db, tenantId)), tenant),
-      permissions: await permissionsFor(tenantId, roles, identityId),
-      branches: await branchesFor(claims),
-      mustChangePassword: identity.mustChangePassword,
-      security: await securityState(tenantId, identityId),
-    };
-  };
+export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
+  const { db, secret, provider, devCodes } = d;
+  const kit = signInKit(app, db);
+  const { staffSession, platformSession, afterPassword, checkPassword } = kit;
 
   // ── hospital staff: email (or phone) + password ──
-  app.post("/auth/login", { config: { rateLimit: { max: 12, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/auth/login", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const input = loginInput.parse(req.body);
-    const identity = await db.identity.findFirst({
-      where: input.email ? { email: input.email } : { phone: input.phone },
-      include: { memberships: { include: { tenant: true } } },
-    });
+    const contact = input.email ? { email: input.email } : { phone: input.phone! };
+    const found = await checkPassword(req, contact, input.password);
+    let identity: Identity | null = found.ok ? found.who : null;
+    // A one-time password from an invitation, for someone who has no account yet.
+    if (!identity && !found.who) { identity = await firstSignIn(db, contact, input.password); if (identity) await found.done(); }
     // Same response for unknown account and wrong password.
-    const ok = identity?.passwordHash ? await verifyPassword(input.password, identity.passwordHash) : false;
-    if (!identity || !ok) {
-      logEvent({ level: "SECURITY", source: "auth", message: "Failed staff sign-in", ip: req.ip, meta: { account: input.email ?? input.phone, known: !!identity } });
-      return reply.code(401).send({ error: "Invalid email or password" });
+    if (!identity) {
+      logEvent({ level: "SECURITY", source: "auth", message: "Failed staff sign-in", ip: req.ip, meta: { ...accountHint(input), known: !!found.who } });
+      return reply.code(401).send({ error: "Invalid email, mobile number or password" });
     }
 
+    const memberships = await db.tenantMembership.findMany({ where: { identityId: identity.id, pausedAt: null }, include: { tenant: true } });
     const byTenant = new Map<string, { tenantId: string; name: string; roles: Role[] }>();
-    for (const m of identity.memberships.filter((x) => x.tenant.status !== "CLOSED")) {
-      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.name, roles: [] };
+    for (const m of memberships.filter((x) => x.tenant.status !== "CLOSED" || handoverOpen(x.tenant, [x.role]))) {
+      const e = byTenant.get(m.tenantId) ?? { tenantId: m.tenantId, name: m.tenant.status === "CLOSED" ? `${m.tenant.name} (closed, records only)` : m.tenant.name, roles: [] };
       e.roles.push(m.role as Role);
       byTenant.set(m.tenantId, e);
     }
     const choices = [...byTenant.values()].filter((c) => !input.tenantId || c.tenantId === input.tenantId);
     if (choices.length === 0) return reply.code(403).send({ error: "No active hospital for this account" });
     if (choices.length > 1) return reply.code(300).send({ choose: choices });
-    // A person with two-step sign-in set up gets a short-lived ticket, and the session only starts once the second step passes.
-    if (await enrolled(identity.id)) {
-      const challenge = app.jwt.sign({ kind: "mfa", sub: identity.id, tid: choices[0]!.tenantId, client: clientOf(req.body) } as never, { expiresIn: "5m" });
-      return reply.code(202).send({ mfaRequired: true, challenge });
-    }
-    return staffSession(reply, identity.id, choices[0]!.tenantId, clientOf(req.body));
+    return afterPassword(req, reply, identity, { tenantId: choices[0]!.tenantId }, clientOf(req.body));
   });
 
-  app.post("/auth/login/mfa", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+  // The second step, for hospital staff, for someone accepting an invitation, and for platform operators.
+  app.post("/auth/login/mfa", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const { challenge, code } = z.object({ challenge: z.string().min(20).max(2000), code: z.string().trim().min(6).max(14) }).parse(req.body);
-    let t: { kind?: string; sub?: string; tid?: string; client?: "web" | "mobile" };
-    try { t = app.jwt.verify(challenge); } catch { return reply.code(401).send({ error: "That sign-in has expired. Start again." }); }
-    if (t.kind !== "mfa" || !t.sub || !t.tid) return reply.code(401).send({ error: "That sign-in has expired. Start again." });
-    if (lockedFor(t.sub)) return reply.code(429).send({ error: `Too many wrong codes. Try again in ${lockedFor(t.sub)} minutes.` });
+    const gone = () => reply.code(401).send({ error: "That sign-in has expired. Start again." });
+    let t: Ticket;
+    try { t = app.jwt.verify(challenge); } catch { return gone(); }
+    if (t.kind !== "mfa" || !t.sub || (!t.tid && !t.op)) return gone();
+    const who = await db.identity.findUnique({ where: { id: t.sub } });
+    if (!who || t.pw !== passwordMark(who.passwordHash)) return gone();
     if (!(await verifySecondFactor(db, secret, t.sub, code))) { logEvent({ level: "SECURITY", source: "auth", message: "Failed second step", identityId: t.sub, tenantId: t.tid, ip: req.ip }); return reply.code(401).send({ error: "That code is not right" }); }
-    return staffSession(reply, t.sub, t.tid, t.client ?? "web");
+    const client = t.client ?? "web";
+    if (t.op) return platformSession(req, reply, t.sub, client);
+    if (t.inv) {
+      const i = await openInviteById(db, t.inv);
+      if (!isFor(i, who)) return gone();
+      await acceptInvite(db, i, async () => who);
+    }
+    return staffSession(req, reply, t.sub, t.tid!, client);
   });
 
   const refreshToken = (req: FastifyRequest, cookieName: string): string | null => {
-    const body = (req.body as { refreshToken?: string } | undefined)?.refreshToken;
-    if (body) return body;
+    const body = (req.body as { refreshToken?: unknown } | undefined)?.refreshToken;
+    if (typeof body === "string" && body) return body;
     const cookie = req.cookies[cookieName];
     return cookie && req.headers[CSRF_HEADER] ? cookie : null;
   };
 
+  // A refusal here never clears the cookie: by the time the answer arrives another tab may have signed in again and hold a good one. A dead one opens nothing.
   const refresh = (kind: "staff" | "platform") => async (req: FastifyRequest, reply: FastifyReply) => {
-    const cookieName = kind === "platform" ? PLATFORM_COOKIE : COOKIE;
-    const token = refreshToken(req, cookieName);
+    const token = refreshToken(req, kind === "platform" ? PLATFORM_COOKIE : COOKIE);
     if (!token) return reply.code(401).send({ error: "Not signed in" });
-    const r = await rotateRefreshToken(db, token, kind);
-    if (!r) { reply.clearCookie(cookieName, { path: "/" }); return reply.code(401).send({ error: "Session expired" }); }
-    const client = (req.body as { refreshToken?: string } | undefined)?.refreshToken ? "mobile" : "web";
+    const r = await renewSession(secret, token, kind);
+    if (!r.ok) return reply.code(401).send({ error: r.code === "SESSION_IDLE" ? "You were signed out because the screen was left unused" : "Session expired", code: r.code });
+    const client: Client = (req.body as { refreshToken?: string } | undefined)?.refreshToken ? "mobile" : "web";
+    // Sessions from before devices were recorded: a cookie shows it is a browser.
+    if (client === "web") await db.session.updateMany({ where: { id: r.sid, client: "mobile" }, data: { client: "web" } });
     try {
-      return kind === "platform" ? await platformSession(reply, r.identityId, client, r.familyId) : await staffSession(reply, r.identityId, r.tenantId!, client, r.familyId);
-    } catch {
-      await revokeFamily(db, r.familyId);
-      return reply.code(401).send({ error: "Session expired" });
+      return kind === "platform" ? await platformSession(req, reply, r.identityId, client, r) : await staffSession(req, reply, r.identityId, r.tenantId!, client, r);
+    } catch (e) {
+      if (((e as { statusCode?: number }).statusCode ?? 500) >= 500) throw e; // our fault, not theirs: they can try again
+      await endSessions(db, { id: r.sid }, "removed");
+      return reply.code(401).send({ error: "Session expired", code: "SESSION_ENDED" });
     }
   };
   const logout = (cookieName: string) => async (req: FastifyRequest, reply: FastifyReply) => {
     const token = refreshToken(req, cookieName);
-    if (token) {
-      const row = await db.refreshToken.findFirst({ where: { tokenHash: (await import("@hms/auth")).hashToken(token) } });
-      if (row) await revokeFamily(db, row.familyId);
-    }
+    const sid = token ? await sessionOf(token) : null;
+    if (sid) await endSessions(db, { id: sid }, "signed_out");
     reply.clearCookie(cookieName, { path: "/" });
     return { ok: true };
   };
-  app.post("/auth/refresh", refresh("staff"));
-  app.post("/auth/logout", logout(COOKIE));
-  app.post("/auth/platform/refresh", refresh("platform"));
-  app.post("/auth/platform/logout", logout(PLATFORM_COOKIE));
+  app.post("/auth/refresh", { config: { care: "open", rateLimit: perMinute(120) } }, refresh("staff"));
+  app.post("/auth/logout", { config: { care: "open" } }, logout(COOKIE));
+  app.post("/auth/platform/refresh", { config: { care: "open", rateLimit: perMinute(60) } }, refresh("platform"));
+  app.post("/auth/platform/logout", { config: { care: "open" } }, logout(PLATFORM_COOKIE));
 
   // Changing the password signs out every other session and starts a fresh one.
-  app.post("/auth/change-password", async (req, reply) => {
-    try { await req.jwtVerify(); } catch { return reply.code(401).send({ error: "Unauthorized" }); }
-    if (req.user.kind === "patient") return reply.code(403).send({ error: "Forbidden" });
+  app.post("/auth/change-password", { config: { care: "open", rateLimit: perMinute(10) } }, async (req, reply) => {
+    const user = await authenticate(req);
+    if (!user) return reply.code(401).send({ error: "Unauthorized", code: req.refusal });
+    if (user.kind === "patient") return reply.code(403).send({ error: "Forbidden" });
     const { currentPassword, newPassword } = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().max(128) }).parse(req.body);
-    const problem = passwordProblem(newPassword);
+    const identity = await db.identity.findUniqueOrThrow({ where: { id: user.sub } });
+    const problem = passwordProblem(newPassword, [identity.phone, identity.email, identity.fullName]);
     if (problem) throw httpError(400, problem);
-    const identity = await db.identity.findUniqueOrThrow({ where: { id: req.user.sub } });
-    if (!identity.passwordHash || !(await verifyPassword(currentPassword, identity.passwordHash))) throw httpError(401, "Current password is wrong");
+    await kit.confirmPassword(identity, currentPassword, "Current password is wrong", 403);
     if (currentPassword === newPassword) throw httpError(400, "Choose a different password");
     await db.identity.update({ where: { id: identity.id }, data: { passwordHash: await hashPassword(newPassword), mustChangePassword: false } });
-    await revokeAllFor(db, identity.id);
+    await db.passwordReset.updateMany({ where: { identityId: identity.id, usedAt: null }, data: { usedAt: new Date() } });
+    await endSessions(db, { identityId: identity.id }, "password_changed");
+    logEvent({ level: "SECURITY", source: "auth", message: "Password changed", identityId: identity.id, tenantId: user.kind === "staff" ? user.tid : null, ip: req.ip });
+    await notice(d, identity, "PASSWORD_CHANGED");
     const client = clientOf(req.body);
-    return req.user.kind === "platform" ? platformSession(reply, identity.id, client) : staffSession(reply, identity.id, req.user.tid, client);
+    return user.kind === "platform" ? platformSession(req, reply, identity.id, client) : staffSession(req, reply, identity.id, user.tid, client);
   });
 
   // ── our own platform operators ──
-  const platformSession = async (reply: FastifyReply, identityId: string, client: "web" | "mobile", familyId?: string) => {
-    const admin = await db.platformAdmin.findUnique({ where: { identityId }, include: { identity: true } });
-    if (!admin) throw httpError(403, "Not a platform operator");
-    const s = await startSession(app, db, reply, { identityId, kind: "platform", client, familyId, claims: { kind: "platform", sub: identityId } });
-    return { ...s, user: { id: identityId, name: admin.identity.fullName, role: "PLATFORM" }, mustChangePassword: admin.identity.mustChangePassword };
-  };
-
-  app.post("/auth/platform/login", async (req, reply) => {
+  app.post("/auth/platform/login", { config: { care: "open", rateLimit: perMinute(10) } }, async (req, reply) => {
     const { email, phone, password } = z.object({
       email: z.string().trim().email().toLowerCase().optional(),
       phone: z.string().regex(/^\d{10}$/).optional(),
       password: z.string().min(1).max(128),
-    }).refine((d) => !!d.email || !!d.phone, { message: "Email or phone is required" }).parse(req.body);
-
-    const identity = await db.identity.findFirst({
-      where: email ? { email } : { phone },
-      include: { platformAdmins: true },
-    });
-    const ok = identity?.passwordHash ? await verifyPassword(password, identity.passwordHash) : false;
-    if (!identity || !ok || identity.platformAdmins.length === 0) return reply.code(401).send({ error: "Invalid email or password" });
-    return platformSession(reply, identity.id, clientOf(req.body));
+    }).refine((x) => !!x.email || !!x.phone, { message: "Email or phone is required" }).parse(req.body);
+    const { who, ok } = await checkPassword(req, email ? { email } : { phone: phone! }, password);
+    if (!who || !ok || !(await db.platformAdmin.findUnique({ where: { identityId: who.id } }))) {
+      logEvent({ level: "SECURITY", source: "auth", message: "Failed operator sign-in", ip: req.ip, meta: accountHint({ email, phone }) });
+      return reply.code(401).send({ error: "Invalid email or password" });
+    }
+    return afterPassword(req, reply, who, { platform: true }, clientOf(req.body));
   });
 
   // ── hospital self-signup: 30-day free trial with every feature ──
-  app.post("/signup", { config: { rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (req, reply) => {
+  app.post("/signup", { config: { care: "open", rateLimit: { max: 10, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const input = signupInput.parse(req.body);
     if (!(await platformFlags(db)).get("signup_open")?.enabled) throw httpError(403, "New sign-ups are paused for now. Please contact Swasthya.");
-    if (!(await consumeOtp(input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
-    let identity = await db.identity.findFirst({
-      where: {
-        OR: [
-          { phone: input.phone },
-          ...(input.email ? [{ email: input.email }] : []),
-        ],
-      },
-    });
+    // Before the code is used up, so a refused password does not cost them the code.
+    const problem = passwordProblem(input.password, [input.phone, input.email, input.ownerName]);
+    if (problem) throw httpError(400, problem);
+    if (!(await consumeOtp(db, secret, input.phone, input.code))) return reply.code(401).send({ error: "Wrong or expired code" });
+    // The code proves the mobile number and nothing else, so only the number finds an account. The email is used only when it was proven the same way.
+    const emailProven = !!input.email && !!input.emailCode && !!(await takeCode(d, { purpose: "SIGNUP", value: input.email, code: input.emailCode }));
+    let identity = await db.identity.findUnique({ where: { phone: input.phone } });
     if (identity?.passwordHash) {
       // Someone who already runs a hospital here can open another one with their existing password.
-      if (!(await verifyPassword(input.password, identity.passwordHash))) throw httpError(409, "This account already has a password. Use your existing password, or sign in.");
+      await kit.confirmPassword(identity, input.password, "This account already has a password. Use your existing password, or sign in.", 409);
     } else {
       const hash = await hashPassword(input.password);
       identity = identity
-        ? await db.identity.update({ where: { id: identity.id }, data: { passwordHash: hash, fullName: identity.fullName ?? input.ownerName, ...(input.email && !identity.email ? { email: input.email } : {}) } })
-        : await db.identity.create({ data: { phone: input.phone, email: input.email, fullName: input.ownerName, passwordHash: hash } });
+        ? await db.identity.update({ where: { id: identity.id }, data: { passwordHash: hash, fullName: identity.fullName ?? input.ownerName } })
+        : await db.identity.create({ data: { phone: input.phone, fullName: input.ownerName, passwordHash: hash } });
     }
+    if (emailProven && !identity.email && !(await db.identity.findUnique({ where: { email: input.email! }, select: { id: true } })))
+      identity = await db.identity.update({ where: { id: identity.id }, data: { email: input.email! } });
     const trialDays = Number((await platformFlags(db)).get("trial_days")?.value?.["days"] ?? TRIAL_DAYS);
     const tenant = await provisionTenant(db, { name: input.hospitalName, kind: input.kind, planCode: input.planCode, status: "TRIAL", trialDays, ownerIdentityId: identity.id });
-    return reply.code(201).send(await staffSession(reply, identity.id, tenant.id, input.client ?? "web"));
+    reply.code(201);
+    const r = await afterPassword(req, reply, identity, { tenantId: tenant.id }, input.client ?? "web");
+    return "mfaRequired" in r ? r : { ...r, emailLinked: !!input.email && identity.email === input.email };
   });
 
   // ── patients: phone OTP ──
-  app.post("/patient/otp/request", { config: { rateLimit: { max: 8, timeWindow: "10 minutes" } } }, async (req, reply) => {
+  app.post("/patient/otp/request", { config: { care: "open", rateLimit: { max: 60, timeWindow: "10 minutes" } } }, async (req, reply) => {
     const { phone } = otpRequestInput.parse(req.body);
-    const recent = await db.otpChallenge.count({ where: { phone, createdAt: { gt: new Date(Date.now() - 10 * 60_000) } } });
-    if (recent >= 3) return reply.code(429).send({ error: "Too many codes requested. Try again in a few minutes." });
+    await limitCodeRequests(db, "otp", phone, req.ip);
     const code = generateOtp();
     const challenge = await db.otpChallenge.create({ data: { phone, codeHash: hashOtp(phone, code, secret), expiresAt: new Date(Date.now() + 5 * 60_000) } });
     try {
-      await provider.send({ to: toE164India(phone), body: render("OTP", "en", { code }), channel: "SMS", template: "OTP", reference: challenge.id });
+      await provider.send({ to: toE164India(phone), body: render("OTP", "en", { code }), channel: "SMS", template: "OTP", vars: { code }, language: "en", reference: challenge.id });
     } catch (e) {
       req.log.error({ err: e }, "OTP delivery failed");
       await db.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } }); // the code can never be used
       return reply.code(502).send({ error: "We could not send the code. Please try again." });
     }
-    return { sent: true, ...(process.env["NODE_ENV"] === "production" ? {} : { devCode: code }) };
+    return { sent: true, ...(devCodes ? { devCode: code } : {}) };
   });
 
-  /** Checks and consumes a one-time code. Returns false for a wrong, expired or used code. */
-  const consumeOtp = async (phone: string, code: string): Promise<boolean> => {
-    const ch = await db.otpChallenge.findFirst({ where: { phone, consumedAt: null, expiresAt: { gt: new Date() } }, orderBy: { createdAt: "desc" } });
-    if (!ch || ch.attempts >= 5) return false;
-    await db.otpChallenge.update({ where: { id: ch.id }, data: { attempts: { increment: 1 } } });
-    if (!safeEqualHex(ch.codeHash, hashOtp(phone, code, secret))) return false;
-    await db.otpChallenge.update({ where: { id: ch.id }, data: { consumedAt: new Date() } });
-    return true;
-  };
-  app.decorate("consumeOtp", consumeOtp);
-
-  app.post("/patient/otp/verify", async (req, reply) => {
+  // Shows the number is theirs, for the patient app only: this token never opens anything a hospital's staff can see, even on the same account.
+  app.post("/patient/otp/verify", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
     const { phone, code } = otpVerifyInput.parse(req.body);
-    if (!(await consumeOtp(phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
+    // What the phone calls itself, so the person recognises it in the list of phones they are signed in on. Shown to nobody else.
+    const device = z.object({ device: z.string().trim().max(60).regex(/^[\w .,()+/-]*$/).optional().catch(undefined) }).parse(req.body).device;
+    if (!(await consumeOtp(db, secret, phone, code))) return reply.code(401).send({ error: "Wrong or expired code" });
     const identity = await db.identity.upsert({ where: { phone }, update: {}, create: { phone } });
-    const token = app.jwt.sign({ kind: "patient", sub: identity.id }, { expiresIn: "30d" });
+    const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile", device: device ? `Swasthya app on ${device}` : undefined });
+    const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
     return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
   });
-}
-
-declare module "fastify" {
-  interface FastifyInstance {
-    consumeOtp(phone: string, code: string): Promise<boolean>;
-  }
+  app.post("/patient/sign-out", { config: { care: "open" } }, async (req, reply) => {
+    const user = await authenticate(req);
+    if (user && user.kind !== "patient") return reply.code(403).send({ error: "Forbidden" });
+    if (user?.kind === "patient") await endSessions(db, { id: user.sid }, "signed_out");
+    return { ok: true };
+  });
 }

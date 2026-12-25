@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { hashPassword } from "@hms/auth";
 import { buildApp } from "../src/app";
 import { flushLogs } from "../src/syslog";
-import { PASSWORD, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, provider, staffToken, testStore, type Fixture } from "./helpers";
+import { PASSWORD, acceptInvite, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, provider, staffToken, testStore, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, op = "", opId = "", T: Fixture;
@@ -40,18 +40,18 @@ after(async () => {
 });
 
 const org = (kind: string, name: string) => ({
-  profile: { legalName: `${name} Pvt Ltd`, entityType: "PRIVATE_LIMITED", ...(kind === "PHARMACY" ? { drugLicenceNo: "KA-BNG-20-12345" } : { registrationNo: "KPME/2026/0042" }), gstin: "29ABCDE1234F1Z5", pan: "ABCDE1234F", addressLine1: "12 MG Road", city: "Bengaluru", state: "Karnataka", pincode: "560001", contactEmail: "office@example.in" },
+  profile: { legalName: `${name} Pvt Ltd`, entityType: "PRIVATE_LIMITED", ...(kind === "PHARMACY" ? { drugLicenceNo: "KA-BNG-20-12345" } : { registrationNo: "KPME/2026/0042" }), gstin: "29ABCDE1234F1ZW", pan: "ABCDE1234F", addressLine1: "12 MG Road", city: "Bengaluru", state: "Karnataka", pincode: "560001", contactEmail: "office@example.in" },
   agreements: [{ kind: "MSA", version: "2026.1", signedByName: "Dr Rao", signedByTitle: "Director", signedByEmail: "rao@example.in", signedAt: "2026-10-10T10:00:00.000Z", effectiveFrom: "2026-10-15", termMonths: 12 }],
 });
 
 describe("onboarding a hospital or pharmacy", () => {
   it("creates the account, a one-time password and the defaults, and the owner can sign in and must change it", async () => {
     const ownerPhone = newPhone(); phones.push(ownerPhone);
-    const r = await call(op, "POST", "/platform/tenants", { name: "Green Cross Pharmacy", kind: "PHARMACY", planCode: "STARTER", trialDays: 14, ...org("PHARMACY", "Green Cross Pharmacy"), owner: { name: "Ravi Kumar", phone: ownerPhone }, features: [{ feature: "tele", enabled: false }], limits: { maxSeats: 3 } });
+    const r = await call(op, "POST", "/platform/tenants", { name: "Green Cross Pharmacy", kind: "PHARMACY", planCode: "STARTER", trialDays: 14, ...org("PHARMACY", "Green Cross Pharmacy"), owner: { name: "Ravi Kumar", phone: ownerPhone, oneTimePassword: true }, features: [{ feature: "tele", enabled: false }], limits: { maxSeats: 3 } });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     keep(r.body.tenant.id, "");
     assert.equal(r.body.tenant.kind, "PHARMACY");
-    assert.ok(r.body.owner.temporaryPassword && !r.body.owner.existingAccount);
+    assert.ok(r.body.owner.temporaryPassword && r.body.owner.inviteLink.includes("/join#"));
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: ownerPhone, password: r.body.owner.temporaryPassword } });
     assert.equal(login.statusCode, 200);
     const me = login.json();
@@ -70,13 +70,20 @@ describe("onboarding a hospital or pharmacy", () => {
     assert.equal((await call(me.token, "GET", "/platform/tenants")).status, 403, "hospital staff are not operators");
   });
 
-  it("reuses an existing person's account without touching their password", async () => {
-    const first = await call(op, "POST", "/platform/tenants", { name: "Chain One Hospital", kind: "HOSPITAL", planCode: "UNLIMITED", ...org("HOSPITAL", "Chain One Hospital"), owner: { name: "Chain Owner", phone: newPhone() } });
-    const phone = (await admin.identity.findFirstOrThrow({ where: { memberships: { some: { tenantId: first.body.tenant.id } } } })).phone; phones.push(phone);
-    const second = await call(op, "POST", "/platform/tenants", { name: "Chain Two Hospital", kind: "HOSPITAL", planCode: "STARTER", ...org("HOSPITAL", "Chain Two Hospital"), owner: { name: "Chain Owner", phone } });
-    assert.equal(second.body.owner.existingAccount, true);
-    assert.equal(second.body.owner.temporaryPassword, undefined);
-    keep(first.body.tenant.id, ""); keep(second.body.tenant.id, "");
+  it("asks the owner to accept, and an existing person keeps their own password", async () => {
+    const phone = newPhone(); phones.push(phone);
+    const onboard = async (name: string) => (await call(op, "POST", "/platform/tenants", { name, kind: "HOSPITAL", planCode: "UNLIMITED", ...org("HOSPITAL", name), owner: { name: "Chain Owner", phone } })).body;
+    const first = await onboard("Chain One Hospital");
+    assert.equal(await admin.identity.count({ where: { phone } }), 0, "no account is made for them");
+    const joined = await acceptInvite(app, { link: first.owner.inviteLink });
+    const before = await admin.identity.findUniqueOrThrow({ where: { phone } });
+    const second = await onboard("Chain Two Hospital");
+    assert.deepEqual(Object.keys(second.owner).sort(), Object.keys(first.owner).sort(), "the answer looks the same for someone who already has an account");
+    assert.equal(await admin.tenantMembership.count({ where: { tenantId: second.tenant.id } }), 0, "and they own nothing until they accept");
+    const token = second.owner.inviteLink.split("#")[1];
+    assert.equal((await app.inject({ method: "POST", url: "/auth/invites/join", payload: { token, phone, password: PASSWORD } })).statusCode, 200);
+    assert.equal((await admin.identity.findUniqueOrThrow({ where: { phone } })).passwordHash, before.passwordHash);
+    keep(first.tenant.id, joined.id); keep(second.tenant.id, joined.id);
   });
 });
 
@@ -87,7 +94,8 @@ describe("feature switches and limits", () => {
     assert.equal((await call(owner, "GET", `/patients/${p.id}/documents`)).status, 200);
     assert.equal((await call(op, "PUT", `/platform/tenants/${T.tenantId}/features`, { changes: [{ feature: "documents", enabled: false }] })).status, 400, "a reason is required");
     assert.equal((await call(op, "PUT", `/platform/tenants/${T.tenantId}/features`, { changes: [{ feature: "documents", enabled: false }], reason: "Not on their contract" })).status, 200);
-    const blocked = await call(owner, "GET", `/patients/${p.id}/documents`);
+    assert.equal((await call(owner, "GET", `/patients/${p.id}/documents`)).status, 200, "what is on file stays readable");
+    const blocked = await call(owner, "POST", `/patients/${p.id}/documents`);
     assert.equal(blocked.status, 403);
     assert.equal(blocked.body.code, "DISABLED");
     const view = (await call(op, "GET", `/platform/tenants/${T.tenantId}/features`)).body;
@@ -103,12 +111,18 @@ describe("feature switches and limits", () => {
 
   it("can turn a module ON that the plan does not include, and enforces seat and branch ceilings", async () => {
     const t = (await call(op, "POST", "/platform/tenants", { name: "Small Plan Clinic", kind: "CLINIC", planCode: "PAY_PER_PATIENT", status: "ACTIVE", ...org("CLINIC", "Small Plan Clinic"), owner: { name: "Small Owner", phone: newPhone() } })).body;
-    const row = await admin.identity.findFirstOrThrow({ where: { memberships: { some: { tenantId: t.tenant.id } } } }); phones.push(row.phone);
-    keep(t.tenant.id, row.id);
-    const tok = (await app.inject({ method: "POST", url: "/auth/login", payload: { phone: row.phone, password: t.owner.temporaryPassword } })).json().token as string;
-    assert.equal((await call(tok, "GET", "/medicines")).status, 402, "pay-per-patient has no pharmacy");
+    phones.push(t.owner.phone);
+    const { token: tok, id: ownerId } = await acceptInvite(app, { link: t.owner.inviteLink });
+    keep(t.tenant.id, ownerId);
+    assert.equal((await call(tok, "POST", "/medicines", {})).status, 402, "pay-per-patient has no pharmacy");
+    // Registered details can be corrected later, and a box left empty is emptied.
+    const url = `/platform/tenants/${t.tenant.id}`, profile = org("CLINIC", "Small Plan Clinic").profile;
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "clinic.example" })).body.website, "clinic.example");
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, website: "" })).body.website, null);
+    assert.equal((await call(op, "PUT", `${url}/profile`, { ...profile, registrationNo: "" })).status, 400, "a clinic keeps its registration");
+    assert.equal((await call(op, "GET", url)).body.staff, 1);
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/features`, { changes: [{ feature: "pharmacy", enabled: true }], reason: "Pilot" });
-    assert.equal((await call(tok, "GET", "/medicines")).status, 200);
+    assert.equal((await call(tok, "POST", "/medicines", {})).status, 400, "the module is open, so the form itself is checked");
     await call(op, "PUT", `/platform/tenants/${t.tenant.id}/limits`, { maxSeats: 2, maxBranches: 1 });
     assert.equal((await call(tok, "POST", "/team", { fullName: "Second Person", phone: newPhone(), roles: ["RECEPTIONIST"] })).status, 201);
     assert.equal((await call(tok, "POST", "/team", { fullName: "Third Person", phone: newPhone(), roles: ["RECEPTIONIST"] })).status, 402, "the ceiling is two");
@@ -128,21 +142,42 @@ describe("people and activity", () => {
     assert.equal(row.name, "Nurse Joy");
     assert.ok(row.activeSessions >= 1);
     assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${staffer.id}/sign-out`)).status, 200);
-    assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${T.receptionist.id}/reset-password`)).status, 200);
-    const rec = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: T.receptionist.phone, password: PASSWORD } });
-    assert.equal(rec.statusCode, 401, "the old password no longer works");
-    assert.equal((await call(op, "POST", `/platform/tenants/${T.tenantId}/users/${opId}/reset-password`)).status, 404, "only that hospital's staff");
+    const reset = (id: string, body: object = { reason: "Called support" }) => call(op, "POST", `/platform/tenants/${T.tenantId}/users/${id}/reset-password`, body);
+    assert.equal((await reset(T.receptionist.id, {})).status, 400, "a reason is required");
+    const r = await reset(T.receptionist.id);
+    assert.equal(r.status, 200);
+    assert.ok(!JSON.stringify(r.body).toLowerCase().includes("password"), "a link, never a password");
+    const signIn = (password: string) => app.inject({ method: "POST", url: "/auth/login", payload: { phone: T.receptionist.phone, password } });
+    assert.equal((await signIn(PASSWORD)).statusCode, 200, "nothing changes until the link is used");
+    const use = () => app.inject({ method: "POST", url: "/auth/password/link/use", payload: { token: r.body.link.split("#")[1], newPassword: "quiet river stone" } });
+    assert.equal((await use()).statusCode, 200);
+    assert.equal((await signIn(PASSWORD)).statusCode, 401, "the old password no longer works");
+    assert.equal((await use()).statusCode, 410, "once only");
+    assert.equal((await reset(opId)).status, 404, "only that hospital's staff");
     void tok;
     const found = (await call(op, "GET", `/platform/people?q=${staffer.phone.slice(-6)}`)).body;
     assert.equal(found[0].hospitals[0].id, T.tenantId);
   });
 
-  it("shows a hospital's own audit trail to the operator", async () => {
+  it("shows a hospital's activity to an operator who says why, and tells the hospital", async () => {
     const owner = await staffToken(app, (await addStaff(T, "ADMIN", "Dr Trail")).phone);
     const p = (await call(owner, "POST", "/patients", { fullName: "Trail Patient", phone: newPhone() })).body;
     await call(owner, "PUT", `/patients/${p.id}/clinical-profile`, { allergies: ["Dust"] });
-    const act = (await call(op, "GET", `/platform/tenants/${T.tenantId}/activity?action=clinical_profile`)).body;
+    const url = `/platform/tenants/${T.tenantId}`, read = () => call(op, "GET", `${url}/activity?action=clinical_profile`);
+    const shut = await read();
+    assert.deepEqual([shut.status, shut.body.code], [403, "SUPPORT_REASON"]);
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: " " })).status, 400, "a reason is required");
+    assert.equal((await call(owner, "POST", `${url}/support`, { reason: "Called support" })).status, 403, "operators only");
+    assert.equal((await call(op, "POST", `${url}/support`, { reason: "Owner asked who changed a profile" })).status, 201);
+    const act = (await read()).body;
     assert.ok(act.rows.some((r: { action: string; actorName: string }) => r.action === "clinical_profile.update" && r.actorName === "Dr Trail"));
+    assert.ok(act.rows.every((r: object) => !("meta" in r) && !("entityId" in r)), "the notes on a line stay with the hospital");
+    const told = (await call(owner, "GET", "/audit?action=support.open")).body.rows[0];
+    assert.equal(told.meta.reason, "Owner asked who changed a profile");
+    assert.match(told.meta.by, /^Ops Person, Swasthya support$/);
+    const ours = (await call(op, "GET", `/platform/audit?tenantId=${T.tenantId}&action=user.,support.`)).body.rows as { action: string }[];
+    assert.ok(ours.some((r) => r.action === "support.open") && ours.some((r) => r.action === "user.reset_password"), "several kinds at once");
+    assert.ok((await call(owner, "GET", "/audit?action=support.reset_password")).body.rows.length >= 1, "a reset link is in the hospital's own trail too");
   });
 });
 
@@ -207,9 +242,13 @@ describe("system log", () => {
     assert.equal(filtered.rows.length, 1);
 
     await admin.systemLog.create({ data: { level: "INFO", source: "test", message: "ancient", createdAt: new Date(Date.now() - 400 * 86_400_000) } });
+    for (const days of [170, 190]) await admin.systemLog.create({ data: { level: "INFO", source: "test", message: `line of ${days} days ago`, createdAt: new Date(Date.now() - days * 86_400_000) } });
     const purged = (await call(op, "DELETE", "/platform/logs")).body.removed;
     assert.ok(purged >= 1);
     assert.equal((await call(op, "GET", "/platform/logs?q=ancient")).body.rows.length, 0);
+    // 180 days unless an operator chose otherwise: what CERT-In asks for.
+    assert.deepEqual((await admin.systemLog.findMany({ where: { message: { startsWith: "line of" } }, select: { message: true } })).map((r) => r.message), ["line of 170 days ago"]);
+    await admin.systemLog.deleteMany({ where: { message: { startsWith: "line of" } } });
   });
 });
 

@@ -9,8 +9,11 @@
     "migrate:deploy": "prisma migrate deploy",
     "migrate:status": "prisma migrate status",
     "check:policy": "tsx scripts/check-db-policy.ts",
+    "check:schema": "tsx scripts/check-schema-drift.ts",
     "typecheck": "tsc --noEmit",
-    "seed": "tsx scripts/seed.ts"
+    "seed": "tsx scripts/seed.ts",
+    "seed:volume": "tsx scripts/seed-volume.ts",
+    "seed:day": "tsx scripts/seed-day.ts"
   },
   "type": "module",
   "private": true,
@@ -32,6 +35,12 @@
     ".": "./src/index.ts",
     "./defaults": "./src/defaults.ts",
     "./platform-billing": "./src/platform-billing.ts",
-    "./access": "./src/access.ts"
+    "./plan-offers": "./src/plan-offers.ts",
+    "./access": "./src/access.ts",
+    "./lab": "./src/lab.ts",
+    "./push": "./src/push.ts",
+    "./ward": "./src/ward.ts",
+    "./money": "./src/money.ts",
+    "./migrate": "./scripts/migrate.ts"
   }
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { signHmac, type PaymentGateway } from "@hms/billing-core";
 import { buildApp } from "../src/app";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeTenant, newPhone, patientToken, provider, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeTenant, newPhone, noKnownAllergies, patientToken, provider, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof buildApp>>;
 let app: App, appNoGateway: App, T: Fixture, rec: string, owner: string, pharm: string;
@@ -13,7 +13,7 @@ const fakeGateway: PaymentGateway = {
   async createPaymentLink(r) { linkSeq++; return { gatewayRef: `plink_${Date.now()}_${linkSeq}`, url: `https://pay.example/${r.reference}` }; },
   verifyWebhook: (raw, sig) => !!sig && sig === signHmac(raw, SECRET),
 };
-const opts = { jwtSecret: "test-secret-test-secret-test-secret-1234", provider, logger: false };
+const opts = { rateLimit: false, jwtSecret: "test-secret-test-secret-test-secret-1234", provider, logger: false };
 
 const call = async (a: App, token: string, method: "GET" | "POST" | "PUT", url: string, payload?: unknown) => {
   const res = await a.inject({ method, url, headers: auth(token), payload: payload as object | undefined });
@@ -74,20 +74,21 @@ describe("refunds", () => {
 
 describe("GST", () => {
   it("medicine sales carry tax inside the price, split into CGST and SGST on the receipt", async () => {
-    const m = (await call(app, pharm, "POST", "/medicines", { name: "Taxed Tab", pricePaise: 11_200, gstPercent: 12, reorderLevel: 1 })).body;
+    await call(app, owner, "PUT", "/settings/profile", { legalName: "Sunrise Care", gstin: "29ABCDE1234F1ZW" });
+    const m = (await call(app, pharm, "POST", "/medicines", { name: "Taxed Tab", genericName: "Paracetamol", pricePaise: 10_500, gstPercent: 5, reorderLevel: 1 })).body;
     await call(app, pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "G1", expiryDate: new Date(Date.now() + 200 * 86_400_000).toISOString().slice(0, 10), qty: 10 });
-    const p = await newPatient("Tax Tara");
+    const p = await noKnownAllergies(T, await newPatient("Tax Tara"));
     const d = await call(app, pharm, "POST", "/pharmacy/dispense", { patientId: p.id, items: [{ medicineId: m.id, qty: 1 }], payment: { method: "CASH" } });
-    assert.equal(d.body.invoice.totalPaise, 11_200);
-    assert.equal(d.body.invoice.taxPaise, 1_200);
+    assert.equal(d.body.invoice.totalPaise, 10_500);
+    assert.equal(d.body.invoice.taxPaise, 500);
     const detail = (await call(app, owner, "GET", `/invoices/${d.body.invoice.id}`)).body;
-    assert.deepEqual(detail.taxBreakup, [{ gstPercent: 12, taxablePaise: 10_000, cgstPaise: 600, sgstPaise: 600 }]);
+    assert.deepEqual(detail.taxBreakup, [{ gstPercent: 5, taxablePaise: 10_000, cgstPaise: 250, sgstPaise: 250, igstPaise: 0 }]);
     const consult = await bill(p.id, 200);
     assert.equal(consult.taxPaise, 0, "services without GST carry no tax");
   });
 
   it("the hospital profile (GSTIN, UPI id) is validated, owner-managed, and shown on invoices", async () => {
-    const good = { legalName: "Sunrise Care Pvt Ltd", address: "Main Road, Village", phone: "9000000000", gstin: "29ABCDE1234F1Z5", upiVpa: "sunrise@okbank" };
+    const good = { legalName: "Sunrise Care Pvt Ltd", address: "Main Road, Village", phone: "9000000000", gstin: "29ABCDE1234F1ZW", upiVpa: "sunrise@okbank" };
     assert.equal((await call(app, rec, "PUT", "/settings/profile", good)).status, 403);
     assert.equal((await call(app, owner, "PUT", "/settings/profile", { ...good, gstin: "BADGSTIN" })).status, 400);
     assert.equal((await call(app, owner, "PUT", "/settings/profile", { ...good, upiVpa: "not a upi id" })).status, 400);
@@ -95,7 +96,7 @@ describe("GST", () => {
     const p = await newPatient("Profile Pia");
     const inv = await bill(p.id, 100);
     const detail = (await call(app, rec, "GET", `/invoices/${inv.id}`)).body;
-    assert.equal(detail.hospital.gstin, "29ABCDE1234F1Z5");
+    assert.equal(detail.hospital.gstin, "29ABCDE1234F1ZW");
     assert.equal(detail.hospital.upiVpa, "sunrise@okbank");
   });
 });

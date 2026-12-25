@@ -1,134 +1,127 @@
 import type { FastifyInstance } from "fastify";
-import { withTenant, type PrismaClient } from "@hms/db";
+import { z } from "zod";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { featureGate } from "../gates";
 import { staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { getMoneySettings, MOVES } from "../money";
+import { receivable } from "../claims";
+import { httpError } from "../util";
+import { headOf } from "../tax";
+import { monthlyPdf } from "../monthlyPdf";
+import { byDoctor, bySource, change, duesNow, pct, periodBeds, periodMoney, periodVisits, stockNow } from "../summary";
 
 const DAY = 86_400_000;
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
-const pct = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 1000) / 10 : null);
+const rs = (p: number) => `₹${(p / 100).toLocaleString("en-IN")}`;
+const nameOfMonth = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+const monthInput = z.object({ month: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Choose a month").optional() });
 
-const rupeesText = (p: number) => `Rs ${(p / 100).toLocaleString("en-IN")}`;
-export interface Insight { level: "good" | "watch" | "act"; title: string; detail: string }
+/** Something that wants a decision, and the page where it is dealt with. Only facts and limits the hospital set itself: no opinion on what is normal. */
+export interface Insight { level: "watch" | "act"; title: string; detail: string; href?: string }
 
-/** What a chairman looks at first: money, beds, doctors, leakage and cash control across every branch, with plain-language flags. */
+/** The month asked for, up to today when it is the current one, and the stretch of the month before to compare it with. */
+function months(asked: string | undefined) {
+  const today = todayIst(), month = asked ?? today.slice(0, 7);
+  if (month > today.slice(0, 7)) throw httpError(400, "That month has not started yet");
+  const from = `${month}-01`, next = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 1)).toISOString().slice(0, 10), last = addDays(next, -1);
+  const running = month === today.slice(0, 7), to = running ? today : last;
+  const prevLast = addDays(from, -1), prevFrom = `${prevLast.slice(0, 8)}01`, same = addDays(prevFrom, Number(to.slice(8)) - 1);
+  return { today, month, from, to, last, running, prevFrom, prevTo: running && same < prevLast ? same : prevLast };
+}
+export type Months = ReturnType<typeof months>;
+
+/** Everything about one month that both the page and the printed summary show. */
+async function monthFigures(tx: TenantTx, ids: string[], m: Months) {
+  return {
+    now: await periodMoney(tx, ids, m.from, m.to), prev: await periodMoney(tx, ids, m.prevFrom, m.prevTo),
+    visits: await periodVisits(tx, ids, m.from, m.to), prevVisits: await periodVisits(tx, ids, m.prevFrom, m.prevTo),
+    sources: await bySource(tx, ids, m.from, m.to), doctors: await byDoctor(tx, ids, m.from, m.to),
+    beds: await periodBeds(tx, ids, m.from, m.to), dues: await duesNow(tx, ids), stock: await stockNow(tx, ids, m.today),
+  };
+}
+export type MonthFigures = Awaited<ReturnType<typeof monthFigures>>;
+
 export default async function executiveRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/analytics/executive", { preHandler: [featureGate(db, "reports"), staffGuard("executive:read")] }, async (req) => {
-    const ids = req.access!.branchIds;
-    const today = todayIst();
-    const monthStart = `${today.slice(0, 8)}01`;
-    const dom = Number(today.slice(8, 10));
-    const prevStart = (() => { const d = new Date(`${monthStart}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 10); })();
-    const prevSame = addDays(prevStart, dom); // the same number of days into last month
-    const A = istDay(monthStart).from, Z = istDay(today).to, PA = istDay(prevStart).from, PZ = istDay(addDays(prevSame, -1)).to;
-    const d30 = istDay(addDays(today, -29)).from;
+  const guard = [featureGate(db, "reports"), staffGuard("executive:read")];
+  const names = async (ids: (string | null)[]) => new Map((await db.identity.findMany({ where: { id: { in: ids.filter(Boolean) as string[] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
+
+  app.get("/analytics/executive", { config: { care: "commercial" }, preHandler: guard }, async (req) => {
+    const m = months(monthInput.parse(req.query).month), ids = req.access!.branchIds, { today } = m;
+    const A = istDay(m.from).from, Z = istDay(m.to).to;
 
     const r = await withTenant(db, staff(req).tid, async (tx) => {
-      const money = async (a: Date, z: Date) => {
-        const [b] = await tx.$queryRaw<{ billed: bigint; discount: bigint; bills: bigint; voids: bigint }[]>`
-          SELECT COALESCE(sum(total_paise) FILTER (WHERE status <> 'VOID'), 0) AS billed, COALESCE(sum(discount_paise) FILTER (WHERE status <> 'VOID'), 0) AS discount, count(*) FILTER (WHERE status <> 'VOID') AS bills, count(*) FILTER (WHERE status = 'VOID') AS voids
-          FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND created_at >= ${a} AND created_at < ${z}`;
-        const [c] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(p.amount_paise), 0) AS v FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${a} AND p.received_at < ${z}`;
-        const [f] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(r.amount_paise), 0) AS v FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND r.created_at >= ${a} AND r.created_at < ${z}`;
-        const visits = await tx.appointment.count({ where: { branchId: { in: ids }, scheduledAt: { gte: a, lt: z }, status: { not: "CANCELLED" } } });
-        const noShow = await tx.appointment.count({ where: { branchId: { in: ids }, scheduledAt: { gte: a, lt: z }, status: "NO_SHOW" } });
-        const patients = await tx.patient.count({ where: { createdAt: { gte: a, lt: z } } });
-        return { billed: num(b?.billed), discount: num(b?.discount), bills: num(b?.bills), voids: num(b?.voids), collected: num(c?.v), refunded: num(f?.v), visits, noShow, patients };
-      };
-      const now = await money(A, Z), prev = await money(PA, PZ);
-      const bySource = await tx.$queryRaw<{ source: string; v: bigint }[]>`SELECT source::text AS source, sum(total_paise) AS v FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1 ORDER BY v DESC`;
-      const doctors = await tx.$queryRaw<{ doctor_id: string; v: bigint; visits: bigint }[]>`
-        SELECT a.doctor_id, COALESCE(sum(i.total_paise) FILTER (WHERE i.status <> 'VOID'), 0) AS v, count(DISTINCT a.id) FILTER (WHERE a.status = 'COMPLETED') AS visits
-        FROM hms.appointments a LEFT JOIN hms.invoices i ON i.appointment_id = a.id WHERE a.branch_id = ANY(${ids}::uuid[]) AND a.doctor_id IS NOT NULL AND a.scheduled_at >= ${A} AND a.scheduled_at < ${Z}
-        GROUP BY 1 ORDER BY v DESC, visits DESC LIMIT 8`;
+      const f = await monthFigures(tx, ids, m);
+      // The last month that is over: the one shown, or the one before the month still running.
+      const done = m.running ? { month: m.prevFrom.slice(0, 7), settled: (await periodMoney(tx, ids, m.prevFrom, addDays(m.from, -1))).settledPercent } : { month: m.month, settled: f.now.settledPercent };
       const branches = await tx.$queryRaw<{ code: string; name: string; v: bigint; bills: bigint }[]>`
         SELECT b.code, b.name, COALESCE(sum(i.total_paise), 0) AS v, count(i.id) AS bills FROM hms.branches b LEFT JOIN hms.invoices i ON i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${A} AND i.created_at < ${Z}
         WHERE b.id = ANY(${ids}::uuid[]) GROUP BY 1, 2 ORDER BY v DESC`;
-      const trend = await tx.$queryRaw<{ day: string; v: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS v FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${d30} AND created_at < ${Z} GROUP BY 1`;
-      const variance = await tx.dailyClosing.findMany({ where: { branchId: { in: ids }, date: { gte: new Date(`${addDays(today, -29)}T00:00:00Z`) } }, include: { branch: { select: { code: true } } }, orderBy: { date: "desc" } });
-      const aging = await tx.$queryRaw<{ d7: bigint; d30: bigint; over: bigint }[]>`
-        SELECT COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d7, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d30, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS over
-        FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
-      // inpatient: how full the beds are, how long people stay
-      const bedCount = await tx.bed.count({ where: { active: true, status: { not: "MAINTENANCE" }, ward: { branchId: { in: ids }, active: true } } });
-      const occupiedNow = await tx.bed.count({ where: { active: true, status: "OCCUPIED", ward: { branchId: { in: ids } } } });
-      const [bedDays] = await tx.$queryRaw<{ days: number | null }[]>`
-        SELECT sum(extract(epoch FROM (LEAST(COALESCE(s.to_at, now()), now()) - GREATEST(s.from_at, ${d30}))) / 86400)::float AS days FROM hms.bed_stays s JOIN hms.admissions a ON a.id = s.admission_id
-        WHERE a.branch_id = ANY(${ids}::uuid[]) AND COALESCE(s.to_at, now()) > ${d30}`;
-      const [los] = await tx.$queryRaw<{ alos: number | null; n: bigint }[]>`SELECT round((avg(extract(epoch FROM (discharged_at - admitted_at)) / 86400))::numeric, 1)::float AS alos, count(*) AS n FROM hms.admissions WHERE branch_id = ANY(${ids}::uuid[]) AND status = 'DISCHARGED' AND discharged_at >= ${d30}`;
-      const admitted = await tx.admission.count({ where: { branchId: { in: ids }, admittedAt: { gte: A, lt: Z } } });
-      const discharged = await tx.admission.count({ where: { branchId: { in: ids }, dischargedAt: { gte: A, lt: Z } } });
-      const outcomes = await tx.admission.groupBy({ by: ["dischargeType"], where: { branchId: { in: ids }, status: "DISCHARGED", dischargedAt: { gte: d30 } }, _count: { _all: true } });
+      const trendFrom = m.running ? addDays(today, -29) : m.from;
+      const trend = await tx.$queryRaw<{ day: string; billed: bigint; received: bigint }[]>`
+        SELECT to_char(g, 'YYYY-MM-DD') AS day, COALESCE(b.v, 0) AS billed, COALESCE(c.v, 0) AS received FROM generate_series(${trendFrom}::date, ${m.to}::date, interval '1 day') g
+        LEFT JOIN (SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS d, sum(total_paise) AS v FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${istDay(trendFrom).from} AND created_at < ${Z} GROUP BY 1) b ON b.d = g::date
+        LEFT JOIN (SELECT business_date AS d, sum(amount) AS v FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${trendFrom}::date AND ${m.to}::date GROUP BY 1) c ON c.d = g::date ORDER BY 1`;
+      const closings = await tx.dailyClosing.findMany({ where: { branchId: { in: ids }, reopenedAt: null, date: { gte: new Date(`${m.from}T00:00:00Z`), lte: new Date(`${m.to}T00:00:00Z`) } }, include: { branch: { select: { code: true } } }, orderBy: { date: "desc" } });
+      const outcomes = await tx.admission.groupBy({ by: ["dischargeType"], where: { branchId: { in: ids }, status: "DISCHARGED", dischargedAt: { gte: A, lt: Z } }, _count: { _all: true } });
       const overdue = await tx.admission.count({ where: { branchId: { in: ids }, status: "ADMITTED", expectedDischargeOn: { lt: new Date(`${today}T00:00:00Z`) } } });
-      const [stock] = await tx.$queryRaw<{ expired: bigint; value: bigint }[]>`SELECT count(*) FILTER (WHERE expiry_date <= CURRENT_DATE AND qty_on_hand > 0) AS expired, COALESCE(sum(qty_on_hand * COALESCE(cost_paise, 0)) FILTER (WHERE expiry_date <= CURRENT_DATE), 0) AS value FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[])`;
-      // the newer departments: all read as zero where a hospital does not use them
-      const claims = await tx.claim.findMany({ where: { branchId: { in: ids } }, select: { status: true, approvedPaise: true, settledPaise: true, submittedAt: true, payer: { select: { creditDays: true } } } });
-      const owed = claims.filter((c) => c.status === "APPROVED");
-      const insurance = { openClaims: claims.filter((c) => !["SETTLED", "CLOSED", "REJECTED", "PREAUTH_REJECTED"].includes(c.status)).length, receivablePaise: owed.reduce((a, c) => a + c.approvedPaise - c.settledPaise, 0), overduePaise: owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > c.payer.creditDays * DAY).reduce((a, c) => a + c.approvedPaise - c.settledPaise, 0), rejectedMtd: await tx.claim.count({ where: { branchId: { in: ids }, status: "REJECTED", updatedAt: { gte: A } } }) };
-      const surg = await tx.surgery.findMany({ where: { branchId: { in: ids }, scheduledStart: { gte: d30, lte: new Date() } }, select: { status: true, startedAt: true, endedAt: true } });
-      const theatres = await tx.theatre.count({ where: { branchId: { in: ids }, active: true } });
-      const usedH = surg.filter((x) => x.status === "COMPLETED" && x.startedAt && x.endedAt).reduce((a, x) => a + (x.endedAt!.getTime() - x.startedAt!.getTime()) / 3_600_000, 0);
-      const ot = { theatres, completed30d: surg.filter((x) => x.status === "COMPLETED").length, cancelled30d: surg.filter((x) => x.status === "CANCELLED").length, utilisationPct: theatres ? Math.min(100, Math.round((usedH / (theatres * 30 * 10)) * 1000) / 10) : null };
-      const erRows = await tx.erVisit.findMany({ where: { branchId: { in: ids }, arrivedAt: { gte: d30 } }, select: { status: true, triage: true, arrivedAt: true, seenAt: true } });
-      const waits = erRows.filter((x) => x.seenAt).map((x) => (x.seenAt!.getTime() - x.arrivedAt.getTime()) / 60_000).sort((a, b) => a - b);
-      const er = { visits30d: erRows.length, medianDoorToDoctorMinutes: waits.length ? Math.round(waits[waits.length >> 1]!) : null, lwbsPct: erRows.length ? Math.round((erRows.filter((x) => x.status === "LWBS").length / erRows.length) * 1000) / 10 : 0, waitingNow: erRows.filter((x) => x.status === "WAITING").length };
-      const fb = await tx.feedback.findMany({ where: { answeredAt: { gte: new Date(Date.now() - 90 * DAY) } }, select: { score: true } });
-      const sc = fb.map((x) => x.score!);
-      const feedback = { responses90d: sc.length, nps: sc.length ? Math.round(((sc.filter((x) => x >= 9).length - sc.filter((x) => x <= 6).length) / sc.length) * 100) : null };
+      // The other departments read as zero where a hospital does not use them.
+      const claims = await tx.claim.findMany({ where: { branchId: { in: ids } }, select: { status: true, payTo: true, approvedPaise: true, settledPaise: true, tdsPaise: true, submittedAt: true, payer: { select: { creditDays: true } } } });
+      const owed = claims.filter((c) => receivable(c) > 0), late = owed.filter((c) => c.submittedAt && Date.now() - c.submittedAt.getTime() > c.payer.creditDays * DAY);
+      const insurance = { openClaims: claims.filter((c) => !["SETTLED", "CLOSED", "REJECTED", "PREAUTH_REJECTED"].includes(c.status)).length, receivablePaise: owed.reduce((a, c) => a + receivable(c), 0), overdueClaims: late.length, overduePaise: late.reduce((a, c) => a + receivable(c), 0), rejectedMtd: await tx.claim.count({ where: { branchId: { in: ids }, status: "REJECTED", updatedAt: { gte: A, lt: Z } } }) };
+      const surg = await tx.surgery.findMany({ where: { branchId: { in: ids }, scheduledStart: { gte: A, lt: new Date(Math.min(Z.getTime(), Date.now())) } }, select: { status: true } });
+      const ot = { theatres: await tx.theatre.count({ where: { branchId: { in: ids }, active: true } }), completed: surg.filter((x) => x.status === "COMPLETED").length, cancelled: surg.filter((x) => x.status === "CANCELLED").length };
+      const arrivals = await tx.erVisit.findMany({ where: { branchId: { in: ids }, arrivedAt: { gte: A, lt: Z } }, select: { status: true, arrivedAt: true, seenAt: true } });
+      const waits = arrivals.filter((x) => x.seenAt).map((x) => (x.seenAt!.getTime() - x.arrivedAt.getTime()) / 60_000).sort((a, b) => a - b);
+      const er = { visits: arrivals.length, medianDoorToDoctorMinutes: waits.length ? Math.round(waits[waits.length >> 1]!) : null, leftUnseen: arrivals.filter((x) => x.status === "LWBS").length };
+      const sc = (await tx.feedback.findMany({ where: { answeredAt: { gte: new Date(Date.now() - 90 * DAY) } }, select: { score: true } })).map((x) => x.score!);
+      const feedback = { responses90d: sc.length, nps: sc.length >= 10 ? Math.round(((sc.filter((x) => x >= 9).length - sc.filter((x) => x <= 6).length) / sc.length) * 100) : null };
       const todayDate = new Date(`${today}T00:00:00Z`);
       const rostered = await tx.shift.findMany({ where: { branchId: { in: ids }, date: todayDate }, select: { identityId: true, startTime: true } });
       const punched = new Set((await tx.attendance.findMany({ where: { branchId: { in: ids }, date: todayDate }, select: { identityId: true } })).map((x) => x.identityId));
-      const absent = rostered.filter((x) => !punched.has(x.identityId) && Date.now() > new Date(`${today}T${x.startTime}:00+05:30`).getTime() + 15 * 60_000).length;
-      const workforce = { rosteredToday: rostered.length, absentToday: absent };
-      return { insurance, ot, er, feedback, workforce, now, prev, bySource, doctors, branches, trend, variance, aging: aging[0], bedCount, occupiedNow, bedDays: bedDays?.days ?? 0, los, admitted, discharged, outcomes, overdue, stock };
+      const workforce = { rosteredToday: rostered.length, absentToday: rostered.filter((x) => !punched.has(x.identityId) && Date.now() > new Date(`${today}T${x.startTime}:00+05:30`).getTime() + 15 * 60_000).length };
+      const target = (await getMoneySettings(tx, staff(req).tid)).collectionTargetPercent;
+      return { ...f, done, target, branches, trend, closings, outcomes, overdue, insurance, ot, er, feedback, workforce };
     });
 
-    const names = new Map((await db.identity.findMany({ where: { id: { in: r.doctors.map((d) => d.doctor_id) } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-    const days30 = Array.from({ length: 30 }, (_, i) => addDays(today, i - 29));
-    const occ30 = r.bedCount ? Math.min(100, Math.round((r.bedDays / (r.bedCount * 30)) * 1000) / 10) : null;
-    const eff = r.now.billed ? Math.round((r.now.collected / r.now.billed) * 1000) / 10 : null;
-    const leak = r.now.billed + r.now.discount ? Math.round((r.now.discount / (r.now.billed + r.now.discount)) * 1000) / 10 : 0;
-    const off = r.variance.filter((v) => v.countedCashPaise !== v.expectedCashPaise);
-    const aging = r.aging ?? { d7: 0n, d30: 0n, over: 0n };
-
-    const insights: Insight[] = [];
-    const revΔ = pct(r.now.billed, r.prev.billed);
-    if (revΔ !== null) insights.push(revΔ <= -10 ? { level: "act", title: `Billing is ${Math.abs(revΔ)}% below the same point last month`, detail: "Check which department or branch has slowed, below." } : revΔ >= 10 ? { level: "good", title: `Billing is up ${revΔ}% on the same point last month`, detail: "Keep an eye on whether collections are keeping pace." } : { level: "good", title: "Billing is steady against last month", detail: `${revΔ >= 0 ? "+" : ""}${revΔ}% over the same days.` });
-    if (eff !== null && eff < 80) insights.push({ level: "act", title: `Only ${eff}% of what was billed has been collected`, detail: "Follow up open bills, and look at which departments are billed but unpaid." });
-    if (r.bedCount && r.occupiedNow / r.bedCount >= 0.9) insights.push({ level: "act", title: `Beds are ${Math.round((r.occupiedNow / r.bedCount) * 100)}% full`, detail: "Little room for emergencies. Plan discharges and consider opening more beds." });
-    else if (occ30 !== null && occ30 < 40) insights.push({ level: "watch", title: `Average bed occupancy is only ${occ30}% over 30 days`, detail: "Capacity is under-used. Look at referral sources and ward pricing." });
-    if (r.overdue) insights.push({ level: "watch", title: `${r.overdue} admitted patient${r.overdue > 1 ? "s are" : " is"} past the expected discharge date`, detail: "Each extra day ties up a bed. Review them on the ward round." });
-    if (off.length) insights.push({ level: "act", title: `Cash did not tally on ${off.length} closing${off.length > 1 ? "s" : ""} this month`, detail: `Largest gap: Rs ${(Math.max(...off.map((v) => Math.abs(v.countedCashPaise - v.expectedCashPaise))) / 100).toLocaleString("en-IN")}.` });
-    if (leak > 8) insights.push({ level: "watch", title: `Discounts are ${leak}% of gross billing`, detail: "Above 8% usually means discounts are being given without a rule. Add an access policy to cap them." });
-    if (r.now.voids > 3) insights.push({ level: "watch", title: `${r.now.voids} bills were voided this month`, detail: "Review who voided them in the audit trail." });
-    const nsr = r.now.visits ? Math.round((r.now.noShow / r.now.visits) * 1000) / 10 : 0;
-    if (nsr > 15) insights.push({ level: "watch", title: `${nsr}% of booked visits are no-shows`, detail: "Turn on reminders and consider confirming bookings the day before." });
-    if (num(aging.over) > 0) insights.push({ level: "watch", title: `Rs ${(num(aging.over) / 100).toLocaleString("en-IN")} has been unpaid for over 30 days`, detail: "Older dues are the hardest to recover. Assign follow-ups." });
-    if (num(r.stock?.value) > 0) insights.push({ level: "watch", title: `Expired stock worth Rs ${(num(r.stock?.value) / 100).toLocaleString("en-IN")} is still on the shelf`, detail: "Return it to suppliers or write it off." });
-    if (r.insurance.overduePaise > 0) insights.push({ level: "act", title: `Insurers are ${rupeesText(r.insurance.overduePaise)} overdue`, detail: "Approved claims past the payer's credit period. Chase them from the Insurance page." });
-    if (r.er.waitingNow > 0 && r.er.medianDoorToDoctorMinutes !== null && r.er.medianDoorToDoctorMinutes > 30) insights.push({ level: "watch", title: `Emergency door-to-doctor time is ${r.er.medianDoorToDoctorMinutes} minutes`, detail: "The median over 30 days is above 30 minutes. Review staffing at peak hours." });
-    if (r.er.lwbsPct > 5) insights.push({ level: "watch", title: `${r.er.lwbsPct}% of emergency patients leave without being seen`, detail: "Long waits are costing you patients and goodwill." });
-    if (r.ot.utilisationPct !== null && r.ot.theatres > 0 && r.ot.utilisationPct < 35) insights.push({ level: "watch", title: `Theatres are used ${r.ot.utilisationPct}% of the time`, detail: "Idle theatre time is the costliest idle capacity you have." });
-    if (r.feedback.nps !== null && r.feedback.responses90d >= 10 && r.feedback.nps < 30) insights.push({ level: "act", title: `Patient satisfaction (NPS) is ${r.feedback.nps}`, detail: "Read the low-score comments on the Feedback page." });
-    if (r.workforce.absentToday > 0) insights.push({ level: "watch", title: `${r.workforce.absentToday} rostered staff have not signed in today`, detail: "Check the attendance board." });
-    const order = { act: 0, watch: 1, good: 2 } as const;
-    insights.sort((a, b) => order[a.level] - order[b.level]);
+    const who = await names(r.doctors.map((d) => d.doctorId));
+    const off = r.closings.filter((c) => c.countedCashPaise !== c.expectedCashPaise);
+    const insights: Insight[] = [], say = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+    if (off.length) insights.push({ level: "act", title: `The cash did not tally on ${say(off.length, "closing", "closings")} in ${nameOfMonth(m.month)}`, detail: `The largest gap is ${rs(Math.max(...off.map((c) => Math.abs(c.countedCashPaise - c.expectedCashPaise))))}. Each closing shows who counted.`, href: "/billing?tab=day" });
+    if (r.target !== null && r.done.settled !== null && r.done.settled < r.target) insights.push({ level: "act", title: `${r.done.settled}% of what was billed in ${nameOfMonth(r.done.month)} is paid`, detail: `Your target is ${r.target}%. The open bills are listed oldest first.`, href: "/billing" });
+    if (r.insurance.overduePaise > 0) insights.push({ level: "act", title: `Insurers are late with ${rs(r.insurance.overduePaise)}`, detail: `${say(r.insurance.overdueClaims, "approved claim is", "approved claims are")} past the credit days agreed with the insurer.`, href: "/insurance" });
+    if (r.stock.expiredBatches) insights.push({ level: "watch", title: `${say(r.stock.expiredBatches, "expired batch is", "expired batches are")} still on the pharmacy shelf`, detail: `They cost ${rs(r.stock.expiredPaise)}. Write them off so that the stock is right.`, href: "/pharmacy/inventory?view=expiry" });
+    if (r.dues.overMonth.paise > 0) insights.push({ level: "watch", title: `Patients owe ${rs(r.dues.overMonth.paise)} on bills over 30 days old`, detail: `${say(r.dues.overMonth.bills, "bill", "bills")}. The longer a bill is open, the harder it is to collect.`, href: "/billing" });
+    if (r.beds.beds && r.beds.occupied / r.beds.beds >= 0.9) insights.push({ level: "watch", title: `${say(r.beds.beds - r.beds.occupied, "bed is", "beds are")} free out of ${r.beds.beds}`, detail: "Plan today's discharges before the next admissions.", href: "/ipd" });
+    if (r.overdue) insights.push({ level: "watch", title: `${say(r.overdue, "patient is", "patients are")} past the expected discharge date`, detail: "Ask the ward for a new date or a discharge.", href: "/ipd" });
+    if (r.workforce.absentToday > 0) insights.push({ level: "watch", title: `${say(r.workforce.absentToday, "person on today's roster has", "people on today's roster have")} not signed in`, detail: "They may be here and have forgotten.", href: "/staff?tab=duty" });
 
     return {
-      asOf: today, monthStart, daysIn: dom,
+      asOf: today, month: m.month, from: m.from, to: m.to, running: m.running, comparedWith: { from: m.prevFrom, to: m.prevTo },
       kpis: {
-        billedPaise: r.now.billed, billedPrevPaise: r.prev.billed, billedChangePct: revΔ, collectedPaise: r.now.collected, collectedChangePct: pct(r.now.collected, r.prev.collected), collectionEfficiencyPct: eff,
-        visits: r.now.visits, visitsChangePct: pct(r.now.visits, r.prev.visits), newPatients: r.now.patients, newPatientsChangePct: pct(r.now.patients, r.prev.patients), refundedPaise: r.now.refunded, discountPct: leak, noShowPct: nsr,
+        billedPaise: r.now.billedPaise, bills: r.now.bills, billedPrevPaise: r.prev.billedPaise, billedChangePct: change(r.now.billedPaise, r.prev.billedPaise, r.prev.bills),
+        collectedPaise: r.now.receivedPaise, collectedPrevPaise: r.prev.receivedPaise, collectedChangePct: change(r.now.receivedPaise, r.prev.receivedPaise, r.prev.receipts), refundedPaise: r.now.refundedPaise, settledPercent: r.now.settledPercent, collectionTargetPercent: r.target,
+        visits: r.visits.booked, completedVisits: r.visits.completed, visitsChangePct: change(r.visits.booked, r.prevVisits.booked, r.prevVisits.booked), noShows: r.visits.noShows, noShowPercent: r.visits.noShowPercent,
+        newPatients: r.visits.newPatients, newPatientsChangePct: change(r.visits.newPatients, r.prevVisits.newPatients, r.prevVisits.newPatients),
       },
-      inpatient: { beds: r.bedCount, occupied: r.occupiedNow, occupancyNowPct: r.bedCount ? Math.round((r.occupiedNow / r.bedCount) * 1000) / 10 : null, occupancy30dPct: occ30, avgLengthOfStayDays: r.los?.alos ?? null, discharges30d: num(r.los?.n), admissionsMtd: r.admitted, dischargesMtd: r.discharged, pastExpectedDischarge: r.overdue, outcomes: Object.fromEntries(r.outcomes.map((o) => [o.dischargeType ?? "OTHER", o._count._all])) },
-      revenueBySource: r.bySource.map((s) => ({ source: s.source, paise: num(s.v) })),
-      doctors: r.doctors.map((d) => ({ id: d.doctor_id, name: names.get(d.doctor_id) ?? "Doctor", billedPaise: num(d.v), visits: num(d.visits) })),
+      dues: r.dues, stock: r.stock,
+      inpatient: { ...r.beds, pastExpectedDischarge: r.overdue, outcomes: Object.fromEntries(r.outcomes.map((o) => [o.dischargeType ?? "OTHER", o._count._all])) },
+      revenueBySource: r.sources, doctors: r.doctors.map((d) => ({ ...d, name: d.doctorId ? who.get(d.doctorId) ?? "Doctor" : null })),
       branches: r.branches.map((b) => ({ code: b.code, name: b.name, billedPaise: num(b.v), bills: num(b.bills) })),
-      trend: days30.map((d) => ({ day: d, paise: num(r.trend.find((t) => t.day === d)?.v) })),
-      control: { cashMismatches: off.slice(0, 6).map((v) => ({ date: v.date, branch: v.branch.code, variancePaise: v.countedCashPaise - v.expectedCashPaise })), voidedBills: r.now.voids, aging: { under7Paise: num(aging.d7), under30Paise: num(aging.d30), over30Paise: num(aging.over) } },
+      trend: r.trend.map((t) => ({ day: t.day, billedPaise: num(t.billed), receivedPaise: num(t.received) })),
+      control: { discountPaise: r.now.discountPaise, discountedBills: r.now.discounted, discountPercent: pct(r.now.discountPaise, r.now.billedPaise + r.now.discountPaise), voidedBills: r.now.voided, creditedPaise: r.now.creditedPaise, creditNotes: r.now.creditNotes, closings: r.closings.length, cashMismatches: off.map((c) => ({ date: c.date, branch: c.branch.code, variancePaise: c.countedCashPaise - c.expectedCashPaise })) },
       insurance: r.insurance, ot: r.ot, er: r.er, feedback: r.feedback, workforce: r.workforce,
-      insights,
+      insights: insights.sort((a, b) => (a.level === b.level ? 0 : a.level === "act" ? -1 : 1)),
     };
+  });
+
+  // The same month on paper, for the partners' meeting or the accountant.
+  app.get("/analytics/monthly.pdf", { config: { care: "commercial" }, preHandler: guard }, async (req, reply) => {
+    const m = months(monthInput.parse(req.query).month), access = req.access!, tenantId = staff(req).tid;
+    const { figures, head } = await withTenant(db, tenantId, async (tx) => ({ figures: await monthFigures(tx, access.branchIds, m), head: await headOf(tx, tenantId, access.branchId) }));
+    const who = await names(figures.doctors.map((d) => d.doctorId));
+    const pdf = await monthlyPdf(figures, m, { head, title: nameOfMonth(m.month), branches: access.branchIds.length > 1 ? `All ${access.branchIds.length} branches` : access.allowed.find((b) => b.id === access.branchIds[0])?.name ?? "", doctor: (id) => (id ? who.get(id) ?? "Doctor" : "No doctor on the bill") });
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="summary-${m.month}.pdf"`).send(pdf);
   });
 }

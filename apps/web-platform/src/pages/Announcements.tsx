@@ -1,51 +1,64 @@
+import { Button, ConfirmModal, Empty, Field, fieldError, inputCls, Load, Modal, PageHeader, Pill, Problem, restOf, RowMenu, SearchBox, Select, Table, toast } from '@hms/ui-web'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import { Button, Field, inputCls, Select } from '@hms/ui-web'
+import { Plus } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
 import { api } from '../lib/api'
+import { fmtWhen, many } from '../lib/format'
 
 interface Ann { id: string; title: string; body: string; severity: 'INFO' | 'WARNING' | 'CRITICAL'; allTenants: boolean; tenantIds: string[]; startsAt: string; endsAt: string | null }
-const TONE = { INFO: 'bg-sky-100 text-sky-700', WARNING: 'bg-amber-100 text-amber-700', CRITICAL: 'bg-red-100 text-red-600' } as const
+const TONE = { INFO: ['Information', 'bg-sky-100 text-sky-800', 'bg-sky-50 text-sky-900 ring-sky-200'], WARNING: ['Warning', 'bg-amber-100 text-amber-800', 'bg-amber-50 text-amber-900 ring-amber-200'], CRITICAL: ['Urgent', 'bg-red-100 text-red-700', 'bg-red-50 text-red-800 ring-red-200'] } as const
+const useHospitals = () => useQuery({ queryKey: ['hospitals', '', ''], queryFn: () => api<{ id: string; name: string; status: string }[]>('/platform/tenants') })
+
+function NewOne({ onClose }: { onClose: () => void }) {
+  const qc = useQueryClient(), hospitals = useHospitals()
+  const [f, setF] = useState({ title: '', body: '', severity: 'INFO' as Ann['severity'], all: true, ids: [] as string[], endsAt: '' }), [find, setFind] = useState('')
+  const add = useMutation({
+    mutationFn: () => api('/platform/announcements', { method: 'POST', body: JSON.stringify({ title: f.title, body: f.body, severity: f.severity, allTenants: f.all, tenantIds: f.all ? [] : f.ids, endsAt: f.endsAt ? new Date(f.endsAt).toISOString() : null }) }),
+    onSuccess: () => { toast('Announcement published'); void qc.invalidateQueries({ queryKey: ['announcements'] }); onClose() },
+  })
+  const ready = f.title.trim().length >= 3 && f.body.trim().length >= 3 && (f.all || f.ids.length > 0), e = (k: string) => fieldError(add.error, k)
+  const list = (hospitals.data ?? []).filter((h) => h.status !== 'CLOSED' && h.name.toLowerCase().includes(find.trim().toLowerCase()))
+  return (
+    <Modal title="New announcement" size="lg" onClose={onClose} dirty={!!(f.title || f.body)}>
+      <form className="space-y-4 text-sm" onSubmit={(ev: FormEvent) => { ev.preventDefault(); if (ready && !add.isPending) add.mutate() }}>
+        <Field label="Title" required error={e('title')}><input className={inputCls} required minLength={3} maxLength={100} value={f.title} onChange={(x) => setF({ ...f, title: x.target.value })} placeholder="Planned maintenance on Sunday night" autoFocus /></Field>
+        <Field label="Message" required error={e('body')}><textarea className={inputCls} rows={3} required minLength={3} maxLength={600} value={f.body} onChange={(x) => setF({ ...f, body: x.target.value })} /></Field>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="How important"><Select value={f.severity} onChange={(severity) => setF({ ...f, severity })} ariaLabel="How important" options={(Object.keys(TONE) as Ann['severity'][]).map((k) => ({ value: k, label: TONE[k][0] }))} /></Field>
+          <Field label="Show it until" hint="Empty means until you remove it" error={e('endsAt')}><input type="datetime-local" className={inputCls} value={f.endsAt} onChange={(x) => setF({ ...f, endsAt: x.target.value })} /></Field>
+        </div>
+        <Field label="Who sees it" group><div className="flex flex-wrap gap-x-6 gap-y-2 font-normal"><label className="flex items-center gap-2"><input type="radio" checked={f.all} onChange={() => setF({ ...f, all: true })} /> Every hospital</label><label className="flex items-center gap-2"><input type="radio" checked={!f.all} onChange={() => setF({ ...f, all: false })} /> Only some{!f.all && f.ids.length > 0 && ` (${f.ids.length} chosen)`}</label></div></Field>
+        {!f.all && <div className="space-y-2"><SearchBox value={find} onChange={setFind} placeholder="Name of the hospital" label="Find a hospital" /><ul className="max-h-48 overflow-y-auto rounded-xl p-2 ring-1 ring-line">{list.map((h) => <li key={h.id}><label className="flex min-h-9 items-center gap-2.5 rounded-lg px-2 hover:bg-surface"><input type="checkbox" checked={f.ids.includes(h.id)} onChange={(x) => setF({ ...f, ids: x.target.checked ? [...f.ids, h.id] : f.ids.filter((y) => y !== h.id) })} /> {h.name}</label></li>)}{list.length === 0 && <li className="px-2 py-3 text-muted">No hospital matches.</li>}</ul></div>}
+        {(f.title || f.body) && <div><p className="mb-1.5 text-xs text-muted">How staff will see it, at the top of every page</p><div className={`rounded-xl px-4 py-3 ring-1 ${TONE[f.severity][2]}`}><b>{f.title || 'Title'}</b> {f.body}</div></div>}
+        <Problem error={restOf(add.error, 'title', 'body', 'endsAt')} />
+        <Button type="submit" className="w-full" disabled={!ready || add.isPending}>{add.isPending ? 'Publishing…' : f.all ? 'Publish to every hospital' : `Publish to ${many(f.ids.length, 'hospital')}`}</Button>
+      </form>
+    </Modal>
+  )
+}
 
 export default function Announcements() {
-  const qc = useQueryClient()
-  const { data = [] } = useQuery({ queryKey: ['announcements'], queryFn: () => api<Ann[]>('/platform/announcements') })
-  const { data: hospitals = [] } = useQuery({ queryKey: ['hospitals', '', ''], queryFn: () => api<{ id: string; name: string }[]>('/platform/tenants') })
-  const [f, setF] = useState({ title: '', body: '', severity: 'INFO' as Ann['severity'], all: true, ids: [] as string[], endsAt: '' })
-  const create = useMutation({
-    mutationFn: () => api('/platform/announcements', { method: 'POST', body: JSON.stringify({ title: f.title, body: f.body, severity: f.severity, allTenants: f.all, tenantIds: f.all ? [] : f.ids, endsAt: f.endsAt ? new Date(f.endsAt).toISOString() : null }) }),
-    onSuccess: () => { setF({ ...f, title: '', body: '', endsAt: '' }); qc.invalidateQueries({ queryKey: ['announcements'] }) },
-  })
-  const del = useMutation({ mutationFn: (id: string) => api(`/platform/announcements/${id}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['announcements'] }) })
+  const qc = useQueryClient(), hospitals = useHospitals()
+  const q = useQuery({ queryKey: ['announcements'], queryFn: () => api<Ann[]>('/platform/announcements') })
+  const [adding, setAdding] = useState(false), [removing, setRemoving] = useState<Ann | null>(null)
+  const over = (a: Ann) => !!a.endsAt && new Date(a.endsAt) < new Date()
+  const to = (a: Ann) => (a.allTenants ? 'Every hospital' : a.tenantIds.length <= 2 ? a.tenantIds.map((id) => hospitals.data?.find((h) => h.id === id)?.name ?? 'One hospital').join(', ') : many(a.tenantIds.length, 'hospital'))
   return (
-    <div className="grid gap-8 lg:grid-cols-[2fr_3fr]">
-      <div className="space-y-4 text-sm">
-        <h1 className="text-3xl font-semibold tracking-tight">Announcements</h1>
-        <p className="text-muted">A banner shown to hospital staff at the top of their dashboard.</p>
-        <Field label="Title"><input className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
-        <Field label="Message"><textarea className={inputCls} rows={3} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Importance"><Select value={f.severity} onChange={(severity) => setF({ ...f, severity })} options={[{ value: 'INFO', label: 'Information' }, { value: 'WARNING', label: 'Warning' }, { value: 'CRITICAL', label: 'Critical' }]} /></Field>
-          <Field label="Hide after (optional)"><input type="datetime-local" className={inputCls} value={f.endsAt} onChange={(e) => setF({ ...f, endsAt: e.target.value })} /></Field>
-        </div>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={f.all} onChange={(e) => setF({ ...f, all: e.target.checked })} /> Show to every hospital</label>
-        {!f.all && <ul className="max-h-44 space-y-1 overflow-y-auto rounded-xl p-3 ring-1 ring-line">{hospitals.map((h) => <li key={h.id}><label className="flex items-center gap-2"><input type="checkbox" checked={f.ids.includes(h.id)} onChange={(e) => setF({ ...f, ids: e.target.checked ? [...f.ids, h.id] : f.ids.filter((x) => x !== h.id) })} /> {h.name}</label></li>)}</ul>}
-        {create.error && <p className="text-red-600">{(create.error as Error).message}</p>}
-        <Button disabled={f.title.trim().length < 3 || f.body.trim().length < 3 || create.isPending} onClick={() => create.mutate()}>Publish</Button>
-      </div>
-      <div>
-        <h2 className="mb-3 text-lg font-semibold">Published</h2>
-        <ul className="space-y-3">
-          {data.map((a) => (
-            <li key={a.id} className="flex items-start gap-3 rounded-2xl p-4 ring-1 ring-line">
-              <div className="min-w-0 flex-1 text-sm"><p className="font-semibold"><span className={`mr-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${TONE[a.severity]}`}>{a.severity}</span>{a.title}</p><p className="mt-1 text-muted">{a.body}</p>
-                <p className="mt-2 text-xs text-muted">{a.allTenants ? 'All hospitals' : `${a.tenantIds.length} hospital(s)`} · from {new Date(a.startsAt).toLocaleDateString('en-IN')}{a.endsAt ? ` until ${new Date(a.endsAt).toLocaleDateString('en-IN')}` : ''}</p></div>
-              <button aria-label="Remove" onClick={() => confirm('Remove this announcement?') && del.mutate(a.id)} className="text-muted hover:text-red-600"><Trash2 size={16} /></button>
-            </li>
+    <div>
+      <PageHeader title="Announcements" sub="A line at the top of every page for the staff of the hospitals you choose."><Button onClick={() => setAdding(true)}><Plus size={16} /> New announcement</Button></PageHeader>
+      <Load q={q} what="The announcements">{(list) => list.length === 0 ? <Empty>Nothing has been announced yet.</Empty> : (
+        <Table label="Announcements" minWidth={680} head={['Announcement', 'Who sees it', 'Shown', { label: '', sr: 'Actions' }]}>
+          {list.map((a) => (
+            <tr key={a.id} className={over(a) ? 'text-muted' : ''}>
+              <td className="max-w-lg break-words"><span className="flex flex-wrap items-center gap-2"><b>{a.title}</b><Pill className={TONE[a.severity][1]}>{TONE[a.severity][0]}</Pill></span><span className="mt-1 block text-muted">{a.body}</span></td>
+              <td>{to(a)}</td><td className="whitespace-nowrap text-xs">from {fmtWhen(a.startsAt)}<span className="block">{a.endsAt ? `${over(a) ? 'ended' : 'until'} ${fmtWhen(a.endsAt)}` : 'until you remove it'}</span></td>
+              <td className="text-right"><RowMenu label={`Actions for ${a.title}`} items={[{ label: 'Remove', danger: true, onSelect: () => setRemoving(a) }]} /></td>
+            </tr>
           ))}
-          {data.length === 0 && <p className="text-sm text-muted">Nothing published.</p>}
-        </ul>
-      </div>
+        </Table>
+      )}</Load>
+      {adding && <NewOne onClose={() => setAdding(false)} />}
+      {removing && <ConfirmModal title="Remove this announcement?" action="Remove" danger onClose={() => setRemoving(null)} onConfirm={() => api(`/platform/announcements/${removing.id}`, { method: 'DELETE' }).then(() => { toast('Announcement removed'); void qc.invalidateQueries({ queryKey: ['announcements'] }) })}><p>“{removing.title}” disappears from the screens of the hospitals that see it.</p></ConfirmModal>}
     </div>
   )
 }

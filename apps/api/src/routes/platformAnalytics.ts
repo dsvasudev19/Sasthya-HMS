@@ -2,7 +2,8 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
 import { platformGuard } from "../guards";
-import { httpError } from "../util";
+import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
+import { httpError, inTurns } from "../util";
 
 const DAY = 86_400_000;
 const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
@@ -29,13 +30,13 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
         tx.patient.count(), tx.patient.count({ where: { createdAt: { gte: since } } }),
         tx.appointment.count({ where: { scheduledAt: { gte: since }, status: { not: "CANCELLED" } } }), tx.appointment.count({ where: { scheduledAt: { gte: since }, status: "COMPLETED" } }),
         tx.teleSession.count({ where: { createdAt: { gte: since } } }), tx.patientDocument.count({ where: { createdAt: { gte: since } } }),
-        tx.message.count({ where: { createdAt: { gte: since }, status: "SENT" } }), tx.labOrder.count({ where: { createdAt: { gte: since }, status: { not: "CANCELLED" } } }),
+        tx.message.count({ where: { createdAt: { gte: since }, status: { in: ["SENT", "DELIVERED"] } } }), tx.labOrder.count({ where: { createdAt: { gte: since }, status: { not: "CANCELLED" } } }),
         tx.task.count({ where: { status: "OPEN" } }), tx.branch.count(),
       ]);
       const [money] = await tx.$queryRaw<{ billed: bigint; pharmacy: bigint; bills: bigint }[]>`
         SELECT COALESCE(sum(total_paise), 0) AS billed, COALESCE(sum(total_paise) FILTER (WHERE source = 'PHARMACY'), 0) AS pharmacy, count(*) AS bills
         FROM hms.invoices WHERE status <> 'VOID' AND created_at >= ${since}`;
-      const [coll] = await tx.$queryRaw<{ v: bigint }[]>`SELECT COALESCE(sum(amount_paise), 0) AS v FROM hms.payments WHERE received_at >= ${since}`;
+      const [coll] = await tx.$queryRaw<{ v: bigint }[]>`SELECT (SELECT COALESCE(sum(amount_paise), 0) FROM hms.payments WHERE kind = 'RECEIVED' AND received_at >= ${since}) + (SELECT COALESCE(sum(amount_paise), 0) FROM hms.patient_advances WHERE created_at >= ${since}) AS v`;
       const visitsDay = await tx.$queryRaw<{ day: string; n: bigint }[]>`SELECT to_char((scheduled_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, count(*) AS n FROM hms.appointments WHERE scheduled_at >= ${since} AND status <> 'CANCELLED' GROUP BY 1`;
       const billedDay = await tx.$queryRaw<{ day: string; v: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS v FROM hms.invoices WHERE status <> 'VOID' AND created_at >= ${since} GROUP BY 1`;
       const patientsDay = await tx.$queryRaw<{ day: string; n: bigint }[]>`SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, count(*) AS n FROM hms.patients WHERE created_at >= ${since} GROUP BY 1`;
@@ -68,11 +69,12 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
 
   // ── every organisation side by side ──
   app.get("/platform/analytics", async (req) => {
-    const { days: n } = days.parse(req.query);
+    const { days: n } = days.parse(req.query), { before, limit } = z.object({ before: beforeParam, limit: z.coerce.number().int().min(1).max(200).default(200) }).parse(req.query);
     const since = new Date(Date.now() - n * DAY), weekAgo = new Date(Date.now() - 7 * DAY), dayAgo = new Date(Date.now() - DAY);
-    const tenants = await db.tenant.findMany({ orderBy: { createdAt: "desc" } });
+    // The table shows the newest 200 and older ones with `before`; the sign-ups and the kinds count every hospital.
+    const every = await db.tenant.findMany({ select: { createdAt: true, kind: true } }), tenants = await db.tenant.findMany({ where: olderThan(before), orderBy: NEWEST_FIRST, take: limit });
     const errs = await db.systemLog.groupBy({ by: ["tenantId"], where: { level: "ERROR", createdAt: { gte: dayAgo }, tenantId: { not: null } }, _count: { _all: true } });
-    const rows = await Promise.all(tenants.map(async (t) => {
+    const rows = await inTurns(tenants, async (t) => {
       const s = await withTenant(db, t.id, async (tx) => {
         const [patients, visits] = await Promise.all([tx.patient.count(), tx.appointment.count({ where: { scheduledAt: { gte: since }, status: { not: "CANCELLED" } } })]);
         const [m] = await tx.$queryRaw<{ billed: bigint }[]>`SELECT COALESCE(sum(total_paise), 0) AS billed FROM hms.invoices WHERE status <> 'VOID' AND created_at >= ${since}`;
@@ -81,8 +83,8 @@ export default async function platformAnalyticsRoutes(app: FastifyInstance, { db
       });
       const quiet = !s.last || s.last.getTime() < Date.now() - 14 * DAY;
       return { id: t.id, name: t.name, kind: t.kind, status: t.status, planCode: t.planCode, createdAt: t.createdAt, patients: s.patients, visits: s.visits, billedPaise: s.billed, activeStaff7d: s.active, lastActivityAt: s.last, errors24h: errs.find((e) => e.tenantId === t.id)?._count._all ?? 0, engagement: (t.status === "SUSPENDED" || t.status === "CLOSED" ? "INACTIVE" : quiet ? "DORMANT" : s.active >= 2 ? "ACTIVE" : "LOW") as "ACTIVE" | "LOW" | "DORMANT" | "INACTIVE" };
-    }));
-    const weeks = Array.from({ length: 12 }, (_, i) => { const end = Date.now() - (11 - i) * 7 * DAY; return { weekEnding: ist(new Date(end)), signups: tenants.filter((t) => t.createdAt.getTime() <= end && t.createdAt.getTime() > end - 7 * DAY).length }; });
-    return { days: n, rows, signupsByWeek: weeks, byKind: Object.fromEntries(["HOSPITAL", "CLINIC", "PHARMACY"].map((k) => [k, tenants.filter((t) => t.kind === k).length])), dormant: rows.filter((r) => r.engagement === "DORMANT").length };
+    });
+    const weeks = Array.from({ length: 12 }, (_, i) => { const end = Date.now() - (11 - i) * 7 * DAY; return { weekEnding: ist(new Date(end)), signups: every.filter((t) => t.createdAt.getTime() <= end && t.createdAt.getTime() > end - 7 * DAY).length }; });
+    return { days: n, total: every.length, rows, signupsByWeek: weeks, byKind: Object.fromEntries(["HOSPITAL", "CLINIC", "PHARMACY"].map((k) => [k, every.filter((t) => t.kind === k).length])), dormant: rows.filter((r) => r.engagement === "DORMANT").length };
   });
 }

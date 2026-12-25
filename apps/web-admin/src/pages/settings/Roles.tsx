@@ -1,16 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Empty, Load, numCls, Pill, Problem, RowMenu, Table, toast } from '@hms/ui-web'
 import clsx from 'clsx'
-import { Lock, Plus, Trash2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Pencil, Plus, Trash2 } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { useAsk } from '../../components/Ask'
 import { grants, useAuth } from '../../auth'
-import { Button, Field, inputCls } from '../../components/ui'
+import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { api } from '../../lib/api'
+import { fieldError, restOf } from '../../lib/unsaved'
 
 export interface RoleRow { id: string; key: string; name: string; description: string | null; isSystem: boolean; customized: boolean; permissions: string[]; members: number }
 interface PermDef { key: string; group: string; label: string }
 interface Catalog { permissions: PermDef[] }
 
-export const useRoles = () => useQuery({ queryKey: ['roles'], queryFn: () => api<RoleRow[]>('/roles') })
+export const useRoles = (enabled = true) => useQuery({ queryKey: ['roles'], queryFn: () => api<RoleRow[]>('/roles'), enabled })
 
 /** Tick-box matrix, one card per area. People can only hand out permissions they hold themselves. */
 function Matrix({ catalog, value, onChange, disabled }: { catalog: PermDef[]; value: string[]; onChange: (v: string[]) => void; disabled?: boolean }) {
@@ -22,15 +25,15 @@ function Matrix({ catalog, value, onChange, disabled }: { catalog: PermDef[]; va
     <div className="grid gap-3 sm:grid-cols-2">
       {groups.map(({ g, items }) => (
         <div key={g} className="rounded-2xl bg-surface p-4 ring-1 ring-line">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted">{g}</p>
+          <p className="mb-2 text-sm font-semibold">{g}</p>
           <ul className="space-y-1.5">
             {items.map((p) => {
               const mine = grants(me?.permissions ?? [], p.key)
               const on = all || value.includes(p.key)
               return (
                 <li key={p.key}>
-                  <button type="button" disabled={disabled || all || !mine} onClick={() => toggle(p.key)} className="flex w-full items-start gap-2.5 text-left text-sm disabled:cursor-not-allowed" title={mine ? '' : 'You do not have this permission yourself'}>
-                    <span className={clsx('mt-0.5 grid size-4 shrink-0 place-items-center rounded border text-[10px] font-bold', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white', !mine && 'opacity-40')}>{on ? '✓' : ''}</span>
+                  <button type="button" role="checkbox" aria-checked={on} disabled={disabled || all || !mine} onClick={() => toggle(p.key)} className="flex w-full items-start gap-2.5 text-left text-sm disabled:cursor-not-allowed" title={mine ? '' : 'You do not have this permission yourself'}>
+                    <span className={clsx('mt-0.5 grid size-4 shrink-0 place-items-center rounded border text-xs font-bold', on ? 'border-brand-800 bg-brand-800 text-white' : 'border-line bg-white', !mine && 'opacity-40')}>{on ? '✓' : ''}</span>
                     <span className={clsx(!mine && 'text-muted')}>{p.label}</span>
                   </button>
                 </li>
@@ -44,67 +47,68 @@ function Matrix({ catalog, value, onChange, disabled }: { catalog: PermDef[]; va
 }
 
 function Editor({ role, catalog, onClose }: { role: RoleRow | null; catalog: PermDef[]; onClose: () => void }) {
+  const { can } = useAuth()
   const qc = useQueryClient()
-  const [f, setF] = useState({ key: role?.key ?? '', name: role?.name ?? '', description: role?.description ?? '', permissions: role?.permissions ?? [] })
-  const owner = role?.key === 'OWNER'
+  const owner = role?.key === 'OWNER', viewing = !can('roles:manage') || owner
+  const [f, setF] = useState({ name: role?.name ?? '', description: role?.description ?? '', permissions: role?.permissions ?? [] })
+  const [find, setFind] = useState('')
+  const key = role?.key ?? f.name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^[^A-Z]+|_+$/g, '').slice(0, 30)
   const save = useMutation({
     mutationFn: () => role
       ? api(`/roles/${role.id}`, { method: 'PATCH', body: JSON.stringify({ name: f.name, description: f.description, permissions: f.permissions }) })
-      : api('/roles', { method: 'POST', body: JSON.stringify({ ...f, description: f.description || undefined }) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['roles'] }); onClose() },
+      : api('/roles', { method: 'POST', body: JSON.stringify({ ...f, key, description: f.description || undefined }) }),
+    onSuccess: () => { for (const k of ['roles', 'team']) void qc.invalidateQueries({ queryKey: [k] }); toast(role ? 'Role saved' : 'Role added'); onClose() },
   })
+  const q = find.trim().toLowerCase(), shown = q ? catalog.filter((p) => `${p.group} ${p.label}`.toLowerCase().includes(q)) : catalog
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4 backdrop-blur-sm" onMouseDown={onClose}>
-      <div className="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-card bg-white shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-line px-6 py-4"><h2 className="text-lg font-semibold">{role ? `Edit ${role.name}` : 'New role'}</h2><button onClick={onClose} className="px-2 text-2xl leading-none text-muted hover:text-ink" aria-label="Close">×</button></div>
-        <div className="space-y-4 overflow-y-auto px-6 py-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Name"><input className={inputCls} value={f.name} disabled={owner} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus={!role} /></Field>
-            <Field label="Key (cannot change later)"><input className={clsx(inputCls, 'font-mono uppercase')} value={f.key} disabled={!!role} placeholder="BILLING_CLERK" onChange={(e) => setF({ ...f, key: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} /></Field>
-            <Field label="Description"><input className={inputCls} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
-          </div>
-          {owner ? <p className="rounded-2xl bg-surface p-4 text-sm text-muted">The owner role always has every permission and cannot be changed.</p> : <Matrix catalog={catalog} value={f.permissions} onChange={(permissions) => setF({ ...f, permissions })} />}
-          {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
+    <Modal title={!role ? 'New role' : viewing ? role.name : `Change ${role.name}`} onClose={onClose} size="xl" dirty={viewing ? false : undefined}>
+      <form className="space-y-4" onSubmit={(e: FormEvent) => { e.preventDefault(); if (!viewing) save.mutate() }}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Name" error={fieldError(save.error, 'name', 'key')}><input className={inputCls} required minLength={2} maxLength={60} value={f.name} disabled={viewing} onChange={(e) => setF({ ...f, name: e.target.value })} autoFocus={!role} placeholder="Billing clerk" /></Field>
+          <Field label="What it is for" error={fieldError(save.error, 'description')}><input className={inputCls} maxLength={200} value={f.description} disabled={viewing} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Makes bills and takes payments" /></Field>
         </div>
-        <div className="flex justify-end gap-2 border-t border-line px-6 py-4">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          {!owner && <Button disabled={save.isPending || f.name.trim().length < 2 || (!role && f.key.length < 2)} onClick={() => save.mutate()}>{role ? 'Save changes' : 'Create role'}</Button>}
-        </div>
-      </div>
-    </div>
+        {owner ? <p className="rounded-2xl bg-surface p-4 text-sm text-muted">This role always has every permission, so a hospital can never lock itself out. It cannot be changed.</p> : (
+          <>
+            <div className="flex flex-wrap items-center gap-3" data-not-saved><input className={`${inputCls} !w-72`} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a permission" aria-label="Find a permission" /><span className="text-sm text-muted">{f.permissions.length} chosen</span></div>
+            <Matrix catalog={shown} value={f.permissions} disabled={viewing} onChange={(permissions) => setF({ ...f, permissions })} />
+            {!viewing && role && role.members > 0 && <p className="text-sm text-muted">{role.members} {role.members === 1 ? 'person has' : 'people have'} this role. The change reaches their screens within seconds.</p>}
+          </>
+        )}
+        <Problem error={restOf(save.error, 'name', 'key', 'description')} />
+        {!viewing && <div className="sticky -bottom-6 -mx-6 -mb-6 flex justify-end gap-2 border-t border-line bg-white px-6 py-4"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={save.isPending || f.name.trim().length < 2 || f.permissions.length === 0 || key.length < 2}>{save.isPending ? 'Saving…' : role ? 'Save role' : 'Add role'}</Button></div>}
+      </form>
+    </Modal>
   )
 }
 
+/** What each role may see and do, how many people have it, and the hospital's own roles. */
 export default function Roles() {
-  const qc = useQueryClient()
-  const { data: roles } = useRoles()
-  const { data: cat } = useQuery({ queryKey: ['permissions'], queryFn: () => api<Catalog>('/permissions') })
+  const { can } = useAuth()
+  const edits = can('roles:manage')
+  const ask = useAsk(), qc = useQueryClient()
+  const roles = useRoles()
+  const cat = useQuery({ queryKey: ['permissions'], queryFn: () => api<Catalog>('/permissions') })
   const [editing, setEditing] = useState<RoleRow | 'new' | null>(null)
-  const remove = useMutation({ mutationFn: (id: string) => api(`/roles/${id}`, { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['roles'] }) })
+  const remove = (r: RoleRow) => void ask({ title: `Delete the ${r.name} role?`, body: 'It can be deleted only when nobody has it.', yes: 'Delete the role', danger: true, run: () => api(`/roles/${r.id}`, { method: 'DELETE' }) }).then((v) => { if (v !== null) { void qc.invalidateQueries({ queryKey: ['roles'] }); toast('Role deleted') } })
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <p className="max-w-xl text-sm text-muted">Roles decide what each person can see and do. Start from the built-in roles or create your own, for example a billing clerk or a night nurse.</p>
-        <Button className="ml-auto" onClick={() => setEditing('new')}><Plus size={18} /> New role</Button>
+        <p className="mr-auto max-w-2xl text-sm text-muted">A role decides what a person can see and do. Use the built-in ones, or add your own, for example a billing clerk.{!edits && ' Only the organization admin can change them.'}</p>
+        {edits && <Button onClick={() => setEditing('new')}><Plus size={16} /> New role</Button>}
       </div>
-      {remove.error && <p className="mb-3 text-sm text-red-600">{(remove.error as Error).message}</p>}
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {roles?.map((r) => (
-          <div key={r.id} className="flex flex-col rounded-2xl p-5 ring-1 ring-line">
-            <div className="flex items-start justify-between gap-2">
-              <div><p className="font-semibold">{r.name}</p><p className="font-mono text-[11px] text-muted">{r.key}</p></div>
-              <span className="flex gap-1.5">{r.isSystem && <span className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold text-muted"><Lock size={10} />Built in</span>}{r.customized && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-700">Edited</span>}</span>
-            </div>
-            <p className="mt-2 flex-1 text-sm text-muted">{r.description}</p>
-            <p className="mt-3 text-xs text-muted">{r.permissions.includes('*') ? 'Every permission' : `${r.permissions.length} permissions`} · {r.members} {r.members === 1 ? 'person' : 'people'}</p>
-            <div className="mt-3 flex gap-2">
-              <Button variant="ghost" className="flex-1 !py-2" onClick={() => setEditing(r)}>{r.key === 'OWNER' ? 'View' : 'Edit'}</Button>
-              {!r.isSystem && <button className="rounded-full p-2 text-muted hover:bg-red-50 hover:text-red-600" aria-label="Delete role" onClick={() => { if (confirm(`Delete the ${r.name} role?`)) remove.mutate(r.id) }}><Trash2 size={16} /></button>}
-            </div>
-          </div>
-        ))}
-      </div>
-      {editing && cat && <Editor role={editing === 'new' ? null : editing} catalog={cat.permissions} onClose={() => setEditing(null)} />}
+      <Load q={roles} what="The roles">{(list) => (
+        <Table label="Roles" head={['Role', { label: 'Permissions', right: true }, { label: 'People', right: true }, { label: '', sr: 'Actions' }]} empty={list.length ? undefined : <Empty>No roles yet.</Empty>}>
+          {list.map((r) => (
+            <tr key={r.id}>
+              <td><button type="button" className="rounded font-semibold text-brand-700 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-brand-400" onClick={() => setEditing(r)}>{r.name}</button>{!r.isSystem ? <Pill className="ml-2 bg-sky-100 text-sky-800">Your own</Pill> : r.customized && <Pill className="ml-2 bg-amber-100 text-amber-800">Changed here</Pill>}{r.description && <span className="block text-xs text-muted">{r.description}</span>}</td>
+              <td className={numCls}>{r.permissions.includes('*') ? 'All' : r.permissions.length}</td><td className={numCls}>{r.members}</td>
+              <td className="w-12 text-right">{edits && r.key !== 'OWNER' && <RowMenu label={`Actions for ${r.name}`} items={[{ label: 'Change', icon: <Pencil size={16} />, onSelect: () => setEditing(r) }, !r.isSystem && { label: 'Delete', icon: <Trash2 size={16} />, danger: true, disabled: r.members > 0, hint: r.members > 0 ? 'Somebody still has it' : undefined, onSelect: () => remove(r) }]} />}</td>
+            </tr>
+          ))}
+        </Table>
+      )}</Load>
+      {editing && cat.data && <Editor role={editing === 'new' ? null : editing} catalog={cat.data.permissions} onClose={() => setEditing(null)} />}
+      {editing && !cat.data && <Problem error={cat.error} retry={() => void cat.refetch()} />}
     </div>
   )
 }

@@ -1,0 +1,57 @@
+# TLS and the way in. Caddy gets and renews the certificates by itself when the two names point to this server and ports 80 and 443 can be reached from
+# the internet. Inside a hospital without that, set TLS_MODE="tls internal" and install Caddy's own root certificate on the hospital's computers.
+{
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			idle 60s
+		}
+	}
+}
+(way_in) {
+	{$TLS_MODE}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	encode gzip
+	# No access log here: addresses can hold a patient's name or a signed link. The API writes its own, without them.
+	handle_path /api/* {
+		# Scan images are streamed and can be large (IMAGING_MAX_FILE_MB, 512 unless set); records from other hospitals come in pages of up to 48 MB.
+		@large path /radiology/orders/*/files /abdm/push/*
+		@rest not path /radiology/orders/*/files /abdm/push/*
+		request_body @large {
+			max_size 540MB
+		}
+		request_body @rest {
+			max_size 12MB
+		}
+		reverse_proxy {
+			dynamic a api 4000 {
+				refresh 5s
+			}
+			lb_policy least_conn
+			lb_try_duration 5s
+			health_uri /ready
+			health_interval 5s
+			health_timeout 4s
+			fail_duration 10s
+			transport http {
+				keepalive 60s
+			}
+		}
+	}
+}
+{$ADMIN_HOST} {
+	import way_in
+	handle {
+		reverse_proxy web-admin:8080
+	}
+}
+{$OPERATOR_HOST} {
+	import way_in
+	handle {
+		reverse_proxy web-platform:8080
+	}
+}

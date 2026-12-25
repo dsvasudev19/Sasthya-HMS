@@ -1,34 +1,29 @@
-import { HeartPulse } from 'lucide-react'
+import { AuthCard, Button, CodeInput, Field, ForgotForm, inputCls, PasswordInput, Problem, useAct } from '@hms/ui-web'
 import { useState, type FormEvent } from 'react'
-import { Navigate, useSearchParams } from 'react-router-dom'
-import { Button, Field, inputCls } from '@hms/ui-web'
+import { Navigate } from 'react-router-dom'
 import { useAuth } from '../auth'
+import { api } from '../lib/api'
 
 export default function Login() {
-  const [params] = useSearchParams()
-  const wasInactive = params.get('reason') === 'inactivity'
-  const { me, login } = useAuth()
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
+  const { me, login, completeMfa } = useAuth()
+  const act = useAct()
+  const [who, setWho] = useState(''), [password, setPassword] = useState(''), [challenge, setChallenge] = useState<string | null>(null), [code, setCode] = useState(''), [forgot, setForgot] = useState(false)
   if (me) return <Navigate to="/" replace />
-  const submit = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setError(''); try { await login(email, password) } catch (err) { setError((err as Error).message) } finally { setBusy(false) } }
+  const submit = (e: FormEvent) => { e.preventDefault(); void act.run(async () => { if (challenge) return completeMfa(challenge, code); const r = await login(who, password); if (r) { setPassword(''); setChallenge(r.challenge) } }) }
+  if (forgot) return <AuthCard title="Choose a new password" sub="We send a code to the number or email you sign in with."><ForgotForm api={api} onDone={null} /><Button type="button" variant="ghost" className="w-full" onClick={() => setForgot(false)}>Back to sign in</Button></AuthCard>
   return (
-    <div className="grid min-h-screen place-items-center bg-gradient-to-br from-[#0b1a33] via-[#10294f] to-[#0d4a4b] p-4">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-5 rounded-2xl bg-white p-8 shadow-2xl ring-1 ring-white/10">
-        <div className="flex items-center gap-2 text-2xl"><HeartPulse className="text-brand-800" size={28} strokeWidth={2.5} /><span className="font-bold tracking-tight text-ink">Swasthya</span></div>
-        {wasInactive && (
-          <div className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-amber-200">
-            <strong>Session expired due to inactivity.</strong> Signed out automatically to safeguard administrative access.
-          </div>
+    <AuthCard title={challenge ? 'Enter your code' : 'Platform sign in'} sub={challenge ? 'Open your authenticator app and type the 6-digit code, or use a recovery code.' : 'For Swasthya operators only.'}>
+      <form onSubmit={submit} className="space-y-5">
+        {challenge ? <Field label="Code"><CodeInput recovery autoFocus value={code} onChange={setCode} /></Field> : (
+          <>
+            <Field label="Email or mobile number"><input className={inputCls} autoComplete="username" value={who} onChange={(e) => setWho(e.target.value)} autoFocus required /></Field>
+            <Field label="Password"><PasswordInput autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
+          </>
         )}
-        <div><h1 className="text-xl font-semibold">Platform sign in</h1><p className="mt-1 text-sm text-muted">For Swasthya operators only.</p></div>
-        <Field label="Email address"><input className={inputCls} type="email" placeholder="admin@swasthya.io" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus required /></Field>
-        <Field label="Password"><input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <Button type="submit" className="w-full" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
+        <Problem error={act.error} />
+        <Button type="submit" className="w-full" disabled={act.busy || (!!challenge && code.length < 6)}>{act.busy ? 'Checking…' : challenge ? 'Verify' : 'Sign in'}</Button>
+        <Button type="button" variant="ghost" className="w-full" onClick={() => { act.clear(); if (challenge) { setChallenge(null); setCode('') } else setForgot(true) }}>{challenge ? 'Back' : 'Forgot password?'}</Button>
       </form>
-    </div>
+    </AuthCard>
   )
 }

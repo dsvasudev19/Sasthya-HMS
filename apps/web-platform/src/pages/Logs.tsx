@@ -1,93 +1,77 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import clsx from 'clsx'
-import { Pause, Play, Trash2, X } from 'lucide-react'
+import { Bars, Button, ConfirmModal, Empty, inputCls, Kpi, LoadError, Loading, Modal, numCls, PageHeader, Panel, Pill, Problem, RowMenu, SearchBox, Select, Table, toast, Toolbar } from '@hms/ui-web'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Pause, Play } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Button, inputCls, Select } from '@hms/ui-web'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
+import { fmtDate, fmtWhen } from '../lib/format'
+import { operatorWords } from '../lib/words'
 
-interface Log { id: string; createdAt: string; level: 'INFO' | 'WARN' | 'ERROR' | 'SECURITY'; source: string; message: string; route: string | null; method: string | null; status: number | null; durationMs: number | null; requestId: string | null; tenantId: string | null; tenantName: string | null; meta: unknown }
-interface Stats { hours: number; totals: Record<string, number>; series: { hour: string; level: string; n: number }[]; failingRoutes: { route: string; method: string; n: number; avgMs: number | null }[]; slowRoutes: { route: string; method: string; n: number; avgMs: number | null }[]; noisyHospitals: { tenantId: string; name: string | null; n: number }[] }
-const TONE = { INFO: 'bg-slate-100 text-slate-600', WARN: 'bg-amber-100 text-amber-700', ERROR: 'bg-red-100 text-red-600', SECURITY: 'bg-violet-100 text-violet-700' } as const
-const BAR = { INFO: 'bg-slate-300', WARN: 'bg-amber-400', ERROR: 'bg-red-500', SECURITY: 'bg-violet-500' } as const
-
-function Activity({ s }: { s: Stats }) {
-  const hours = [...new Set(s.series.map((x) => x.hour))]
-  const max = Math.max(1, ...hours.map((h) => s.series.filter((x) => x.hour === h).reduce((a, b) => a + b.n, 0)))
-  return (
-    <div className="flex h-24 items-end gap-0.5" role="img" aria-label="Log volume per hour">
-      {hours.map((h) => <div key={h} title={new Date(h).toLocaleString('en-IN')} className="flex flex-1 flex-col-reverse overflow-hidden rounded-t" style={{ height: `${(s.series.filter((x) => x.hour === h).reduce((a, b) => a + b.n, 0) / max) * 100}%` }}>
-        {(['INFO', 'WARN', 'ERROR', 'SECURITY'] as const).map((l) => { const n = s.series.find((x) => x.hour === h && x.level === l)?.n ?? 0; return n ? <div key={l} className={BAR[l]} style={{ flex: n }} /> : null })}</div>)}
-    </div>
-  )
-}
+type Level = 'INFO' | 'WARN' | 'ERROR' | 'SECURITY'
+interface Log { id: string; createdAt: string; level: Level; source: string; message: string; route: string | null; method: string | null; status: number | null; durationMs: number | null; requestId: string | null; tenantId: string | null; tenantName: string | null; meta: unknown }
+interface Stats { totals: Record<string, number>; series: { hour: string; level: string; n: number }[]; failingRoutes: { route: string; method: string; n: number }[]; noisyHospitals: { tenantId: string; name: string | null; n: number }[] }
+const LEVEL: Record<Level, [string, string]> = { ERROR: ['Error', 'bg-red-100 text-red-700'], SECURITY: ['Security', 'bg-violet-100 text-violet-800'], WARN: ['Warning', 'bg-amber-100 text-amber-800'], INFO: ['Note', 'bg-surface text-muted ring-1 ring-line'] }
+const KEYS = ['level', 'source', 'status', 'tenantId', 'q'] as const
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: 'Asia/Kolkata' })
 
 export default function Logs() {
-  const qc = useQueryClient()
-  const [f, setF] = useState({ level: '', source: '', q: '', status: '', tenantId: '' })
-  const [live, setLive] = useState(true)
-  const [sel, setSel] = useState<Log | null>(null)
-  const [older, setOlder] = useState<Log[]>([])
-  const [next, setNext] = useState<string | null>(null)
-  const params = () => new URLSearchParams({ limit: '80', ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)) })
-  const { data } = useQuery({ queryKey: ['logs', f], queryFn: () => api<{ rows: Log[]; next: string | null }>(`/platform/logs?${params()}`), refetchInterval: live ? 4000 : false })
-  const { data: stats } = useQuery({ queryKey: ['log-stats'], queryFn: () => api<Stats>('/platform/logs/stats?hours=24'), refetchInterval: 30000 })
-  useEffect(() => { setOlder([]); setNext(null) }, [f])
-  const rows = [...(data?.rows ?? []), ...older]
-  const more = next ?? (older.length === 0 ? data?.next ?? null : null)
-  const loadMore = async () => { const r = await api<{ rows: Log[]; next: string | null }>(`/platform/logs?${params()}&before=${encodeURIComponent(more!)}`); setOlder((o) => [...o, ...r.rows]); setNext(r.next) }
-  const set = (k: keyof typeof f) => (v: string) => setF((x) => ({ ...x, [k]: v }))
+  const qc = useQueryClient(), [params, setParams] = useSearchParams()
+  const f = Object.fromEntries(KEYS.map((k) => [k, params.get(k) ?? ''])) as Record<(typeof KEYS)[number], string>, filtered = KEYS.some((k) => f[k])
+  const set = (k: (typeof KEYS)[number], v: string) => setParams((o) => { const n = new URLSearchParams(o); if (v) n.set(k, v); else n.delete(k); return n }, { replace: true })
+  const [live, setLive] = useState(true), [sel, setSel] = useState<Log | null>(null), [older, setOlder] = useState<Log[]>([]), [next, setNext] = useState<string | null>(null), [purging, setPurging] = useState(false)
+  const query = new URLSearchParams({ limit: '80', ...Object.fromEntries(Object.entries(f).filter(([k, v]) => v && (k !== 'status' || v.length === 3))) }).toString()
+  // What is being read stays still: once older entries are on screen the list no longer refreshes by itself.
+  const list = useQuery({ queryKey: ['logs', query], queryFn: () => api<{ rows: Log[]; next: string | null }>(`/platform/logs?${query}`), refetchInterval: live && older.length === 0 ? 5000 : false, placeholderData: keepPreviousData })
+  const stats = useQuery({ queryKey: ['log-stats'], queryFn: () => api<Stats>('/platform/logs/stats?hours=24'), refetchInterval: 60_000 }).data
+  useEffect(() => { setOlder([]); setNext(null) }, [query])
+  const rows = [...(list.data?.rows ?? []), ...older], more = next ?? (older.length === 0 ? list.data?.next ?? null : null)
+  const load = useMutation({ mutationFn: () => api<{ rows: Log[]; next: string | null }>(`/platform/logs?${query}&before=${encodeURIComponent(more!)}`), onSuccess: (r) => { setOlder((o) => [...o, ...r.rows]); setNext(r.next) } })
+  const hours = Array.from({ length: 24 }, (_, i) => new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000 - (23 - i) * 3_600_000))
+  const errorsAt = (h: Date) => (stats?.series ?? []).filter((x) => x.level === 'ERROR' && Math.abs(new Date(x.hour).getTime() - h.getTime()) < 1_800_000).reduce((a, x) => a + x.n, 0)
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">System logs</h1>
-        <div className="ml-auto flex gap-2">
-          <Button variant="ghost" onClick={() => setLive(!live)}>{live ? <><Pause size={15} /> Live</> : <><Play size={15} /> Paused</>}</Button>
-          <Button variant="ghost" onClick={async () => { if (confirm('Delete logs older than the retention period?')) { await api('/platform/logs', { method: 'DELETE' }); qc.invalidateQueries({ queryKey: ['logs'] }) } }}><Trash2 size={15} /> Purge old</Button>
-        </div>
-      </div>
+      <PageHeader title="System logs" sub="What the service has recorded about its own work, newest first.">
+        <Button variant="ghost" aria-pressed={live} onClick={() => setLive(!live)}>{live ? <><Pause size={15} /> Stop refreshing</> : <><Play size={15} /> Refresh by itself</>}</Button>
+        <RowMenu label="More" items={[{ label: 'Delete old logs now', danger: true, onSelect: () => setPurging(true) }]} />
+      </PageHeader>
       {stats && (
-        <div className="mb-5 grid gap-4 lg:grid-cols-[1fr_2fr]">
-          <div className="grid grid-cols-2 gap-2">{(['INFO', 'WARN', 'ERROR', 'SECURITY'] as const).map((l) => <button key={l} onClick={() => set('level')(f.level === l ? '' : l)} className={clsx('rounded-xl p-3 text-left ring-1 ring-line', f.level === l && 'ring-2 ring-brand-600')}><p className="text-2xl font-bold">{stats.totals[l] ?? 0}</p><p className={clsx('mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold', TONE[l])}>{l} · 24h</p></button>)}</div>
-          <div className="rounded-xl p-4 ring-1 ring-line"><p className="mb-2 text-xs font-semibold text-muted">Last 24 hours</p><Activity s={stats} /></div>
-          {(stats.failingRoutes.length > 0 || stats.noisyHospitals.length > 0) && (
-            <div className="grid gap-4 text-xs sm:grid-cols-2 lg:col-span-2">
-              <div className="rounded-xl p-4 ring-1 ring-line"><p className="mb-2 font-semibold uppercase text-muted">Failing routes</p>{stats.failingRoutes.length === 0 ? <p className="text-muted">None</p> : stats.failingRoutes.map((r) => <button key={r.method + r.route} onClick={() => set('q')(r.route)} className="flex w-full justify-between py-0.5 text-left hover:underline"><span className="truncate font-mono">{r.method} {r.route}</span><b>{r.n}</b></button>)}</div>
-              <div className="rounded-xl p-4 ring-1 ring-line"><p className="mb-2 font-semibold uppercase text-muted">Hospitals with the most errors</p>{stats.noisyHospitals.length === 0 ? <p className="text-muted">None</p> : stats.noisyHospitals.map((h) => <button key={h.tenantId} onClick={() => set('tenantId')(h.tenantId)} className="flex w-full justify-between py-0.5 text-left hover:underline"><span className="truncate">{h.name ?? h.tenantId}</span><b>{h.n}</b></button>)}</div>
-            </div>
-          )}
+        <div className="mb-5 space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{(Object.keys(LEVEL) as Level[]).map((l) => <Kpi key={l} label={{ ERROR: 'Errors', SECURITY: 'Security events', WARN: 'Warnings', INFO: 'Notes' }[l]} value={(stats.totals[l] ?? 0).toLocaleString('en-IN')} sub="in 24 hours" onClick={() => set('level', f.level === l ? '' : l)} />)}</div>
+          {(stats.totals.ERROR ?? 0) > 0 && <div className="grid items-start gap-4 lg:grid-cols-3">
+            <Panel title="Errors by the hour"><Bars items={hours.map((h) => ({ label: h.toLocaleTimeString('en-IN', { hour: 'numeric', timeZone: 'Asia/Kolkata' }), value: errorsAt(h) }))} height={120} /></Panel>
+            <Panel title="Where they happen"><ul className="text-sm">{stats.failingRoutes.map((r) => <li key={r.method + r.route}><button type="button" onClick={() => set('q', r.route)} className="flex min-h-9 w-full items-center justify-between gap-3 text-left hover:underline"><span className="truncate font-mono text-xs">{r.method} {r.route}</span><b>{r.n}</b></button></li>)}</ul></Panel>
+            <Panel title="Hospitals with the most trouble">{stats.noisyHospitals.length === 0 ? <p className="text-sm text-muted">None.</p> : <ul className="text-sm">{stats.noisyHospitals.map((h) => <li key={h.tenantId}><button type="button" onClick={() => set('tenantId', h.tenantId)} className="flex min-h-9 w-full items-center justify-between gap-3 text-left hover:underline"><span className="truncate">{h.name ?? 'A hospital that was removed'}</span><b>{h.n}</b></button></li>)}</ul>}</Panel>
+          </div>}
         </div>
       )}
-      <div className="mb-3 flex flex-wrap gap-2">
-        <div className="w-36"><Select value={f.level} onChange={set('level')} options={[{ value: '', label: 'All levels' }, { value: 'INFO', label: 'Info' }, { value: 'WARN', label: 'Warning' }, { value: 'ERROR', label: 'Error' }, { value: 'SECURITY', label: 'Security' }]} /></div>
-        <input className={`${inputCls} !w-32`} placeholder="Source" value={f.source} onChange={(e) => set('source')(e.target.value)} />
-        <input className={`${inputCls} !w-28`} placeholder="Status" inputMode="numeric" value={f.status} onChange={(e) => set('status')(e.target.value.replace(/\D/g, ''))} />
-        <input className={`${inputCls} min-w-60 flex-1`} placeholder="Search message, route or request id" value={f.q} onChange={(e) => set('q')(e.target.value)} />
-        {(f.tenantId || f.level || f.q || f.source || f.status) && <Button variant="ghost" onClick={() => setF({ level: '', source: '', q: '', status: '', tenantId: '' })}><X size={14} /> Clear</Button>}
-      </div>
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-        <table className="w-full min-w-[860px] text-left text-xs">
-          <thead className="bg-surface font-semibold"><tr>{['Time', 'Level', 'Source', 'Message', 'Hospital', 'Status', 'ms'].map((h) => <th key={h} className="px-3 py-3">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">{rows.map((r) => (
-            <tr key={r.id} className="cursor-pointer hover:bg-surface/60" onClick={() => setSel(r)}>
-              <td className="whitespace-nowrap px-3 py-2 text-muted">{new Date(r.createdAt).toLocaleTimeString('en-IN')}</td>
-              <td className="px-3 py-2"><span className={clsx('rounded-full px-2 py-0.5 font-bold', TONE[r.level])}>{r.level}</span></td>
-              <td className="px-3 py-2 text-muted">{r.source}</td>
-              <td className="max-w-[26rem] truncate px-3 py-2">{r.method && <b className="mr-1 font-mono">{r.method}</b>}{r.message}</td>
-              <td className="px-3 py-2 text-muted">{r.tenantName ?? '-'}</td><td className="px-3 py-2">{r.status ?? ''}</td><td className="px-3 py-2 text-muted">{r.durationMs ?? ''}</td>
-            </tr>))}</tbody>
-        </table>
-        {rows.length === 0 && <p className="py-10 text-center text-sm text-muted">No log entries match.</p>}
-      </div>
-      {more && <Button variant="ghost" className="mt-3" onClick={loadMore}>Load older</Button>}
-      {sel && (
-        <aside role="dialog" aria-label="Log entry" className="fixed inset-y-0 right-0 z-50 w-full max-w-md overflow-y-auto bg-white p-6 shadow-2xl ring-1 ring-line">
-          <div className="mb-4 flex items-center justify-between"><span className={clsx('rounded-full px-2 py-0.5 text-xs font-bold', TONE[sel.level])}>{sel.level}</span><button aria-label="Close" onClick={() => setSel(null)}><X size={18} /></button></div>
-          <p className="mb-4 text-sm font-semibold">{sel.message}</p>
-          <dl className="space-y-2 text-xs">{([['Time', new Date(sel.createdAt).toLocaleString('en-IN')], ['Source', sel.source], ['Route', sel.route ? `${sel.method ?? ''} ${sel.route}` : null], ['Status', sel.status], ['Duration', sel.durationMs != null ? `${sel.durationMs} ms` : null], ['Hospital', sel.tenantName], ['Request id', sel.requestId]] as const).filter(([, v]) => v != null && v !== '').map(([k, v]) => <div key={k} className="flex justify-between gap-4"><dt className="text-muted">{k}</dt><dd className="select-all break-all text-right font-mono">{v}</dd></div>)}</dl>
-          {sel.meta != null && <pre className="mt-4 overflow-x-auto rounded-xl bg-surface p-3 text-[11px]">{JSON.stringify(sel.meta, null, 2)}</pre>}
-          {sel.requestId && <Button variant="ghost" className="mt-4" onClick={() => { set('q')(sel.requestId!); setSel(null) }}>Show everything in this request</Button>}
-        </aside>
+      <Toolbar>
+        <SearchBox value={f.q} onChange={(v) => set('q', v)} placeholder="Message, address or request number" label="Search the logs" className="w-80 max-sm:w-full" />
+        <div className="w-40"><Select value={f.level} onChange={(v) => set('level', v)} ariaLabel="Kind" options={[{ value: '', label: 'Every kind' }, ...(Object.keys(LEVEL) as Level[]).map((l) => ({ value: l, label: LEVEL[l][0] }))]} /></div>
+        <input className={`${inputCls} !w-32`} placeholder="Source" aria-label="Source" value={f.source} onChange={(e) => set('source', e.target.value)} />
+        <input className={`${inputCls} !w-28`} placeholder="Status" aria-label="Status number" inputMode="numeric" maxLength={3} value={f.status} onChange={(e) => set('status', e.target.value.replace(/\D/g, ''))} />
+        {f.tenantId && <Pill className="bg-brand-50 text-brand-800">Only {rows.find((r) => r.tenantId === f.tenantId)?.tenantName ?? stats?.noisyHospitals.find((h) => h.tenantId === f.tenantId)?.name ?? 'one hospital'}</Pill>}
+        {filtered && <Button variant="ghost" onClick={() => setParams({}, { replace: true })}>Clear</Button>}
+      </Toolbar>
+      {list.isLoading ? <Loading /> : list.error && !rows.length ? <LoadError what="The logs" error={list.error} retry={() => void list.refetch()} /> : rows.length === 0 ? <Empty>{filtered ? 'No entry matches.' : 'Nothing has been recorded yet.'}</Empty> : (
+        <Table label="System logs" minWidth={860} dense head={['When', 'Kind', 'What happened', 'Hospital', { label: 'Status', right: true }, { label: 'Took', right: true }]}>
+          {rows.map((r) => (
+            <tr key={r.id}><td className="whitespace-nowrap text-xs text-muted">{fmtDate(r.createdAt)}<span className="block">{clock(r.createdAt)}</span></td><td><Pill className={LEVEL[r.level][1]}>{LEVEL[r.level][0]}</Pill></td>
+              <td className="max-w-lg"><button type="button" onClick={() => setSel(r)} className="block w-full truncate text-left hover:underline">{r.method && <span className="mr-1.5 font-mono text-xs font-semibold">{r.method}</span>}{r.source === 'platform' ? operatorWords(r.message) : r.message}</button><span className="text-xs text-muted">{r.source}</span></td>
+              <td className="text-muted">{r.tenantName ?? '–'}</td><td className={numCls}>{r.status ?? ''}</td><td className={`${numCls} text-muted`}>{r.durationMs != null ? `${r.durationMs} ms` : ''}</td></tr>
+          ))}
+        </Table>
       )}
+      <Problem error={load.error} />
+      {more && <div className="mt-4 text-center"><Button variant="ghost" disabled={load.isPending} onClick={() => load.mutate()}>{load.isPending ? 'Loading…' : 'Show older entries'}</Button></div>}
+      {sel && (
+        <Modal title={LEVEL[sel.level][0]} size="lg" onClose={() => setSel(null)}>
+          <div className="space-y-4 text-sm"><p className="break-words font-semibold">{sel.message}</p>
+            <dl className="divide-y divide-line">{([['When', `${fmtWhen(sel.createdAt)} (${clock(sel.createdAt)})`], ['Source', sel.source], ['Address', sel.route ? `${sel.method ?? ''} ${sel.route}` : null], ['Status', sel.status], ['Took', sel.durationMs != null ? `${sel.durationMs} ms` : null], ['Hospital', sel.tenantName], ['Request number', sel.requestId]] as const).filter(([, v]) => v != null && v !== '').map(([k, v]) => <div key={k} className="flex justify-between gap-4 py-2"><dt className="text-muted">{k}</dt><dd className="select-all break-all text-right">{v}</dd></div>)}</dl>
+            {sel.meta != null && <pre className="max-h-72 overflow-auto rounded-xl bg-surface p-3 text-xs">{JSON.stringify(sel.meta, null, 2)}</pre>}
+            {sel.requestId && <Button variant="ghost" onClick={() => { setParams({ q: sel.requestId! }, { replace: true }); setSel(null) }}>Show everything in this request</Button>}</div>
+        </Modal>
+      )}
+      {purging && <ConfirmModal title="Delete old logs now?" action="Delete them" danger onClose={() => setPurging(false)} onConfirm={() => api<{ removed: number }>('/platform/logs', { method: 'DELETE' }).then((r) => { toast(`${r.removed.toLocaleString('en-IN')} old entries deleted`); for (const k of ['logs', 'log-stats']) void qc.invalidateQueries({ queryKey: [k] }) })}><p>Entries older than the time set on the System page are deleted for good. This also happens by itself every day. The audits are never touched.</p></ConfirmModal>}
     </div>
   )
 }

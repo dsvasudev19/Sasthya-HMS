@@ -2,7 +2,8 @@
   "name": "@hms/notifications",
   "version": "0.0.0",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "templates": "tsx src/print-templates.ts"
   },
   "type": "module",
   "private": true,
@@ -11,10 +12,13 @@
   },
   "dependencies": {
     "@hms/billing-core": "workspace:*",
-    "@hms/db": "workspace:*"
+    "@hms/db": "workspace:*",
+    "nodemailer": "^11.1.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "@types/nodemailer": "^8.0.2",
+    "tsx": "^4.23.15"
   }
 }

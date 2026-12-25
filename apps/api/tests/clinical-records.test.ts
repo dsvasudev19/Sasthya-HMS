@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, patientToken, staffToken, testStore, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, patientToken, staffToken, testStore, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -129,7 +129,7 @@ describe("clinical history and prescriptions", () => {
   });
 
   it("prints a digital prescription, signs it with a verifiable code, and freezes it", async () => {
-    const p = await newPatient("Rx Patient", patientPhone);
+    const p = await noKnownAllergies(T, await newPatient("Rx Patient", patientPhone));
     const a = await visit(p.id);
     await call(rec, "PATCH", `/appointments/${a}`, { status: "CHECKED_IN" });
     const saved = (await call(doc, "PUT", `/appointments/${a}/consultation`, { complaints: "Cough", diagnosis: "Bronchitis", advice: "Steam inhalation", items: [{ name: "Azithromycin", dose: "500 mg", frequency: "Once a day", durationDays: 3, quantity: 3 }] })).body;
@@ -257,6 +257,7 @@ describe("tele join links", () => {
     const { createHmac } = await import("node:crypto");
     const [h, b, sig] = new URL(doctor).searchParams.get("jwt")!.split(".");
     assert.equal(sig, createHmac("sha256", env.TELE_JWT_SECRET).update(`${h}.${b}`).digest("base64url"), "the signature verifies with the shared secret");
-    assert.ok(!teleJoinUrl({ room: "r", name: "x", moderator: false, env: {} }).includes("jwt="), "without a secret it falls back to a plain room link");
+    assert.ok(!teleJoinUrl({ room: "r", name: "x", moderator: false, env: { TELE_BASE_URL: "https://video.example.org" } }).includes("jwt="), "without a secret it is a plain room link");
+    assert.throws(() => teleJoinUrl({ room: "r", name: "x", moderator: false, env: {} }), /not set up/, "with no server named there is no room to send anyone to");
   });
 });

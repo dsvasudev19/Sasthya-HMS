@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ALL_PERMISSIONS, DEFAULT_ROLES, can, deniedBy, effectivePermissions, expandPermissions, type Policy } from "./index";
+import { ALL_PERMISSIONS, DEFAULT_ROLES, can, deniedBy, effectivePermissions, expandPermissions, passwordProblem, type Policy } from "./index";
 
 const policy = (over: Partial<Policy>): Policy => ({ id: "p", name: "p", enabled: true, permission: "*", appliesToRoles: [], conditions: [], message: "blocked", ...over });
 
@@ -75,5 +75,17 @@ describe("per-person overrides", () => {
   });
   it("expandPermissions turns wildcards into the concrete catalogue", () => {
     assert.equal(expandPermissions(["*"]).size, ALL_PERMISSIONS.length);
+  });
+});
+
+describe("passwords", () => {
+  it("asks for length and refuses common or personal ones, without rules about kinds of characters", () => {
+    assert.match(passwordProblem("short7")!, /at least 8/);
+    for (const p of ["Password123", "12345678", "Welcome@123", "hospital@123", "zzzzzzzzzz"]) assert.match(passwordProblem(p)!, /too common/, p);
+    assert.match(passwordProblem("9876501234", ["9876501234"])!, /your own/);
+    assert.match(passwordProblem("asha.rao2024", ["asha.rao@example.org"])!, /your own/);
+    assert.match(passwordProblem("AshaRao99", ["Asha Rao"])!, /your own/);
+    assert.equal(passwordProblem("three green buckets", ["Asha Rao", "asha@example.org"]), null, "a phrase without a digit is fine");
+    assert.equal(passwordProblem("NewSecret42"), null);
   });
 });

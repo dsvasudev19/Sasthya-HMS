@@ -24,7 +24,7 @@ export default function Announcements() {
         <div key={a.id} className={clsx('flex items-start gap-3 rounded-2xl border px-4 py-2.5 text-sm', TONE[a.severity])}>
           {a.severity === 'INFO' ? <Info size={17} className="mt-0.5 shrink-0" /> : <AlertTriangle size={17} className="mt-0.5 shrink-0" />}
           <span className="min-w-0 flex-1"><b>{a.title}.</b> {a.body}</span>
-          <button onClick={() => dismiss(a.id)} className="rounded-md p-0.5 opacity-60 hover:opacity-100" aria-label="Dismiss notice"><X size={15} /></button>
+          <button onClick={() => dismiss(a.id)} className="rounded-md p-1.5 outline-none hover:bg-black/5 focus-visible:ring-4 focus-visible:ring-brand-200" aria-label={`Close the notice: ${a.title}`}><X size={15} /></button>
         </div>
       ))}
     </div>

@@ -1,0 +1,23 @@
+{
+  "name": "@hms/ops",
+  "version": "0.0.0",
+  "description": "What the API and the worker share to run as a service: settings checks, logs without personal data, metrics, caches that agree across servers, and jobs any worker can take",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@hms/db": "workspace:*",
+    "pino": "^10.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

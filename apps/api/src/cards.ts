@@ -12,10 +12,13 @@ export function newCardNo(prefix: string): string {
   return `${prefix}-HC-${s}`;
 }
 
+const IST = 5.5 * 3600_000;
 export const addMonths = (d: Date, months: number) => {
-  const r = new Date(d);
-  r.setMonth(r.getMonth() + months);
-  return r;
+  // Counted on the Indian calendar. A plan that starts on the 31st ends on the last day of a shorter month, not in the month after.
+  const r = new Date(d.getTime() + IST), day = r.getUTCDate();
+  r.setUTCDate(1); r.setUTCMonth(r.getUTCMonth() + months);
+  r.setUTCDate(Math.min(day, new Date(Date.UTC(r.getUTCFullYear(), r.getUTCMonth() + 1, 0)).getUTCDate()));
+  return new Date(r.getTime() - IST);
 };
 
 export interface Coverage {
@@ -56,7 +59,11 @@ export const canCover = (c: Coverage | null, channel: Channel) => !!c?.subscript
 
 /** Applies card coverage to a visit when the patient checks in. Returns true when the fee was waived. */
 export async function applyCoverage(tx: TenantTx, appt: { id: string; tenantId: string; patientId: string; channel: Channel }): Promise<boolean> {
-  const cov = await coverageFor(tx, appt.tenantId, appt.patientId);
+  let cov = await coverageFor(tx, appt.tenantId, appt.patientId);
+  if (!cov || !canCover(cov, appt.channel)) return false;
+  // Two visits checked in at the same moment take turns, so that both cannot use the last covered one.
+  await tx.$queryRaw`SELECT id FROM hms.card_subscriptions WHERE id = ${cov.subscriptionId}::uuid FOR NO KEY UPDATE`;
+  cov = await coverageFor(tx, appt.tenantId, appt.patientId);
   if (!cov || !canCover(cov, appt.channel)) return false;
   await tx.benefitUsage.create({
     data: { tenantId: appt.tenantId, subscriptionId: cov.subscriptionId!, patientId: appt.patientId, appointmentId: appt.id, channel: appt.channel },

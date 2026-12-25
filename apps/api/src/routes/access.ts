@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { ALL_PERMISSIONS, PERMISSION_CATALOG, POLICY_ATTRIBUTES, can, deniedBy, expandPermissions, type Policy } from "@hms/auth";
+import { ALL_PERMISSIONS, DEFAULT_ROLES, PERMISSION_CATALOG, POLICY_ATTRIBUTES, can, deniedBy, expandPermissions, type Policy } from "@hms/auth";
 import { auditQuery, branchInput, branchPatch, overrideInput, policyInput, policySimulateInput, roleInput, rolePatch } from "@hms/contracts";
 import { effectivePlan, hasFeature } from "@hms/billing-core";
-import { withTenant, type PrismaClient } from "@hms/db";
+import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { clearAuthzCache, istParts, toPolicy } from "../authz";
-import { featuresOf, tenantInfo } from "../gates";
+import { featuresOf, tenantInfo, type Info } from "../gates";
 import { staff, staffGuard } from "../guards";
 import { httpError } from "../util";
 
@@ -19,14 +19,16 @@ const validPermission = (p: string) => p === "*" || ALL_PERMISSIONS.includes(p) 
 
 /** Roles, policies and branches: the pieces a hospital shapes its own access control from. */
 export default async function accessRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
-  app.get("/permissions", { preHandler: staffGuard("team:manage") }, async () => ({ permissions: PERMISSION_CATALOG, attributes: POLICY_ATTRIBUTES }));
+  // What belongs to a module this hospital does not have is left out: a tick box that does nothing only raises questions.
+  app.get("/permissions", { preHandler: staffGuard("team:manage") }, async (req) => { const on: string[] = featuresOf(await tenantInfo(db, staff(req).tid)); return { permissions: PERMISSION_CATALOG.filter((p) => !p.feature || on.includes(p.feature)), attributes: POLICY_ATTRIBUTES }; });
 
   // ── roles ──
   app.get("/roles", { preHandler: staffGuard("team:manage") }, async (req) => {
     const tenantId = staff(req).tid;
     const roles = await db.tenantRole.findMany({ where: { tenantId }, orderBy: [{ isSystem: "desc" }, { name: "asc" }] });
     const counts = await db.tenantMembership.groupBy({ by: ["role"], where: { tenantId }, _count: { _all: true } });
-    return roles.map((r) => ({ id: r.id, key: r.key, name: r.name, description: r.description, isSystem: r.isSystem, customized: r.customized, permissions: r.permissions, members: counts.find((c) => c.role === r.key)?._count._all ?? 0 }));
+    const on: string[] = featuresOf(await tenantInfo(db, tenantId)), hidden = new Set(DEFAULT_ROLES.filter((d) => d.feature && !on.includes(d.feature)).map((d) => d.key));
+    return roles.filter((r) => !r.isSystem || !hidden.has(r.key) || counts.some((c) => c.role === r.key)).map((r) => ({ id: r.id, key: r.key, name: r.name, description: r.description, isSystem: r.isSystem, customized: r.customized, permissions: r.permissions, members: counts.find((c) => c.role === r.key)?._count._all ?? 0 }));
   });
 
   /** Nobody can build or edit a role that grants more than they hold themselves. */
@@ -37,7 +39,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     }
   };
 
-  app.post("/roles", { preHandler: staffGuard("roles:manage") }, async (req, reply) => {
+  app.post("/roles", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req, reply) => {
     const input = roleInput.parse(req.body);
     const tenantId = staff(req).tid;
     assertCovers(req, input.permissions);
@@ -48,7 +50,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(r);
   });
 
-  app.patch("/roles/:id", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.patch("/roles/:id", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = rolePatch.parse(req.body);
     const tenantId = staff(req).tid;
@@ -62,7 +64,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return r;
   });
 
-  app.delete("/roles/:id", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.delete("/roles/:id", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     const role = await db.tenantRole.findFirst({ where: { id, tenantId } });
@@ -93,7 +95,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     }
   };
 
-  app.post("/policies", { preHandler: staffGuard("policies:manage") }, async (req, reply) => {
+  app.post("/policies", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req, reply) => {
     const input = policyInput.parse(req.body);
     checkPolicy(input);
     const tenantId = staff(req).tid;
@@ -103,7 +105,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(p);
   });
 
-  app.put("/policies/:id", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.put("/policies/:id", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = policyInput.parse(req.body);
     checkPolicy(input);
@@ -115,7 +117,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return p;
   });
 
-  app.delete("/policies/:id", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.delete("/policies/:id", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const tenantId = staff(req).tid;
     if (!(await db.tenantPolicy.findFirst({ where: { id, tenantId } }))) throw httpError(404, "Policy not found");
@@ -126,7 +128,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // "What would happen if...": runs the hospital's policies against a made-up action without doing anything.
-  app.post("/policies/simulate", { preHandler: staffGuard("policies:manage") }, async (req) => {
+  app.post("/policies/simulate", { config: { care: "normal" }, preHandler: staffGuard("policies:manage") }, async (req) => {
     const input = policySimulateInput.parse(req.body);
     const rows = await db.tenantPolicy.findMany({ where: { tenantId: staff(req).tid, enabled: true } });
     const policies: Policy[] = rows.map(toPolicy);
@@ -139,7 +141,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   const member = async (tenantId: string, identityId: string) => {
     const rows = await db.tenantMembership.findMany({ where: { tenantId, identityId }, include: { identity: true } });
     if (rows.length === 0) throw httpError(404, "Staff member not found");
-    return { identity: rows[0]!.identity, roles: rows.map((r) => r.role) };
+    return { identity: rows[0]!.identity, name: rows[0]!.displayName ?? rows[0]!.identity.fullName, roles: rows.map((r) => r.role) };
   };
 
   app.get("/team/:id/access", { preHandler: staffGuard("team:manage") }, async (req) => {
@@ -163,7 +165,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
       .filter((p) => (p.appliesToRoles.length === 0 || m.roles.some((r) => p.appliesToRoles.includes(r))) && !(p.exceptRoles ?? []).some((r) => m.roles.includes(r)));
     const mine = await db.staffBranch.findMany({ where: { tenantId, identityId: id } });
     return {
-      person: { id: m.identity.id, name: m.identity.fullName, phone: m.identity.phone },
+      person: { id: m.identity.id, name: m.name, phone: m.identity.phone },
       roles: roleRows.map((r) => ({ key: r.key, name: r.name })),
       permissions, overrides: overrides.map((o) => ({ id: o.id, permission: o.permission, effect: o.effect, reason: o.reason, expiresAt: o.expiresAt, createdAt: o.createdAt, active: !o.expiresAt || o.expiresAt > now })),
       policies: policies.map((p) => ({ id: p.id, name: p.name, permission: p.permission, message: p.message })),
@@ -171,7 +173,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     };
   });
 
-  app.post("/team/:id/overrides", { preHandler: staffGuard("roles:manage") }, async (req, reply) => {
+  app.post("/team/:id/overrides", { config: { care: "normal" }, preHandler: staffGuard("roles:manage") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = overrideInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -187,11 +189,14 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     return reply.code(201).send(o);
   });
 
-  app.delete("/team/:id/overrides/:oid", { preHandler: staffGuard("roles:manage") }, async (req) => {
+  app.delete("/team/:id/overrides/:oid", { config: { care: "account" }, preHandler: staffGuard("roles:manage") }, async (req) => {
     const { id, oid } = z.object({ id: z.string().uuid(), oid: z.string().uuid() }).parse(req.params);
     const tenantId = staff(req).tid;
     const o = await db.userAccessOverride.findFirst({ where: { id: oid, identityId: id, tenantId } });
     if (!o) throw httpError(404, "Exception not found");
+    if (id === staff(req).sub) throw httpError(409, "You cannot change your own access");
+    // Taking a "not allowed" away gives the permission back, so the same rule holds as for giving it.
+    if (o.effect === "REVOKE") for (const p of expandPermissions([o.permission])) if (!can(req.access!.permissions, p)) throw httpError(403, `You cannot give back ${p} because you do not have it`);
     await db.userAccessOverride.delete({ where: { id: oid } });
     clearAuthzCache(tenantId);
     await logAccess(db, tenantId, staff(req).sub, "access.override.remove", oid, { person: id, permission: o.permission, effect: o.effect });
@@ -205,7 +210,7 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
     const rows = await withTenant(db, tenantId, (tx) =>
       tx.auditLog.findMany({
         where: {
-          ...(q.action ? { action: { startsWith: q.action } } : {}), ...(q.actor ? { actorIdentityId: q.actor } : {}), ...(q.entity ? { entity: q.entity } : {}),
+          ...(q.action ? { OR: q.action.split(",").filter(Boolean).map((a) => ({ action: { startsWith: a.trim() } })) } : {}), ...(q.actor ? { actorIdentityId: q.actor } : {}), ...(q.entity ? { entity: q.entity } : {}),
           createdAt: { ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}), ...(q.to ? { lt: new Date(new Date(`${q.to}T00:00:00+05:30`).getTime() + 86_400_000) } : {}), ...(q.before ? { lt: new Date(q.before) } : {}) },
         },
         orderBy: { createdAt: "desc" }, take: q.limit + 1,
@@ -217,26 +222,32 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // ── branches ──
-  app.get("/branches", { preHandler: staffGuard("patients:read") }, async (req) => ({ branches: req.access!.allowed, active: req.access!.branchId, viewingAll: req.access!.viewingAll }));
+  app.get("/branches", { preHandler: staffGuard() }, async (req) => ({ branches: req.access!.allowed, active: req.access!.branchId, viewingAll: req.access!.viewingAll }));
 
   app.get("/branches/manage", { preHandler: staffGuard("branches:manage") }, async (req) =>
     withTenant(db, staff(req).tid, (tx) => tx.branch.findMany({ orderBy: [{ isMain: "desc" }, { name: "asc" }] })),
   );
 
-  app.post("/branches", { preHandler: staffGuard("branches:manage") }, async (req, reply) => {
+  const roomForBranch = async (tx: TenantTx, t: Info) => {
+    if ((await tx.branch.count({ where: { active: true } })) < (t.maxBranches ?? (featuresOf(t).includes("multi_branch") ? Infinity : 1))) return;
+    if (t.maxBranches !== null) throw httpError(402, `Your account covers ${t.maxBranches} ${t.maxBranches === 1 ? "branch" : "branches"}. Contact Swasthya support to add more.`, { code: "UPGRADE", feature: "multi_branch" });
+    throw httpError(402, "Your plan covers one branch. Upgrade to Unlimited to add more.", { code: "UPGRADE", feature: "multi_branch" });
+  };
+  app.post("/branches", { config: { care: "normal" }, preHandler: staffGuard("branches:manage") }, async (req, reply) => {
     const input = branchInput.parse(req.body);
     const tenantId = staff(req).tid;
     const t = await tenantInfo(db, tenantId);
     const created = await withTenant(db, tenantId, async (tx) => {
-      if ((await tx.branch.count({ where: { active: true } })) >= (t.maxBranches ?? (featuresOf(t).includes("multi_branch") ? Infinity : 1))) throw Object.assign(httpError(402, "Your plan covers one branch. Upgrade to Unlimited to add more.", { code: "UPGRADE", feature: "multi_branch" }));
+      await roomForBranch(tx, t);
       if (await tx.branch.findUnique({ where: { tenantId_code: { tenantId, code: input.code } } })) throw httpError(409, "A branch with that code already exists");
+      if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.create({ data: { tenantId, ...input } });
     });
     clearAuthzCache(tenantId);
     return reply.code(201).send(created);
   });
 
-  app.patch("/branches/:id", { preHandler: staffGuard("branches:manage") }, async (req) => {
+  app.patch("/branches/:id", { config: { care: "normal" }, preHandler: staffGuard("branches:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = branchPatch.parse(req.body);
     const tenantId = staff(req).tid;
@@ -244,6 +255,8 @@ export default async function accessRoutes(app: FastifyInstance, { db }: { db: P
       const branch = await tx.branch.findUnique({ where: { tenantId_id: { tenantId, id } } });
       if (!branch) throw httpError(404, "Branch not found");
       if (branch.isMain && (input.active === false || (input.code && input.code !== "MAIN"))) throw httpError(409, "The main branch cannot be deactivated or renamed to another code");
+      if (input.active && !branch.active) await roomForBranch(tx, await tenantInfo(db, tenantId)); // opening one again counts like adding one
+      if (input.invoiceSeries && (await tx.branch.count({ where: { invoiceSeries: input.invoiceSeries, id: { not: id } } }))) throw httpError(409, "Another branch already uses that bill number series");
       return tx.branch.update({ where: { id }, data: input });
     });
     clearAuthzCache(tenantId);

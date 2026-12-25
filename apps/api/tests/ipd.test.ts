@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
-import { stayDays } from "../src/routes/ipd";
+import { stayDays } from "../src/ipdBill";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -37,7 +37,8 @@ describe("inpatient care", () => {
   });
 
   it("is off for a hospital that does not have the feature", async () => {
-    assert.equal((await call(other, "GET", "/ipd/overview")).status, 402);
+    assert.equal((await call(other, "POST", "/ipd/wards", { name: "Not Included", kind: "GENERAL", dailyRatePaise: 0 })).status, 402);
+    assert.deepEqual((await call(other, "GET", "/ipd/overview")).body.wards, [], "reading is never blocked; there is simply nothing there");
   });
 
   it("lets a ward manager set up wards, and only that permission", async () => {
@@ -83,11 +84,11 @@ describe("inpatient care", () => {
     assert.equal((await call(nurse, "POST", `/ipd/admissions/${id}/notes`, { kind: "VITALS", vitals: { pulse: 400 } })).status, 400);
     assert.equal((await call(nurse, "POST", `/ipd/admissions/${id}/notes`, { kind: "VITALS", vitals: { pulse: 88, systolic: 122, diastolic: 80, spo2: 97, temperatureC: 38.1 } })).status, 201);
     assert.equal((await call(doc, "POST", `/ipd/admissions/${id}/notes`, { kind: "ROUND", text: "Improving, continue IV fluids" })).status, 201);
-    const d = (await call(rec, "GET", `/ipd/admissions/${id}`)).body;
+    const d = (await call(nurse, "GET", `/ipd/admissions/${id}`)).body;
     assert.equal(d.notes.length, 2);
     assert.equal(d.notes[0].kind, "ROUND", "newest first");
     assert.equal(d.stays.length, 1);
-    assert.equal((await call(other, "GET", `/ipd/admissions/${id}`)).status, 402);
+    assert.equal((await call(other, "GET", `/ipd/admissions/${id}`)).status, 404, "not this hospital's patient");
   });
 
   it("transfers to another bed, frees the old one for cleaning, and keeps the stay history", async () => {
@@ -110,11 +111,20 @@ describe("inpatient care", () => {
     const id = (await call(rec, "GET", "/ipd/admissions?q=Bed Patient")).body[0].id;
     assert.equal((await call(adm, "GET", `/ipd/admissions/${id}/summary.pdf`)).status, 409, "not before discharge");
     assert.equal((await call(doc, "POST", `/ipd/admissions/${id}/discharge`, { type: "RECOVERED", summary: { diagnosis: "x" } })).status, 400);
-    const r = await call(doc, "POST", `/ipd/admissions/${id}/discharge`, {
-      type: "RECOVERED", summary: { diagnosis: "Viral fever with dehydration", course: "Responded to IV fluids", advice: "Rest, plenty of fluids", medicines: "Paracetamol 500 mg SOS", followUpOn: "2026-11-01" },
-      extraCharges: [{ description: "Nursing and procedures", amountPaise: 50_000 }], payment: { method: "CASH", amountPaise: 100_000 },
-    });
-    assert.equal(r.status, 200);
+    const summary = { diagnosis: "Viral fever with dehydration", course: "Responded to IV fluids", advice: "Rest, plenty of fluids", medicines: "Paracetamol 500 mg SOS", followUpOn: "2026-11-01" };
+    assert.equal((await call(rec, "POST", `/ipd/admissions/${id}/discharge`, { type: "RECOVERED", summary })).status, 403, "the desk does not decide that a patient goes home");
+    assert.equal((await call(nurse, "POST", `/ipd/admissions/${id}/discharge`, { type: "RECOVERED", summary })).status, 403, "nor does a nurse");
+    const money = { extraCharges: [{ description: "Nursing and procedures", amountPaise: 50_000 }], payment: { method: "CASH", amountPaise: 100_000 } };
+    assert.equal((await call(doc, "POST", `/ipd/admissions/${id}/discharge`, { type: "RECOVERED", summary, ...money })).status, 403, "a doctor without billing rights cannot add money to it");
+    assert.equal((await call(rec, "POST", `/ipd/admissions/${id}/bill`, money)).status, 409, "no final bill before the doctor has discharged");
+    const out = await call(doc, "POST", `/ipd/admissions/${id}/discharge`, { type: "RECOVERED", summary });
+    assert.equal(out.status, 200);
+    assert.equal(out.body.invoice, null);
+    assert.deepEqual((await call(rec, "GET", "/billing/unbilled")).body.items.filter((x: { finalBill?: boolean }) => x.finalBill).map((x: { id: string }) => x.id), [id], "the desk sees that a bill is waiting");
+    assert.equal((await call(doc, "POST", `/ipd/admissions/${id}/bill`, money)).status, 403);
+    const r = await call(rec, "POST", `/ipd/admissions/${id}/bill`, money);
+    assert.equal(r.status, 201);
+    assert.equal((await call(rec, "POST", `/ipd/admissions/${id}/bill`, money)).status, 409, "one final bill");
     const inv = r.body.invoice;
     assert.equal(inv.source, "IPD");
     // two stays each at least one day: 1 x 1,500 (general) + 1 x 4,000 (private) + 500 extra

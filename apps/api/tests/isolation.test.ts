@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, A: Fixture, B: Fixture, tokA: string, tokB: string;
@@ -63,5 +63,16 @@ describe("tenant isolation", () => {
     assert.equal((await app.inject({ method: "GET", url: "/patients" })).statusCode, 401);
     assert.equal((await app.inject({ method: "GET", url: "/patient/me" })).statusCode, 401);
     assert.equal((await app.inject({ method: "GET", url: "/patient/me", headers: auth(tokA) })).statusCode, 403);
+  });
+
+  it("the log of who opened and changed what has a name and a time, and the application itself cannot change or empty it", async () => {
+    await app.inject({ method: "GET", url: `/patients/${patientA.id}`, headers: auth(tokA) });
+    const owner = await addStaff(A, "OWNER", "Log Reader"), tok = await staffToken(app, owner.phone);
+    const more = await app.inject({ method: "POST", url: `/team/${A.receptionist.id}/overrides`, headers: auth(tok), payload: { permission: "audit:read", effect: "GRANT", reason: "Covers for the office this week" } });
+    assert.ok(more.statusCode < 300, more.body);
+    const rows = (await app.inject({ method: "GET", url: "/audit", headers: auth(tok) })).json().rows as { action: string; actorName: string | null; createdAt: string }[];
+    for (const start of ["patient.view", "access."]) { const r = rows.find((x) => x.action.startsWith(start)); assert.ok(r?.actorName && r.createdAt, start); }
+    for (const sql of ["UPDATE hms.audit_logs SET action = 'x'", "DELETE FROM hms.audit_logs", "TRUNCATE hms.audit_logs"])
+      await assert.rejects(appDb.$transaction(async (tx) => { await tx.$executeRaw`SELECT set_config('app.tenant_id', ${A.tenantId}, true)`; await tx.$executeRawUnsafe(sql); }), /permission denied/, sql);
   });
 });

@@ -1,0 +1,41 @@
+# promtool test rules infra/monitoring/alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="hms-api", instance="a"}', values: "1x5 0x30" }
+      - { series: 'up{job="hms-api", instance="b"}', values: "1x35" }
+      - { series: 'hms_workers_alive{instance="b"}', values: "1x10 0x30" }
+      - { series: 'hms_database_up{instance="b"}', values: "1x35" }
+      - { series: 'hms_job_last_success_seconds{job="lab-escalation"}', values: "0+60x10 600x30" }
+      - { series: 'hms_queue_oldest_seconds{kind="message"}', values: "30x40" }
+    alert_rule_test:
+      - { eval_time: 5m, alertname: ApiServerLost, exp_alerts: [] }
+      - { eval_time: 12m, alertname: ApiServerLost, exp_alerts: [{ exp_labels: { severity: ticket, job: hms-api, instance: a }, exp_annotations: { summary: "An API server does not answer; the others carry on" } }] }
+      - { eval_time: 30m, alertname: ApiDown, exp_alerts: [] }
+      - { eval_time: 12m, alertname: NoWorker, exp_alerts: [] }
+      - eval_time: 15m
+        alertname: NoWorker
+        exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "No background worker is running: critical lab results are not escalated and nothing is sent", action: "docker compose up -d worker, then docker compose logs --tail 100 worker" } }]
+      - { eval_time: 15m, alertname: CriticalResultEscalationStopped, exp_alerts: [] }
+      - eval_time: 30m
+        alertname: CriticalResultEscalationStopped
+        exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "Critical lab results that nobody has answered are not being escalated", action: "Operator console, System: the reason is in the list. Tell the laboratories to telephone critical results" } }]
+      - { eval_time: 30m, alertname: MessagesStuck, exp_alerts: [] }
+  - interval: 1m
+    input_series:
+      - { series: 'hms_database_up{instance="b"}', values: "1x3600" }
+      - { series: 'hms_backup_last_success_seconds{kind="DATABASE", instance="b"}', values: "3600x3600" }
+    alert_rule_test:
+      - { eval_time: 30h, alertname: BackupLate, exp_alerts: [] }
+      - { eval_time: 60h, alertname: NoBackup, exp_alerts: [] }
+      - eval_time: 32h
+        alertname: BackupLate
+        exp_alerts: [{ exp_labels: { severity: page, kind: DATABASE }, exp_annotations: { summary: "The last good DATABASE backup is 1d 7h 0m 0s old", action: "docker compose logs --tail 100 backup, and the space left in BACKUP_FOLDER" } }]
+  - name: nothing answers and nothing was ever backed up
+    interval: 1m
+    input_series: [{ series: 'hms_database_up{instance="b"}', values: "1x3600" }]
+    alert_rule_test:
+      - { eval_time: 1h, alertname: ApiDown, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "No API server answers", action: "docker compose ps, then docker compose logs --tail 100 api" } }] }
+      - { eval_time: 26h, alertname: NoBackup, exp_alerts: [{ exp_labels: { severity: page }, exp_annotations: { summary: "The database has never been backed up" } }] }

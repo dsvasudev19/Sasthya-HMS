@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { clearTenantCache } from "../src/gates";
-import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, staffToken, type Fixture } from "./helpers";
+import { addStaff, admin, appDb, auth, cleanupIdentities, cleanupTenant, makeApp, makeTenant, newPhone, noKnownAllergies, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App, T: Fixture, O: Fixture;
@@ -12,7 +12,7 @@ const call = async (token: string, method: "GET" | "POST" | "PUT" | "PATCH" | "D
   const res = await app.inject({ method, url, headers: { ...auth(token), ...headers }, payload: payload as object | undefined });
   return { status: res.statusCode, body: res.json() };
 };
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+const day = (offset: number) => new Date(Date.now() + 19_800_000 + offset * 86_400_000).toISOString().slice(0, 10);
 
 before(async () => {
   app = await makeApp();
@@ -90,7 +90,7 @@ describe("policies", () => {
     assert.equal(big.status, 403, JSON.stringify(big.body));
     assert.equal(big.body.code, "POLICY");
     assert.match(big.body.message ?? big.body.error, /manager/);
-    const small = await call(rec, "POST", "/invoices", { patientId: patient.id, lines: [{ kind: "OTHER", description: "Dressing", quantity: 1, unitPaise: 10_000 }], discountPaise: 500 });
+    const small = await call(rec, "POST", "/invoices", { patientId: patient.id, lines: [{ kind: "OTHER", description: "Dressing", quantity: 1, unitPaise: 10_000 }], discountPaise: 500, discountReason: "Senior citizen" });
     assert.equal(small.status, 201, JSON.stringify(small.body));
   });
 
@@ -154,11 +154,20 @@ describe("branches and doctors", () => {
     assert.equal((await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: leaveDay, toDate: leaveDay, reason: "Conference" })).status, 201);
     const onLeave = (await call(owner, "GET", `/doctors/${T.doctor.id}/slots?date=${leaveDay}&branchId=${main.id}`)).body as { available: boolean }[];
     assert.ok(onLeave.every((s) => !s.available));
+    // Leave stops new bookings only, so whoever enters it learns how many patients are already booked. Leave that ends today is still leave.
+    const over = (await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(0), toDate: day(2) })).body;
+    assert.ok(over.booked >= 1, "the visits booked above are counted");
+    const today = (await call(owner, "POST", `/doctor-profiles/${T.doctor.id}/leaves`, { fromDate: day(0), toDate: day(0) })).body;
+    const seen = (await call(owner, "GET", "/doctor-profiles")).body.find((d: { id: string }) => d.id === T.doctor.id);
+    assert.ok(seen.leaves.some((l: { id: string }) => l.id === today.id), "today's leave is on the list");
+    // An emptied box clears the field.
+    await call(owner, "PUT", `/doctor-profiles/${T.doctor.id}`, { displayName: "Dr Test", specialty: "Skin", active: true });
+    assert.equal((await call(owner, "PUT", `/doctor-profiles/${T.doctor.id}`, { displayName: "Dr Test", specialty: "", active: true })).body.specialty, null);
   });
 });
 
 describe("pharmacy POS", () => {
-  const med = async (name: string, price = 1000, extra: object = {}) => (await call(pharm, "POST", "/medicines", { name, strength: "10 mg", pricePaise: price, reorderLevel: 5, ...extra })).body as { id: string };
+  const med = async (name: string, price = 1000, extra: object = {}) => (await call(pharm, "POST", "/medicines", { name, genericName: "Paracetamol", strength: "10 mg", pricePaise: price, reorderLevel: 5, ...extra })).body as { id: string };
   const receive = (medicineId: string, batchNo: string, expiryDate: string, qty: number) => call(pharm, "POST", "/pharmacy/receipts", { medicineId, batchNo, expiryDate, qty });
   let shiftId = "";
 
@@ -176,7 +185,7 @@ describe("pharmacy POS", () => {
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(r.body.invoice.totalPaise, 3000);
     assert.equal(r.body.invoice.status, "PAID");
-    const part = (await call(rec, "POST", "/patients", { fullName: "Part Payer", phone: newPhone() })).body;
+    const part = await noKnownAllergies(T, (await call(rec, "POST", "/patients", { fullName: "Part Payer", phone: newPhone() })).body);
     const short = await call(pharm, "POST", "/pos/sales", { patientId: part.id, items: [{ medicineId: m.id, qty: 1 }], payments: [{ method: "CASH", amountPaise: 400 }] });
     assert.equal(short.status, 201, JSON.stringify(short.body));
     assert.equal(short.body.invoice.status, "PARTIAL", "a part payment leaves a balance");
@@ -288,11 +297,11 @@ void pharmId; void cleanupIdentities;
 
 describe("pharmacy bills", () => {
   it("prints a GST tax invoice and a thermal receipt with batch, expiry and the tax split, for the counter without billing access", async () => {
-    await call(owner, "PUT", "/settings/profile", { legalName: "Test Medicals", address: "1 Main Road", phone: "9000011111", gstin: "29ABCDE1234F1Z5", drugLicence: "KA-B1-12345" });
-    const m = (await call(pharm, "POST", "/medicines", { name: "Bill Tab", strength: "10 mg", pricePaise: 11_200, gstPercent: 12, hsnCode: "30049099", manufacturer: "Acme Pharma", reorderLevel: 1 })).body as { id: string };
+    await call(owner, "PUT", "/settings/profile", { legalName: "Test Medicals", address: "1 Main Road", phone: "9000011111", gstin: "29ABCDE1234F1ZW", drugLicence: "KA-B1-12345" });
+    const m = (await call(pharm, "POST", "/medicines", { name: "Bill Tab", strength: "10 mg", pricePaise: 10_500, gstPercent: 5, hsnCode: "30049099", manufacturer: "Acme Pharma", reorderLevel: 1 })).body as { id: string };
     await call(pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "BILL1", expiryDate: day(300), qty: 10 });
     await call(pharm, "POST", "/pos/shifts/open", { openingCashPaise: 0 });
-    const sale = (await call(pharm, "POST", "/pos/sales", { customerName: "Bill Customer", items: [{ medicineId: m.id, qty: 2 }], payments: [{ method: "CASH", amountPaise: 22_400 }] })).body;
+    const sale = (await call(pharm, "POST", "/pos/sales", { customerName: "Bill Customer", items: [{ medicineId: m.id, qty: 2 }], payments: [{ method: "CASH", amountPaise: 21_000 }] })).body;
     const thermal = await app.inject({ method: "GET", url: `/pos/sales/${sale.saleId}/receipt.pdf?format=thermal`, headers: auth(pharm) });
     assert.equal(thermal.statusCode, 200);
     assert.equal(thermal.rawPayload.subarray(0, 4).toString(), "%PDF");
@@ -308,7 +317,7 @@ describe("pharmacy bills", () => {
   });
 
   it("writes amounts in words the Indian way", async () => {
-    const { rupeesInWords } = await import("../src/pdf");
+    const { rupeesInWords } = await import("../src/taxPdf");
     assert.equal(rupeesInWords(0), "Rupees zero only");
     assert.equal(rupeesInWords(123_456), "Rupees one thousand two hundred thirty four and fifty six paise only");
     assert.equal(rupeesInWords(12_500_000), "Rupees one lakh twenty five thousand only");
@@ -345,9 +354,9 @@ describe("pack sizes, bulk import and customer credit", () => {
   });
 
   it("lets a registered customer buy on credit and settles their account oldest bill first", async () => {
-    const m = (await call(pharm, "POST", "/medicines", { name: "Credit Tab", pricePaise: 10_000, reorderLevel: 1 })).body as { id: string };
+    const m = (await call(pharm, "POST", "/medicines", { name: "Credit Tab", genericName: "Paracetamol", pricePaise: 10_000, reorderLevel: 1 })).body as { id: string };
     await call(pharm, "POST", "/pharmacy/receipts", { medicineId: m.id, batchNo: "CR1", expiryDate: day(300), qty: 20 });
-    const cust = (await call(owner, "POST", "/patients", { fullName: "Credit Customer", phone: newPhone() })).body;
+    const cust = await noKnownAllergies(T, (await call(owner, "POST", "/patients", { fullName: "Credit Customer", phone: newPhone() })).body);
     await call(pharm, "POST", "/pos/shifts/open", { openingCashPaise: 0 }).catch(() => undefined);
     const sale = (qty: number, pay: number) => call(pharm, "POST", "/pos/sales", { patientId: cust.id, items: [{ medicineId: m.id, qty }], payments: pay ? [{ method: "CASH", amountPaise: pay }] : [] });
     assert.equal((await sale(2, 0)).status, 201);

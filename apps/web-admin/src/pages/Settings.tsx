@@ -1,155 +1,76 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Empty, PageHeader } from '@hms/ui-web'
 import clsx from 'clsx'
-import { ExternalLink, FileDown } from 'lucide-react'
-import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import type { ComponentType } from 'react'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth'
-import { Button, Field, inputCls } from '../components/ui'
-import { api, openFile } from '../lib/api'
+import Select from '../components/Select'
+import Abdm from './settings/Abdm'
 import Branches from './settings/Branches'
 import Doctors from './settings/Doctors'
-import Policies from './settings/Policies'
-import Roles from './settings/Roles'
-import Abdm from './settings/Abdm'
-import TeamDirectory from '../components/TeamDirectory'
-import { fmtDate, rupees } from '../lib/format'
-import ChangePassword from './ChangePassword'
+import InternetCuts from './settings/InternetCuts'
+import MoneyLimits from './settings/MoneyLimits'
+import Plan from './settings/Plan'
+import PriceList from './settings/PriceList'
+import { Details, PharmacyDetails, Tax } from './settings/Profile'
+import Records from './settings/Records'
+import SafetyRules from './settings/SafetyRules'
+import SignInRules from './settings/SignInRules'
+import VisitFields from './settings/VisitFields'
 
-function Team() {
-  return <TeamDirectory />
-}
+interface Page { k: string; label: string; perm: string; sub: string; view: ComponentType; /** Nothing a shop without doctors needs. */ hospital?: boolean; /** Only where Swasthya has switched it on. */ feature?: string }
+const GROUPS: { title: string; pages: Page[] }[] = [
+  { title: 'Your hospital', pages: [
+    { k: 'profile', label: 'Name and address', perm: 'settings:write', sub: 'Printed at the top of bills, receipts, prescriptions and reports.', view: Details },
+    { k: 'branches', label: 'Branches', perm: 'branches:manage', sub: 'Each branch has its own appointments, bills, stock and daily closing.', view: Branches },
+    { k: 'doctors', label: 'Doctors and hours', perm: 'doctors:manage', sub: 'Fees, weekly hours and leave. Patients can book only the free times that remain.', view: Doctors, hospital: true },
+    { k: 'fields', label: 'Visit note fields', perm: 'doctors:manage', sub: 'Your own fields in the visit note for each speciality: a number, a choice, words or a date.', view: VisitFields, hospital: true },
+  ] },
+  { title: 'Money', pages: [
+    { k: 'prices', label: 'Price list', perm: 'billing:close', sub: 'What the desk, doctors and nurses pick from, each with its price and its GST.', view: PriceList },
+    { k: 'tax', label: 'GST', perm: 'settings:write', sub: 'Decides whether a bill is a tax invoice, a bill of supply or a receipt, and what it must show.', view: Tax },
+    { k: 'money', label: 'Money limits', perm: 'billing:close', sub: 'The largest discount each role may give, how much cash may be taken, and what you aim to collect.', view: MoneyLimits },
+  ] },
+  { title: 'Medicines', pages: [
+    { k: 'licence', label: 'Pharmacy licence', perm: 'settings:write', sub: 'The law asks for these on every medicine bill.', view: PharmacyDetails },
+    { k: 'safety', label: 'Medicine safety', perm: 'clinical:safety', sub: 'Interactions your hospital wants doctors and pharmacists warned about.', view: SafetyRules },
+  ] },
+  { title: 'Access and records', pages: [
+    { k: 'signin', label: 'Sign-in rules', perm: 'security:manage', sub: 'When an unused screen locks, and whether everyone needs two-step sign-in.', view: SignInRules },
+    { k: 'offline', label: 'Internet cuts', perm: 'offline:manage', sub: 'Which computers can go on with arrivals, vitals and medicine sales when there is no connection.', view: InternetCuts },
+    { k: 'records', label: 'Download records', perm: 'patients:export', sub: 'Everything the hospital holds, as spreadsheets.', view: Records },
+    { k: 'abdm', label: 'ABDM', perm: 'abdm:read', sub: 'Your registration with the national health record network.', view: Abdm, hospital: true, feature: 'abdm' },
+  ] },
+  { title: 'Swasthya', pages: [{ k: 'subscription', label: 'Plan and invoices', perm: 'team:manage', sub: 'What you use, what it costs and what is due.', view: Plan }] },
+]
+/** Where the parts that used to be here have gone. */
+const MOVED: Record<string, string> = { team: '/staff', roles: '/staff?tab=roles', policies: '/staff?tab=policies' }
 
-interface Subscription {
-  plan: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number }
-  status: string
-  trialDaysLeft: number | null
-  effectivePlan: string
-  seats: { used: number; limit: number }
-  usage: { month: string; patientsAdded: number; messagesSent: number; estimate: { subtotalPaise: number; gstPaise: number; totalPaise: number } }
-  onlinePayments: boolean
-  invoices: { id: string; invoiceNo: string; periodStart: string; totalPaise: number; status: 'DUE' | 'PAID' | 'VOID'; dueDate: string }[]
-  plans: { code: string; label: string; monthlyPaise: number; perPatientPaise: number; seats: number; messageQuota: number; features: string[] }[]
-}
-
-function PlanCards({ s, canChange }: { s: Subscription; canChange: boolean }) {
-  const qc = useQueryClient()
-  const change = useMutation({ mutationFn: (planCode: string) => api('/subscription/plan', { method: 'POST', body: JSON.stringify({ planCode }) }), onSuccess: () => { for (const k of ['subscription']) qc.invalidateQueries({ queryKey: [k] }) } })
-  return (
-    <div>
-      <div className="grid gap-4 md:grid-cols-3">
-        {s.plans.map((p) => {
-          const current = p.code === s.plan.code
-          return (
-            <div key={p.code} className={clsx('rounded-2xl border p-5', current ? 'border-brand-400 bg-brand-50 ring-2 ring-brand-200' : 'border-line bg-white')}>
-              <p className="font-semibold">{p.label}</p>
-              <p className="mt-2 text-2xl font-bold tracking-tight">{p.monthlyPaise ? `${rupees(p.monthlyPaise)}` : rupees(p.perPatientPaise)}<span className="text-sm font-medium text-muted">{p.monthlyPaise ? ' / month' : ' / new patient'}</span></p>
-              <ul className="mt-3 space-y-1 text-xs text-muted">
-                <li>{p.seats >= 1000 ? 'Unlimited staff' : `Up to ${p.seats} staff`}</li>
-                {p.features.filter((f) => f !== 'cards').map((f) => <li key={f}>{({ pharmacy: 'Pharmacy', lab: 'Laboratory', messaging: `SMS and WhatsApp (${p.messageQuota} a month free)`, multi_branch: 'Multiple branches', api: 'API access' } as Record<string, string>)[f]}</li>)}
-                <li>Health cards, appointments, billing, patient app</li>
-              </ul>
-              {current ? <p className="mt-4 text-sm font-semibold text-brand-700">Your plan</p> : <Button className="mt-4 w-full" variant="ghost" disabled={!canChange || change.isPending} onClick={() => change.mutate(p.code)}>Switch to {p.label}</Button>}
-            </div>
-          )
-        })}
-      </div>
-      <p className="mt-2 text-xs text-muted">Prices are before 18% GST.{!canChange && ' Only the owner can change the plan.'}</p>
-      {change.error && <p className="mt-2 text-sm text-red-600">{(change.error as Error).message}</p>}
-    </div>
-  )
-}
-
-function Subscription() {
-  const { can } = useAuth()
-  const pay = useMutation({ mutationFn: (id: string) => api<{ url: string }>(`/subscription/invoices/${id}/pay-link`, { method: 'POST', body: '{}' }), onSuccess: (r) => { window.open(r.url, '_blank', 'noopener') } })
-  const { data: s } = useQuery({ queryKey: ['subscription'], queryFn: () => api<Subscription>('/subscription') })
-  if (!s) return null
-  const quota = s.plan.messageQuota
-  return (
-    <div className="space-y-6">
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Status</p><p className="mt-1 text-xl font-bold">{s.status === 'TRIAL' ? `Free trial, ${s.trialDaysLeft} days left` : s.status === 'ACTIVE' ? 'Active' : s.status.charAt(0) + s.status.slice(1).toLowerCase()}</p><p className="mt-1 text-xs text-muted">{s.plan.label} plan{s.status === 'TRIAL' ? ' after the trial' : ''}</p></div>
-        <div className="rounded-2xl bg-surface p-5 ring-1 ring-line"><p className="text-xs text-muted">Staff accounts</p><p className="mt-1 text-xl font-bold">{s.seats.used} <span className="text-sm font-medium text-muted">of {s.seats.limit >= 1000 ? 'unlimited' : s.seats.limit}</span></p></div>
-        <div className="rounded-2xl bg-brand-100 p-5 ring-1 ring-brand-200"><p className="text-xs text-brand-800">This month so far ({s.usage.month}), with GST</p><p className="mt-1 text-xl font-bold">{rupees(s.usage.estimate.totalPaise)}</p><p className="mt-1 text-xs text-brand-800">{s.usage.patientsAdded} new patients · {s.usage.messagesSent}{quota ? ` of ${quota}` : ''} messages</p></div>
-      </div>
-      <PlanCards s={s} canChange={can('subscription:manage')} />
-      <div>
-        <h3 className="mb-2 text-sm font-semibold">Swasthya invoices</h3>
-        <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-          <table className="w-full min-w-[560px] text-left text-sm">
-            <thead className="bg-surface text-xs font-semibold"><tr>{['Invoice', 'Month', 'Total', 'Due', 'Status', ''].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line">
-              {s.invoices.map((i) => <tr key={i.id}><td className="px-4 py-3.5 font-semibold">{i.invoiceNo}</td><td className="px-4 py-3.5 text-muted">{i.periodStart.slice(0, 7)}</td><td className="px-4 py-3.5">{rupees(i.totalPaise)}</td><td className="px-4 py-3.5 text-muted">{fmtDate(i.dueDate)}</td>
-                <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${i.status === 'PAID' ? 'bg-brand-100 text-brand-700' : i.status === 'DUE' ? 'bg-amber-100 text-amber-700' : 'bg-stone-200 text-stone-600'}`}>{i.status === 'DUE' ? 'Due' : i.status.charAt(0) + i.status.slice(1).toLowerCase()}</span></td>
-                <td className="px-4 py-3.5 text-right"><span className="inline-flex items-center gap-1">
-                  {i.status === 'DUE' && can('subscription:manage') && s.onlinePayments && <Button className="!px-4 !py-2" disabled={pay.isPending} onClick={() => pay.mutate(i.id)}><ExternalLink size={14} /> Pay online</Button>}
-                  <button className="rounded-full p-2 text-muted hover:bg-surface hover:text-ink" title="Download PDF" aria-label="Download PDF" onClick={() => void openFile(`/subscription/invoices/${i.id}/pdf`)}><FileDown size={16} /></button>
-                </span></td></tr>)}
-            </tbody>
-          </table>
-          {s.invoices.length === 0 && <p className="py-8 text-center text-sm text-muted">No invoices yet. The first one comes after your trial.</p>}
-        </div>
-        <p className="mt-2 text-xs text-muted">{s.onlinePayments ? 'Pay online with UPI, card or net banking. Your account is switched back on as soon as the payment arrives.' : 'Pay by UPI or bank transfer and send the reference to Swasthya support. Your account is switched back on as soon as the payment is recorded.'}</p>
-      </div>
-      {pay.error && <p className="text-sm text-red-600">{(pay.error as Error).message}</p>}
-      <div><h3 className="mb-2 text-sm font-semibold">Your password</h3><ChangePassword forced={false} /></div>
-    </div>
-  )
-}
-
-function Profile() {
-  const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['profile'], queryFn: () => api<{ legalName: string; address: string; phone: string; gstin: string; upiVpa: string; drugLicence?: string }>('/settings/profile') })
-  const [f, setF] = useState<typeof data | null>(null)
-  const v = f ?? data
-  const save = useMutation({ mutationFn: () => api('/settings/profile', { method: 'PUT', body: JSON.stringify(v) }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['profile'] }); setF(null) } })
-  if (!v) return null
-  const set = (k: keyof typeof v, x: string) => setF({ ...v, [k]: x })
-  return (
-    <div className="max-w-xl space-y-4">
-      <p className="text-sm text-muted">Shown on every bill and receipt. Add your GSTIN to print tax invoices for medicines, and your UPI id to show a payment QR code on bills.</p>
-      <Field label="Name on bills"><input className={inputCls} value={v.legalName} onChange={(e) => set('legalName', e.target.value)} /></Field>
-      <Field label="Address"><textarea className={`${inputCls} min-h-20`} value={v.address} onChange={(e) => set('address', e.target.value)} /></Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Phone"><input className={inputCls} value={v.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
-        <Field label="GSTIN (optional)"><input className={inputCls} value={v.gstin} onChange={(e) => set('gstin', e.target.value.toUpperCase())} maxLength={15} /></Field>
-      </div>
-      <Field label="Drug licence number (printed on pharmacy bills)"><input className={inputCls} value={v.drugLicence ?? ''} onChange={(e) => set('drugLicence', e.target.value)} maxLength={80} placeholder="KA-MY-20-1123 / 21-1124" /></Field>
-      <Field label="UPI id for payment QR (optional)"><input className={inputCls} placeholder="name@bank" value={v.upiVpa} onChange={(e) => set('upiVpa', e.target.value)} /></Field>
-      {save.error && <p className="text-sm text-red-600">{(save.error as Error).message}</p>}
-      <Button disabled={!f || save.isPending} onClick={() => save.mutate()}>{save.isSuccess && !f ? 'Saved' : 'Save'}</Button>
-    </div>
-  )
-}
-
-const TABS = [
-  { k: 'team', label: 'Team', perm: 'team:manage' },
-  { k: 'roles', label: 'Roles', perm: 'team:manage' },
-  { k: 'policies', label: 'Policies', perm: 'policies:manage' },
-  { k: 'branches', label: 'Branches', perm: 'branches:manage' },
-  { k: 'doctors', label: 'Doctors', perm: 'doctors:manage' },
-  { k: 'abdm', label: 'ABDM & Compliance', perm: 'settings:write' },
-  { k: 'subscription', label: 'Plan and billing', perm: 'team:manage' },
-  { k: 'profile', label: 'Hospital profile', perm: 'settings:write' },
-] as const
-
+/** How the hospital is set up. People and what they may do are under Staff. */
 export default function Settings() {
-  const [params, setParams] = useSearchParams()
-  const { can, me } = useAuth()
-  const tabs = TABS.filter((t) => can(t.perm) && !(me?.tenant.kind === 'PHARMACY' && t.k === 'doctors'))
-  const asked = params.get('tab')
-  const tab = tabs.find((t) => t.k === asked)?.k ?? tabs[0]?.k
+  const [params] = useSearchParams()
+  const nav = useNavigate()
+  const { can, me, hasFeature } = useAuth()
+  const asked = params.get('tab') ?? ''
+  if (MOVED[asked]) return <Navigate to={MOVED[asked]} replace />
+  const shop = me?.tenant.kind === 'PHARMACY'
+  const groups = GROUPS.map((g) => ({ ...g, pages: g.pages.filter((p) => can(p.perm) && !(shop && p.hospital) && (!p.feature || hasFeature(p.feature))) })).filter((g) => g.pages.length > 0)
+  const pages = groups.flatMap((g) => g.pages)
+  const page = pages.find((p) => p.k === asked) ?? pages[0]
+  if (!page) return <Empty>You do not have access to any settings.</Empty>
+  const View = page.view
   return (
-    <div>
-      <div className="mb-6 flex flex-wrap items-center gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <div className="flex flex-wrap rounded-full bg-surface p-1 ring-1 ring-line">
-          {tabs.map((t) => (
-            <button key={t.k} onClick={() => setParams({ tab: t.k })} className={clsx('rounded-full px-4 py-2 text-sm font-medium', tab === t.k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{t.label}</button>
-          ))}
-        </div>
+    <div className="gap-8 pb-6 xl:flex">
+      <nav aria-label="Settings" className="hidden w-52 shrink-0 space-y-5 xl:block">
+        {groups.map((g) => (
+          <div key={g.title}><p className="mb-1 px-3 text-xs font-semibold text-muted">{g.title}</p>
+            <ul className="space-y-0.5">{g.pages.map((p) => <li key={p.k}><Link to={`/settings?tab=${p.k}`} aria-current={p === page ? 'page' : undefined} className={clsx('block rounded-lg px-3 py-2 text-sm font-medium outline-none focus-visible:ring-4 focus-visible:ring-brand-200', p === page ? 'bg-brand-50 text-brand-800' : 'text-muted hover:bg-surface hover:text-ink')}>{p.label}</Link></li>)}</ul></div>
+        ))}
+      </nav>
+      <div className="min-w-0 flex-1">
+        <div className="mb-4 max-w-xs xl:hidden"><Select ariaLabel="Settings page" value={page.k} onChange={(k) => nav(`/settings?tab=${k}`)} options={pages.map((p) => ({ value: p.k, label: p.label }))} /></div>
+        <PageHeader title={page.label} sub={page.sub} />
+        <View key={page.k} />
       </div>
-      {tab === 'team' ? <Team /> : tab === 'roles' ? <Roles /> : tab === 'policies' ? <Policies /> : tab === 'branches' ? <Branches /> : tab === 'doctors' ? <Doctors /> : tab === 'abdm' ? <Abdm /> : tab === 'subscription' ? <Subscription /> : tab === 'profile' ? <Profile /> : <p className="text-sm text-muted">You do not have access to any settings.</p>}
     </div>
   )
 }

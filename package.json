@@ -7,24 +7,32 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "format": "prettier --write \"**/*.{ts,tsx,md,json}\" --ignore-path .gitignore",
-    "db:bootstrap": "./infra/postgres/bootstrap.sh",
+    "db:bootstrap": "node infra/postgres/bootstrap.mjs",
     "db:generate": "pnpm --filter @hms/db generate",
     "db:migrate:new": "pnpm --filter @hms/db migrate:new",
     "db:migrate:dev": "pnpm --filter @hms/db migrate:dev",
     "db:migrate:deploy": "pnpm --filter @hms/db migrate:deploy",
-    "db:check": "pnpm --filter @hms/db check:policy",
+    "check:env": "node scripts/check-env.mjs",
+    "db:check": "pnpm --filter @hms/db check:policy && pnpm --filter @hms/db check:schema",
     "mobile:staff": "pnpm --filter @hms/mobile-staff start",
     "mobile:patient": "pnpm --filter @hms/mobile-patient start",
-    "test": "pnpm --filter @hms/api test",
+    "test": "node scripts/test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
     "db:seed": "pnpm --filter @hms/db seed",
-    "db:seed:history": "pnpm --filter @hms/db seed:history"
+    "verify": "node scripts/verify.mjs",
+    "start:api": "pnpm --filter @hms/api start",
+    "start:worker": "pnpm --filter @hms/worker start",
+    "db:seed:demo": "pnpm --filter @hms/api demo load",
+    "db:reset:demo": "pnpm --filter @hms/api demo reset",
+    "notices": "node scripts/notices.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "prettier": "3.9.6",
     "turbo": "^2.11.8",
     "typescript": "~6.0.3"
   },
-  "packageManager": "pnpm@12.0.0",
+  "packageManager": "pnpm@12.10.0",
   "engines": {
     "node": ">=20"
   }

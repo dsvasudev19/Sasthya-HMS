@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { withTenant, type PrismaClient } from "@hms/db";
-import { hasPermission, inScope } from "../authz";
+import { hasPermission, inScope, need, seesResults } from "../authz";
 import { effectivePlan, seatLimit } from "@hms/billing-core";
 import { featureGate, featuresOf, tenantInfo } from "../gates";
 import { dayRange, staff, staffGuard, todayIst } from "../guards";
 import { istDay } from "../billing";
+import { MOVES } from "../money";
+import { byDoctor, bySource, duesNow, periodMoney, periodVisits } from "../summary";
 import { httpError } from "../util";
 
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -16,10 +18,24 @@ const num = (v: bigint | number | null | undefined) => Number(v ?? 0);
 /** Numbers for the dashboard and the reports page. Money is only included for people who may see billing. */
 export default async function analyticsRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   // ── the dashboard: today at a glance ──
-  app.get("/analytics/overview", { preHandler: staffGuard("patients:read") }, async (req) => {
+  app.get("/analytics/overview", { preHandler: staffGuard() }, async (req) => {
+    const { part } = z.object({ part: z.enum(["queue"]).optional() }).parse(req.query);
     const ids = req.access!.branchIds;
     const today = todayIst();
     const t = dayRange(today), y = dayRange(addDays(today, -1));
+    // A waiting-room screen asks every few seconds, all day, and shows only who is next: it gets that and nothing else, those with the doctor and those waiting first.
+    if (part === "queue") {
+      await need(req, "appointments:read");
+      return withTenant(db, staff(req).tid, async (tx) => {
+        const now = (status: ("SCHEDULED" | "CHECKED_IN" | "IN_PROGRESS")[], take: number) => tx.appointment.findMany({
+          where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to }, status: { in: status } }, orderBy: [{ scheduledAt: "asc" }], take,
+          select: { id: true, tokenNo: true, status: true, channel: true, scheduledAt: true, patient: { select: { id: true, fullName: true, patientNo: true } }, doctor: { select: { id: true, fullName: true } } },
+        });
+        const n = await tx.appointment.groupBy({ by: ["status"], where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to } }, _count: { _all: true } });
+        const of = (...st: string[]) => n.filter((r) => !st.length || st.includes(r.status)).reduce((a, r) => a + r._count._all, 0);
+        return { date: today, visits: { total: of(), waiting: of("CHECKED_IN"), inConsultation: of("IN_PROGRESS"), completed: of("COMPLETED") }, queue: [...(await now(["IN_PROGRESS", "CHECKED_IN"], 200)), ...(await now(["SCHEDULED"], 60))] };
+      });
+    }
     const money = hasPermission(req, "billing:read");
     const clinical = hasPermission(req, "appointments:read");
     const pharmacy = hasPermission(req, "pharmacy:read");
@@ -33,7 +49,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         const yest = await tx.appointment.count({ where: { ...inScope(req), scheduledAt: { gte: y.from, lt: y.to }, status: { not: "CANCELLED" } } });
         const live = await tx.appointment.findMany({
           where: { ...inScope(req), scheduledAt: { gte: t.from, lt: t.to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } },
-          include: { patient: { select: { id: true, fullName: true, patientNo: true, dateOfBirth: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, patientJoinedAt: true } } },
+          include: { patient: { select: { id: true, fullName: true, patientNo: true, dateOfBirth: true, dobEstimated: true } }, doctor: { select: { id: true, fullName: true } }, tele: { select: { status: true, patientJoinedAt: true } } },
           orderBy: [{ scheduledAt: "asc" }], take: 60,
         });
         out["visits"] = {
@@ -48,34 +64,32 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
           WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'CANCELLED' AND scheduled_at >= ${istDay(addDays(today, -6)).from} AND scheduled_at < ${t.to} GROUP BY 1 ORDER BY 1`;
         out["visitsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, n: num(week.find((w) => w.day === d)?.n) }; });
         out["newPatientsToday"] = await tx.patient.count({ where: { createdAt: { gte: t.from, lt: t.to } } });
-        out["totalPatients"] = await tx.patient.count();
+        out["totalPatients"] = await tx.patient.count({ where: { mergedIntoId: null } });
       }
 
       if (money) {
-        const [c] = await tx.$queryRaw<{ today: bigint; yday: bigint }[]>`
-          SELECT COALESCE(sum(p.amount_paise) FILTER (WHERE p.received_at >= ${t.from} AND p.received_at < ${t.to}), 0) AS today,
-                 COALESCE(sum(p.amount_paise) FILTER (WHERE p.received_at >= ${y.from} AND p.received_at < ${y.to}), 0) AS yday
-          FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${y.from}`;
-        const [b] = await tx.$queryRaw<{ billed: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise), 0) AS billed, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${t.from} AND created_at < ${t.to}`;
-        const [o] = await tx.$queryRaw<{ due: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise - paid_paise), 0) AS due, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
+        // Money by the day it counts for, deposits included and a deposit's later use left out (MOVES in ../money).
         const days = await tx.$queryRaw<{ day: string; v: bigint }[]>`
-          SELECT to_char((p.received_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(p.amount_paise) AS v FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id
-          WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${istDay(addDays(today, -6)).from} AND p.received_at < ${t.to} GROUP BY 1 ORDER BY 1`;
-        out["money"] = { collectedPaise: num(c?.today), collectedYesterdayPaise: num(c?.yday), billedPaise: num(b?.billed), bills: num(b?.n), outstandingPaise: num(o?.due), unpaidBills: num(o?.n) };
-        out["collectionsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, paise: num(days.find((w) => w.day === d)?.v) }; });
+          SELECT to_char(business_date, 'YYYY-MM-DD') AS day, sum(amount) AS v FROM ${MOVES} m
+          WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${addDays(today, -6)}::date AND ${today}::date GROUP BY 1 ORDER BY 1`;
+        const on = (d: string) => num(days.find((w) => w.day === d)?.v);
+        const [b] = await tx.$queryRaw<{ billed: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise), 0) AS billed, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${t.from} AND created_at < ${t.to}`;
+        const [o] = await tx.$queryRaw<{ due: bigint; n: bigint }[]>`SELECT COALESCE(sum(total_paise - credited_paise - paid_paise), 0) AS due, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
+        out["money"] = { collectedPaise: on(today), collectedYesterdayPaise: on(addDays(today, -1)), billedPaise: num(b?.billed), bills: num(b?.n), outstandingPaise: num(o?.due), unpaidBills: num(o?.n) };
+        out["collectionsWeek"] = Array.from({ length: 7 }, (_, i) => { const d = addDays(today, i - 6); return { day: d, paise: on(d) }; });
       }
 
       const attention: Record<string, number> = {};
       if (lab) {
-        attention["labAwaitingResult"] = await tx.labOrder.count({ where: { ...inScope(req), status: { in: ["ORDERED", "COLLECTED"] } } });
-        attention["labToRelease"] = await tx.labOrder.count({ where: { ...inScope(req), status: "RESULTED" } });
-        attention["criticalResults"] = await tx.labOrderItem.count({ where: { flag: { in: ["CRITICAL_LOW", "CRITICAL_HIGH"] }, order: { ...inScope(req), status: { in: ["RESULTED", "RELEASED"] }, createdAt: { gte: new Date(Date.now() - 2 * DAY) } } } });
+        const [l] = await tx.$queryRaw<{ waiting: number; release: number }[]>`SELECT (count(*) FILTER (WHERE status <> 'RESULTED'))::int AS waiting, (count(*) FILTER (WHERE status = 'RESULTED'))::int AS release FROM hms.lab_orders WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('ORDERED', 'COLLECTED', 'RESULTED')`;
+        attention["labAwaitingResult"] = l?.waiting ?? 0; attention["labToRelease"] = l?.release ?? 0;
+        if (seesResults(req)) attention["criticalResults"] = await tx.labResultAlert.count({ where: { ...inScope(req), kind: "CRITICAL", status: "OPEN" } });
       }
       if (pharmacy) {
         const [s] = await tx.$queryRaw<{ low: bigint; soon: bigint; expired: bigint }[]>`
-          SELECT (SELECT count(*) FROM hms.medicines m WHERE m.active AND COALESCE((SELECT sum(qty_on_hand) FROM hms.stock_batches b WHERE b.medicine_id = m.id AND b.branch_id = ANY(${ids}::uuid[]) AND b.expiry_date > CURRENT_DATE), 0) <= m.reorder_level) AS low,
-                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > CURRENT_DATE AND expiry_date <= CURRENT_DATE + 60) AS soon,
-                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= CURRENT_DATE) AS expired`;
+          SELECT (SELECT count(*) FROM hms.medicines m LEFT JOIN (SELECT medicine_id, sum(qty_on_hand) AS qty FROM hms.stock_batches WHERE qty_on_hand > 0 AND branch_id = ANY(${ids}::uuid[]) AND expiry_date > ${today}::date GROUP BY 1) b ON b.medicine_id = m.id WHERE m.active AND COALESCE(b.qty, 0) <= m.reorder_level) AS low,
+                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date > ${today}::date AND expiry_date <= ${addDays(today, 60)}::date) AS soon,
+                 (SELECT count(*) FROM hms.stock_batches WHERE branch_id = ANY(${ids}::uuid[]) AND qty_on_hand > 0 AND expiry_date <= ${today}::date) AS expired`;
         attention["lowStock"] = num(s?.low); attention["expiringSoon"] = num(s?.soon); attention["expiredStock"] = num(s?.expired);
       }
       attention["openTasks"] = await tx.task.count({ where: { status: "OPEN", assignedTo: staff(req).sub } });
@@ -86,7 +100,11 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── the organization admin's own view: people, access and how the organization is doing ──
+  // Figures of a branch are for people who work there: someone kept to some branches is shown those only.
   app.get("/analytics/organization", { preHandler: staffGuard("team:manage") }, async (req) => {
+    const q = z.object({ from: ymd.optional(), to: ymd.optional() }).parse(req.query), to = q.to ?? todayIst(), from = q.from ?? addDays(to, -29);
+    if (from > to || (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / DAY > 400) throw httpError(400, "Choose a range of up to 13 months, ending after it starts");
+    const money = hasPermission(req, "billing:read");
     const tid = staff(req).tid;
     const week = new Date(Date.now() - 7 * DAY), month = new Date(Date.now() - 30 * DAY);
     const members = await db.tenantMembership.findMany({ where: { tenantId: tid }, include: { identity: { select: { id: true, fullName: true, phone: true, email: true } } } });
@@ -99,9 +117,11 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
     const policies = await db.tenantPolicy.findMany({ where: { tenantId: tid }, select: { enabled: true } });
     const out = await withTenant(db, tid, async (tx) => {
       const changes = await tx.auditLog.findMany({ where: { entity: "access", createdAt: { gte: month } }, orderBy: { createdAt: "desc" }, take: 8 });
-      const branchRows = await tx.$queryRaw<{ code: string; name: string; visits: bigint; billed: bigint }[]>`
-        SELECT b.code, b.name, (SELECT count(*) FROM hms.appointments a WHERE a.branch_id = b.id AND a.status <> 'CANCELLED' AND a.scheduled_at >= ${month}) AS visits,
-               (SELECT COALESCE(sum(i.total_paise), 0) FROM hms.invoices i WHERE i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${month}) AS billed FROM hms.branches b ORDER BY b.code`;
+      const branchRows = [];
+      for (const b of req.access!.allowed) {
+        const visits = await periodVisits(tx, [b.id], from, to), m = money ? await periodMoney(tx, [b.id], from, to) : null, owed = money ? await duesNow(tx, [b.id]) : null;
+        branchRows.push({ id: b.id, code: b.code, name: b.name, visits: visits.booked, noShowPercent: visits.noShowPercent, bills: m?.bills ?? null, billedPaise: m?.billedPaise ?? null, collectedPaise: m ? m.receivedPaise - m.refundedPaise : null, duePaise: owed ? owed.patientsPaise + owed.companiesPaise : null });
+      }
       const [active] = await tx.$queryRaw<{ n: bigint }[]>`SELECT count(DISTINCT actor_identity_id) AS n FROM hms.audit_logs WHERE created_at >= ${week} AND actor_identity_id IS NOT NULL`;
       return { changes, branchRows, active: num(active?.n) };
     });
@@ -115,13 +135,13 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
       access: { roles: byRole, customRoles: roles.filter((r) => !r.isSystem).length, policies: policies.length, policiesOn: policies.filter((p) => p.enabled).length },
       security: { eventsLast7d: fails },
       recentAccessChanges: out.changes.map((c) => ({ id: c.id, action: c.action, by: c.actorIdentityId ? who.get(c.actorIdentityId) ?? null : null, at: c.createdAt })),
-      branches: out.branchRows.map((b) => ({ code: b.code, name: b.name, visits30d: num(b.visits), billed30dPaise: num(b.billed) })),
+      branches: out.branchRows, from, to,
       modules: featuresOf(t),
     };
   });
 
   // ── the reports page ──
-  app.get("/analytics/report", { preHandler: [featureGate(db, "reports"), staffGuard("reports:read")] }, async (req) => {
+  app.get("/analytics/report", { config: { care: "commercial" }, preHandler: [featureGate(db, "reports"), staffGuard("reports:read")] }, async (req) => {
     const q = z.object({ from: ymd.optional(), to: ymd.optional() }).parse(req.query);
     const to = q.to ?? todayIst();
     const from = q.from ?? addDays(to, -29);
@@ -152,10 +172,10 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         SELECT doctor_id, count(*) FILTER (WHERE status <> 'CANCELLED') AS total, count(*) FILTER (WHERE status = 'COMPLETED') AS completed, count(*) FILTER (WHERE channel = 'TELE' AND status <> 'CANCELLED') AS tele
         FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} GROUP BY 1 ORDER BY total DESC LIMIT 15`;
       const names = new Map((await db.identity.findMany({ where: { id: { in: doctors.map((d) => d.doctor_id).filter(Boolean) as string[] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
-      const total = status.reduce((a, s) => a + s._count._all, 0);
+      const total = status.reduce((a, s) => a + s._count._all, 0), v = await periodVisits(tx, ids, from, to);
       out["visits"] = {
-        total, byStatus: Object.fromEntries(status.map((s) => [s.status, s._count._all])), byChannel: Object.fromEntries(channel.map((c) => [c.channel, c._count._all])),
-        noShowRate: total ? Math.round(((status.find((s) => s.status === "NO_SHOW")?._count._all ?? 0) / total) * 1000) / 10 : 0,
+        total, booked: v.booked, byStatus: Object.fromEntries(status.map((s) => [s.status, s._count._all])), byChannel: Object.fromEntries(channel.map((c) => [c.channel, c._count._all])),
+        noShowRate: v.noShowPercent ?? 0,
         perDay: fill(perDay.map((r) => ({ day: r.day, booked: num(r.booked), completed: num(r.completed) })), { booked: 0, completed: 0 }),
         byHour: Array.from({ length: 24 }, (_, h) => ({ hour: h, n: num(byHour.find((r) => r.hour === h)?.n) })),
         byWeekday: Array.from({ length: 7 }, (_, d) => ({ weekday: d, n: num(byWeekday.find((r) => r.wd === d)?.n) })),
@@ -174,7 +194,7 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         FROM hms.patients WHERE id IN (SELECT patient_id FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} AND status <> 'CANCELLED') GROUP BY 1`;
       const gender = await tx.$queryRaw<{ g: string | null; n: bigint }[]>`SELECT gender::text AS g, count(*) AS n FROM hms.patients WHERE id IN (SELECT patient_id FROM hms.appointments WHERE branch_id = ANY(${ids}::uuid[]) AND scheduled_at >= ${A} AND scheduled_at < ${Z} AND status <> 'CANCELLED') GROUP BY 1`;
       out["patients"] = {
-        total: await tx.patient.count(), newInRange: newPerDay.reduce((a, r) => a + num(r.n), 0), newPerDay: fill(newPerDay.map((r) => ({ day: r.day, n: num(r.n) })), { n: 0 }),
+        total: await tx.patient.count({ where: { mergedIntoId: null } }), newInRange: newPerDay.reduce((a, r) => a + num(r.n), 0), newPerDay: fill(newPerDay.map((r) => ({ day: r.day, n: num(r.n) })), { n: 0 }),
         seen: num(rep?.seen), returning: num(rep?.returning), returningRate: num(rep?.seen) ? Math.round((num(rep?.returning) / num(rep?.seen)) * 1000) / 10 : 0,
         ageBands: ["0-4", "5-17", "18-39", "40-59", "60+", "Unknown"].map((b) => ({ band: b, n: num(ageBands.find((r) => r.band === b)?.n) })),
         gender: gender.map((g) => ({ gender: g.g ?? "Not recorded", n: num(g.n) })),
@@ -202,19 +222,18 @@ export default async function analyticsRoutes(app: FastifyInstance, { db }: { db
         const billed = await tx.$queryRaw<{ day: string; billed: bigint; collected: bigint }[]>`
           SELECT d.day, COALESCE(b.billed, 0) AS billed, COALESCE(c.collected, 0) AS collected FROM (SELECT to_char(g, 'YYYY-MM-DD') AS day FROM generate_series(${from}::date, ${to}::date, interval '1 day') g) d
           LEFT JOIN (SELECT to_char((created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(total_paise) AS billed FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1) b ON b.day = d.day
-          LEFT JOIN (SELECT to_char((p.received_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day, sum(p.amount_paise) AS collected FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1) c ON c.day = d.day ORDER BY d.day`;
-        const bySource = await tx.$queryRaw<{ source: string; total: bigint; n: bigint }[]>`SELECT source::text AS source, sum(total_paise) AS total, count(*) AS n FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status <> 'VOID' AND created_at >= ${A} AND created_at < ${Z} GROUP BY 1 ORDER BY total DESC`;
-        const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`SELECT p.method::text AS method, sum(p.amount_paise) AS total FROM hms.payments p JOIN hms.invoices i ON i.id = p.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND p.received_at >= ${A} AND p.received_at < ${Z} GROUP BY 1 ORDER BY total DESC`;
-        const [ref] = await tx.$queryRaw<{ total: bigint | null }[]>`SELECT sum(r.amount_paise) AS total FROM hms.refunds r JOIN hms.invoices i ON i.id = r.invoice_id WHERE i.branch_id = ANY(${ids}::uuid[]) AND r.created_at >= ${A} AND r.created_at < ${Z}`;
+          LEFT JOIN (SELECT to_char(business_date, 'YYYY-MM-DD') AS day, sum(amount) AS collected FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1) c ON c.day = d.day ORDER BY d.day`;
+        const sources = await bySource(tx, ids, from, to);
+        const byMethod = await tx.$queryRaw<{ method: string; total: bigint }[]>`SELECT method, sum(amount) AS total FROM ${MOVES} m WHERE branch_id = ANY(${ids}::uuid[]) AND kind IN ('BILL', 'DEPOSIT', 'CHEQUE_RETURNED') AND business_date BETWEEN ${from}::date AND ${to}::date GROUP BY 1 ORDER BY total DESC`;
+        const m = await periodMoney(tx, ids, from, to), dues = await duesNow(tx, ids), income = await byDoctor(tx, ids, from, to);
+        const who = new Map((await db.identity.findMany({ where: { id: { in: income.map((d) => d.doctorId).filter(Boolean) as string[] } }, select: { id: true, fullName: true } })).map((i) => [i.id, i.fullName]));
         const byBranch = await tx.$queryRaw<{ code: string; billed: bigint; n: bigint }[]>`SELECT b.code, COALESCE(sum(i.total_paise), 0) AS billed, count(i.id) AS n FROM hms.branches b LEFT JOIN hms.invoices i ON i.branch_id = b.id AND i.status <> 'VOID' AND i.created_at >= ${A} AND i.created_at < ${Z} WHERE b.id = ANY(${ids}::uuid[]) GROUP BY 1 ORDER BY billed DESC`;
-        const [aging] = await tx.$queryRaw<{ d0: bigint; d7: bigint; d30: bigint }[]>`
-          SELECT COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at >= now() - interval '7 days'), 0) AS d0, COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '7 days' AND created_at >= now() - interval '30 days'), 0) AS d7,
-                 COALESCE(sum(total_paise - paid_paise) FILTER (WHERE created_at < now() - interval '30 days'), 0) AS d30 FROM hms.invoices WHERE branch_id = ANY(${ids}::uuid[]) AND status IN ('UNPAID', 'PARTIAL')`;
         const series = billed.map((r) => ({ day: r.day, billed: num(r.billed), collected: num(r.collected) }));
         out["money"] = {
-          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise: num(ref?.total), series,
-          bySource: bySource.map((s) => ({ source: s.source, totalPaise: num(s.total), bills: num(s.n) })), byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: num(m.total) })),
-          byBranch: byBranch.map((b) => ({ code: b.code, billedPaise: num(b.billed), bills: num(b.n) })), outstanding: { under7Paise: num(aging?.d0), under30Paise: num(aging?.d7), over30Paise: num(aging?.d30) },
+          billedPaise: series.reduce((a, r) => a + r.billed, 0), collectedPaise: series.reduce((a, r) => a + r.collected, 0), refundedPaise: m.refundedPaise, bills: m.bills, discountPaise: m.discountPaise, discountedBills: m.discounted, voidedBills: m.voided, creditedPaise: m.creditedPaise, creditNotes: m.creditNotes, settledPercent: m.settledPercent, series,
+          byDoctor: income.map((d) => ({ ...d, name: d.doctorId ? who.get(d.doctorId) ?? "Doctor" : null })),
+          bySource: sources.map((s) => ({ source: s.source, totalPaise: s.billedPaise, bills: s.bills })), byMethod: byMethod.map((m) => ({ method: m.method, totalPaise: num(m.total) })),
+          byBranch: byBranch.map((b) => ({ code: b.code, billedPaise: num(b.billed), bills: num(b.n) })), outstanding: { under7Paise: dues.underWeekPaise, under30Paise: dues.underMonthPaise, over30Paise: dues.overMonth.paise, companiesPaise: dues.companiesPaise },
         };
       }
       return out;

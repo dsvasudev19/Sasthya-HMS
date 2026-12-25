@@ -169,7 +169,8 @@ describe("messaging", () => {
     const order = (await call(lab, "POST", "/lab/orders", { patientId: p.id, testIds: [tests.find((t) => t.code === "URINE")!.id], payment: { method: "CASH" } })).body;
     await call(lab, "POST", `/lab/orders/${order.id}/collect`);
     await call(lab, "PUT", `/lab/orders/${order.id}/results`, { results: [{ itemId: order.items[0].id, resultText: "Clear" }] });
-    assert.equal((await call(lab, "POST", `/lab/orders/${order.id}/release`, {})).status, 200);
+    const pathologist = await staffToken(app, (await addStaff(T, "PATHOLOGIST", "Path")).phone);
+    assert.equal((await call(pathologist, "POST", `/lab/orders/${order.id}/release`, {})).status, 200);
     assert.ok((await messages()).some((m) => m.template === "REPORT_READY" && m.toPhone === p.phone));
 
     const other = await staffToken(app, O.receptionist.phone);

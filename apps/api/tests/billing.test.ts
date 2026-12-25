@@ -117,7 +117,9 @@ describe("billing", () => {
     const owner = await admin.identity.create({ data: { phone: newPhone(), fullName: "Owner", passwordHash: (await admin.identity.findUniqueOrThrow({ where: { id: A.receptionist.id } })).passwordHash } });
     await admin.tenantMembership.create({ data: { tenantId: A.tenantId, identityId: owner.id, role: "OWNER" } });
     const ownerTok = await staffToken(app, owner.phone);
-    const closed = await call(ownerTok, "POST", "/billing/closings", { date, countedCashPaise: day.byMethod.CASH - 500 });
+    const unsaid = await call(ownerTok, "POST", "/billing/closings", { date, countedCashPaise: day.byMethod.CASH - 500 });
+    assert.equal(unsaid.status, 409); assert.equal(unsaid.body.code, "DIFFERENCE"); assert.match(unsaid.body.error, /Cash is ₹5 short/);
+    const closed = await call(ownerTok, "POST", "/billing/closings", { date, countedCashPaise: day.byMethod.CASH - 500, notes: "Five rupees of change" });
     assert.equal(closed.status, 201);
     assert.equal(closed.body.expectedCashPaise, day.byMethod.CASH);
     assert.equal(closed.body.differencePaise, -500, "short by Rs 5");

@@ -1,46 +1,45 @@
-import { useQuery } from '@tanstack/react-query'
-import { Plus, Search } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { Button, Empty, Load, numCls, PageHeader, Pill, SearchBox, Select, Table, Toolbar } from '@hms/ui-web'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
-import { Button, Select } from '@hms/ui-web'
-import { api } from '../lib/api'
-import { fmtDate, rupees } from '../lib/format'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useOlder } from '../lib/older'
+import type { PriceView } from '../components/Price'
+import { daysTo, fmtDate, many, rupees } from '../lib/format'
+import { INVOICE, KIND, PLAN, STATUS, whySuspended, type Status } from '../lib/words'
 
-interface Row { id: string; name: string; kind: string; status: 'TRIAL' | 'ACTIVE' | 'SUSPENDED' | 'CLOSED'; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; lastInvoice: { status: string; totalPaise: number; dueDate: string } | null }
-const TONE = { TRIAL: 'bg-sky-100 text-sky-700', ACTIVE: 'bg-brand-100 text-brand-700', SUSPENDED: 'bg-red-100 text-red-600', CLOSED: 'bg-stone-200 text-stone-600' } as const
-const PLAN = { PAY_PER_PATIENT: 'Pay per patient', STARTER: 'Starter', UNLIMITED: 'Unlimited' } as Record<string, string>
+interface Row { id: string; name: string; kind: string; status: Status; planCode: string; trialEndsAt: string | null; createdAt: string; staff: number; patients: number; suspendedReason: string | null; billingGraceUntil: string | null; handoverUntil: string | null; price: PriceView | null; lastInvoice: { status: keyof typeof INVOICE; totalPaise: number; dueDate: string } | null }
+const note = (t: Row) => t.status === 'TRIAL' && t.trialEndsAt ? (daysTo(t.trialEndsAt) >= 0 ? `until ${fmtDate(t.trialEndsAt)}` : `ended ${fmtDate(t.trialEndsAt)}`) : t.status === 'CLOSED' && t.handoverUntil ? `records until ${fmtDate(t.handoverUntil)}` : t.billingGraceUntil ? `more time until ${fmtDate(t.billingGraceUntil)}` : t.status === 'SUSPENDED' ? whySuspended(t.suspendedReason) : null
 
 export default function Hospitals() {
+  const nav = useNavigate(), [params, setParams] = useSearchParams()
+  const asked = params.get('status') ?? '', status = (asked in STATUS ? asked : '') as '' | Status
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState<'' | Row['status']>('')
-  const nav = useNavigate()
-  const { data = [] } = useQuery({ queryKey: ['hospitals', q, status], queryFn: () => api<Row[]>(`/platform/tenants?${new URLSearchParams({ ...(q ? { q } : {}), ...(status ? { status } : {}) })}`) })
+  const list = useOlder<Row>(['hospitals', q.trim(), status], `/platform/tenants?${new URLSearchParams({ ...(q.trim() ? { q: q.trim() } : {}), ...(status ? { status } : {}) })}`, (last) => ({ before: `${last.createdAt}~${last.id}` }))
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-center gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">Organizations</h1>
-        <Button className="ml-auto" onClick={() => nav('/hospitals/new')}><Plus size={16} /> Onboard organization</Button>
-        <div className="w-44"><Select value={status} onChange={setStatus} options={[{ value: '', label: 'All statuses' }, { value: 'TRIAL', label: 'Trial' }, { value: 'ACTIVE', label: 'Active' }, { value: 'SUSPENDED', label: 'Suspended' }, { value: 'CLOSED', label: 'Closed' }]} /></div>
-        <div className="flex min-w-60 items-center gap-2 rounded-full bg-surface px-4 py-2.5 ring-1 ring-line"><Search size={16} className="text-muted" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search organizations" className="w-full bg-transparent text-sm outline-none" /></div>
-      </div>
-      <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-        <table className="w-full min-w-[820px] text-left text-sm">
-          <thead className="bg-surface text-xs font-semibold"><tr>{['Hospital', 'Plan', 'Status', 'Staff', 'Patients', 'Last invoice', 'Joined'].map((h) => <th key={h} className="px-4 py-3.5">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-line">
-            {data.map((t) => (
-              <tr key={t.id} className="cursor-pointer hover:bg-surface/60" onClick={() => nav(`/hospitals/${t.id}`)}>
-                <td className="px-4 py-3.5 font-semibold">{t.name}<div className="text-xs font-normal capitalize text-muted">{t.kind.toLowerCase()}</div></td>
-                <td className="px-4 py-3.5 text-muted">{PLAN[t.planCode]}</td>
-                <td className="px-4 py-3.5"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${TONE[t.status]}`}>{t.status}</span></td>
-                <td className="px-4 py-3.5">{t.staff}</td><td className="px-4 py-3.5">{t.patients}</td>
-                <td className="px-4 py-3.5 text-muted">{t.lastInvoice ? `${rupees(t.lastInvoice.totalPaise)} · ${t.lastInvoice.status}` : '-'}</td>
-                <td className="px-4 py-3.5 text-muted">{fmtDate(t.createdAt)}</td>
+      <PageHeader title="Hospitals" sub="Every hospital, clinic and pharmacy that uses Swasthya."><Button onClick={() => nav('/hospitals/new')}><Plus size={16} /> Set up a hospital</Button></PageHeader>
+      <Toolbar>
+        <SearchBox value={q} onChange={setQ} placeholder="Name of the hospital" label="Find a hospital" className="w-80 max-sm:w-full" />
+        <div className="w-44"><Select value={status} onChange={(v) => setParams(v ? { status: v } : {}, { replace: true })} ariaLabel="Account" options={[{ value: '', label: 'Every account' }, ...(Object.keys(STATUS) as Status[]).map((k) => ({ value: k, label: STATUS[k].label }))]} /></div>
+      </Toolbar>
+      <Load q={list} what="The list of hospitals">{(rows) => rows.length === 0 ? <Empty>{q || status ? 'No hospital matches.' : 'No hospital has been set up yet.'}</Empty> : (
+        <>
+          <Table label="Hospitals" minWidth={820} head={['Hospital', 'Account', 'Plan', { label: 'Staff', right: true }, { label: 'Patients', right: true }, 'Last invoice', 'Joined']}>
+            {rows.map((t) => { const n = note(t); return (
+              <tr key={t.id}>
+                <td className="px-4 py-3"><Link to={`/hospitals/${t.id}`} className="font-semibold text-brand-700 hover:underline">{t.name}</Link><span className="block text-xs text-muted">{KIND[t.kind] ?? t.kind}</span></td>
+                <td className="px-4 py-3"><Pill className={STATUS[t.status].cls}>{STATUS[t.status].label}</Pill>{n && <span className="mt-1 block max-w-48 text-xs text-muted">{n}</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3">{PLAN[t.planCode]}{t.price && t.price.planCode === t.planCode && <span className="block text-xs text-muted">{t.price.words} {t.price.state === 'WAITING' ? 'after the trial' : `until ${fmtDate(t.price.endsOn)}`}</span>}</td>
+                <td className={`${numCls} px-4 py-3`}>{t.staff}</td><td className={`${numCls} px-4 py-3`}>{t.patients.toLocaleString('en-IN')}</td>
+                <td className="whitespace-nowrap px-4 py-3">{t.lastInvoice ? <>{rupees(t.lastInvoice.totalPaise)}<span className={`block text-xs ${t.lastInvoice.status === 'DUE' && daysTo(t.lastInvoice.dueDate) < 0 ? 'font-semibold text-red-600' : 'text-muted'}`}>{t.lastInvoice.status === 'DUE' ? `${daysTo(t.lastInvoice.dueDate) < 0 ? 'overdue since' : 'due'} ${fmtDate(t.lastInvoice.dueDate)}` : INVOICE[t.lastInvoice.status].label}</span></> : <span className="text-muted">None yet</span>}</td>
+                <td className="whitespace-nowrap px-4 py-3 text-muted">{fmtDate(t.createdAt)}</td>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        {data.length === 0 && <p className="py-10 text-center text-sm text-muted">No organizations found.</p>}
-      </div>
-          </div>
+            ) })}
+          </Table>
+          <p className="mt-2 text-xs text-muted">{list.more ? `The newest ${rows.length} are shown.` : many(rows.length, 'account')}</p>
+          {list.older}
+        </>
+      )}</Load>
+    </div>
   )
 }

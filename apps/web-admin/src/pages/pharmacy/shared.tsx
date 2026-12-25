@@ -1,61 +1,30 @@
-import clsx from 'clsx'
-import type { ReactNode } from 'react'
-
-export function PageHead({ title, sub, children }: { title: string; sub?: string; children?: ReactNode }) {
-  return (
-    <div className="mb-5 flex flex-wrap items-center gap-3">
-      <div className="mr-auto"><h1 className="text-2xl font-semibold tracking-tight">{title}</h1>{sub && <p className="text-sm text-muted">{sub}</p>}</div>
-      {children}
-    </div>
-  )
-}
-
-export function Stat({ label, value, tone = 'plain', sub, onClick }: { label: string; value: ReactNode; tone?: 'plain' | 'green' | 'amber' | 'red'; sub?: string; onClick?: () => void }) {
-  const cls = { plain: 'bg-surface ring-line', green: 'bg-brand-100 ring-brand-200', amber: 'bg-amber-50 ring-amber-200', red: 'bg-red-50 ring-red-200' }[tone]
-  const Tag = onClick ? 'button' : 'div'
-  return (
-    <Tag onClick={onClick} className={clsx('rounded-2xl p-4 text-left ring-1', cls, onClick && 'transition hover:shadow-md')}>
-      <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1 text-2xl font-bold tracking-tight">{value}</p>
-      {sub && <p className="mt-0.5 text-xs text-muted">{sub}</p>}
-    </Tag>
-  )
-}
-
-export function Table({ head, children, empty }: { head: string[]; children: ReactNode; empty?: string }) {
-  return (
-    <div className="overflow-x-auto rounded-2xl ring-1 ring-line">
-      <table className="w-full min-w-[640px] text-left text-sm">
-        <thead className="bg-surface text-xs font-semibold"><tr>{head.map((h, i) => <th key={i} className="whitespace-nowrap px-4 py-3">{h}</th>)}</tr></thead>
-        <tbody className="divide-y divide-line">{children}</tbody>
-      </table>
-      {empty && <p className="py-10 text-center text-sm text-muted">{empty}</p>}
-    </div>
-  )
-}
-
-export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: { k: T; label: string }[] }) {
-  return (
-    <div className="flex flex-wrap rounded-full bg-surface p-1 ring-1 ring-line">
-      {tabs.map((t) => <button key={t.k} onClick={() => onChange(t.k)} className={clsx('rounded-full px-4 py-2 text-sm font-medium', value === t.k ? 'bg-white text-brand-700 shadow-sm' : 'text-muted')}>{t.label}</button>)}
-    </div>
-  )
-}
+import { Pill } from '@hms/ui-web'
+import { scheduleBadge, type ScheduleClass } from '../../lib/tax'
 
 export const medName = (m: { name: string; strength: string | null }) => `${m.name}${m.strength ? ` ${m.strength}` : ''}`
 
+/** A cell that a spreadsheet would run as a formula is kept as text. */
+const cell = (c: string | number) => `"${(typeof c === 'string' && /^[=+\-@\t\r]/.test(c) ? `'${c}` : String(c)).replace(/"/g, '""')}"`
 export function csv(name: string, rows: (string | number)[][]) {
-  const body = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
   const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([body], { type: 'text/csv' }))
+  // The mark at the front tells Excel that names in Indian scripts are Unicode.
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }))
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
 }
 
+interface Counted { onHand: number; packSize: number; packLabel: string; unitLabel?: string }
 /** "12 strips + 3" for a medicine sold in packs; the plain number otherwise. Stock is always counted in single units. */
-export function stockText(m: { onHand: number; packSize: number; packLabel: string; unitLabel?: string }) {
-  if (m.packSize <= 1) return String(m.onHand)
+export function stockText(m: Counted) {
+  if (m.packSize <= 1) return m.onHand.toLocaleString('en-IN')
   const packs = Math.floor(m.onHand / m.packSize), loose = m.onHand % m.packSize
   return packs > 0 ? `${packs} ${m.packLabel}${packs === 1 ? '' : 's'}${loose ? ` + ${loose}` : ''}` : `${loose} loose`
 }
+export const StockPill = ({ m, className }: { m: Counted & { reorderLevel: number }; className?: string }) => <Pill className={`${m.onHand === 0 ? 'bg-red-50 text-red-700' : m.onHand <= m.reorderLevel ? 'bg-amber-50 text-amber-800' : 'bg-surface text-ink'} ${className ?? ''}`}>{m.onHand === 0 ? 'Out' : stockText(m)}</Pill>
+export const Schedule = ({ c }: { c: ScheduleClass }) => scheduleBadge(c) ? <span className="ml-2 inline-block whitespace-nowrap rounded bg-red-50 px-1.5 py-0.5 text-xs font-semibold text-red-700">{scheduleBadge(c)}</span> : null
+
+const NEAR = 90 * 86_400_000
+export const expiresSoon = (d: string | null | undefined) => !!d && new Date(d).getTime() - Date.now() < NEAR
+/** "Aug 27", the way a strip prints it. */
+export const monthYear = (d: string) => new Date(d).toLocaleDateString('en-IN', { month: 'short', year: '2-digit', timeZone: 'UTC' })

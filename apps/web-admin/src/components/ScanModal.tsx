@@ -1,14 +1,16 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Camera, FileUp, RefreshCw, Trash2, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import clsx from 'clsx'
+import { Camera, Check, FileText, FileUp, Loader2, RotateCcw, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { uploadFile } from '../lib/api'
-import { KIND_OPTIONS } from './DocumentViewer'
+import { uploadWithProgress } from '../lib/api'
+import { KIND_LABEL, KIND_OPTIONS } from './DocumentViewer'
 import Select from './Select'
-import { Button, Field, inputCls, Modal } from './ui'
+import { Button, Field, inputCls, Modal, toast, useLeaveWarning } from './ui'
 
-interface Page { id: string; blob: Blob; name: string; preview: string }
+interface Page { id: string; blob: Blob; name: string; preview: string; state: 'ready' | 'sending' | 'done' | 'failed'; share: number; problem?: string }
 
-const MAX_SIDE = 2200
+const MAX_SIDE = 2200, MAX_BYTES = 10 * 1024 * 1024
+const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf']
 
 /** Shrinks big phone photos before upload: still legible for a prescription, a fraction of the size. PDFs are left alone. */
 async function prepare(file: File): Promise<Blob> {
@@ -26,9 +28,9 @@ async function prepare(file: File): Promise<Blob> {
 
 /**
  * Add pages to a patient's record: scan with the device camera (several pages in a row) or pick files and photos.
- * Used by nurses to scan the prescription a patient arrives with; it lands in the record and is shown to the doctor at once.
+ * Each page is sent on its own. One that fails stays here with its reason and is sent again; the ones that arrived are not sent twice.
  */
-export default function ScanModal({ patientId, appointmentId, defaultKind = 'PRESCRIPTION_SCAN', onClose }: { patientId: string; appointmentId?: string; defaultKind?: string; onClose: () => void }) {
+export default function ScanModal({ patientId, patientName, appointmentId, defaultKind = 'PRESCRIPTION_SCAN', onClose }: { patientId: string; /** Repeated in the title, so that a paper does not go into the wrong record. */ patientName?: string; appointmentId?: string; defaultKind?: string; onClose: () => void }) {
   const qc = useQueryClient()
   const [pages, setPages] = useState<Page[]>([])
   const [kind, setKind] = useState(defaultKind)
@@ -36,112 +38,121 @@ export default function ScanModal({ patientId, appointmentId, defaultKind = 'PRE
   const [note, setNote] = useState('')
   const [visible, setVisible] = useState(true)
   const [camera, setCamera] = useState(false)
-  const [camError, setCamError] = useState<string | null>(null)
-  const [done, setDone] = useState(0)
-  const video = useRef<HTMLVideoElement>(null)
-  const stream = useRef<MediaStream | null>(null)
-  const pick = useRef<HTMLInputElement>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [over, setOver] = useState(false)
+  const video = useRef<HTMLVideoElement>(null), stream = useRef<MediaStream | null>(null), pick = useRef<HTMLInputElement>(null)
+  const shown = useRef(pages)
+  shown.current = pages
 
   const stop = useCallback(() => { stream.current?.getTracks().forEach((t) => t.stop()); stream.current = null }, [])
-  useEffect(() => stop, [stop])
-  useEffect(() => () => pages.forEach((p) => URL.revokeObjectURL(p.preview)), []) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { stop(); shown.current.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)) }, [stop])
+  const left = pages.filter((p) => p.state !== 'done')
+  useLeaveWarning(left.length > 0)
 
-  const add = (blob: Blob, name: string) => setPages((ps) => [...ps, { id: crypto.randomUUID(), blob, name, preview: blob.type.startsWith('image/') ? URL.createObjectURL(blob) : '' }])
+  const add = (blob: Blob, name: string) => setPages((ps) => [...ps, { id: crypto.randomUUID(), blob, name, preview: blob.type.startsWith('image/') ? URL.createObjectURL(blob) : '', state: 'ready', share: 0 }])
+  const change = (id: string, p: Partial<Page>) => setPages((ps) => ps.map((x) => (x.id === id ? { ...x, ...p } : x)))
 
   const startCamera = async () => {
-    setCamError(null)
+    setProblem(null)
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 } }, audio: false })
       setCamera(true)
       requestAnimationFrame(() => { if (video.current && stream.current) { video.current.srcObject = stream.current; void video.current.play() } })
-    } catch { setCamError('The camera could not be opened. Allow camera access, or choose a photo instead.') }
+    } catch { setProblem('The camera could not be opened. Allow this site to use the camera, or choose a photo instead.') }
   }
   const capture = async () => {
     const v = video.current
     if (!v || !v.videoWidth) return
-    const c = document.createElement('canvas')
-    const scale = Math.min(1, MAX_SIDE / Math.max(v.videoWidth, v.videoHeight))
+    const c = document.createElement('canvas'), scale = Math.min(1, MAX_SIDE / Math.max(v.videoWidth, v.videoHeight))
     c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale)
     c.getContext('2d')!.drawImage(v, 0, 0, c.width, c.height)
     const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.88))
     if (blob) add(blob, `scan-${pages.length + 1}.jpg`)
   }
   const onFiles = async (list: FileList | null) => {
-    for (const f of Array.from(list ?? [])) add(await prepare(f), f.name)
+    const bad: string[] = []
+    for (const f of Array.from(list ?? [])) {
+      if (!TYPES.includes(f.type)) { bad.push(`${f.name} is not a PDF or a photo (JPEG, PNG or WebP).`); continue }
+      const b = await prepare(f)
+      if (b.size > MAX_BYTES) bad.push(`${f.name} is larger than 10 MB. Scan it at a lower quality, or in parts.`)
+      else add(b, f.name)
+    }
+    setProblem(bad.length ? bad.join(' ') : null)
     if (pick.current) pick.current.value = ''
   }
 
-  const upload = useMutation({
-    mutationFn: async () => {
-      let n = 0
-      for (const [i, p] of pages.entries()) {
-        const f = new FormData()
-        f.append('kind', kind)
-        f.append('title', pages.length > 1 ? `${title.trim() || 'Scanned prescription'} (page ${i + 1} of ${pages.length})` : title.trim() || '')
-        if (note.trim()) f.append('note', note.trim())
-        if (appointmentId) f.append('appointmentId', appointmentId)
-        f.append('visibleToPatient', String(visible))
-        f.append('file', p.blob, p.name)
-        await uploadFile(`/patients/${patientId}/documents`, f)
-        setDone(++n)
-      }
-    },
-    onSuccess: () => {
-      for (const k of ['patient-docs', 'patient-history', 'documents']) qc.invalidateQueries({ queryKey: [k] })
-      stop(); onClose()
-    },
-  })
+  const upload = async () => {
+    setBusy(true); setProblem(null)
+    const all = shown.current, base = title.trim() || KIND_LABEL[kind] || 'Document'
+    let failed = 0, there = 0, sent = 0
+    for (const [i, p] of all.entries()) {
+      if (p.state === 'done') continue
+      change(p.id, { state: 'sending', share: 0, problem: undefined })
+      const f = new FormData()
+      f.append('kind', kind)
+      f.append('title', all.length > 1 ? `${base} (page ${i + 1} of ${all.length})` : title.trim())
+      if (note.trim()) f.append('note', note.trim())
+      if (appointmentId) f.append('appointmentId', appointmentId)
+      f.append('visibleToPatient', String(visible))
+      f.append('file', p.blob, p.name)
+      try {
+        const r = await uploadWithProgress<{ duplicate: boolean }>(`/patients/${patientId}/documents`, f, (share) => change(p.id, { share }))
+        change(p.id, { state: 'done', share: 1 }); sent++
+        if (r.duplicate) there++
+      } catch (e) { failed++; change(p.id, { state: 'failed', problem: (e as Error).message }) }
+    }
+    for (const k of ['patient-docs', 'patient-history', 'documents']) void qc.invalidateQueries({ queryKey: [k] })
+    setBusy(false)
+    if (!failed) { toast(there === sent ? (sent === 1 ? 'This file was already in the record' : 'These files were already in the record') : `${sent} ${sent === 1 ? 'file' : 'files'} added to the record`); stop(); onClose() }
+  }
+  const failed = pages.filter((p) => p.state === 'failed').length
 
   return (
-    <Modal title="Add to the record" onClose={() => { stop(); onClose() }} size="lg">
+    <Modal title={patientName ? `Add to ${patientName}'s record` : 'Add to the record'} onClose={() => { stop(); onClose() }} size="lg" dirty={left.length > 0}>
       <div className="space-y-4">
         {camera ? (
           <div className="space-y-3">
-            <div className="relative overflow-hidden rounded-2xl bg-black">
-              <video ref={video} playsInline muted className="aspect-[4/3] w-full object-cover" />
-              <div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-dashed border-white/60" />
-            </div>
-            <div className="flex items-center justify-center gap-3">
-              <Button onClick={() => void capture()}><Camera size={18} /> Capture page {pages.length + 1}</Button>
-              <Button variant="ghost" onClick={() => { stop(); setCamera(false) }}>Done scanning</Button>
-            </div>
-            <p className="text-center text-xs text-muted">Lay the paper flat, fill the frame, and capture each page.</p>
+            <div className="relative overflow-hidden rounded-2xl bg-black"><video ref={video} playsInline muted className="aspect-[4/3] w-full object-cover" /><div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-dashed border-white/60" /></div>
+            <div className="flex items-center justify-center gap-3"><Button onClick={() => void capture()}><Camera size={18} /> Capture page {pages.length + 1}</Button><Button variant="ghost" onClick={() => { stop(); setCamera(false) }}>Done scanning</Button></div>
+            <p className="text-center text-sm text-muted">Lay the paper flat and fill the frame.</p>
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <button type="button" onClick={() => void startCamera()} className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-brand-300 bg-brand-50 p-6 text-sm font-semibold text-brand-800 hover:bg-brand-100"><Camera size={26} />Scan with camera</button>
-            <button type="button" onClick={() => pick.current?.click()} className="flex flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-line p-6 text-sm font-semibold text-ink hover:bg-surface"><FileUp size={26} />Choose photos or PDFs</button>
-            <input ref={pick} type="file" multiple accept="image/jpeg,image/png,image/webp,application/pdf" capture={undefined} className="hidden" onChange={(e) => void onFiles(e.target.files)} />
+          <div onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); if (!busy) void onFiles(e.dataTransfer.files) }} className={clsx('flex flex-wrap items-center gap-3 rounded-2xl border border-dashed p-4', over ? 'border-brand-600 bg-brand-50' : 'border-line')}>
+            <Button type="button" variant={pages.length ? 'ghost' : 'primary'} disabled={busy} onClick={() => void startCamera()}><Camera size={17} /> Scan with the camera</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => pick.current?.click()}><FileUp size={17} /> Choose files</Button>
+            <span className="text-sm text-muted">or drop them here. PDF or photo, up to 10 MB each.</span>
+            <input ref={pick} type="file" multiple accept={TYPES.join(',')} aria-label="Choose files" className="hidden" onChange={(e) => void onFiles(e.target.files)} />
           </div>
         )}
-        {camError && <p className="text-sm text-red-600">{camError}</p>}
+        {problem && <p role="alert" className="text-sm text-red-600">{problem}</p>}
 
         {pages.length > 0 && (
           <>
-            <ul className="flex flex-wrap gap-3">
+            <ul className="divide-y divide-line rounded-xl ring-1 ring-line" aria-label="Pages">
               {pages.map((p, i) => (
-                <li key={p.id} className="group relative">
-                  {p.preview ? <img src={p.preview} alt={`Page ${i + 1}`} className="h-24 w-20 rounded-xl object-cover ring-1 ring-line" /> : <span className="grid h-24 w-20 place-items-center rounded-xl bg-surface text-xs font-semibold ring-1 ring-line">PDF</span>}
-                  <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[10px] font-bold text-white">{i + 1}</span>
-                  <button className="absolute -right-2 -top-2 grid size-6 place-items-center rounded-full bg-white text-muted shadow ring-1 ring-line hover:text-red-600" aria-label={`Remove page ${i + 1}`} onClick={() => { URL.revokeObjectURL(p.preview); setPages(pages.filter((x) => x !== p)) }}><X size={13} /></button>
+                <li key={p.id} className="flex items-center gap-3 px-3 py-2">
+                  {p.preview ? <img src={p.preview} alt={`Page ${i + 1}`} className="size-12 rounded-lg object-cover ring-1 ring-line" /> : <span className="grid size-12 place-items-center rounded-lg bg-surface text-muted ring-1 ring-line"><FileText size={18} /></span>}
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className="truncate font-medium">{pages.length > 1 && <span className="text-muted">Page {i + 1} · </span>}{p.name}</p>
+                    {p.state === 'sending' ? <div role="progressbar" aria-label={`Sending ${p.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(p.share * 100)} className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface ring-1 ring-line"><div className="h-full bg-brand-600 transition-[width]" style={{ width: `${Math.max(4, p.share * 100)}%` }} /></div>
+                      : <p className={clsx('text-xs', p.state === 'failed' ? 'text-red-600' : 'text-muted')} role={p.state === 'failed' ? 'alert' : undefined}>{p.state === 'failed' ? `Not sent. ${p.problem}` : p.state === 'done' ? 'In the record' : p.blob.size < 1_000_000 ? `${Math.max(1, Math.round(p.blob.size / 1000))} KB` : `${(p.blob.size / 1_000_000).toFixed(1)} MB`}</p>}
+                  </div>
+                  {p.state === 'done' ? <Check size={18} className="text-brand-700" /> : p.state === 'sending' ? <Loader2 size={18} className="animate-spin text-muted" /> : <button type="button" disabled={busy} aria-label={`Take out ${p.name}`} onClick={() => { if (p.preview) URL.revokeObjectURL(p.preview); setPages((ps) => ps.filter((x) => x.id !== p.id)) }} className="rounded-lg p-2 text-muted outline-none hover:text-red-600 focus-visible:ring-4 focus-visible:ring-brand-200 disabled:opacity-50"><X size={16} /></button>}
                 </li>
               ))}
             </ul>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="What is it?"><Select value={kind} onChange={setKind} options={KIND_OPTIONS} /></Field>
-              <Field label="Title (optional)"><input className={inputCls} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Dr Rao's prescription, 12 Oct" /></Field>
-            </div>
-            <Field label="Note (optional)"><input className={inputCls} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={visible} onChange={(e) => setVisible(e.target.checked)} /> Patient can see this in their app</label>
+            <fieldset disabled={busy} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="What is it?"><Select value={kind} onChange={setKind} options={KIND_OPTIONS} /></Field>
+                <Field label="Title (optional)"><input className={inputCls} value={title} maxLength={100} onChange={(e) => setTitle(e.target.value)} placeholder="Dr Rao's prescription, 12 Oct" /></Field>
+              </div>
+              <Field label="Note (optional)"><input className={inputCls} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} /></Field>
+              <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm"><input type="checkbox" className="size-4 accent-brand-700" checked={visible} onChange={(e) => setVisible(e.target.checked)} /> The patient can see it in the patient app</label>
+            </fieldset>
           </>
         )}
-        {upload.error && <p className="text-sm text-red-600">{(upload.error as Error).message}</p>}
-        <div className="flex items-center gap-3">
-          {pages.length > 0 && <button className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-red-600" onClick={() => setPages([])}><Trash2 size={13} /> Clear all</button>}
-          <Button className="ml-auto" disabled={pages.length === 0 || upload.isPending || camera} onClick={() => upload.mutate()}>
-            {upload.isPending ? <><RefreshCw size={15} className="animate-spin" /> Uploading {done + 1} of {pages.length}</> : `Upload ${pages.length || ''} ${pages.length === 1 ? 'page' : 'pages'}`}
-          </Button>
-        </div>
+        {!camera && pages.length > 0 && <Button className="w-full" disabled={!left.length || busy} onClick={() => void upload()}>{busy ? <><Loader2 size={16} className="animate-spin" /> Sending…</> : failed ? <><RotateCcw size={16} /> Try again with {left.length} {left.length === 1 ? 'file' : 'files'}</> : `Add ${left.length} ${left.length === 1 ? 'file' : 'files'} to the record`}</Button>}
       </div>
     </Modal>
   )

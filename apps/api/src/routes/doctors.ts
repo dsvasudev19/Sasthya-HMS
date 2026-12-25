@@ -4,7 +4,7 @@ import { doctorLeaveInput, doctorProfileInput, doctorScheduleInput } from "@hms/
 import { withTenant, type PrismaClient } from "@hms/db";
 import { doctorSlots } from "../booking";
 import { listDoctors } from "../doctorList";
-import { staff, staffGuard } from "../guards";
+import { staff, staffGuard, todayIst } from "../guards";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
@@ -30,11 +30,11 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
   app.get("/doctor-profiles", { preHandler: staffGuard("doctors:manage") }, async (req) => {
     const tenantId = staff(req).tid;
     const list = await doctors(tenantId);
-    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date() } }, orderBy: { fromDate: "asc" } } } }));
-    return list.map((d) => ({ ...d, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
+    const profiles = await withTenant(db, tenantId, (tx) => tx.doctorProfile.findMany({ include: { schedules: true, leaves: { where: { toDate: { gte: new Date(`${todayIst()}T00:00:00Z`) } }, orderBy: { fromDate: "asc" } } } }));
+    return list.map((d) => ({ ...d, hprId: profiles.find((p) => p.identityId === d.id)?.hprId ?? null, schedules: profiles.find((p) => p.identityId === d.id)?.schedules ?? [], leaves: profiles.find((p) => p.identityId === d.id)?.leaves ?? [] }));
   });
 
-  app.put("/doctor-profiles/:id", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.put("/doctor-profiles/:id", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const input = doctorProfileInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -45,14 +45,14 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
   });
 
   // Replaces the weekly schedule at one branch.
-  app.put("/doctor-profiles/:id/schedule", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.put("/doctor-profiles/:id/schedule", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { branchId, slots } = doctorScheduleInput.parse(req.body);
     const tenantId = staff(req).tid;
     return withTenant(db, tenantId, async (tx) => {
       const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: id } } });
       if (!profile) throw httpError(404, "Create the doctor's profile first");
-      if (!(await tx.branch.findUnique({ where: { tenantId_id: { tenantId, id: branchId } } }))) throw httpError(404, "Branch not found");
+      if (!req.access!.allowed.some((b) => b.id === branchId)) throw httpError(404, "Branch not found");
       // Overlapping shifts on the same weekday would double the slots.
       for (const a of slots) for (const b of slots) if (a !== b && a.weekday === b.weekday && a.startMinute < b.endMinute && b.startMinute < a.endMinute) throw httpError(400, "Shifts on the same day overlap");
       await tx.doctorSchedule.deleteMany({ where: { doctorId: profile.id, branchId } });
@@ -61,19 +61,22 @@ export default async function doctorRoutes(app: FastifyInstance, { db }: { db: P
     });
   });
 
-  app.post("/doctor-profiles/:id/leaves", { preHandler: staffGuard("doctors:manage") }, async (req, reply) => {
+  app.post("/doctor-profiles/:id/leaves", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const input = doctorLeaveInput.parse(req.body);
     const tenantId = staff(req).tid;
     const leave = await withTenant(db, tenantId, async (tx) => {
       const profile = await tx.doctorProfile.findUnique({ where: { tenantId_identityId: { tenantId, identityId: id } } });
       if (!profile) throw httpError(404, "Create the doctor's profile first");
-      return tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      const row = await tx.doctorLeave.create({ data: { tenantId, doctorId: profile.id, fromDate: new Date(`${input.fromDate}T00:00:00Z`), toDate: new Date(`${input.toDate}T00:00:00Z`), reason: input.reason } });
+      // Leave only closes free times. Visits booked before it stay, so whoever enters it is told how many patients need another time.
+      const booked = await tx.appointment.count({ where: { doctorId: id, status: "SCHEDULED", scheduledAt: { gte: new Date(`${input.fromDate}T00:00:00+05:30`), lt: new Date(new Date(`${input.toDate}T00:00:00+05:30`).getTime() + 86_400_000) } } });
+      return { ...row, booked };
     });
     return reply.code(201).send(leave);
   });
 
-  app.delete("/doctor-leaves/:id", { preHandler: staffGuard("doctors:manage") }, async (req) => {
+  app.delete("/doctor-leaves/:id", { config: { care: "normal" }, preHandler: staffGuard("doctors:manage") }, async (req) => {
     const { id } = idParam.parse(req.params);
     await withTenant(db, staff(req).tid, (tx) => tx.doctorLeave.delete({ where: { id } }));
     return { removed: true };

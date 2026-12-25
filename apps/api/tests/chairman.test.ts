@@ -42,29 +42,29 @@ describe("insurance and TPA", () => {
     assert.equal((await call(rec, "POST", `/patients/${pid}/policies`, { payerId: payer.id, policyNo: "POL-123" })).status, 409);
     const inv = (await call(rec, "POST", "/invoices", { patientId: pid, lines: [{ kind: "SERVICE", description: "Surgery package", quantity: 1, unitPaise: 500_000 }] })).body;
 
-    assert.equal((await call(rec, "POST", "/insurance/claims", { patientId: pid, payerId: payer.id, kind: "CASHLESS" })).status, 400, "a cashless claim needs the pre-auth amount");
+    assert.equal((await call(rec, "POST", "/insurance/claims", { patientId: pid, payerId: payer.id, policyId: policy.body.id, kind: "CASHLESS" })).status, 400, "a cashless claim needs the pre-auth amount");
     const c = (await call(rec, "POST", "/insurance/claims", { patientId: pid, payerId: payer.id, policyId: policy.body.id, kind: "CASHLESS", invoiceId: inv.id, preauthRequestedPaise: 450_000, diagnosis: "Appendicitis" })).body;
     assert.equal(c.status, "PREAUTH_PENDING");
     assert.match(c.claimNo, /^CLM-\d{4}-\d{5}$/);
-    assert.equal((await call(rec, "POST", "/insurance/claims", { patientId: pid, payerId: payer.id, kind: "REIMBURSEMENT", invoiceId: inv.id })).status, 409, "one open claim per invoice");
+    assert.equal((await call(rec, "POST", "/insurance/claims", { patientId: pid, payerId: payer.id, kind: "REIMBURSEMENT", policyId: policy.body.id, invoiceId: inv.id })).status, 409, "one open claim per invoice");
     const act = (action: string, extra: object = {}) => call(rec, "POST", `/insurance/claims/${c.id}/act`, { action, ...extra });
-    assert.equal((await act("settle", { amountPaise: 1 })).status, 409, "cannot settle before approval");
+    assert.equal((await act("settle", { amountPaise: 1, reference: "UTR-0" })).status, 409, "cannot settle before approval");
     assert.equal((await act("approve_preauth")).status, 400);
     assert.equal((await act("approve_preauth", { amountPaise: 400_000 })).body.status, "PREAUTH_APPROVED");
     assert.equal((await act("submit")).body.status, "SUBMITTED");
     assert.equal((await act("query", { note: "Need discharge summary" })).body.status, "QUERY");
-    assert.equal((await act("respond")).body.status, "SUBMITTED");
+    assert.equal((await act("respond", { note: "Discharge summary sent" })).body.status, "SUBMITTED");
     assert.equal((await act("approve", { amountPaise: 600_000 })).status, 400, "more than the bill");
-    const ap = (await act("approve", { amountPaise: 400_000 })).body;
+    const ap = (await act("approve", { amountPaise: 400_000, note: "Consumables not covered" })).body;
     assert.equal(ap.disallowedPaise, 100_000);
-    assert.equal((await act("settle", { amountPaise: 250_000 })).body.status, "APPROVED", "part payment keeps it open");
-    assert.equal((await act("settle", { amountPaise: 200_000 })).status, 409, "more than is still due");
-    const done = (await act("settle", { amountPaise: 150_000 })).body;
+    assert.equal((await act("settle", { amountPaise: 250_000, reference: "UTR-1" })).body.status, "APPROVED", "part payment keeps it open");
+    assert.equal((await act("settle", { amountPaise: 200_000, reference: "UTR-2" })).status, 409, "more than is still due");
+    const done = (await act("settle", { amountPaise: 150_000, reference: "UTR-3" })).body;
     assert.equal(done.status, "SETTLED");
     const bill = (await call(rec, "GET", `/invoices/${inv.id}`)).body;
     assert.equal(bill.paidPaise, 400_000);
     assert.ok(bill.payments.some((p: { method: string }) => p.method === "INSURANCE"));
-    assert.equal((await act("close")).status, 409, "a settled claim is final");
+    assert.equal((await act("close", { note: "Done" })).status, 409, "a settled claim is final");
     const detail = (await call(rec, "GET", `/insurance/claims/${c.id}`)).body;
     assert.ok(detail.events.length >= 8, "every step is on the trail");
     const sum = (await call(adm, "GET", "/insurance/summary")).body;
@@ -79,7 +79,8 @@ describe("operation theatres", () => {
     assert.equal((await call(nurse, "POST", "/ot/theatres", { name: "OT 1" })).status, 403);
     const t1 = (await call(adm, "POST", "/ot/theatres", { name: "OT 1" })).body, t2 = (await call(adm, "POST", "/ot/theatres", { name: "OT 2" })).body;
     const pid = await newP(rec, "Surgery Patient"), p2 = await newP(rec, "Second Surgery");
-    const at = (h: number, m = 0) => new Date(Date.UTC(2030, 0, 15, h, m)).toISOString();
+    const theDay = new Date(Date.now() + 40 * 86_400_000).toISOString().slice(0, 10);
+    const at = (h: number, m = 0) => `${theDay}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00.000Z`;
     const book = (o: object) => call(doc, "POST", "/ot/surgeries", { patientId: pid, procedure: "Appendicectomy", ...o });
     const first = await book({ theatreId: t1.id, surgeonId: T.doctor.id, start: at(4), end: at(6) });
     assert.equal(first.status, 201);
@@ -94,11 +95,11 @@ describe("operation theatres", () => {
 
     const id = first.body.id;
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete", outcome: "x" })).status, 409, "start first");
-    assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "start", anaesthesia: "General" })).body.status, "IN_PROGRESS");
+    assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "start", checklistReason: "Emergency", anaesthesia: "General" })).body.status, "IN_PROGRESS");
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete" })).status, 400, "outcome required");
     assert.equal((await call(doc, "POST", `/ot/surgeries/${id}/act`, { action: "complete", outcome: "Uneventful, appendix removed" })).body.status, "COMPLETED");
     assert.equal((await call(doc, "PATCH", `/ot/surgeries/${id}`, { start: at(1) })).status, 409, "finished surgeries do not move");
-    const day = (await call(nurse, "GET", "/ot/schedule?date=2030-01-15&days=1")).body;
+    const day = (await call(nurse, "GET", `/ot/schedule?date=${theDay}&days=1`)).body;
     assert.equal(day.theatres.length, 2);
     assert.ok(day.surgeries.length >= 3);
     assert.ok((await call(adm, "GET", "/ot/utilisation")).body.byTheatre.length === 2);
@@ -115,20 +116,23 @@ describe("emergency", () => {
     assert.equal(board.visits[0].id, crit.id, "triage 1 first");
     assert.equal(board.visits[0].breached, false);
     await admin.$executeRaw`SELECT 1`;
-    assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "discharge" })).status, 409, "not seen yet");
+    assert.equal((await call(doc, "POST", `/er/visits/${minor.id}/act`, { action: "discharge" })).status, 409, "not seen yet");
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "see" })).body.status, "IN_TREATMENT");
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "see" })).status, 409);
     assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "admit" })).status, 400, "admit to a bed first");
     assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "lwbs" })).body.status, "LWBS");
     assert.equal((await call(nurse, "POST", `/er/visits/${minor.id}/act`, { action: "see" })).status, 409, "closed");
-    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge" })).body.status, "DISCHARGED");
+    assert.equal((await call(nurse, "POST", `/er/visits/${crit.id}/act`, { action: "discharge", noChargeReason: "Free emergency care" })).status, 403, "sending a patient home is the doctor's decision");
+    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge" })).body.code, "CHARGE_DECISION", "a visit does not close without a word about its bill");
+    assert.equal((await call(doc, "POST", `/er/visits/${crit.id}/act`, { action: "discharge", noChargeReason: "Free emergency care" })).body.status, "DISCHARGED");
     const m = (await call(adm, "GET", "/er/metrics")).body;
     assert.equal(m.visits, 2);
     assert.equal(m.lwbsPct, 50);
-    assert.equal((await call(other, "GET", "/er/board")).status, 402);
+    assert.deepEqual((await call(other, "GET", "/er/board")).body.visits, [], "another hospital sees only its own, even without the module");
   });
 });
 
+const inDays = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 + n * 86_400_000).toISOString().slice(0, 10);
 describe("staff, leave and doctor payouts", () => {
   it("rosters, takes attendance, handles leave and refuses what makes no sense", async () => {
     assert.equal((await call(nurse, "POST", "/roster/shifts", { identityId: nurseId, date: today(), startTime: "00:01", endTime: "23:59" })).status, 403);
@@ -143,13 +147,13 @@ describe("staff, leave and doctor payouts", () => {
     assert.equal((await call(nurse, "POST", "/attendance/punch")).body.checkedIn, false);
     assert.equal((await call(nurse, "POST", "/attendance/punch")).status, 409, "already signed out");
 
-    const leave = await call(nurse, "POST", "/leave", { fromDate: "2030-02-01", toDate: "2030-02-03", kind: "CASUAL", reason: "Family function" });
+    const leave = await call(nurse, "POST", "/leave", { fromDate: inDays(60), toDate: inDays(62), kind: "CASUAL", reason: "Family function" });
     assert.equal(leave.status, 201);
-    assert.equal((await call(nurse, "POST", "/leave", { fromDate: "2030-02-02", toDate: "2030-02-04", kind: "SICK" })).status, 409, "overlapping leave");
+    assert.equal((await call(nurse, "POST", "/leave", { fromDate: inDays(61), toDate: inDays(63), kind: "SICK" })).status, 409, "overlapping leave");
     assert.equal((await call(nurse, "POST", `/leave/${leave.body.id}/decide`, { approve: true })).status, 403, "staff cannot approve");
     assert.equal((await call(adm, "POST", `/leave/${leave.body.id}/decide`, { approve: true })).body.status, "APPROVED");
     assert.equal((await call(adm, "POST", `/leave/${leave.body.id}/decide`, { approve: false })).status, 409, "already decided");
-    assert.equal((await call(adm, "POST", "/roster/shifts", { identityId: nurseId, date: "2030-02-02", startTime: "09:00", endTime: "17:00" })).status, 409, "on leave");
+    assert.equal((await call(adm, "POST", "/roster/shifts", { identityId: nurseId, date: inDays(61), startTime: "09:00", endTime: "17:00" })).status, 409, "on leave");
   });
 
   it("works out a doctor's share of money actually received, at the rate in force, and only approves finished months", async () => {
@@ -204,7 +208,7 @@ describe("exports and scheduled reports", () => {
     const gst = await call(adm, "GET", `/exports/GST_REGISTER?from=${today()}&to=${today()}`);
     assert.equal(gst.status, 200);
     assert.match(String(gst.headers["content-type"]), /text\/csv/);
-    assert.ok(String(gst.body).startsWith("﻿Date,Branch,Invoice"), "Excel-friendly header");
+    assert.ok(String(gst.body).startsWith("﻿Date,Branch,Our GSTIN,Document,Number"), "Excel-friendly header");
     assert.ok(!/\r\n=HYPERLINK|,=HYPERLINK/.test(String(gst.body)) && String(gst.body).includes("'=HYPERLINK"), "formula text is defused");
     assert.ok(String(gst.body).includes("1180.00"), "the bill is on the register");
     assert.equal((await call(adm, "GET", `/exports/COLLECTIONS?from=${today()}&to=${today()}`)).body.split("\r\n").length >= 3, true);
@@ -245,7 +249,7 @@ describe("two-step sign-in", () => {
     assert.equal((await login(totp(setup.secret, step + 1), ch)).statusCode, 401, "nor can this one");
     const stolen = ch.split(".").map((x, i) => (i === 2 ? "x".repeat(x.length) : x)).join(".");
     assert.equal((await login(totp(setup.secret, step + 1), stolen)).statusCode, 401, "a forged ticket is useless");
-    assert.equal((await app.inject({ method: "GET", url: "/me", headers: auth(ch) })).statusCode, 403, "a sign-in ticket is not an access token");
+    assert.equal((await app.inject({ method: "GET", url: "/me", headers: auth(ch) })).statusCode, 401, "a sign-in ticket is not an access token");
 
     const rc = on.body.recoveryCodes[0] as string;
     assert.equal((await login(rc, (await login()).json().challenge)).statusCode, 200, "a recovery code works");
@@ -266,6 +270,8 @@ describe("two-step sign-in", () => {
     assert.ok(pol.people.every((p: { phone: string }) => p.phone.startsWith("••••")));
     const rs = await call(owner, "POST", `/security/mfa/${T.receptionist.id}/reset`);
     assert.equal(rs.body.reset, true, "lost phone: the admin resets it");
+    assert.equal((await call(rec, "GET", "/patients")).status, 401, "their sessions end");
+    rec = await staffToken(app, T.receptionist.phone);
     assert.equal((await call(rec, "GET", "/patients")).body.code, "MFA_SETUP_REQUIRED", "and they must set it up again");
     assert.equal((await call(owner, "PUT", "/security/policy", { require2fa: false })).status, 200);
     void ownerId;

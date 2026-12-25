@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { hashPassword } from "@hms/auth";
+import { hashPassword, hashToken } from "@hms/auth";
 import { generateInvoices, enforceBilling } from "@hms/db/platform-billing";
 import { monthOf } from "@hms/billing-core";
-import { addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, PASSWORD, staffToken, type Fixture } from "./helpers";
+import { withTenant } from "@hms/db";
+import { acceptInvite, addStaff, admin, appDb, auth, cleanupTenant, cleanupIdentities, makeApp, makeTenant, newPhone, PASSWORD, staffToken, type Fixture } from "./helpers";
 
 type App = Awaited<ReturnType<typeof makeApp>>;
 let app: App;
@@ -87,7 +88,8 @@ describe("signup and trial", () => {
     assert.ok(r.trialsEnded >= 1, "the worker moves the trial to active billing");
     clearTenantCache();
     assert.equal((await call(body.token, "POST", "/patients", { fullName: "Allowed Again" })).status, 201);
-    assert.equal((await call(body.token, "GET", "/medicines")).status, 402, "but pay-per-patient has no pharmacy");
+    assert.equal((await call(body.token, "GET", "/medicines")).status, 200, "what the pharmacy already holds stays readable");
+    assert.equal((await call(body.token, "POST", "/medicines", { name: "New Medicine" })).status, 402, "but pay-per-patient has no pharmacy");
   });
 });
 
@@ -101,7 +103,8 @@ describe("plans and seats", () => {
     const w = await addStaff(T, "OWNER", "Owner");
     const owner = await staffToken(app, w.phone);
     for (const url of ["/medicines", "/lab/tests", "/messages"]) {
-      const r = await call(owner, "GET", url);
+      assert.equal((await call(owner, "GET", url)).status, 200, `${url} stays readable`);
+      const r = await call(owner, "POST", url, {});
       assert.equal(r.status, 402, `${url} needs a higher plan`);
       assert.equal(r.body.code, "UPGRADE");
     }
@@ -114,19 +117,19 @@ describe("plans and seats", () => {
     await setTenant(T.tenantId, { planCode: "STARTER" });
     clearTenantCache();
     assert.equal((await call(owner, "POST", "/team", { phone: newPhone(), fullName: "Fourth Person", roles: ["NURSE"] })).status, 201);
-    assert.equal((await call(owner, "GET", "/medicines")).status, 200);
+    assert.equal((await call(owner, "POST", "/medicines", {})).status, 400, "the module is open again, so the form itself is checked");
     const down = await call(owner, "POST", "/subscription/plan", { planCode: "PAY_PER_PATIENT" });
     assert.equal(down.status, 409, "cannot downgrade below the number of staff");
   });
 });
 
 describe("team and passwords", () => {
-  it("adds staff with a temporary password that must be changed, and protects owners", async () => {
+  it("adds staff with a one-time password that must be changed, and protects owners", async () => {
     const { body, phone } = await signup("Team Hospital", "HOSPITAL", "STARTER");
     const owner = body.token as string;
     const addPhone = newPhone();
     phones.push(addPhone);
-    const add = await call(owner, "POST", "/team", { phone: addPhone, fullName: "New Nurse", roles: ["NURSE"] });
+    const add = await call(owner, "POST", "/team", { phone: addPhone, fullName: "New Nurse", roles: ["NURSE"], oneTimePassword: true });
     assert.equal(add.status, 201);
     const temp = add.body.temporaryPassword as string;
     assert.ok(temp && temp.length >= 12);
@@ -134,6 +137,7 @@ describe("team and passwords", () => {
     const login = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: addPhone, password: temp } });
     assert.equal(login.statusCode, 200);
     assert.equal(login.json().mustChangePassword, true);
+    assert.equal((await call(login.json().token, "GET", "/patients")).body.code, "PASSWORD_CHANGE_REQUIRED", "nothing opens before they choose their own");
     const weak = await app.inject({ method: "POST", url: "/auth/change-password", headers: auth(login.json().token), payload: { currentPassword: temp, newPassword: "short" } });
     assert.equal(weak.statusCode, 400);
     const changed = await app.inject({ method: "POST", url: "/auth/change-password", headers: auth(login.json().token), payload: { currentPassword: temp, newPassword: "NewSecret42" } });
@@ -146,15 +150,14 @@ describe("team and passwords", () => {
     assert.equal((await call(owner, "DELETE", `/team/${ownerId}`)).status, 409, "cannot remove yourself");
     const adminPhone = newPhone();
     phones.push(adminPhone);
-    const adminAdd = await call(owner, "POST", "/team", { phone: adminPhone, fullName: "Admin Person", roles: ["ADMIN"] });
-    const adminTok = (await app.inject({ method: "POST", url: "/auth/login", payload: { phone: adminPhone, password: adminAdd.body.temporaryPassword } })).json().token as string;
+    const adminTok = (await acceptInvite(app, (await call(owner, "POST", "/team", { phone: adminPhone, fullName: "Admin Person", roles: ["ADMIN"] })).body)).token;
     assert.equal((await call(adminTok, "POST", "/team", { phone: newPhone(), fullName: "Another Owner", roles: ["OWNER"] })).status, 403, "admins cannot create owners");
     assert.equal((await call(adminTok, "DELETE", `/team/${ownerId}`)).status, 403, "admins cannot remove owners");
     assert.equal((await call(adminTok, "GET", "/team")).status, 200);
     void phone;
 
     // removing staff ends their sessions
-    const nurse = add.body.identityId as string;
+    const nurse = login.json().user.id as string;
     const nurseLogin = await app.inject({ method: "POST", url: "/auth/login", payload: { phone: addPhone, password: "NewSecret42", client: "mobile" } });
     const refreshTok = nurseLogin.json().refreshToken as string;
     assert.equal((await call(owner, "DELETE", `/team/${nurse}`)).status, 200);
@@ -178,7 +181,8 @@ describe("sessions", () => {
     const next = r1.cookies.find((c) => c.name === "hms_rt")!;
     assert.notEqual(next.value, cookie.value, "the token rotates");
 
-    // replaying the old token is theft: everything in the family dies
+    // replaying the old token once the short time allowed for a race has passed is theft: everything in the family dies
+    await admin.refreshToken.updateMany({ where: { tokenHash: hashToken(cookie.value) }, data: { usedAt: new Date(Date.now() - 2 * 60_000) } });
     const replay = await app.inject({ method: "POST", url: "/auth/refresh", headers: { ...jar(cookie.value), "x-requested-with": "hms" } });
     assert.equal(replay.statusCode, 401);
     const after = await app.inject({ method: "POST", url: "/auth/refresh", headers: { ...jar(next.value), "x-requested-with": "hms" } });
@@ -224,13 +228,16 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(asPlatform.statusCode, 401, "a hospital user cannot sign in as an operator");
   });
 
-  it("bills pay-per-patient hospitals Rs 200 per new patient plus 18% GST, once per month", async () => {
+  it("bills pay-per-patient hospitals Rs 200 per new patient, plus GST once the operator has a GSTIN, once per month", async () => {
     const T = await makeTenant("inv");
     created.push(T);
     await setTenant(T.tenantId, { planCode: "PAY_PER_PATIENT", trialEndsAt: null });
     const tok = await staffToken(app, T.receptionist.phone);
     for (let i = 0; i < 3; i++) await call(tok, "POST", "/patients", { fullName: `Billed Patient ${i}`, phone: newPhone() });
     const label = monthOf(new Date()).label;
+    const op = { legalName: "Swasthya Test Pvt Ltd", address: "1 Operator Road, Bengaluru 560001", stateCode: "29", gstin: "29ABCDE1234F1ZW", sacCode: "998315", gstPercent: 18, invoiceSeries: "SWT" };
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", { ...op, gstin: "" })).status, 400, "a rate without a GSTIN is refused");
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", op)).status, 200);
     const first = await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [T.tenantId] });
     assert.equal(first.body.created, 1);
     const second = await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [T.tenantId] });
@@ -239,6 +246,20 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(inv.subtotalPaise, 3 * 20_000);
     assert.equal(inv.gstPaise, 10_800);
     assert.equal(inv.totalPaise, 70_800);
+    assert.equal(inv.docType, "TAX_INVOICE");
+    assert.match(inv.invoiceNo, /^SWT-T\d{4}-\d{5}$/);
+    assert.equal(inv.cgstPaise, 5_400, "no State on record for the hospital, so the operator's own State applies");
+    assert.equal((await app.inject({ method: "GET", url: `/platform/invoices/${inv.id}/pdf`, headers: auth(platform) })).statusCode, 200);
+
+    // Without a GSTIN nobody may collect GST: the same usage makes a plain invoice without tax.
+    assert.equal((await call(platform, "PUT", "/platform/operator-profile", { ...op, gstin: "", sacCode: "", gstPercent: null })).status, 200);
+    const U = await makeTenant("inv2");
+    created.push(U);
+    await setTenant(U.tenantId, { planCode: "STARTER", trialEndsAt: null });
+    await call(platform, "POST", "/platform/invoices/generate", { month: label, tenantIds: [U.tenantId] });
+    const plain = await admin.platformInvoice.findFirstOrThrow({ where: { tenantId: U.tenantId } });
+    assert.deepEqual([plain.docType, plain.gstPaise, plain.totalPaise], ["RECEIPT", 0, 1_000_000]);
+    await admin.operatorProfile.deleteMany();
     const mine = (await call(tok2(T), "GET", "/subscription")).body;
     void mine;
   });
@@ -261,6 +282,9 @@ describe("platform admin and SaaS billing", () => {
     assert.match(blocked.body.error, /overdue/);
     assert.equal((await call(tok, "GET", "/patients")).status, 200, "data stays readable");
 
+    const owing = (await call(platform, "GET", "/platform/overview")).body.overdueHospitals.find((x: { id: string }) => x.id === inv.tenantId);
+    assert.deepEqual([owing.paise, owing.bills, owing.status, owing.locksOn], [inv.totalPaise, 1, "SUSPENDED", null], "the overview lists who owes and how much");
+    assert.equal((await call(platform, "POST", `/platform/invoices/${inv.id}/void`)).status, 400, "cancelling an invoice needs a reason");
     const pay = await call(platform, "POST", `/platform/invoices/${inv.id}/pay`, { paymentRef: "UPI-REF-12345" });
     assert.equal(pay.status, 200);
     assert.equal(pay.body.reactivated, 1);
@@ -276,6 +300,14 @@ describe("platform admin and SaaS billing", () => {
     assert.equal(t.planCode, "UNLIMITED");
     assert.equal(t.status, "TRIAL");
     assert.ok(new Date(t.trialEndsAt).getTime() > Date.now() + 13 * 86_400_000);
+    // Suspending and closing always come with a reason, and the hospital finds every change to its account in its own audit trail.
+    const change = (body: object) => call(platform, "PATCH", `/platform/tenants/${T.tenantId}`, body);
+    assert.equal((await change({ status: "SUSPENDED" })).status, 400);
+    assert.equal((await change({ status: "SUSPENDED", reason: "Asked for by the hospital" })).body.suspendedReason, "Asked for by the hospital");
+    assert.equal((await change({ status: "CLOSED" })).status, 400);
+    assert.equal((await change({ status: "TRIAL" })).status, 200, "nothing is owed, so it can be switched on without one");
+    const told = (await withTenant(appDb, T.tenantId, (tx) => tx.auditLog.findMany({ where: { action: "support.account" }, orderBy: { createdAt: "asc" } }))).map((r) => (r.meta as { name: string }).name);
+    assert.deepEqual(told, ["Plan: Starter to Unlimited. Account on trial. Trial longer by 14 days", "Account read-only", "Account on trial"]);
     const list = (await call(platform, "GET", "/platform/tenants?q=Test")).body as { id: string; staff: number }[];
     assert.ok(list.find((x) => x.id === T.tenantId)!.staff >= 2);
     const detail = (await call(platform, "GET", `/platform/tenants/${T.tenantId}`)).body;

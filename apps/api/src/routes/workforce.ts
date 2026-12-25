@@ -1,15 +1,20 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { addDaysTo, leaveInput, ymdSchema } from "@hms/contracts";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 import { hasPermission, inScope } from "../authz";
+import { dutyOf, endOf } from "../duty";
 import { featureGate } from "../gates";
 import { staff, staffGuard, startOfDay, todayIst } from "../guards";
 import { istDay } from "../billing";
-import { doctorStatement } from "../payouts";
+import { approveMonth, settledStatement } from "../payouts";
+import { payoutPdf } from "../payerPdf";
+import { headOf } from "../tax";
+import { once } from "../idempotency";
 import { httpError } from "../util";
 
 const idParam = z.object({ id: z.string().uuid() });
-const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const ymd = ymdSchema;
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const DAY = 86_400_000;
 const addDays = (date: string, n: number) => new Date(new Date(`${date}T00:00:00Z`).getTime() + n * DAY).toISOString().slice(0, 10);
@@ -19,7 +24,7 @@ const period = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 /** The people side: who is on duty, who turned up, who is on leave, and what each doctor is owed. Gated as the "workforce" feature. */
 export default async function workforceRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
   const gate = featureGate(db, "workforce");
-  const self = { preHandler: [gate, staffGuard("patients:read")] };
+  const self = { preHandler: [gate, staffGuard()] };
   const read = { preHandler: [gate, staffGuard("roster:read")] };
   const manage = { preHandler: [gate, staffGuard("roster:manage")] };
   const pRead = { preHandler: [gate, staffGuard("payouts:read")] };
@@ -28,19 +33,34 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   const isMember = async (tenantId: string, identityId: string) => (await db.tenantMembership.count({ where: { tenantId, identityId } })) > 0;
 
   // ── roster ──
-  app.get("/roster", read, async (req) => {
+  app.get("/roster", { ...read, config: { care: "commercial" } }, async (req) => {
     const q = z.object({ from: ymd.optional(), days: z.coerce.number().int().min(1).max(31).default(7) }).parse(req.query);
     const from = q.from ?? todayIst();
     const tenantId = staff(req).tid;
     const shifts = await withTenant(db, tenantId, (tx) => tx.shift.findMany({ where: { ...inScope(req), date: { gte: new Date(`${from}T00:00:00Z`), lt: new Date(`${addDays(from, q.days)}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] }));
     const leave = await withTenant(db, tenantId, (tx) => tx.leaveRequest.findMany({ where: { status: "APPROVED", fromDate: { lt: new Date(`${addDays(from, q.days)}T00:00:00Z`) }, toDate: { gte: new Date(`${from}T00:00:00Z`) } } }));
     const team = await db.tenantMembership.findMany({ where: { tenantId }, include: { identity: { select: { id: true, fullName: true } } } });
-    const people = [...new Map(team.map((m) => [m.identityId, { id: m.identityId, name: m.identity.fullName, roles: team.filter((x) => x.identityId === m.identityId).map((x) => x.role) }])).values()];
+    const people = [...new Map(team.map((m) => [m.identityId, { id: m.identityId, name: m.displayName ?? m.identity.fullName, roles: team.filter((x) => x.identityId === m.identityId).map((x) => x.role) }])).values()];
     return { from, days: q.days, people, shifts: shifts.map((s) => ({ id: s.id, identityId: s.identityId, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind })), leave: leave.map((l) => ({ identityId: l.identityId, from: l.fromDate.toISOString().slice(0, 10), to: l.toDate.toISOString().slice(0, 10), kind: l.kind })) };
   });
 
-  app.post("/roster/shifts", manage, async (req, reply) => {
+  // A person's own shifts, for whoever is not shown the whole roster.
+  app.get("/roster/me", { ...self, config: { care: "commercial" } }, async (req) => {
+    const from = todayIst(), to = addDays(from, 14), before = new Date(`${addDays(from, -1)}T00:00:00Z`), now = Date.now();
+    const { rows, branches } = await withTenant(db, staff(req).tid, async (tx) => ({
+      rows: await tx.shift.findMany({ where: { identityId: staff(req).sub, date: { gte: before, lt: new Date(`${to}T00:00:00Z`) } }, orderBy: [{ date: "asc" }, { startTime: "asc" }] })
+        .then((all) => all.filter((s) => s.date > before || endOf(s) > now)), // last night's, until it is over
+      branches: new Map((await tx.branch.findMany({ select: { id: true, name: true } })).map((b) => [b.id, b.name])),
+    }));
+    return { from, days: 14, shifts: rows.map((s) => ({ id: s.id, date: s.date.toISOString().slice(0, 10), startTime: s.startTime, endTime: s.endTime, kind: s.kind, branch: branches.get(s.branchId) ?? null })) };
+  });
+
+  app.post("/roster/shifts", { ...manage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ identityId: z.string().uuid(), date: ymd, startTime: hhmm, endTime: hhmm, kind: z.enum(["DAY", "EVENING", "NIGHT", "ON_CALL"]).default("DAY") }).parse(req.body);
+    // Yesterday's gaps can still be filled in; a roster is not planned years ahead.
+    if (i.date < addDaysTo(todayIst(), -7)) throw httpError(400, "A shift can be added up to a week late");
+    if (i.date > addDaysTo(todayIst(), 366)) throw httpError(400, "Plan the roster up to a year ahead");
+    if (i.startTime === i.endTime) throw httpError(400, "The shift must end at a different time than it starts");
     const tenantId = staff(req).tid;
     if (!(await isMember(tenantId, i.identityId))) throw httpError(404, "That person is not on the staff");
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
@@ -50,31 +70,36 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
         .catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "They already have a shift starting then"); throw e; });
     }));
   });
-  app.delete("/roster/shifts/:id", manage, async (req) => {
+  app.delete("/roster/shifts/:id", { ...manage, config: { care: "normal" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => { if (!(await tx.shift.findFirst({ where: { id, ...inScope(req) } }))) throw httpError(404, "Shift not found"); await tx.shift.delete({ where: { id } }); return { removed: true }; });
   });
 
   // ── attendance ──
-  const today = () => new Date(`${todayIst()}T00:00:00Z`);
-  app.get("/attendance/me", self, async (req) => withTenant(db, staff(req).tid, async (tx) => {
-    const a = await tx.attendance.findUnique({ where: { tenantId_identityId_date: { tenantId: staff(req).tid, identityId: staff(req).sub, date: today() } } });
-    return { checkedIn: !!a && !a.checkOutAt, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
+  app.get("/attendance/me", { ...self, config: { care: "commercial" } }, async (req) => withTenant(db, staff(req).tid, async (tx) => {
+    const d = await dutyOf(tx, staff(req).sub), a = d.running ?? d.today;
+    return { checkedIn: !!d.running, checkInAt: a?.checkInAt ?? null, checkOutAt: a?.checkOutAt ?? null };
   }));
-  app.post("/attendance/punch", self, async (req) => {
-    const tenantId = staff(req).tid;
+  // `action` says what the person meant. Without it the punch is the other of the two, as it was before.
+  app.post("/attendance/punch", { ...self, config: { care: "continue" } }, async (req) => {
+    const { action } = z.object({ action: z.enum(["IN", "OUT"]).optional() }).parse(req.body ?? {});
+    const { tid: tenantId, sub: identityId } = staff(req);
     return withTenant(db, tenantId, async (tx: TenantTx) => {
-      const where = { tenantId_identityId_date: { tenantId, identityId: staff(req).sub, date: today() } };
-      const a = await tx.attendance.findUnique({ where });
-      const now = new Date();
-      if (!a) { await tx.attendance.create({ data: { tenantId, branchId: req.access!.branchId, identityId: staff(req).sub, date: today(), checkInAt: now } }); return { checkedIn: true, at: now }; }
-      if (a.checkOutAt) throw httpError(409, "You have already signed out for today");
-      await tx.attendance.update({ where, data: { checkOutAt: now } });
-      return { checkedIn: false, at: now };
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`punch:${tenantId}:${identityId}`}, 0))`; // a second press waits for the first
+      const now = new Date(), duty = await dutyOf(tx, identityId, now);
+      if (duty.running) {
+        if (action === "IN") throw httpError(409, "You are already signed in", { code: "ALREADY" });
+        await tx.attendance.update({ where: { id: duty.running.id }, data: { checkOutAt: now } });
+        return { checkedIn: false, at: now };
+      }
+      if (duty.today && duty.day.getTime() === duty.today.date.getTime()) throw httpError(409, "You have already signed out for today", { code: "ALREADY" });
+      if (action === "OUT") throw httpError(409, "You are not signed in", { code: "ALREADY" });
+      await tx.attendance.create({ data: { tenantId, branchId: req.access!.branchId, identityId, date: duty.day, checkInAt: now } });
+      return { checkedIn: true, at: now };
     });
   });
   // Rostered against turned up: who is absent, who is late.
-  app.get("/attendance", read, async (req) => {
+  app.get("/attendance", { ...read, config: { care: "commercial" } }, async (req) => {
     const date = z.object({ date: ymd.default(todayIst()) }).parse(req.query).date;
     const d = new Date(`${date}T00:00:00Z`);
     const { shifts, marks, leave } = await withTenant(db, staff(req).tid, async (tx) => ({ shifts: await tx.shift.findMany({ where: { ...inScope(req), date: d } }), marks: await tx.attendance.findMany({ where: { ...inScope(req), date: d } }), leave: await tx.leaveRequest.findMany({ where: { status: "APPROVED", fromDate: { lte: d }, toDate: { gte: d } } }) }));
@@ -94,9 +119,8 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── leave ──
-  app.post("/leave", self, async (req, reply) => {
-    const i = z.object({ fromDate: ymd, toDate: ymd, kind: z.enum(["CASUAL", "SICK", "EARNED", "OTHER"]), reason: z.string().trim().max(300).optional() }).parse(req.body);
-    if (i.toDate < i.fromDate) throw httpError(400, "The last day cannot be before the first");
+  app.post("/leave", { ...self, config: { care: "normal" } }, async (req, reply) => {
+    const i = leaveInput.parse(req.body);
     const tenantId = staff(req).tid;
     return reply.code(201).send(await withTenant(db, tenantId, async (tx) => {
       const d = { gte: new Date(`${i.fromDate}T00:00:00Z`), lte: new Date(`${i.toDate}T00:00:00Z`) };
@@ -104,14 +128,14 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
       return tx.leaveRequest.create({ data: { tenantId, identityId: staff(req).sub, fromDate: d.gte, toDate: d.lte, kind: i.kind, reason: i.reason } });
     }));
   });
-  app.get("/leave", self, async (req) => {
-    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.coerce.boolean().optional() }).parse(req.query);
-    const all = hasPermission(req, "roster:read") && !q.mine;
+  app.get("/leave", { ...self, config: { care: "commercial" } }, async (req) => {
+    const q = z.object({ status: z.enum(["PENDING", "APPROVED", "REJECTED", "CANCELLED"]).optional(), mine: z.enum(["true", "false"]).optional() }).parse(req.query);
+    const all = hasPermission(req, "roster:read") && q.mine !== "true";
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.leaveRequest.findMany({ where: { ...(all ? {} : { identityId: staff(req).sub }), ...(q.status ? { status: q.status } : {}) }, orderBy: { createdAt: "desc" }, take: 100 }));
     const who = await names(rows.map((r) => r.identityId));
     return rows.map((r) => ({ ...r, name: who.get(r.identityId) ?? null }));
   });
-  app.post("/leave/:id/decide", manage, async (req) => {
+  app.post("/leave/:id/decide", { ...manage, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     const { approve } = z.object({ approve: z.boolean() }).parse(req.body);
     return withTenant(db, staff(req).tid, async (tx) => {
@@ -122,7 +146,7 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
       return tx.leaveRequest.update({ where: { id }, data: { status: approve ? "APPROVED" : "REJECTED", decidedBy: staff(req).sub, decidedAt: new Date() } });
     });
   });
-  app.post("/leave/:id/cancel", self, async (req) => {
+  app.post("/leave/:id/cancel", { ...self, config: { care: "continue" } }, async (req) => {
     const { id } = idParam.parse(req.params);
     return withTenant(db, staff(req).tid, async (tx) => {
       const l = await tx.leaveRequest.findFirst({ where: { id, identityId: staff(req).sub } });
@@ -133,13 +157,13 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
   });
 
   // ── doctor revenue share ──
-  app.get("/payouts/shares", pRead, async (req) => {
+  app.get("/payouts/shares", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const rows = await withTenant(db, staff(req).tid, (tx) => tx.doctorShare.findMany({ orderBy: [{ doctorId: "asc" }, { source: "asc" }, { effectiveFrom: "desc" }] }));
     const who = await names(rows.map((r) => r.doctorId));
     return rows.map((r) => ({ id: r.id, doctorId: r.doctorId, doctor: who.get(r.doctorId) ?? null, source: r.source, percent: r.basisPoints / 100, effectiveFrom: r.effectiveFrom.toISOString().slice(0, 10) }));
   });
   // A new rate is a new row from a date; earlier statements keep the rate that applied then.
-  app.put("/payouts/shares", pManage, async (req) => {
+  app.put("/payouts/shares", { ...pManage, config: { care: "normal" } }, async (req) => {
     const i = z.object({ doctorId: z.string().uuid(), source: z.enum(["CONSULTATION", "IPD"]), percent: z.number().min(0).max(100), effectiveFrom: ymd }).parse(req.body);
     const tenantId = staff(req).tid;
     if ((await db.tenantMembership.count({ where: { tenantId, identityId: i.doctorId, role: "DOCTOR" } })) === 0) throw httpError(400, "Choose a doctor from this hospital");
@@ -147,28 +171,32 @@ export default async function workforceRoutes(app: FastifyInstance, { db }: { db
     return withTenant(db, tenantId, (tx) => tx.doctorShare.upsert({ where: { tenantId_doctorId_source_effectiveFrom: { tenantId, doctorId: i.doctorId, source: i.source, effectiveFrom: new Date(i.effectiveFrom) } }, create: { tenantId, doctorId: i.doctorId, source: i.source, effectiveFrom: new Date(i.effectiveFrom), ...data }, update: data }));
   });
 
-  app.get("/payouts/statement", pRead, async (req) => {
+  app.get("/payouts/statement", { ...pRead, config: { care: "commercial" } }, async (req) => {
     const { period: p } = z.object({ period: period.default(todayIst().slice(0, 7)) }).parse(req.query);
     const tenantId = staff(req).tid;
-    const approved = await withTenant(db, tenantId, (tx) => tx.doctorPayout.findMany({ where: { period: p } }));
-    return { period: p, doctors: (await doctorStatement(db, tenantId, p)).map((s) => ({ ...s, payout: (() => { const a = approved.find((x) => x.doctorId === s.doctorId); return a ? { id: a.id, status: a.status, sharePaise: a.sharePaise, paidAt: a.paidAt, reference: a.reference } : null; })() })) };
+    return { period: p, doctors: await settledStatement(db, tenantId, p) };
   });
-  app.post("/payouts/approve", pManage, async (req, reply) => {
+  app.get("/payouts/statement.pdf", { ...pRead, config: { care: "commercial" } }, async (req, reply) => {
+    const q = z.object({ period, doctorId: z.string().uuid() }).parse(req.query);
+    const tenantId = staff(req).tid;
+    const s = (await settledStatement(db, tenantId, q.period)).find((x) => x.doctorId === q.doctorId);
+    if (!s) throw httpError(404, "That doctor has no earnings in that month");
+    const head = await withTenant(db, tenantId, (tx) => headOf(tx, tenantId, req.access!.branchId));
+    return reply.header("content-type", "application/pdf").header("cache-control", "private, no-store").header("content-disposition", `inline; filename="payout-${q.period}.pdf"`).send(await payoutPdf({ ...s, doctor: s.doctor ?? "Doctor" }, head));
+  });
+  app.post("/payouts/approve", { ...pManage, config: { care: "normal" } }, async (req, reply) => {
     const i = z.object({ period, doctorId: z.string().uuid() }).parse(req.body);
     const tenantId = staff(req).tid;
     if (i.period >= todayIst().slice(0, 7)) throw httpError(409, "A month can be approved once it has ended");
-    const s = (await doctorStatement(db, tenantId, i.period)).find((x) => x.doctorId === i.doctorId);
-    if (!s) throw httpError(404, "That doctor has no earnings in that month");
-    return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.doctorPayout.create({ data: { tenantId, doctorId: i.doctorId, period: i.period, grossPaise: s.grossPaise, sharePaise: s.sharePaise, lines: s.lines as never, approvedBy: staff(req).sub } }).catch((e) => { if ((e as { code?: string }).code === "P2002") throw httpError(409, "This month is already approved for that doctor"); throw e; })));
+    return reply.code(201).send(await approveMonth(db, { tenantId, ...i, by: staff(req).sub }));
   });
-  app.post("/payouts/:id/pay", pManage, async (req) => {
+  app.post("/payouts/:id/pay", { ...pManage, config: { care: "continue" } }, async (req, reply) => {
     const { id } = idParam.parse(req.params);
     const { reference } = z.object({ reference: z.string().trim().min(2).max(80) }).parse(req.body);
-    return withTenant(db, staff(req).tid, async (tx) => {
-      const p = await tx.doctorPayout.findUnique({ where: { id } });
-      if (!p) throw httpError(404, "Payout not found");
-      if (p.status === "PAID") throw httpError(409, "Already paid");
-      return tx.doctorPayout.update({ where: { id }, data: { status: "PAID", paidAt: new Date(), reference } });
+    return once(db, req, reply, 200, async (tx) => {
+      const done = await tx.doctorPayout.updateMany({ where: { id, status: "APPROVED" }, data: { status: "PAID", paidAt: new Date(), reference } });
+      if (done.count === 0) { const p = await tx.doctorPayout.findUnique({ where: { id } }); throw p ? httpError(409, p.status === "CARRIED" ? "There is nothing to pay for this month" : "Already paid") : httpError(404, "Payout not found"); }
+      return tx.doctorPayout.findUniqueOrThrow({ where: { id } });
     });
   });
 }
