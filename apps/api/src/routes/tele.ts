@@ -34,6 +34,7 @@ export default async function teleRoutes(app: FastifyInstance, { db }: { db: Pri
     const a = await tx.appointment.findFirst({ where: { id, branchId: { in: branchIds } }, include: { patient: { select: { id: true, fullName: true } }, doctor: { select: { id: true, fullName: true } } } });
     if (!a) throw httpError(404, "Appointment not found");
     if (a.channel !== "TELE") throw httpError(409, "This is not a video appointment");
+    if (a.status === "PENDING_PAYMENT") throw httpError(409, "The booking charge for this appointment has not been paid yet");
     if (["CANCELLED", "NO_SHOW", "COMPLETED"].includes(a.status)) throw httpError(409, `This appointment is ${a.status.toLowerCase().replace("_", " ")}`);
     return a;
   };

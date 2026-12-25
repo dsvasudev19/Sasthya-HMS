@@ -8,7 +8,17 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "in.swasthya.patient"
+      "bundleIdentifier": "in.swasthya.patient",
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "phonepe",
+          "tez",
+          "paytm",
+          "bhim",
+          "gpay",
+          "credpay"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {

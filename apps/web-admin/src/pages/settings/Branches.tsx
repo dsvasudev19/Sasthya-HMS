@@ -9,11 +9,11 @@ import { Button, Field, inputCls, Modal } from '../../components/ui'
 import { ApiError, api } from '../../lib/api'
 import { fieldError, restOf } from '../../lib/unsaved'
 
-interface BranchRow { id: string; code: string; name: string; address: string | null; phone: string | null; isMain: boolean; active: boolean; gstin: string | null; drugLicence: string | null; invoiceSeries: string | null }
-const FIELDS = ['code', 'name', 'address', 'phone', 'gstin', 'drugLicence', 'invoiceSeries'] as const
+interface BranchRow { id: string; code: string; name: string; address: string | null; phone: string | null; isMain: boolean; active: boolean; gstin: string | null; drugLicence: string | null; invoiceSeries: string | null; photoUrl: string | null }
+const FIELDS = ['code', 'name', 'address', 'phone', 'gstin', 'drugLicence', 'invoiceSeries', 'photoUrl'] as const
 
 function BranchForm({ b, onClose, onDone }: { b: BranchRow | null; onClose: () => void; onDone: () => void }) {
-  const start = { code: b?.code ?? '', name: b?.name ?? '', address: b?.address ?? '', phone: b?.phone ?? '', gstin: b?.gstin ?? '', drugLicence: b?.drugLicence ?? '', invoiceSeries: b?.invoiceSeries ?? '' }
+  const start = { code: b?.code ?? '', name: b?.name ?? '', address: b?.address ?? '', phone: b?.phone ?? '', gstin: b?.gstin ?? '', drugLicence: b?.drugLicence ?? '', invoiceSeries: b?.invoiceSeries ?? '', photoUrl: b?.photoUrl ?? '' }
   const [f, setF] = useState(start)
   const set = (k: (typeof FIELDS)[number], v: string) => setF((o) => ({ ...o, [k]: v }))
   const save = useMutation({
@@ -31,6 +31,7 @@ function BranchForm({ b, onClose, onDone }: { b: BranchRow | null; onClose: () =
         </div>
         <Field label="Address" error={e('address')} hint="Printed on this branch’s bills and letters"><input className={inputCls} maxLength={300} value={f.address} onChange={(x) => set('address', x.target.value)} /></Field>
         <Field label="Phone" error={e('phone')}><input className={inputCls} inputMode="tel" maxLength={20} value={f.phone} onChange={(x) => set('phone', x.target.value)} /></Field>
+        <Field label="Photo of the building" error={e('photoUrl')} hint="A web address starting with https://. Patients see it when booking."><input className={inputCls} type="url" maxLength={500} value={f.photoUrl} onChange={(x) => set('photoUrl', x.target.value)} placeholder="https://" /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="GSTIN of this branch" error={e('gstin')} hint="Only if it has its own, for example in another State"><GstinInput value={f.gstin} onChange={(gstin) => set('gstin', gstin)} placeholder="Same as the hospital" /></Field>
           <Field label="Drug licence numbers" error={e('drugLicence')} hint="Only if it has its own"><input className={inputCls} maxLength={80} value={f.drugLicence} onChange={(x) => set('drugLicence', x.target.value)} placeholder="Same as the hospital" /></Field>

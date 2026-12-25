@@ -1,3 +1,4 @@
+import PayQr from './PayQr'
 import SendToPatient from './SendToPatient'
 import { stateTaxName } from '@hms/billing-core/gst'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -183,7 +184,8 @@ export default function InvoiceModal({ invoiceId, onClose }: { invoiceId: string
             <section aria-label="Take a payment" className="space-y-3">
               <Hold m={pay} className="block"><TakePayment key={balance} duePaise={balance} onDepositPaise={deposits?.availableBalancePaise} busy={pay.isPending} onTake={(p) => { setDone(null); pay.send(p) }} /></Hold>
               <MoneyNotice m={pay} />
-              {h.upiVpa && !pay.unsure && <details className="rounded-xl ring-1 ring-line"><summary className="cursor-pointer px-3 py-2.5 font-medium">Show a UPI code to scan</summary><div className="flex items-center gap-3 px-3 pb-3"><span className="rounded-lg bg-[#fff] p-1.5"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={104} /></span><p className="text-xs text-muted">For <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. When the money has come, choose UPI above and take it.</p></div></details>}
+              {inv.gatewayEnabled && !pay.unsure && <PayQr key={balance} invoiceId={invoiceId} duePaise={balance} onPaid={(n) => setDone(`${rupees(n)} received online.`)} />}
+              {h.upiVpa && !inv.gatewayEnabled && !pay.unsure && <details className="rounded-xl ring-1 ring-line"><summary className="cursor-pointer px-3 py-2.5 font-medium">Show a UPI code to scan</summary><div className="flex items-center gap-3 px-3 pb-3"><span className="rounded-lg bg-[#fff] p-1.5"><QRCodeSVG value={upiUri(h.upiVpa, h.legalName || 'Hospital', balance, inv.invoiceNo)} size={104} /></span><p className="text-xs text-muted">For <b className="text-ink">{rupees(balance)}</b> to {h.upiVpa}. When the money has come, choose UPI above and take it.</p></div></details>}
               {inv.gatewayEnabled && !pay.unsure && <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(false)}><Link2 size={14} /> Online payment link</Button><Button size="sm" variant="ghost" disabled={payLink.isPending} onClick={() => payLink.send(true)}>Send it by SMS</Button></div>}
               <MoneyNotice m={payLink} />
               {link && <p className="break-all rounded-xl bg-brand-50 p-3 text-xs"><b>Payment link:</b> {link.url}{link.smsQueued ? ' (SMS queued to the patient)' : link.smsAsked && <b className="block text-amber-800">No SMS was sent. Copy the link and pass it on yourself.</b>}<br /><span className="text-muted">The bill updates by itself when the patient pays.</span></p>}

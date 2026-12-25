@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError } from '@hms/mobile-core'
 import { api, core, post } from './core'
 import { say, sayError, type Key, type Lang } from './strings'
+import { useTheme, type Theme } from './theme'
 import type { Me } from './types'
 
 interface Session {
@@ -13,6 +14,8 @@ interface Session {
   /** An error in the person's language. */
   err: (e: ApiError) => string
   setLang: (l: Lang) => void
+  theme: Theme
+  setTheme: (t: Theme) => void
   signIn: (token: string) => Promise<void>
   refresh: () => Promise<void>
   signOut: () => Promise<void>
@@ -24,6 +27,8 @@ const SELF = 'self'
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<Session['state']>('starting'), [me, setMe] = useState<Me | null>(null), [notice, setNotice] = useState<Key | null>(null), [lang, putLang] = useState<Lang>('en')
+  const [theme, putTheme] = useState<Theme>('system')
+  useTheme(theme)
   const inside = useRef(false), turn = useRef(0), chosen = useRef(false)
 
   const show = useCallback((m: Me) => {
@@ -57,7 +62,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void (async () => {
       await core.prepare().catch(() => undefined)
       const l = await core.choice.get('language')
-      if (l === 'en' || l === 'hi') { chosen.current = true; putLang(l) }
+      if (l === 'en' || l === 'hi' || l === 'te') { chosen.current = true; putLang(l) }
+      const th = await core.choice.get('theme')
+      if (th === 'light' || th === 'dark') putTheme(th)
       if (!(await core.client.tokens())) return setState('out')
       const saved = await core.cache.get<Me>(SELF, '/patient/me').catch(() => null)
       if (saved) show(saved.data)
@@ -81,6 +88,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     void core.choice.set('language', l)
     if (inside.current) void api('/patient/preferences', { method: 'PATCH', body: JSON.stringify({ language: l }) }).catch(() => undefined) // for the hospital's messages; the app itself has it already
   }, [])
+  const setTheme = useCallback((t: Theme) => { putTheme(t); void core.choice.set('theme', t) }, [])
   const signOut = useCallback(async () => {
     await core.push.unregister()
     const told = await api('/patient/sign-out', { method: 'POST', timeoutMs: 8000 }).then(() => true, () => false)
@@ -90,7 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const accountDeleted = useCallback(async () => { await core.client.forget(); await leave('accountGone') }, [leave])
 
-  const value = useMemo<Session>(() => ({ state, me, notice, lang, t: (k, v) => say(lang, k, v), err: (e) => sayError(lang, e), setLang, signIn, refresh, signOut, accountDeleted }), [state, me, notice, lang, setLang, signIn, refresh, signOut, accountDeleted])
+  const value = useMemo<Session>(() => ({ state, me, notice, lang, theme, setTheme, t: (k, v) => say(lang, k, v), err: (e) => sayError(lang, e), setLang, signIn, refresh, signOut, accountDeleted }), [state, me, notice, lang, theme, setTheme, setLang, signIn, refresh, signOut, accountDeleted])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 export function useSession() { const v = useContext(Ctx); if (!v) throw new Error('useSession outside SessionProvider'); return v }

@@ -84,7 +84,7 @@ export const loginInput = z.object({
 }).refine((d) => !!d.email || !!d.phone, { message: "Email or phone is required" });
 export type LoginInput = z.infer<typeof loginInput>;
 
-export const appointmentStatusSchema = z.enum(["SCHEDULED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "NO_SHOW"]);
+export const appointmentStatusSchema = z.enum(["PENDING_PAYMENT", "SCHEDULED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "CANCELLED", "NO_SHOW"]);
 export type AppointmentStatus = z.infer<typeof appointmentStatusSchema>;
 
 /** Late by a few minutes is a patient being entered as they stand at the desk, not a visit in the past. */
@@ -107,7 +107,7 @@ export const createAppointmentInput = z.object({
 });
 export type CreateAppointmentInput = z.infer<typeof createAppointmentInput>;
 
-export const updateAppointmentStatusInput = z.object({ status: appointmentStatusSchema, /** When it was done, if a phone without a connection sends it later. */ recordedAt: z.coerce.date().optional() });
+export const updateAppointmentStatusInput = z.object({ status: appointmentStatusSchema.exclude(["PENDING_PAYMENT"]), /** When it was done, if a phone without a connection sends it later. */ recordedAt: z.coerce.date().optional() });
 
 const phone = z.string().regex(/^[6-9]\d{9}$/, "Enter a 10-digit Indian mobile number");
 export const otpRequestInput = z.object({ phone });
@@ -121,6 +121,17 @@ export const issueCardInput = z.object({
   ownerPatientId: z.string().uuid(),
   memberPatientIds: z.array(z.string().uuid()).max(4).default([]), // other members, besides the owner
   paymentMethod: paymentMethodSchema,
+});
+export const cardPlanInput = z.object({
+  name: z.string().trim().min(3).max(80),
+  type: z.enum(["INDIVIDUAL", "FAMILY"]),
+  issueFeePaise: z.number().int().min(0).max(10_000_000),
+  planPricePaise: z.number().int().min(100).max(100_000_000),
+  durationMonths: z.number().int().min(1).max(36),
+  maxMembers: z.number().int().min(1).max(5),
+  inPersonVisits: z.number().int().min(0).max(200),
+  teleVisits: z.number().int().min(0).max(200),
+  active: z.boolean().default(true),
 });
 export const renewCardInput = z.object({ paymentMethod: paymentMethodSchema });
 export const addMemberInput = z.object({ patientId: z.string().uuid() });
@@ -549,7 +560,7 @@ export const messagingSettingsInput = z.object({
   quietTo: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 08:00").optional(),
 });
 export const manualMessageInput = z.object({ patientId: z.string().uuid(), text: z.string().trim().min(2).max(500) });
-export const languageSchema = z.enum(["en", "hi"]);
+export const languageSchema = z.enum(["en", "hi", "te"]);
 export const patientPatchInput = z.object({
   fullName: z.string().trim().min(2).max(120).optional(),
   gender: genderSchema.nullable().optional(),
@@ -712,12 +723,16 @@ export const branchInput = z.object({
   drugLicence: clearable(z.string().trim().max(80)),
   /** Starts the numbers of this branch's bills, e.g. SUN in SUN-T2627-00042. */
   invoiceSeries: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,3}$/, "1 to 3 letters or digits").optional(),
+  /** A picture of the building, shown to patients in the app. */
+  photoUrl: clearable(z.string().trim().max(500).regex(/^https:\/\/\S+$/, "A web address that starts with https://")),
 });
 export const branchPatch = branchInput.partial().extend({ active: z.boolean().optional() });
 export const staffBranchesInput = z.object({ branchIds: z.array(z.string().uuid()).max(100) });
 
 export const doctorProfileInput = z.object({
   displayName: z.string().trim().min(2).max(100),
+  /** The doctor's picture, shown to patients in the app. */
+  photoUrl: clearable(z.string().trim().max(500).regex(/^https:\/\/\S+$/, "A web address that starts with https://")),
   specialty: clearable(z.string().trim().max(80)),
   qualification: clearable(z.string().trim().max(120)),
   registrationNo: clearable(z.string().trim().max(40)),

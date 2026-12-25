@@ -25,7 +25,7 @@ export function privateFiles(folder: string, keep: boolean): Files {
   const at = (n: string) => new File(dir, n)
   return {
     read: async (n) => { const f = at(n); return f.exists ? new Uint8Array(await f.bytes()) : null },
-    write: async (n, d) => { ready(); const t = at(`${n}.tmp`); if (t.exists) t.delete(); t.create(); t.write(d); await t.move(at(n), { overwrite: true }) },
+    write: async (n, d) => { ready(); const t = at(`${n}.tmp`); if (t.exists) t.delete(); t.create(); await t.write(d); await t.move(at(n), { overwrite: true }) },
     remove: async (n) => { const f = at(n); if (f.exists) f.delete() },
     list: async () => (dir.exists ? dir.list().filter((f): f is File => f instanceof File && !f.name.endsWith('.tmp')).map((f) => f.name) : []),
   }
@@ -35,7 +35,7 @@ export async function forgetAfterReinstall(forget: () => Promise<void>): Promise
   const mark = new File(Paths.document, 'installed')
   if (mark.exists) return
   await forget()
-  mark.create(); mark.write('1')
+  mark.create(); await mark.write('1')
 }
 
 /** What a person would call this phone, for the list of phones they are signed in on. */

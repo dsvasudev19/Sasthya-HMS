@@ -8,8 +8,8 @@ import { core, patch } from '../core'
 import { useMe } from '../session'
 import type { Appt, Consult, Status, Today } from '../types'
 
-const STATUS: Record<Status, { label: string; tone: 'info' | 'good' | 'warn' | 'plain' }> = { SCHEDULED: { label: 'To come', tone: 'plain' }, CHECKED_IN: { label: 'Waiting', tone: 'warn' }, IN_PROGRESS: { label: 'With the doctor', tone: 'info' }, COMPLETED: { label: 'Done', tone: 'good' }, CANCELLED: { label: 'Cancelled', tone: 'plain' }, NO_SHOW: { label: 'Did not come', tone: 'plain' } }
-const ORDER: Status[] = ['IN_PROGRESS', 'CHECKED_IN', 'SCHEDULED', 'COMPLETED', 'NO_SHOW', 'CANCELLED']
+const STATUS: Record<Status, { label: string; tone: 'info' | 'good' | 'warn' | 'plain' }> = { PENDING_PAYMENT: { label: 'Not paid yet', tone: 'warn' }, SCHEDULED: { label: 'To come', tone: 'plain' }, CHECKED_IN: { label: 'Waiting', tone: 'warn' }, IN_PROGRESS: { label: 'With the doctor', tone: 'info' }, COMPLETED: { label: 'Done', tone: 'good' }, CANCELLED: { label: 'Cancelled', tone: 'plain' }, NO_SHOW: { label: 'Did not come', tone: 'plain' } }
+const ORDER: Status[] = ['IN_PROGRESS', 'CHECKED_IN', 'SCHEDULED', 'PENDING_PAYMENT', 'COMPLETED', 'NO_SHOW', 'CANCELLED']
 const endOfDay = () => Date.parse(`${istToday(core.client.now())}T23:59:59+05:30`)
 const path = '/dashboard/today'
 

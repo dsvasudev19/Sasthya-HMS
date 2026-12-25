@@ -1,3 +1,5 @@
+import { patient, patientGuard } from "../guards";
+import { googleSubject } from "../google";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { generateOtp, hashOtp, hashPassword, passwordProblem, safeEqualHex, type Role } from "@hms/auth";
@@ -199,6 +201,27 @@ export default async function authRoutes(app: FastifyInstance, d: AuthDeps) {
     const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile", device: device ? `Swasthya app on ${device}` : undefined });
     const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
     return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
+  });
+  // ── patients: Google, for someone who has already proved their mobile number and linked it. A record is never opened by an email address alone. ──
+  const googleInput = z.object({ idToken: z.string().min(20).max(4000), device: z.string().trim().max(60).regex(/^[\w .,()+/-]*$/).optional().catch(undefined) });
+  app.post("/patient/google", { config: { care: "open", rateLimit: shiftChange } }, async (req, reply) => {
+    const { idToken, device } = googleInput.parse(req.body);
+    const identity = await db.identity.findUnique({ where: { googleSub: await googleSubject(idToken) } });
+    if (!identity || identity.closedAt) return reply.code(404).send({ error: "Sign in with your mobile number once, then connect Google under your profile.", code: "NOT_LINKED" });
+    const { sid } = await startSession(req, { identityId: identity.id, kind: "patient", client: "mobile", device: device ? `Swasthya app on ${device}` : undefined });
+    const token = app.jwt.sign({ kind: "patient", sub: identity.id, sid }, { expiresIn: "30d" });
+    return { token, identity: { id: identity.id, phone: identity.phone, name: identity.fullName } };
+  });
+  app.put("/patient/google", { config: { care: "account", rateLimit: shiftChange }, preHandler: patientGuard }, async (req) => {
+    const { idToken } = googleInput.parse(req.body);
+    const sub = await googleSubject(idToken), id = patient(req).sub;
+    if (await db.identity.count({ where: { googleSub: sub, NOT: { id } } })) throw httpError(409, "This Google account is connected to another mobile number.", { code: "GOOGLE_TAKEN" });
+    await db.identity.update({ where: { id }, data: { googleSub: sub } });
+    return { linked: true };
+  });
+  app.delete("/patient/google", { config: { care: "account" }, preHandler: patientGuard }, async (req) => {
+    await db.identity.update({ where: { id: patient(req).sub }, data: { googleSub: null } });
+    return { linked: false };
   });
   app.post("/patient/sign-out", { config: { care: "open" } }, async (req, reply) => {
     const user = await authenticate(req);

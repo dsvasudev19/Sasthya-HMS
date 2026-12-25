@@ -1,5 +1,6 @@
 import type { TenantTx } from "@hms/db";
 import { nextSeq } from "@hms/db";
+import { stillHeld } from "./holds";
 import { httpError } from "./util";
 
 const DAY = 24 * 3600_000;
@@ -22,7 +23,7 @@ export async function doctorSlots(tx: TenantTx, tenantId: string, identityId: st
   const schedules = await tx.doctorSchedule.findMany({ where: { doctorId: profile.id, branchId, weekday: weekdayOf(date) }, orderBy: { startMinute: "asc" } });
   const start = istMidnight(date);
   const booked = await tx.appointment.findMany({
-    where: { doctorId: identityId, scheduledAt: { gte: start, lt: new Date(start.getTime() + DAY) }, status: { notIn: ["CANCELLED", "NO_SHOW"] } },
+    where: { doctorId: identityId, scheduledAt: { gte: start, lt: new Date(start.getTime() + DAY) }, ...stillHeld(now) },
     select: { scheduledAt: true },
   });
   const taken = new Set(booked.map((b) => b.scheduledAt.getTime()));
@@ -55,7 +56,7 @@ export async function assertBookable(tx: TenantTx, o: { tenantId: string; doctor
     return;
   }
   if (!o.canOverride) throw httpError(409, `${profile.displayName} does not see patients at that time. Choose one of the available slots.`);
-  const clash = await tx.appointment.findFirst({ where: { doctorId: o.doctorId, scheduledAt: o.scheduledAt, status: { notIn: ["CANCELLED", "NO_SHOW"] } } });
+  const clash = await tx.appointment.findFirst({ where: { doctorId: o.doctorId, scheduledAt: o.scheduledAt, ...stillHeld() } });
   if (clash) throw httpError(409, "The doctor already has an appointment at that time");
 }
 

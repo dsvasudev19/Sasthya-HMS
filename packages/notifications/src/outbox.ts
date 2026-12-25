@@ -1,6 +1,6 @@
 import { effectivePlan, resolveFeatures, type TenantPlanState } from "@hms/billing-core";
 import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
-import { enqueuePush } from "@hms/db/push";
+import { enqueuePush, notifyPatient } from "@hms/db/push";
 import type { DeliveryReport } from "./gupshup";
 import { ProviderError, toE164India, type MessageProvider } from "./provider";
 import { fmtDate, fmtTime, OPT_OUT_APPLIES, PAPER_TEMPLATES, render, TEMPLATES, type AccountTemplate, type TemplateName } from "./templates";
@@ -52,6 +52,16 @@ export async function messagingOn(db: Pick<PrismaClient, "tenantFeatureOverride"
 
 type Auto = Exclude<TemplateName, "MANUAL" | "OWNER_SUMMARY" | AccountTemplate>;
 
+/** The same news on the patient's phone, where the app is installed. A template that is not listed goes by message only. */
+const ON_PHONE: Partial<Record<Auto, { screen: "visits" | "records" | "bills"; title: string; body: string }>> = {
+  APPOINTMENT_CONFIRMED: { screen: "visits", title: "Visit booked", body: "Open the app to see the day and time." },
+  APPOINTMENT_REMINDER: { screen: "visits", title: "Visit reminder", body: "You have a visit coming up. Open the app to see it." },
+  FOLLOWUP_REMINDER: { screen: "visits", title: "Follow-up due", body: "Open the app to book your follow-up." },
+  REPORT_READY: { screen: "records", title: "Report ready", body: "A report is ready. Open the app to see it." },
+  TELE_READY: { screen: "visits", title: "Your doctor is waiting", body: "Open the app to join the video visit." },
+  PAYMENT_LINK: { screen: "bills", title: "A bill to pay", body: "Open the app to see the bill." },
+};
+
 /** Whether this patient gets this message on WhatsApp: the hospital sends it that way, and the patient agreed with the number they still have. */
 const byWhatsapp = (s: MessagingSettings, template: string, p: { phone: string | null; whatsappPhone: string | null }) => isWhatsappTemplate(template) && template !== "OWNER_SUMMARY" && s.whatsapp.includes(template) && !!p.phone && p.whatsappPhone === p.phone;
 
@@ -69,6 +79,9 @@ export async function enqueue(tx: TenantTx, o: { tenantId: string; patientId: st
     data: [{ ...(o.id ? { id: o.id } : {}), channel, tenantId: o.tenantId, patientId: p.id, toPhone: p.phone, template: o.template, language: p.language, body: channel === "WHATSAPP" ? whatsappBody(o.template, p.language, vars) : render(o.template, p.language, vars), vars, dedupeKey: o.dedupeKey, nextAttemptAt: o.sendAfter ?? new Date(), expiresAt: o.expiresAt }],
     skipDuplicates: true,
   });
+  const phone = ON_PHONE[o.template];
+  // A reminder that the text message holds back for the night does not ring the phone at night either.
+  if (res.count === 1 && phone && !(OPT_OUT_APPLIES.includes(o.template) && isQuiet(await getSettings(tx, o.tenantId), new Date()))) await notifyPatient(tx, { tenantId: o.tenantId, patientId: p.id, ...phone, dedupeKey: `p:${o.dedupeKey}` });
   return res.count === 1;
 }
 

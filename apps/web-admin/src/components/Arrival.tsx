@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import PayQr from './PayQr'
 import clsx from 'clsx'
 import { AlertTriangle, CheckCircle2, Clock, Printer, ReceiptText, UserCheck, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -19,7 +20,7 @@ import { Avatar, Button, Field, inputCls, Modal } from './ui'
 /** Who is standing at the desk. */
 export type Arriving = { kind: 'new'; typed: string } | { kind: 'known'; patientId: string; appointmentId?: string }
 
-interface Today { id: string; scheduledAt: string; tokenNo: number | null; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: string; doctorId: string | null; doctor: string | null }
+interface Today { id: string; scheduledAt: string; tokenNo: number | null; status: 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS'; channel: string; doctorId: string | null; doctor: string | null; bill?: { paidPaise: number; duePaise: number } | null }
 interface Known { patient: PatientRow; today: Today[]; last: { doctorId: string; scheduledAt: string } | null; card: (Coverage & { planName: string }) | null; owedPaise: number | null; quote: { feePaise: number; listPaise: number; coveredBy: string | null } }
 interface Arrived { appointment: AppointmentRow & { doctorId: string | null; branch: { name: string } }; registered: boolean; duePaise: number; paidPaise: number; method: Tender | null }
 const ANY = 'any'
@@ -105,7 +106,9 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
   useEffect(() => { if (ready && !set.current) { set.current = true; if (suggested) setDoctor((d) => d ?? suggested) } }, [ready, suggested])
   useEffect(() => { if (visit) setDoctor(visit.doctorId ?? ANY) }, [visit?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fee = !doctorId ? undefined : k ? k.quote.feePaise : doctorId === ANY ? work.data?.anyDoctorFeePaise : doctors.find((d) => d.id === doctorId)?.feePaise
+  // Part of the fee may have been paid from the app when this visit was booked: only the rest is asked for.
+  const billed = !here ? visit?.bill ?? null : null
+  const fee = billed ? billed.duePaise : !doctorId ? undefined : k ? k.quote.feePaise : doctorId === ANY ? work.data?.anyDoctorFeePaise : doctors.find((d) => d.id === doctorId)?.feePaise
   const feeSettled = who.kind === 'new' || (!known.isPlaceholderData && !known.isFetching)
   const problem = who.kind === 'new' && Object.keys(patientProblems(f)).length > 0
   const send = useMoney<Arrived, { method: Tender | null; notDuplicate?: boolean }>({
@@ -169,6 +172,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
           <Button variant="ghost" disabled={print.busy} onClick={() => void print.run(() => printPdf(`/appointments/${a.id}/slip.pdf`))}><Printer size={16} /> Token slip</Button>
           {done.paidPaise > 0 && a.invoice && <Button variant="ghost" disabled={print.busy} onClick={() => void print.run(() => printPdf(`/invoices/${a.invoice!.id}/pdf?format=thermal`))}><ReceiptText size={16} /> Receipt</Button>}
         </div>
+        {done.duePaise > 0 && a.invoice && can('billing:write') && <div className="mt-4 max-w-sm"><PayQr auto invoiceId={a.invoice.id} duePaise={done.duePaise} /></div>}
         {print.error && <p role="alert" className="mt-2 text-sm text-red-600">{print.error.message}</p>}
       </section>
     )
@@ -226,7 +230,7 @@ export default function Arrival({ who, onClose, onKnown, bare }: { who: Arriving
           )}
           <div className={clsx('border-t border-line bg-white pt-3', !bare && 'sticky bottom-0 z-10 -mx-5 -mb-5 rounded-b-2xl px-5 pb-4')} data-pay>
             <div className="mb-2.5 flex flex-wrap items-end justify-between gap-3">
-              <div><p className="text-xs text-muted">Consultation fee</p><p className="text-2xl font-bold tabular-nums tracking-tight">{!doctorId ? <span className="text-base font-medium text-muted">Choose the doctor</span> : !feeSettled ? '…' : fee ? rupees(fee) : 'Nothing to pay'}</p>{k?.quote.coveredBy && doctorId && <p className="text-xs text-muted">{k.quote.coveredBy} covers {rupees(k.quote.listPaise)}</p>}</div>
+              <div><p className="text-xs text-muted">{billed ? `Left to pay. ${rupees(billed.paidPaise)} already paid online.` : 'Consultation fee'}</p><p className="text-2xl font-bold tabular-nums tracking-tight">{!doctorId ? <span className="text-base font-medium text-muted">Choose the doctor</span> : !feeSettled ? '…' : fee ? rupees(fee) : 'Nothing to pay'}</p>{k?.quote.coveredBy && doctorId && <p className="text-xs text-muted">{k.quote.coveredBy} covers {rupees(k.quote.listPaise)}</p>}</div>
               {pays && <label className="flex items-center gap-2 text-xs font-medium text-muted">UPI or card reference (optional)<input className={clsx(inputCls, '!w-44 !py-2')} value={reference} maxLength={80} onChange={(e) => setReference(e.target.value)} /></label>}
             </div>
             {pays ? (

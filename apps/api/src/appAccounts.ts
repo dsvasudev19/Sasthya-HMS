@@ -20,7 +20,7 @@ export async function emptySignIn(db: PrismaClient, identityId: string): Promise
     if (who.phone) await db.otpChallenge.deleteMany({ where: { phone: who.phone } });
     // Which phones and places they signed in from says something about them too.
     await db.session.updateMany({ where: { identityId, kind: "patient" }, data: { userAgent: null, ip: null } });
-    await db.identity.update({ where: { id: identityId }, data: { phone: null, email: null, fullName: null, closedAt: new Date() } });
+    await db.identity.update({ where: { id: identityId }, data: { phone: null, email: null, fullName: null, googleSub: null, closedAt: new Date() } });
   }
   return { keptForWork };
 }

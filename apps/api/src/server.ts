@@ -1,6 +1,6 @@
 import { createDb } from "@hms/db";
 import { syncSystemRoles } from "@hms/db/access";
-import { createGateway } from "@hms/billing-core";
+import { configuredGateways, createGateway } from "@hms/billing-core";
 import { createProvider } from "@hms/notifications";
 import { createLogger, DATABASE_RULES, DOCUMENT_RULES, internalServer, is, JobRunner, joinCaches, leaveCaches, MESSAGING_RULES, Metrics, requireEnv } from "@hms/ops";
 import { createAbdm } from "./abdm/config";
@@ -22,6 +22,9 @@ requireEnv("The API", [
   { name: "AUTH_DEV_CODES", test: (v) => (env["NODE_ENV"] === "production" && v === "true" ? "must not be true in production: it hands one-time codes to whoever asks" : null) },
   { name: "WHATSAPP_APP_SECRET", need: () => env["NODE_ENV"] === "production" && given("WHATSAPP_PHONE_NUMBER_ID"), hint: "without it nobody learns that a number is not on WhatsApp, and no SMS goes instead" }, { name: "WHATSAPP_VERIFY_TOKEN", need: () => given("WHATSAPP_APP_SECRET"), test: is.secret(16), hint: "a word of your own, typed into Meta's dashboard too" },
   { name: "SHUTDOWN_DELAY_MS", test: is.whole(0, 120_000) }, { name: "API_BODY_LIMIT", test: is.whole(10_000, 50_000_000) },
+  { name: "PAYMENT_PROVIDER", test: (v) => (v === "razorpay" || v === "cashfree" || (v === "test" && env["NODE_ENV"] !== "production") ? null : "must be razorpay or cashfree (test only outside production)") },
+  { name: "CASHFREE_APP_ID", need: () => given("CASHFREE_SECRET_KEY") || env["PAYMENT_PROVIDER"] === "cashfree" }, { name: "CASHFREE_SECRET_KEY", need: () => given("CASHFREE_APP_ID") || env["PAYMENT_PROVIDER"] === "cashfree" },
+  { name: "CASHFREE_ENV", test: (v) => (v === "sandbox" || v === "production" ? null : "must be sandbox or production") },
   { name: "RAZORPAY_KEY_ID", need: () => given("RAZORPAY_KEY_SECRET") || given("RAZORPAY_WEBHOOK_SECRET") }, { name: "RAZORPAY_KEY_SECRET", need: () => given("RAZORPAY_KEY_ID") }, { name: "RAZORPAY_WEBHOOK_SECRET", need: () => given("RAZORPAY_KEY_ID") },
 ]);
 
@@ -37,7 +40,7 @@ const redis = env["REDIS_URL"] ? new (await import("ioredis")).Redis(env["REDIS_
 redis?.on("error", (err) => log.warn({ err }, "redis"));
 
 const app = await buildApp(db, {
-  jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), abdm: createAbdm(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
+  jwtSecret: env["JWT_SECRET"]!, provider: createProvider(), gateway: createGateway(), gateways: configuredGateways(), abdm: createAbdm(), store, logger: log, metrics, closing, redis, corsOrigins: env["CORS_ORIGINS"]?.split(",").map((o) => o.trim()), messagingLive: (env["MESSAGING_PROVIDER"] ?? "console") !== "console",
   push: env["PUSH_PROVIDER"] === "expo", devCodes: env["AUTH_DEV_CODES"] === "true", trustProxy: proxies(env["TRUST_PROXY"]), metricsToken: env["METRICS_TOKEN"], reportTokens: { gupshup: env["MESSAGE_REPORTS_TOKEN"], webhook: env["MESSAGING_WEBHOOK_TOKEN"], ...(env["WHATSAPP_APP_SECRET"] ? { whatsapp: { appSecret: env["WHATSAPP_APP_SECRET"], verifyToken: env["WHATSAPP_VERIFY_TOKEN"], phoneNumberId: env["WHATSAPP_PHONE_NUMBER_ID"] } } : {}) }, bodyLimit: env["API_BODY_LIMIT"] ? Number(env["API_BODY_LIMIT"]) : undefined,
 });
 const inside = env["METRICS_PORT"] ? internalServer({ metrics, ready: readiness(db, store, closing), token: env["METRICS_TOKEN"] }).listen(Number(env["METRICS_PORT"]), env["METRICS_HOST"] ?? "127.0.0.1") : null;

@@ -22,6 +22,7 @@ import { closedStay, latestPlan, saveReadings, vitals, watch } from "../observat
 import { noteView } from "../patients";
 import { requireAnswers, runCheck, snapshot } from "../safety";
 import { headOf } from "../tax";
+import { notifyPatient } from "@hms/db/push";
 import { pageOf, pageParams } from "../paging";
 import { httpError, prefixOf } from "../util";
 import { acknowledgements, dueDoses, stopAll } from "../wardMedicines";
@@ -270,6 +271,7 @@ export default async function ipdRoutes(app: FastifyInstance, { db }: { db: Pris
         const acc = await stayAccount(tx, { ...a, dischargedAt: now });
         if (acc.stayPaise === 0 && acc.theatreUnpriced.length === 0) await tx.admission.update({ where: { id }, data: { billStatus: "NOTHING_TO_BILL" } });
       }
+      await notifyPatient(tx, { tenantId, patientId: a.patientId, screen: "stays", title: "Discharge summary ready", body: "Open the app to read it.", dedupeKey: `discharge:${id}` });
       await audit(tx, tenantId, staff(req).sub, "ipd.discharge", id, { type: input.type, billedPaise: bill?.invoice?.totalPaise ?? 0 });
       // Ask how it went: the link is sent now and works whenever they open it.
       if (input.type !== "DEATH" && asksFeedback && (await messagingOn(tx, tenant))) {

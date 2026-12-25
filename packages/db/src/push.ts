@@ -4,7 +4,7 @@ export interface PushNotice {
   tenantId: string;
   identityIds: (string | null | undefined)[];
   app: "staff" | "patient";
-  kind: "LAB_CRITICAL" | "LAB_ESCALATED" | "WARD_ALERT" | "APPOINTMENT_REMINDER";
+  kind: "LAB_CRITICAL" | "LAB_ESCALATED" | "WARD_ALERT" | "APPOINTMENT_REMINDER" | "PATIENT_UPDATE";
   /** Shown on a locked screen and carried by other companies' servers: never a name, a test, a value or anything else about a patient. */
   title: string;
   body: string;
@@ -33,4 +33,18 @@ export async function enqueuePush(tx: TenantTx, n: PushNotice): Promise<number> 
     skipDuplicates: true,
   });
   return r.count;
+}
+
+/** Who sees this patient's record in the patient app: the person themselves, and family members who added them. */
+export async function patientIdentities(tx: TenantTx, tenantId: string, patientId: string): Promise<string[]> {
+  const [own, family] = await Promise.all([
+    tx.patientLink.findMany({ where: { tenantId, patientId }, select: { identityId: true } }),
+    tx.familyLink.findMany({ where: { patientId, endedAt: null }, select: { identityId: true } }),
+  ]);
+  return [...own, ...family].map((x) => x.identityId);
+}
+
+/** Tells the patient's phones that there is something to look at. `screen` is a place in the app; the words name nobody and nothing medical. */
+export async function notifyPatient(tx: TenantTx, o: { tenantId: string; patientId: string; screen: "visits" | "records" | "bills" | "orders" | "stays"; title: string; body: string; dedupeKey: string }): Promise<number> {
+  return enqueuePush(tx, { tenantId: o.tenantId, identityIds: await patientIdentities(tx, o.tenantId, o.patientId), app: "patient", kind: "PATIENT_UPDATE", title: o.title, body: o.body, data: { screen: o.screen }, dedupeKey: o.dedupeKey, expiresAt: new Date(Date.now() + 24 * 3_600_000) });
 }

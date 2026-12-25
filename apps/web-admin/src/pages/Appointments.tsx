@@ -18,10 +18,11 @@ interface Column { id: string; name: string; specialty: string | null; room: str
 /** Tall enough that a quarter of an hour holds a name and a time. */
 const PX = 2.4
 const TONE: Record<Status, string> = {
+  PENDING_PAYMENT: 'border-l-orange-400 bg-orange-50 text-orange-900 ring-orange-200',
   SCHEDULED: 'border-l-sky-500 bg-sky-50 text-sky-900 ring-sky-200', CHECKED_IN: 'border-l-amber-500 bg-amber-50 text-amber-900 ring-amber-200', IN_PROGRESS: 'border-l-brand-600 bg-brand-100 text-brand-900 ring-brand-200',
   COMPLETED: 'border-l-slate-300 bg-slate-50 text-slate-600 ring-line', CANCELLED: 'border-l-slate-300 bg-white text-muted ring-line line-through', NO_SHOW: 'border-l-slate-300 bg-white text-muted ring-line line-through',
 }
-const LEGEND: [Status, string][] = [['SCHEDULED', 'Scheduled'], ['CHECKED_IN', 'Waiting'], ['IN_PROGRESS', 'With the doctor'], ['COMPLETED', 'Seen']]
+const LEGEND: [Status, string][] = [['PENDING_PAYMENT', 'Awaiting payment'], ['SCHEDULED', 'Scheduled'], ['CHECKED_IN', 'Waiting'], ['IN_PROGRESS', 'With the doctor'], ['COMPLETED', 'Seen']]
 const clock = (m: number) => { const h = Math.floor(m / 60) % 24; return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}` }
 
 /** One day, one column for each doctor. The day is as long as the doctors' hours and the visits in it; a free time is pressed to book it, a visit to see what can be done with it. */

@@ -6,6 +6,7 @@ import { useAuth } from '../auth'
 import Select from '../components/Select'
 import Abdm from './settings/Abdm'
 import Branches from './settings/Branches'
+import CardPlans from './settings/CardPlans'
 import Doctors from './settings/Doctors'
 import InternetCuts from './settings/InternetCuts'
 import MoneyLimits from './settings/MoneyLimits'
@@ -26,7 +27,8 @@ const GROUPS: { title: string; pages: Page[] }[] = [
     { k: 'fields', label: 'Visit note fields', perm: 'doctors:manage', sub: 'Your own fields in the visit note for each speciality: a number, a choice, words or a date.', view: VisitFields, hospital: true },
   ] },
   { title: 'Money', pages: [
-    { k: 'prices', label: 'Price list', perm: 'billing:close', sub: 'What the desk, doctors and nurses pick from, each with its price and its GST.', view: PriceList },
+    { k: 'card-plans', label: 'Health card plans', perm: 'billing:close', sub: 'What patients can buy: the price, how long it lasts and how many visits are free.', view: CardPlans, feature: 'cards' },
+      { k: 'prices', label: 'Price list', perm: 'billing:close', sub: 'What the desk, doctors and nurses pick from, each with its price and its GST.', view: PriceList },
     { k: 'tax', label: 'GST', perm: 'settings:write', sub: 'Decides whether a bill is a tax invoice, a bill of supply or a receipt, and what it must show.', view: Tax },
     { k: 'money', label: 'Money limits', perm: 'billing:close', sub: 'The largest discount each role may give, how much cash may be taken, and what you aim to collect.', view: MoneyLimits },
   ] },

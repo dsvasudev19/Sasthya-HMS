@@ -60,6 +60,7 @@ before(async () => {
   const saved = await call(doctor, "PUT", `/appointments/${id.appointment}/consultation`, { diagnosis: "Cold", items: [{ name: "Rest", quantity: 1 }] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body)); id.consultation = saved.body.id;
   id.invoice = (await make("/invoices", { patientId: id.patient, lines: [{ description: "Dressing", unitPaise: 10_000 }] })).id;
+  id.order = await inTenant(T, async (tx) => (await tx.pharmacyOrder.create({ data: { tenantId: T.tenantId, patientId: id.patient!, consultationId: id.consultation!, identityId: T.receptionist.id, items: [] } })).id);
   id.advance = (await make(`/patients/${id.patient}/advances`, { amountPaise: 5_000, method: "CASH" })).id;
   id.advance ??= (await inTenant(T, (tx) => tx.patientAdvance.findFirstOrThrow())).id;
   // Money: a cheque at the bank, an online payment nobody could place, a request for a discount, and a closed day.
@@ -74,6 +75,7 @@ before(async () => {
   id.invite = (await make("/team", { fullName: "Asked Person", phone: newPhone(), roles: ["NURSE"] })).invite.id;
   id.fee = (await make("/price-list", { name: "Dressing", category: "PROCEDURE", pricePaise: 10_000 })).id;
   const plan = (await call(boss, "GET", "/card-plans")).body[0].id;
+  id.plan = plan;
   id.card = (await make("/cards", { planId: plan, ownerPatientId: id.patient, paymentMethod: "CASH" })).id;
 
   const test = (await call(boss, "GET", "/lab/tests")).body.find((t: { code: string }) => t.code === "HB"); id.labTest = test.id;
@@ -322,7 +324,7 @@ const rows: Row[] = [
   ["POST /patients/:id/policies", "patient", "hospital", () => ({ payerId: id.payer, policyNo: "P-1" })], ["POST /patients/:id/advances", "patient", "hospital", () => ({ amountPaise: 100, method: "CASH" })],
   ["GET /documents/:id/file", "document", "hospital"], ["PATCH /documents/:id", "document", "hospital", () => ({ note: "Seen" })],
   ["GET /consultations/:id/prescription.pdf", "consultation", "hospital"], ["GET /consultations/:id/fhir", "consultation", "branch"],
-  ["GET /cards/:id", "card", "hospital"], ["POST /cards/:id/renew", "card", "hospital", () => ({ paymentMethod: "CASH" })], ["POST /cards/:id/members", "card", "hospital", () => ({ patientId: id.patient3 })],
+  ["PATCH /card-plans/:id", "plan", "hospital", () => ({ name: "Swept", type: "INDIVIDUAL", issueFeePaise: 0, planPricePaise: 1000, durationMonths: 6, maxMembers: 1, inPersonVisits: 1, teleVisits: 0 })], ["GET /cards/:id", "card", "hospital"], ["POST /cards/:id/renew", "card", "hospital", () => ({ paymentMethod: "CASH" })], ["POST /cards/:id/members", "card", "hospital", () => ({ patientId: id.patient3 })],
   ["GET /patients/:id/app-access", "patient", "hospital"], ["DELETE /patients/:id/app-access/:linkId", "patient,familyLink", "hospital", () => ({ reason: "Phone number changed" })], ["DELETE /patients/:id/app-access/own/:linkId", "patient,ownLink", "hospital", () => ({ reason: "Phone was lost" })], ["POST /patient-requests/:id/decide", "request", "hospital", () => ({ approve: true, answer: "Collect it at the desk" })],
   // visits
   ["PATCH /appointments/:id", "tele", "branch", () => ({ status: "CHECKED_IN" })], ["GET /appointments/:id/slip.pdf", "appointment", "branch"], ["GET /appointments/:id/tele", "tele", "branch"],
@@ -411,6 +413,7 @@ const rows: Row[] = [
   ["GET /records/mlc/:id", "mlc", "branch"], ["PATCH /records/mlc/:id", "mlc", "branch", () => ({ marks: "Scar", reason: "Seen later" })], ["GET /records/mlc/:id/extract.pdf", "mlc", "branch"], ["GET /records/births/:id", "birth", "branch"], ["PATCH /records/births/:id", "birth", "branch", () => ({ fatherName: "Ravi", reason: "Told later" })], ["GET /records/births/:id/extract.pdf", "birth", "branch"],
   ["GET /records/deaths/:id", "death", "branch"], ["PATCH /records/deaths/:id", "death", "branch", () => ({ bodyGivenTo: "Brother", reason: "Told later" })], ["GET /records/deaths/:id/extract.pdf", "death", "branch"], ["POST /records/releases/:id/decide", "release", "branch", () => ({ decision: "REFUSED", refusal: "No proof" })],
   // pharmacy
+  ["POST /pharmacy/patient-orders/:id", "order", "hospital", () => ({ status: "READY" })],
   ["DELETE /pos/held/:id", "heldBill", "branch"], ["GET /pos/sales/:id", "sale", "branch"], ["GET /pos/sales/:id/receipt.pdf", "sale", "branch"], ["GET /pos/returns/:id/credit-note.pdf", "saleReturn", "branch"], ["POST /pos/shifts/:id/close", "posShift", "branch", () => ({ countedCashPaise: 0 })], ["PATCH /medicines/:id", "medicine", "hospital", () => ({ rack: "A1" })],
   ["GET /pharmacy/receivables/:patientId", "patient", "hospital"],
   ["GET /purchase-orders/:id", "po", "branch"], ["GET /purchase-orders/:id/pdf", "po", "branch"], ["POST /purchase-orders/:id/order", "po", "branch", () => ({})], ["POST /purchase-orders/:id/close", "po", "branch", () => ({ reason: "Out of stock" })], ["POST /purchase-orders/:id/cancel", "po", "branch", () => ({})],
@@ -477,7 +480,7 @@ const ELSEWHERE: Record<string, string> = {
   "GET /patients/:id/policies": "a list that is empty for a stranger, below", "GET /patients/:id/advances": "a list that is empty for a stranger, below", "GET /medicines/:id/batches": "a list that is empty elsewhere, below",
   "POST /patients/:id/documents": "a file upload, below", "POST /patients/:id/merge": "patient-merge.test.ts", "POST /pharmacy/receivables/:patientId/collect": "nothing is owed to a stranger, below",
   ...Object.fromEntries(["POST /invoices/:id/send", "POST /consultations/:id/send", "POST /lab/orders/:id/send"].map((r) => [r, "needs a message service; whatsapp.test.ts"])),
-  "POST /invoices/:id/payment-link": "needs a payment gateway; money.test.ts", "POST /subscription/invoices/:id/pay-link": "needs a payment gateway; accounts.test.ts", "GET /subscription/invoices/:id/pdf": "invoices-pdf.test.ts",
+  "POST /invoices/:id/payment-link": "needs a payment gateway; money.test.ts", "POST /invoices/:id/pay-qr": "needs a payment gateway; app-booking.test.ts", "POST /invoices/:id/pay-qr/check": "needs a payment gateway; app-booking.test.ts", "POST /subscription/invoices/:id/pay-link": "needs a payment gateway; accounts.test.ts", "GET /subscription/invoices/:id/pdf": "invoices-pdf.test.ts",
   ...Object.fromEntries(["GET /abdm/abha/sessions/:id", "POST /abdm/abha/sessions/:id/code", "POST /abdm/abha/sessions/:id/choose", "POST /abdm/abha/sessions/:id/address", "POST /abdm/abha/sessions/:id/link", "GET /abdm/abha/sessions/:id/card", "DELETE /abdm/abha/sessions/:id", "POST /patients/:id/abdm/link", "POST /abdm/shares/:id/link", "POST /abdm/shares/:id/dismiss"].map((r) => [r, "needs an ABDM connection; abdm-abha.test.ts"])),
   ...Object.fromEntries(["POST /patients/:id/consent-requests", "POST /abdm/consent-requests/:id/refresh", "POST /abdm/consents/:id/fetch", "GET /abdm/external-records/:id", "GET /abdm/external-records/:id/files/:n"].map((r) => [r, "needs an ABDM connection; abdm-hiu.test.ts"])),
   "DELETE /team/:id": "accounts.test.ts", "POST /team/:id/reset-password": "accounts.test.ts", "POST /team/:id/overrides": "access-v2.test.ts", "DELETE /team/:id/overrides/:oid": "access-v2.test.ts", "POST /security/mfa/:identityId/reset": "accounts and sign-in tests",

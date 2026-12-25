@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { closingInput, createInvoiceInput, logoInput, profileInput, refundInput, voidInput, ymdSchema } from "@hms/contracts";
 import { DOC_TITLE, SAC_CHOICES, inForce, ratesFor, type DocType, type PaymentGateway } from "@hms/billing-core";
@@ -17,6 +18,8 @@ import { assertPatientPart, companyDue, rupees, whoPays } from "../credits";
 import { staff, staffGuard, todayIst } from "../guards";
 import { once } from "../idempotency";
 import { payLink } from "../payLinks";
+import { collect } from "../collect";
+import { payPageUrl } from "./payPage";
 import { lockPatientMoney, moneyBetween, postingDay } from "../money";
 import { beforeParam, NEWEST_FIRST, olderThan } from "../older";
 import { findBills } from "../search";
@@ -360,6 +363,41 @@ export default async function billingRoutes(app: FastifyInstance, { db, gateway 
       if (sendSms && inv.patientId && (await messagingOn(tx, tenant))) sms = await enqueue(tx, { tenantId: tenant.id, patientId: inv.patientId, template: "PAYMENT_LINK", dedupeKey: `pay-link:${randomUUID()}`, vars: () => ({ hospital: tenant.name, billNo: inv.invoiceNo, amount: (amountPaise / 100).toFixed(2), link: url }) });
       return { url, amountPaise, smsAsked: sendSms, smsQueued: sms };
     });
+  });
+
+  // ── a QR code at the desk: a new one for each bill and amount. Scanning it opens this server's payment page on the patient's phone. ──
+  const billOf = async (req: FastifyRequest, id: string) => {
+    const inv = await withTenant(db, staff(req).tid, async (tx) => {
+      const inv = await tx.invoice.findFirst({ where: { id, ...inScope(req) }, include: { patient: true } });
+      return inv && { ...inv, owed: (await whoPays(tx, inv)).patientDuePaise };
+    });
+    if (!inv) throw httpError(404, "Invoice not found");
+    return inv;
+  };
+  app.post("/invoices/:id/pay-qr", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req, reply) => {
+    if (!gateway) throw httpError(503, "Online payments are not set up for this deployment");
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const { amountPaise } = z.object({ amountPaise: z.number().int().min(100, "The smallest amount is ₹1") }).parse(req.body);
+    const tenant = await db.tenant.findUniqueOrThrow({ where: { id: staff(req).tid } });
+    const inv = await billOf(req, id);
+    if (inv.status === "VOID" || inv.status === "REFUNDED" || inv.owed <= 0) throw httpError(409, "Nothing is due on this bill");
+    if (amountPaise > inv.owed) throw httpError(400, `Only ₹${(inv.owed / 100).toLocaleString("en-IN")} is due on this bill`);
+    const phone = inv.patient?.phone ?? inv.customerPhone ?? undefined, name = inv.patient?.fullName ?? inv.customerName ?? undefined;
+    const order = await gateway.createOrder({ amountPaise, reference: `${inv.invoiceNo}-${randomBytes(4).toString("hex")}`, customerId: inv.patientId ?? inv.id, customerName: name, customerPhone: phone, notes: { kind: "desk_qr", tenantId: tenant.id, invoiceId: inv.id } })
+      .catch((err) => { req.log.error({ err }, "payment qr"); throw httpError(502, "The online payment service did not answer, so no code was made. Try again, or take the money another way."); });
+    await withTenant(db, tenant.id, async (tx) => {
+      await tx.paymentLink.create({ data: { tenantId: tenant.id, invoiceId: inv.id, gatewayRef: order.orderId, url: "", amountPaise } });
+      await tx.auditLog.create({ data: { tenantId: tenant.id, actorIdentityId: staff(req).sub, action: "payment.qr", entity: "invoice", entityId: inv.id, meta: { amountPaise } } });
+    });
+    const url = payPageUrl(app, req, { provider: gateway.name, ...order, amountPaise, name, phone, description: `${tenant.name} bill ${inv.invoiceNo}` });
+    return reply.code(201).send({ url, amountPaise });
+  });
+  // The desk asks while the code is on the screen, and when a bill is opened again.
+  app.post("/invoices/:id/pay-qr/check", { config: { care: "always" }, preHandler: staffGuard("billing:write") }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    await billOf(req, id);
+    const takenPaise = gateway ? await collect(db, gateway, staff(req).tid, id).catch((err) => { req.log.error({ err }, "payment qr check"); throw httpError(502, "The online payment service did not answer."); }) : 0;
+    return { online: !!gateway, takenPaise, duePaise: (await billOf(req, id)).owed };
   });
 
   // ── daily collections and cash closing (per branch) ──

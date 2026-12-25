@@ -15,7 +15,7 @@ export interface Me {
 export interface HospitalChoice { tenantId: string; name: string; roles: string[] }
 
 export interface Person { id: string; fullName: string; patientNo: string; gender?: string | null; dateOfBirth?: string | null; dobEstimated?: boolean; phone?: string | null; allergies?: string[]; allergyStatus?: string | null }
-export type Status = 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
+export type Status = 'PENDING_PAYMENT' | 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
 export interface Appt {
   id: string; scheduledAt: string; tokenNo: number | null; channel: 'IN_PERSON' | 'TELE'; status: Status; reason: string | null; feeWaived: boolean
   patient: Person

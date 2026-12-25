@@ -93,6 +93,7 @@ model Tenant {
   labResultAlerts         LabResultAlert[]
   messages                Message[]
   pushMessages            PushMessage[]
+  pharmacyOrders          PharmacyOrder[]
   searchKeys              SearchKey[]
   tenantSettings          TenantSetting[]
   platformInvoices        PlatformInvoice[]
@@ -332,6 +333,8 @@ model Identity {
   // Staff sign in with email + password; patients use phone OTP or email.
   passwordHash       String?   @map("password_hash")
   mustChangePassword Boolean   @default(false) @map("must_change_password")
+  // Set by a patient who linked a Google account from a signed-in session.
+  googleSub          String?   @unique @map("google_sub")
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   // The person closed their app account at their last hospital. Name, phone and email are then empty.
   closedAt           DateTime? @map("closed_at") @db.Timestamptz(3)
@@ -458,6 +461,7 @@ model Patient {
   formerRecords     Patient[]             @relation("MergedPatient")
   mergesKept        PatientMerge[]        @relation("MergeKept")
   mergesRetired     PatientMerge[]        @relation("MergeRetired")
+  pharmacyOrders    PharmacyOrder[]
   familyLinks       FamilyLink[]
   appRequests       PatientRequest[]      @relation("Asker")
   linkedBy          PatientRequest[]      @relation("LinkedMember")
@@ -535,6 +539,8 @@ model AuditLog {
 }
 
 enum AppointmentStatus {
+  // Booked from the app, and not a booking until its booking charge is paid. The time is held for a short while.
+  PENDING_PAYMENT
   SCHEDULED
   CHECKED_IN
   IN_PROGRESS
@@ -2199,6 +2205,7 @@ model StaffBranch {
 
 model Branch {
   id            String   @id @default(uuid(7)) @db.Uuid
+  photoUrl String? @map("photo_url")
   tenantId      String   @map("tenant_id") @db.Uuid
   code          String
   name          String
@@ -2309,6 +2316,7 @@ model Branch {
 // A doctor's public profile, fee and weekly schedule. identityId is the staff account (a platform identity).
 model DoctorProfile {
   id               String   @id @default(uuid(7)) @db.Uuid
+  photoUrl String? @map("photo_url")
   tenantId         String   @map("tenant_id") @db.Uuid
   identityId       String   @map("identity_id") @db.Uuid
   displayName      String   @map("display_name")
@@ -8613,5 +8621,30 @@ model ClaimPatientCharge {
   @@unique([tenantId, id])
   @@index([tenantId, claimId])
   @@map("claim_patient_charges")
+  @@schema("hms")
+}
+
+/// Medicines a patient asked the pharmacy to keep ready.
+model PharmacyOrder {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  patientId      String    @map("patient_id") @db.Uuid
+  consultationId String    @map("consultation_id") @db.Uuid
+  identityId     String    @map("identity_id") @db.Uuid
+  items          Json
+  note           String?
+  status         String    @default("REQUESTED") // REQUESTED, READY, DECLINED, COLLECTED, CANCELLED
+  answer         String?
+  decidedBy      String?   @map("decided_by") @db.Uuid
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant  Tenant  @relation(fields: [tenantId], references: [id])
+  patient Patient @relation(fields: [tenantId, patientId], references: [tenantId, id])
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, createdAt])
+  @@index([tenantId, patientId, createdAt])
+  @@map("pharmacy_orders")
   @@schema("hms")
 }

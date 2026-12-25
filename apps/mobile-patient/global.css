@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* The same colours as packages/ui-native/src/palette.ts, so that old and new screens match. */
+:root {
+  --bg: 243 247 244;
+  --card: 255 255 255;
+  --raised: 233 240 236;
+  --line: 220 230 224;
+  --edge: 130 145 138;
+  --ink: 13 27 20;
+  --muted: 83 98 90;
+  --onBrand: 255 255 255;
+  --brand: 18 92 66;
+  --brandSoft: 218 246 228;
+  --brandText: 15 90 64;
+  --red: 185 28 28;
+  --redSoft: 254 226 226;
+  --amber: 146 64 14;
+  --amberSoft: 254 243 199;
+  --sky: 7 89 133;
+  --skySoft: 224 242 254;
+  --green: 22 101 52;
+  --greenSoft: 220 252 231;
+  --grey: 75 85 99;
+  --greySoft: 231 233 232;
+  --solidRed: 185 28 28;
+  --solidAmber: 146 64 14;
+}
+.dark:root {
+  --bg: 12 20 17;
+  --card: 21 32 27;
+  --raised: 31 45 38;
+  --line: 42 58 50;
+  --edge: 122 140 131;
+  --ink: 238 245 241;
+  --muted: 169 184 176;
+  --onBrand: 6 36 23;
+  --brand: 95 211 155;
+  --brandSoft: 22 58 42;
+  --brandText: 143 230 187;
+  --red: 252 165 165;
+  --redSoft: 69 25 27;
+  --amber: 252 211 77;
+  --amberSoft: 63 45 12;
+  --sky: 125 211 252;
+  --skySoft: 15 49 69;
+  --green: 134 239 172;
+  --greenSoft: 20 58 34;
+  --grey: 195 203 199;
+  --greySoft: 43 54 49;
+  --solidRed: 252 165 165;
+  --solidAmber: 252 211 77;
+}

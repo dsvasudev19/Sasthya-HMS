@@ -1,72 +1,61 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { PaymentGateway } from "@hms/billing-core";
-import { withTenant, type PrismaClient } from "@hms/db";
-import { recordPayment } from "../billing";
-import { whoPays } from "../credits";
-import { lockPatientMoney } from "../money";
+import type { PrismaClient } from "@hms/db";
 import { settlePlatformInvoice } from "../platformPay";
+import { settle } from "../settle";
 
 const uuid = z.string().uuid();
 
+type Notes = { kind?: string; tenantId?: string; invoiceId?: string; platformInvoiceId?: string };
+/** What either gateway says was paid: for which link or order, with which payment, how much, and what we wrote on it when we asked. */
+interface Paid { ref?: string; paymentId?: string; amountPaise?: number; card: boolean; notes?: Notes }
+
 /** Payment gateway callbacks. The signature is checked against the exact bytes received, so JSON is parsed only afterwards. */
-export default async function webhookRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
+export default async function webhookRoutes(app: FastifyInstance, { db, gateways }: { db: PrismaClient; gateways: PaymentGateway[] }) {
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "string" }, (_req, body, done) => done(null, body));
 
-  app.post("/webhooks/razorpay", { config: { care: "open" } }, async (req, reply) => {
-    if (!gateway) return reply.code(404).send({ error: "Not enabled" });
-    const raw = req.body as string;
-    if (!gateway.verifyWebhook(raw, req.headers["x-razorpay-signature"] as string | undefined)) return reply.code(401).send({ error: "Bad signature" });
-    let event: { event?: string; payload?: { payment_link?: { entity?: { id?: string; notes?: { kind?: string; tenantId?: string; invoiceId?: string; platformInvoiceId?: string } } }; payment?: { entity?: { id?: string; amount?: number; method?: string } } } };
-    try { event = JSON.parse(raw); } catch { return reply.code(400).send({ error: "Bad JSON" }); }
-    if (event.event !== "payment_link.paid") return { ignored: true };
-
-    const link = event.payload?.payment_link?.entity;
-    const pay = event.payload?.payment?.entity;
-    // Swasthya's own subscription invoices share the endpoint; the link notes say which kind this is.
-    if (link?.notes?.kind === "platform") {
-      const id = uuid.safeParse(link.notes.platformInvoiceId);
-      if (!id.success || !pay?.id) return { ignored: true };
+  const record = async ({ ref, paymentId, amountPaise, card, notes }: Paid) => {
+    // Swasthya's own subscription invoices share the endpoint; the notes say which kind this is.
+    if (notes?.kind === "platform") {
+      const id = uuid.safeParse(notes.platformInvoiceId);
+      if (!id.success || !paymentId) return { ignored: true };
       const inv = await db.platformInvoice.findUnique({ where: { id: id.data } });
-      if (!inv || inv.gatewayRef !== link.id || (pay.amount ?? 0) < inv.totalPaise) return { ignored: true };
-      return { outcome: (await settlePlatformInvoice(db, id.data, pay.id)).outcome };
+      if (!inv || inv.gatewayRef !== ref || (amountPaise ?? 0) < inv.totalPaise) return { ignored: true };
+      return { outcome: (await settlePlatformInvoice(db, id.data, paymentId)).outcome };
     }
-    const tenantId = uuid.safeParse(link?.notes?.tenantId);
-    const invoiceId = uuid.safeParse(link?.notes?.invoiceId);
-    if (!link?.id || !pay?.id || !pay.amount || !tenantId.success || !invoiceId.success) return { ignored: true };
+    const tenantId = uuid.safeParse(notes?.tenantId), invoiceId = uuid.safeParse(notes?.invoiceId);
+    if (!ref || !paymentId || !amountPaise || !tenantId.success || !invoiceId.success) return { ignored: true };
+    return { outcome: await settle(db, { tenantId: tenantId.data, invoiceId: invoiceId.data, ref, paymentId, amountPaise, method: card ? "CARD" : "UPI" }) };
+  };
 
-    try {
-      const method = pay.method === "card" ? "CARD" as const : "UPI" as const;
-      const outcome = await withTenant(db, tenantId.data, async (tx) => {
-        const pl = await tx.paymentLink.findUnique({ where: { tenantId_gatewayRef: { tenantId: tenantId.data, gatewayRef: link.id! } } });
-        const inv = await tx.invoice.findUnique({ where: { id: invoiceId.data } });
-        if (inv) await lockPatientMoney(tx, tenantId.data, inv.patientId);
-        if (await tx.payment.findUnique({ where: { tenantId_externalId: { tenantId: tenantId.data, externalId: pay.id! } } })) return "duplicate";
-        if (await tx.unmatchedPayment.findUnique({ where: { tenantId_gatewayPaymentId: { tenantId: tenantId.data, gatewayPaymentId: pay.id! } } })) return "duplicate";
-        // Money that the bill cannot take (paid twice, voided or refunded meanwhile, or a link this system did not make) is real money all the same.
-        // It waits on the "Online payments without a bill" list until someone uses it, keeps it as a deposit, or sends it back.
-        const park = async (cause: string, at: { branchId: string; invoiceId?: string; patientId?: string | null }) => {
-          await tx.unmatchedPayment.create({ data: { tenantId: tenantId.data, branchId: at.branchId, invoiceId: at.invoiceId, patientId: at.patientId, gatewayPaymentId: pay.id!, amountPaise: pay.amount!, method, cause } });
-          await tx.auditLog.create({ data: { tenantId: tenantId.data, action: "payment.unmatched", entity: "invoice", entityId: invoiceId.data, meta: { gatewayPaymentId: pay.id, amountPaise: pay.amount, cause } } });
-        };
-        if (!pl || pl.invoiceId !== invoiceId.data || !inv) {
-          const branchId = inv?.branchId ?? (await tx.branch.findFirst({ where: { isMain: true }, select: { id: true } }))?.id;
-          if (branchId) await park("LINK_NOT_FOUND", { branchId, invoiceId: inv?.id, patientId: inv?.patientId });
-          return "unknown";
-        }
-        const now = await tx.invoice.findUniqueOrThrow({ where: { id: inv.id } }); // as it is now that nobody else is changing it
-        await tx.paymentLink.update({ where: { id: pl.id }, data: { status: "PAID" } });
-        // A company may have taken on its part since the link was made: that part is not the patient's to pay.
-        const cause = now.status === "VOID" ? "BILL_VOID" : now.status === "REFUNDED" ? "BILL_REFUNDED" : pay.amount! > (await whoPays(tx, now)).patientDuePaise ? "MORE_THAN_DUE" : null;
-        if (cause) { await park(cause, { branchId: now.branchId, invoiceId: now.id, patientId: now.patientId }); return "unmatched"; }
-        await recordPayment(tx, tenantId.data, invoiceId.data, { amountPaise: pay.amount!, method, reference: pay.id, externalId: pay.id });
-        return "recorded";
-      });
-      return { outcome };
-    } catch (e) {
-      if ((e as { code?: string }).code === "P2002") return { outcome: "duplicate" }; // a simultaneous delivery won the race
-      throw e;
-    }
+  /** The body of a callback that really came from this gateway, or nothing once the refusal has been sent. */
+  const signed = <T>(name: string, req: FastifyRequest, reply: FastifyReply, header: string): T | null => {
+    const gateway = gateways.find((g) => (name === "cashfree" ? g.name === "cashfree" : g.name !== "cashfree")); // the Razorpay address serves whatever else was given, a stand-in in tests
+    if (!gateway) { void reply.code(404).send({ error: "Not enabled" }); return null; }
+    const raw = req.body as string, one = (h: string) => req.headers[h] as string | undefined;
+    if (!gateway.verifyWebhook(raw, one(header), one("x-webhook-timestamp"))) { void reply.code(401).send({ error: "Bad signature" }); return null; }
+    try { return JSON.parse(raw) as T; } catch { void reply.code(400).send({ error: "Bad JSON" }); return null; }
+  };
+
+  app.post("/webhooks/razorpay", { config: { care: "open" } }, async (req, reply) => {
+    type Entity = { entity?: { id?: string; notes?: Notes; amount?: number; method?: string } };
+    const event = signed<{ event?: string; payload?: { payment_link?: Entity; order?: Entity; payment?: Entity } }>("razorpay", req, reply, "x-razorpay-signature");
+    if (!event) return reply;
+    const link = event.payload?.payment_link?.entity, order = event.payload?.order?.entity, pay = event.payload?.payment?.entity;
+    // A paid link also reports its own order; only the orders the app asked for are taken as orders, or a link would be counted twice.
+    const of = event.event === "payment_link.paid" ? link : event.event === "order.paid" && order?.notes?.kind === "app_order" ? order : null;
+    if (!of) return { ignored: true };
+    return record({ ref: of.id, paymentId: pay?.id, amountPaise: pay?.amount, card: pay?.method === "card", notes: of.notes });
+  });
+
+  app.post("/webhooks/cashfree", { config: { care: "open" } }, async (req, reply) => {
+    const event = signed<{ type?: string; data?: { link_id?: string; link_status?: string; link_amount_paid?: string | number; link_notes?: Notes; order?: { order_id?: string; order_tags?: Notes; transaction_id?: string | number; transaction_status?: string }; payment?: { cf_payment_id?: string | number; payment_amount?: number; payment_status?: string; payment_group?: string } } }>("cashfree", req, reply, "x-webhook-signature");
+    if (!event) return reply;
+    const d = event.data, paise = (n: string | number | undefined) => (n === undefined ? undefined : Math.round(Number(n) * 100));
+    if (event.type === "PAYMENT_LINK_EVENT" && d?.link_status === "PAID" && d.order?.transaction_status === "SUCCESS") return record({ ref: d.link_id, paymentId: String(d.order.transaction_id ?? ""), amountPaise: paise(d.link_amount_paid), card: false, notes: d.link_notes });
+    if (/^PAYMENT_SUCCESS/.test(event.type ?? "") && d?.payment?.payment_status === "SUCCESS" && d.order?.order_tags?.kind === "app_order") return record({ ref: d.order.order_id, paymentId: String(d.payment.cf_payment_id ?? ""), amountPaise: paise(d.payment.payment_amount), card: /card/.test(d.payment.payment_group ?? ""), notes: d.order.order_tags });
+    return { ignored: true };
   });
 }

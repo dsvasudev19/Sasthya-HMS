@@ -1,3 +1,4 @@
+import { notifyPatient } from "@hms/db/push";
 import { randomBytes } from "node:crypto";
 import type { z } from "zod";
 import type { consultationAmendInput, consultationInput } from "@hms/contracts";
@@ -100,6 +101,7 @@ export async function signNote(tx: TenantTx, o: { tenantId: string; id: string; 
   if (c.doctorId && c.doctorId !== o.by) await tx.auditLog.create({ data: { tenantId: o.tenantId, actorIdentityId: o.by, action: "consultation.sign_for", entity: "consultation", entityId: c.id, meta: { draftedBy: c.doctorId } } });
   // Signing off numbers the prescription and gives it a code anyone can verify. After this the note changes only by a correction that keeps this version.
   await tx.consultation.update({ where: { id: c.id }, data: { doctorId: o.by, completedAt: new Date(), safetyCheck, rxNo: await o.rxNo(), rxCode: randomBytes(6).toString("hex").toUpperCase() } });
+  await notifyPatient(tx, { tenantId: c.tenantId, patientId: c.patientId, screen: "records", title: "Visit notes ready", body: "Your prescription and visit notes are in the app.", dedupeKey: `rx:${c.id}` });
   await recordWritten(tx, { tenantId: o.tenantId, branchId: await branchOfVisit(tx, c.appointmentId), patientId: c.patientId, link: { consultationId: c.id }, stage: "PROVISIONAL", text: c.diagnosis, by: o.by });
 }
 const branchOfVisit = async (tx: TenantTx, id: string) => (await tx.appointment.findUniqueOrThrow({ where: { id }, select: { branchId: true } })).branchId;

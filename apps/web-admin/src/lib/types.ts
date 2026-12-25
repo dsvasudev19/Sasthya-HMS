@@ -24,7 +24,7 @@ export interface PatientRow {
   createdAt: string
 }
 
-export type Status = 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
+export type Status = 'PENDING_PAYMENT' | 'SCHEDULED' | 'CHECKED_IN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW'
 
 export interface AppointmentRow {
   id: string

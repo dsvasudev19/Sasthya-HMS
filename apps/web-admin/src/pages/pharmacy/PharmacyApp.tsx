@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, IndianRupee, LayoutDashboard, Menu, Package, Settings as SettingsIcon, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
+import { ArrowLeft, ArrowRightLeft, BarChart3, ClipboardList, HandCoins, IndianRupee, LayoutDashboard, Menu, Package, Settings as SettingsIcon, Smartphone, Pill, RotateCcw, ShoppingCart, Truck, Wallet } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from '../../auth'
@@ -12,6 +12,7 @@ import { navLinkCls, SidebarBrand, sidebarCls } from '../../components/ui'
 import { api } from '../../lib/api'
 import { rupees } from '../../lib/format'
 import Billing from '../Billing'
+import AppOrders from './AppOrders'
 import { useAsks } from '../billing/Discounts'
 import Credit from './Credit'
 import Dashboard from './Dashboard'
@@ -28,6 +29,7 @@ import Transfers from './Transfers'
 const NAV: { to: string; label: string; icon: ReactNode; perm: string; trade?: boolean; /** Only in a pharmacy on its own: a hospital has these under Billing. */ alone?: boolean }[] = [
   { to: '', label: 'Today', icon: <LayoutDashboard size={18} />, perm: 'pharmacy:read' },
   { to: 'pos', label: 'Counter', icon: <ShoppingCart size={18} />, perm: 'pharmacy:pos' },
+  { to: 'app-orders', label: 'App orders', icon: <Smartphone size={18} />, perm: 'pharmacy:read' },
   { to: 'credit', label: 'Credit', icon: <HandCoins size={18} />, perm: 'pharmacy:pos' },
   { to: 'inventory', label: 'Inventory', icon: <Package size={18} />, perm: 'pharmacy:read' },
   { to: 'purchases', label: 'Purchases', icon: <ClipboardList size={18} />, perm: 'pharmacy:purchase', trade: true },
@@ -95,6 +97,7 @@ export default function PharmacyApp() {
             <Routes>
               <Route index element={can('pharmacy:read') ? <>{alone && <div className="mb-5 empty:hidden"><SetupCard /></div>}<Dashboard /></> : <Navigate to="pos" replace />} />
               <Route path="pos" element={<Pos />} />
+              <Route path="app-orders" element={can('pharmacy:read') ? <AppOrders /> : <Navigate to="pos" replace />} />
               <Route path="credit" element={allowed('credit') ? <Credit /> : <Navigate to="/pharmacy" replace />} />
               <Route path="inventory" element={allowed('inventory') ? <Inventory /> : <Navigate to="/pharmacy" replace />} />
               <Route path="purchases" element={allowed('purchases') ? <Purchases /> : <Navigate to="/pharmacy" replace />} />

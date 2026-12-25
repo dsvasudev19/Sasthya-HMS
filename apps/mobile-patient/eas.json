@@ -17,6 +17,18 @@
       },
       "environment": "development"
     },
+    "device": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk",
+        "gradleCommand": ":app:assembleDebug"
+      },
+      "ios": {
+        "buildConfiguration": "Debug"
+      },
+      "environment": "development"
+    },
     "preview": {
       "distribution": "internal",
       "android": {

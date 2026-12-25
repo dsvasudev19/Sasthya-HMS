@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { View } from 'react-native'
 import { ApiError, useAction, useData } from '@hms/mobile-core'
-import { Button, Card, Chips, Field, Heading, LinkRow, Muted, Note, Screen, Sheet, T } from '@hms/ui-native'
+import { Avatar, Button, Card, Chips, Field, Heading, IconBadge, LinkRow, Muted, Note, Row, Screen, Sheet, T, YearPicker } from '../ui'
 import { Show, useGo } from '../bits'
 import { core, post } from '../core'
 import { useMe } from '../session'
@@ -16,13 +17,13 @@ export function PersonForm({ value: p, onChange }: { value: NewPerson; onChange:
     <>
       <Field label={t('fullName')} autoComplete="off" maxLength={120} value={p.fullName} onChangeText={(fullName) => onChange({ ...p, fullName })} />
       <Chips label={t('gender')} value={p.gender} onChange={(gender) => onChange({ ...p, gender })} options={[{ value: 'FEMALE', label: t('female') }, { value: 'MALE', label: t('male') }, { value: 'OTHER', label: t('otherGender') }]} />
-      <Field label={t('birthYear')} keyboardType="number-pad" maxLength={4} value={p.year} error={p.year.length === 4 && !yearOk(p.year, core.client.now()) ? t('birthYearBad') : null} onChangeText={(y) => onChange({ ...p, year: y.replace(/\D/g, '') })} />
+      <YearPicker label={t('birthYear')} back={t('decades')} max={new Date(core.client.now()).getFullYear()} value={p.year} onChange={(year) => onChange({ ...p, year })} />
     </>
   )
 }
 export function YearForm({ name, busy, error, onSend }: { name: string; busy: boolean; error: ApiError | null; onSend: (year: number) => void }) {
   const { t, err } = useMe(), [year, setYear] = useState('')
-  return <><Muted>{t('yearSub', { name })}</Muted><Field label={t('birthYear')} autoFocus keyboardType="number-pad" maxLength={4} value={year} onChangeText={(y) => setYear(y.replace(/\D/g, ''))} />{error ? <Note tone="bad">{err(error)}</Note> : null}<Button title={t('next')} loading={busy} disabled={!yearOk(year, core.client.now())} onPress={() => onSend(+year)} /></>
+  return <><Muted>{t('yearSub', { name })}</Muted><YearPicker label={t('birthYear')} back={t('decades')} max={new Date(core.client.now()).getFullYear()} value={year} onChange={setYear} />{error ? <Note tone="bad">{err(error)}</Note> : null}<Button title={t('next')} loading={busy} disabled={!yearOk(year, core.client.now())} onPress={() => onSend(+year)} /></>
 }
 
 type Step = { is: 'pick'; people: Listed[] } | { is: 'year'; person: Listed } | { is: 'new' }
@@ -41,11 +42,11 @@ function Join({ hospital, onClose, onDone }: { hospital: Place; onClose: () => v
   })
   useEffect(() => { void join({}) }, [])
   return (
-    <Sheet title={step?.is === 'pick' ? t('whoAreYou') : step?.is === 'year' ? t('yearTitle') : t('registerAt', { hospital: hospital.name })} closeLabel={t('close')} onClose={onClose}>
+    <Sheet icon="business" title={step?.is === 'pick' ? t('whoAreYou') : step?.is === 'year' ? t('yearTitle') : t('registerAt', { hospital: hospital.name })} closeLabel={t('close')} onClose={onClose}>
       {!step ? (act.error ? <><Note tone="bad">{err(act.error)}</Note><Button title={t('tryAgain')} onPress={() => void join({})} /></> : <Muted>{t('loading')}</Muted>) : step.is === 'pick' ? (
         <>
           <Muted>{t('whoAreYouSub', { hospital: hospital.name })}</Muted>
-          {step.people.map((p) => <LinkRow key={p.patientId} icon="person" title={p.name} onPress={() => (p.askYear ? (act.clear(), setStep({ is: 'year', person: p })) : void join({ patientId: p.patientId }))} />)}
+          {step.people.map((p) => <LinkRow key={p.patientId} lead={<Avatar name={p.name} />} title={p.name} onPress={() => (p.askYear ? (act.clear(), setStep({ is: 'year', person: p })) : void join({ patientId: p.patientId }))} />)}
           {act.error ? <Note tone="bad">{err(act.error)}</Note> : null}
           <Button kind="quiet" title={t('notListed')} onPress={() => { act.clear(); setStep({ is: 'new' }) }} />
         </>
@@ -62,8 +63,8 @@ export default function Hospitals() {
   const d = useData<Place[]>(core, `/public/hospitals${ask ? `?q=${encodeURIComponent(ask)}` : ''}`)
   return (
     <Screen onRefresh={d.reload}>
-      {me.hospitals.length ? <><Heading>{t('yourHospitals')}</Heading>{me.hospitals.map((h) => <Card key={h.tenantId}><T bold>{h.name}</T><Muted>{t('patientNo', { no: h.patientNo })}</Muted></Card>)}<Heading>{t('addHospital')}</Heading></> : <Heading>{t('findHospital')}</Heading>}
-      <Field label={t('hospitalName')} autoCorrect={false} value={q} onChangeText={setQ} />
+      {me.hospitals.length ? <><Heading>{t('yourHospitals')}</Heading>{me.hospitals.map((h) => <Card key={h.tenantId} tone="brand"><Row className="!flex-nowrap"><IconBadge icon="business" /><View className="flex-1"><T bold>{h.name}</T><Muted>{t('patientNo', { no: h.patientNo })}</Muted></View></Row></Card>)}<Heading>{t('addHospital')}</Heading></> : <Heading>{t('findHospital')}</Heading>}
+      <Field icon="search" label={t('hospitalName')} autoCorrect={false} value={q} onChangeText={setQ} />
       <Show d={d} isEmpty={(l) => !l.length} empty={{ icon: 'search', title: t('noneFound') }}>{(l) => <>{l.filter((h) => !me.hospitals.some((m) => m.tenantId === h.id)).map((h) => <LinkRow key={h.id} icon="business" title={h.name} onPress={() => setOn(h)} />)}</>}</Show>
       {on ? <Join hospital={on} onClose={() => setOn(null)} onDone={() => { setOn(null); nav.back(true) }} /> : null}
     </Screen>

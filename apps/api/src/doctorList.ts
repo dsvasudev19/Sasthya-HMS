@@ -3,7 +3,7 @@ import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
 
 export interface DoctorRow {
   id: string; name: string | null; /** Holds the Doctor role. Owners and administrators may hold a doctor's permissions without seeing patients. */
-  isDoctor: boolean; hasProfile: boolean; /** Takes bookings: neither switched off in the doctor's profile nor paused as a member of staff. */ active: boolean; paused: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null;
+  isDoctor: boolean; hasProfile: boolean; /** Takes bookings: neither switched off in the doctor's profile nor paused as a member of staff. */ active: boolean; paused: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; photoUrl: string | null;
   feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; branchIds: string[];
 }
 
@@ -29,7 +29,7 @@ export async function listDoctors(db: PrismaClient, tenantId: string): Promise<D
     const p = byIdentity.get(m.identityId);
     out.push({
       id: m.identityId, name: p?.displayName ?? m.displayName ?? m.identity.fullName, isDoctor: members.some((x) => x.identityId === m.identityId && x.role === "DOCTOR"), hasProfile: !!p, active: (p?.active ?? true) && !m.pausedAt, paused: !!m.pausedAt,
-      specialty: p?.specialty ?? null, qualification: p?.qualification ?? null, registrationNo: p?.registrationNo ?? null,
+      specialty: p?.specialty ?? null, qualification: p?.qualification ?? null, registrationNo: p?.registrationNo ?? null, photoUrl: p?.photoUrl ?? null,
       feeInPersonPaise: p?.feeInPersonPaise ?? null, feeTelePaise: p?.feeTelePaise ?? null, slotMinutes: p?.slotMinutes ?? 15,
       branchIds: [...new Set((p?.schedules ?? []).map((s) => s.branchId))],
     });

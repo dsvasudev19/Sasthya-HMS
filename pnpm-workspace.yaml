@@ -3,7 +3,7 @@ packages:
   - "packages/*"
   - "tests/*"
 overrides:
-  expo-constants: ~57.0.25 # one copy of a native module in the phone apps; expo itself would keep an older patch beside it
+  expo-constants: ~58.0.16 # one copy of a native module in the phone apps; expo itself would keep an older patch beside it
 allowBuilds:
   "@prisma/engines": true
   esbuild: true

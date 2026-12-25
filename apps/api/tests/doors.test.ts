@@ -31,7 +31,7 @@ before(async () => {
 after(async () => { await cleanupTenant(T); await cleanupTenant(O); await app.close(); await admin.$disconnect(); await appDb.$disconnect(); });
 
 const PUBLIC = [
-  "GET /health", "GET /ready", "GET /public/", "POST /public/", "GET /dl/", "POST /auth/", "GET /auth/", "POST /webhooks/", "GET /webhooks/", "POST /signup", "POST /patient/otp/", "POST /patient/sign-out", // each has its own proof: a code, a signature, a long random link
+  "GET /health", "GET /ready", "GET /public/", "POST /public/", "GET /dl/", "POST /auth/", "GET /auth/", "POST /webhooks/", "GET /webhooks/", "POST /signup", "POST /patient/otp/", "POST /patient/google", "POST /patient/sign-out", // each has its own proof: a code, a signature, a long random link
 ];
 /** For whoever is signed in, about their own phone and their own sessions. */
 const OWN_SESSION = ["DELETE /auth/sessions/:id", "DELETE /push-tokens", "POST /push-tokens"];

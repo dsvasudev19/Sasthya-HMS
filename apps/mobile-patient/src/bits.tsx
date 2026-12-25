@@ -1,17 +1,35 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Linking } from 'react-native'
-import { ApiError, MONTH, stamp, useAction, useData, uuid, WEEKDAY, type Loaded } from '@hms/mobile-core'
-import { Busy, Button, Chips, Confirm, Empty, Note, useNav, type Icon } from '@hms/ui-native'
+import { ApiError, MONTH, stamp, useAction, useData, uuid, WEEKDAY, ymd, type Lang, type Loaded } from '@hms/mobile-core'
+import { Busy, Button, Chips, Confirm, DateBadge, Empty, Note, useNav, type Icon, type Tone } from './ui'
 import { api, core, post } from './core'
+import type { Key } from './strings'
 import { useSession } from './session'
-import type { Hospital, Page, Tab } from './types'
+import type { Bill, Hospital, Page, Tab } from './types'
 
 export type Nav = ReturnType<typeof useNav<Tab, Page>>
 export const NavCtx = createContext<Nav | null>(null)
 export const useGo = () => useContext(NavCtx)!
 export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
-export const drName = (name: string | null | undefined, lang: 'en' | 'hi') => (name ? `${lang === 'hi' ? 'डॉ.' : 'Dr'} ${name.replace(/^Dr\.?\s+/i, '')}` : null)
-export const calendarWords = (lang: 'en' | 'hi', prev: string, next: string) => ({ months: MONTH[lang], days: WEEKDAY[lang], prev, next })
+export const drName = (name: string | null | undefined, lang: Lang) => (name ? `${{ en: 'Dr', hi: 'डॉ.', te: 'డా.' }[lang]} ${name.replace(/^Dr\.?\s+/i, '')}` : null)
+/** What one calls such a doctor. The hospital writes its specialties in its own words; what is not recognised is shown as written. */
+const SPECIALISTS = [
+  [/an(a)?esth/i, 'spAnaesthesia'], [/p(a)?ediatr|child/i, 'spChildren'], [/ortho/i, 'spOrtho'], [/surg/i, 'spSurgeon'], [/gyn|obstet/i, 'spGynae'], [/cardio|heart/i, 'spCardio'],
+  [/derma|skin/i, 'spSkin'], [/\bent\b|ear,? nose/i, 'spEnt'], [/ophthal|\beye/i, 'spEye'], [/dent/i, 'spDental'], [/neuro/i, 'spNeuro'], [/psych/i, 'spPsych'], [/general (medicine|practice|physician)|family medicine|internal medicine/i, 'spGeneral'],
+] as const
+export function specialist(specialty: string | null | undefined, t: (key: Key) => string): string | null {
+  if (!specialty) return null
+  const known = SPECIALISTS.find(([re]) => re.test(specialty))
+  return known ? t(known[1]) : specialty
+}
+
+export const calendarWords = (lang: Lang, prev: string, next: string) => ({ months: MONTH[lang], days: WEEKDAY[lang], prev, next })
+
+/** The day of a moment on the hospital's clock, as a leaf of a calendar. */
+export function Leaf({ at, tone }: { at: string; tone?: Tone }) {
+  const { lang } = useSession(), d = ymd(at)
+  return <DateBadge date={+d.slice(8)} month={MONTH[lang][+d.slice(5, 7) - 1]!.slice(0, lang === 'en' ? 3 : undefined)} tone={tone} />
+}
 
 export function Show<X>({ d, children, isEmpty, empty }: { d: Loaded<X>; children: (data: X) => ReactNode; isEmpty?: (x: X) => boolean; empty?: { icon?: Icon; title: string; text?: string; action?: { label: string; onPress: () => void } } }) {
   const { t, err, lang } = useSession()
@@ -40,16 +58,25 @@ export function useGuard(dirty: boolean): ReactNode {
 }
 export function useKey() { const k = useRef(uuid()); return { get: () => k.current, renew: () => { k.current = uuid() } } }
 
-/** Opens a page of the hospital in the phone's own browser: a payment, a video room, a PDF. Never anything but https, except on a developer's machine. */
+/** Opens a page of the hospital in the phone's own browser: a payment, a video room. Never anything but https, except on a developer's machine. */
 export async function openPage(url: string): Promise<void> {
   if (!/^https:\/\//.test(url) && !__DEV__) throw new ApiError(0, 'This address is not secure.')
   await Linking.openURL(url)
 }
-/** A PDF or a picture: the server gives an address that works for two minutes, for this file only. */
+/** A PDF or a picture opens on a screen of the app, never in another one. */
 export function useOpenFile() {
-  const act = useAction()
-  const open = useCallback((path: string, id: string) => act.run(async () => { await openPage((await post<{ url: string }>(`${path}/link`)).url) }, id), [act.run])
-  return { open, busy: act.busy, error: act.error }
+  const nav = useGo()
+  return { open: (path: string) => nav.open({ at: 'file', path }) }
+}
+
+/** Starts paying a visit's booking charge: the server makes the visit's bill, and the bill's own screen takes the money. */
+export function useBookingPay(tenantId: string, visitId: string) {
+  const nav = useGo(), act = useAction()
+  const start = () => void act.run(async () => {
+    const r = await post<{ invoiceId: string; amountPaise: number }>(`/patient/appointments/${tenantId}/${visitId}/booking-charge`)
+    nav.open({ at: 'bill', bill: await api<Bill>(`/patient/invoices/${tenantId}/${r.invoiceId}`), part: r.amountPaise })
+  })
+  return { start, busy: !!act.busy, error: act.error }
 }
 
 /** Whose records are shown, when there is a family. */

@@ -11,7 +11,7 @@ import type { CardDetail, CardListRow } from '../lib/types'
 
 const DAY = 86_400_000
 /** Where a card stands: a plan that ends within 30 days is worth a word at the desk. */
-const standing = (ends: string | null, now = Date.now()) => { const left = ends ? new Date(ends).getTime() - now : -1; return left < 0 ? { label: 'Plan ended', cls: 'bg-red-100 text-red-700' } : left < 30 * DAY ? { label: 'Ends soon', cls: 'bg-amber-100 text-amber-800' } : { label: 'Active', cls: 'bg-brand-100 text-brand-800' } }
+const standing = (ends: string | null, now = Date.now()) => { const left = ends ? new Date(ends).getTime() - now : -1; return !ends ? { label: 'Not paid yet', cls: 'bg-amber-100 text-amber-800' } : left < 0 ? { label: 'Plan ended', cls: 'bg-red-100 text-red-700' } : left < 30 * DAY ? { label: 'Ends soon', cls: 'bg-amber-100 text-amber-800' } : { label: 'Active', cls: 'bg-brand-100 text-brand-800' } }
 
 export default function Cards() {
   const { can, canStart } = useAuth()

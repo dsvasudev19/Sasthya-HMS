@@ -12,14 +12,15 @@ import NewAppointmentModal from '../components/NewAppointmentModal'
 import { describe } from '../components/NewPatientModal'
 import MoveVisitModal from '../components/MoveVisitModal'
 import { Empty, Load, LoadError, Pill, Tabs } from '../components/States'
-import { Avatar, Button, PageHeader, RowMenu, toast } from '../components/ui'
+import { Avatar, Button, inputCls, PageHeader, RowMenu, toast } from '../components/ui'
 import { api, printPdf } from '../lib/api'
-import { fmtTime, rupees } from '../lib/format'
+import { fmtDate, fmtTime, rupees } from '../lib/format'
 import { dueOf } from '../lib/money'
+import { useDebounced, usePaged } from '../lib/paged'
 import { ScanCard, useScan, useScanner, type ScanOutcome } from '../lib/scan'
 import { useNow, useWork, VISIT_KEYS } from '../lib/today'
 import type { PatientRow } from '../lib/types'
-import { waited, type Visit } from '../lib/workspace'
+import { waited, type DeskDoctor, type Visit } from '../lib/workspace'
 
 /** Printed on a slip, a card or a label, as opposed to something a person would type to find somebody. */
 const isCode = (q: string) => /^(A-[0-9a-f]{12}|[A-Z]{2,4}-HC-\w+|RX-|LAB-|[0-9A-F]{12}$)/i.test(q) || /\/verify\//.test(q)
@@ -171,12 +172,15 @@ function Doctors() {
   )
 }
 
-type List = 'expected' | 'waiting' | 'unpaid'
+type List = 'expected' | 'waiting' | 'unpaid' | 'booked'
 function DeskLists({ onArrive, disabled }: { onArrive: (v: Visit) => void; disabled: boolean }) {
   const { can } = useAuth(), ask = useAsk(), qc = useQueryClient()
   const work = useWork(), now = useNow(work.data?.now)
   const [tab, setTab] = useState<List>('expected'), [bill, setBill] = useState<string | null>(null), [moving, setMoving] = useState<Visit | null>(null)
   const refresh = () => { for (const k of VISIT_KEYS) void qc.invalidateQueries({ queryKey: [k] }) }
+  // Everything booked from today on, which includes what patients booked and paid for in the app.
+  const [find, setFind] = useState('')
+  const booked = usePaged<Visit>(['appointments'], '/appointments/booked', { q: useDebounced(find) }, { size: 10, refetchInterval: 15_000 })
   const close = (v: Visit, status: 'CANCELLED' | 'NO_SHOW') => ask({
     title: status === 'NO_SHOW' ? `${v.patient.fullName} did not come?` : `Cancel the visit of ${v.patient.fullName}?`,
     body: status === 'NO_SHOW' ? 'The visit is closed and leaves the list. If they come later, check them in as a walk-in.' : 'An unpaid bill for it is cancelled as well, and a free visit goes back on the health card.', yes: status === 'NO_SHOW' ? 'Mark as not come' : 'Cancel the visit', danger: status === 'CANCELLED',
@@ -190,7 +194,8 @@ function DeskLists({ onArrive, disabled }: { onArrive: (v: Visit) => void; disab
         const rows = tab === 'expected' ? expected : tab === 'waiting' ? waiting : unpaid
         return (
           <div className="rounded-2xl border border-line bg-white p-4 pt-2 shadow-sm">
-            <Tabs value={tab} onChange={setTab} tabs={[{ key: 'expected', label: 'Expected', count: expected.length }, { key: 'waiting', label: 'Waiting', count: waiting.length }, ...(can('billing:read') ? [{ key: 'unpaid' as const, label: 'To pay', count: unpaid.length, alert: true }] : [])]} />
+            <Tabs value={tab} onChange={setTab} tabs={[{ key: 'expected', label: 'Expected', count: expected.length }, { key: 'booked', label: 'Booked', count: booked.total }, { key: 'waiting', label: 'Waiting', count: waiting.length }, ...(can('billing:read') ? [{ key: 'unpaid' as const, label: 'To pay', count: unpaid.length, alert: true }] : [])]} />
+            {tab === 'booked' ? <Booked list={booked} find={find} setFind={setFind} doctors={w.doctors ?? []} onBill={setBill} /> : <>
             {rows.length === 0 && <Empty>{tab === 'expected' ? 'Nobody else is booked for today.' : tab === 'waiting' ? 'Nobody is waiting. People appear here once they are checked in.' : 'Every visit of today is paid. Laboratory and other bills are under Billing.'}</Empty>}
             <ul className="mt-2 max-h-[min(34rem,calc(100vh-17rem))] divide-y divide-line overflow-y-auto">{rows.map((v) => (
               <li key={v.id} className="flex items-center gap-3 py-2.5">
@@ -208,6 +213,7 @@ function DeskLists({ onArrive, disabled }: { onArrive: (v: Visit) => void; disab
                 ]} />}
               </li>
             ))}</ul>
+            </>}
             {!!w.visits?.more && <p className="border-t border-line pt-2 text-xs text-muted">{w.visits.more} more today. Find them by name above.</p>}
           </div>
         )
@@ -215,5 +221,27 @@ function DeskLists({ onArrive, disabled }: { onArrive: (v: Visit) => void; disab
       {bill && <InvoiceModal invoiceId={bill} onClose={() => { setBill(null); refresh() }} />}
       {moving && <MoveVisitModal visit={moving} onClose={() => setMoving(null)} />}
     </aside>
+  )
+}
+
+/** Visits booked for today and later: who has paid towards theirs, and a way to their bill and its payment code. */
+function Booked({ list, find, setFind, doctors, onBill }: { list: ReturnType<typeof usePaged<Visit>>; find: string; setFind: (v: string) => void; doctors: DeskDoctor[]; onBill: (invoiceId: string) => void }) {
+  const { can } = useAuth()
+  return (
+    <div className="mt-3 space-y-2">
+      <input className={inputCls} value={find} onChange={(e) => setFind(e.target.value)} placeholder="Name, phone or patient number" aria-label="Search booked visits" />
+      {list.error && <LoadError error={list.error} retry={() => void list.refetch()} what="The booked visits" />}
+      {list.rows?.length === 0 && <Empty>{find ? 'No booked visit matches.' : 'Nothing is booked from today on.'}</Empty>}
+      <ul className="max-h-[min(30rem,calc(100vh-22rem))] divide-y divide-line overflow-y-auto">{list.rows?.map((v) => (
+        <li key={v.id} className="flex items-center gap-3 py-2.5">
+          <span className="min-w-0 flex-1"><Link to={`/patients/${v.patient.id}`} className="block truncate rounded text-sm font-semibold outline-none hover:underline focus-visible:ring-4 focus-visible:ring-brand-200">{v.patient.fullName}</Link>
+            <span className="block truncate text-xs text-muted">{fmtDate(v.scheduledAt)}, {fmtTime(v.scheduledAt)}{v.channel === 'TELE' ? ', video' : ''} · {doctors.find((d) => d.id === v.doctorId)?.name ?? v.doctor?.fullName ?? 'Any doctor'}</span>
+            {v.invoice && <span className="block text-xs font-medium">{v.invoice.paidPaise > 0 && <span className="text-brand-700">{rupees(v.invoice.paidPaise)} paid </span>}{dueOf(v.invoice) > 0 && <span className="text-amber-700">{rupees(dueOf(v.invoice))} due</span>}</span>}
+          </span>
+          {v.invoice && can('billing:read') && <Button size="sm" variant="ghost" onClick={() => onBill(v.invoice!.id)} aria-label={`Bill of ${v.patient.fullName}`}>{dueOf(v.invoice) > 0 ? 'Collect' : 'Bill'}</Button>}
+        </li>
+      ))}</ul>
+      {list.pager}
+    </div>
   )
 }

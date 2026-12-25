@@ -77,7 +77,7 @@ function Inside({ lock }: { lock: ReturnType<typeof useAppLock> }) {
 function Shell() {
   const { state, me, branch, refresh, signOut } = useSession(), [invite, setInvite] = useState<string | null>(null)
   const lock = useAppLock(core, { prompt: 'Open Swasthya Staff', cancel: 'Cancel' })
-  useEffect(() => { const see = (url: string | null) => { const t = inviteToken(url); if (t && url?.includes('/join')) setInvite(t) }; void Linking.getInitialURL().then(see); const s = Linking.addEventListener('url', (e) => see(e.url)); return () => s.remove() }, [])
+  useEffect(() => { const see = (url?: string | null) => { const t = inviteToken(url ?? null); if (t && url?.includes('/join')) setInvite(t) }; void Linking.getInitialURL().then(see); const s = Linking.addEventListener('url', (e) => see(e.url)); return () => s.remove() }, [])
   if (BUILD_PROBLEM) return <Screen><Empty icon="construct-outline" title="This app was not built correctly">{BUILD_PROBLEM}</Empty></Screen>
   if (state === 'starting' || !lock.state) return <Screen><Busy label="Opening" /></Screen>
   if (state === 'out') return <Login invite={invite} onInviteDone={() => setInvite(null)} />

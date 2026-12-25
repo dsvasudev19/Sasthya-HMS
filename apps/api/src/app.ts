@@ -1,3 +1,4 @@
+import { payPageRoutes } from "./routes/payPage";
 import Fastify, { LogController, type FastifyBaseLogger, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -76,6 +77,7 @@ import documentRoutes from "./routes/documents";
 import historyRoutes from "./routes/history";
 import patientClinicalRoutes from "./routes/patientClinical";
 import patientFamilyRoutes from "./routes/patientFamily";
+import patientHospitalRoutes from "./routes/patientHospital";
 import rxRoutes from "./routes/rx";
 import printableRoutes from "./routes/printables";
 import abdmRoutes from "./routes/abdm";
@@ -114,7 +116,7 @@ import visitFieldRoutes from "./routes/visitFields";
 
 declare module "fastify" { interface FastifyInstance { /** Null when this installation has no ABDM connection. */ abdm: Abdm | null } }
 
-export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; abdm?: AbdmPlatform | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: ReportTokens; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
+export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; provider: MessageProvider; gateway?: PaymentGateway | null; /** Gateways that may still report payments, the one in use among them. */ gateways?: PaymentGateway[]; abdm?: AbdmPlatform | null; corsOrigins?: string[]; systemLog?: boolean; store?: FileStore; logger?: boolean | Logger; rateLimit?: boolean; redis?: Redis; metrics?: Metrics; metricsToken?: string; reportTokens?: ReportTokens; closing?: { closing: boolean }; bodyLimit?: number; messagingLive?: boolean; video?: boolean; push?: boolean; devCodes?: boolean; operatorSecondStep?: boolean; trustProxy?: false | string | ((address: string, hop: number) => boolean) }) {
   if (opts.jwtSecret.length < 32) throw new Error("JWT_SECRET must be 32+ characters");
   if (opts.devCodes && process.env["NODE_ENV"] === "production") throw new Error("AUTH_DEV_CODES must not be set in production: it returns one-time codes to whoever asks");
   configureAuthz(db);
@@ -184,7 +186,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   const account: AuthDeps = { db, secret: opts.jwtSecret, provider: opts.provider, live: opts.messagingLive ?? false, devCodes: opts.devCodes ?? false };
   await app.register(authRoutes, account);
   await app.register(identityRoutes, account);
-  await app.register(staffRoutes, { db });
+  await app.register(staffRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(accessRoutes, { db });
   await app.register(doctorRoutes, { db });
   await app.register(deskRoutes, { db });
@@ -224,7 +226,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(billingRoutes, { db, gateway: opts.gateway ?? null });
   await app.register(chargeRoutes, { db });
   await app.register(moneyControlRoutes, { db });
-  await app.register(webhookRoutes, { db, gateway: opts.gateway ?? null });
+  await app.register(webhookRoutes, { db, gateways: opts.gateways ?? (opts.gateway ? [opts.gateway] : []) });
   await app.register(clinicalRoutes, { db });
   await app.register(pharmacyRoutes, { db });
   await app.register(posRoutes, { db });
@@ -237,6 +239,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(labMachineRoutes, { db });
   await app.register(offlineRoutes, { db, secret: opts.jwtSecret });
   await app.register(patientAppRoutes, { db, gateway: opts.gateway ?? null });
+  payPageRoutes(app, opts.gateway ?? null);
   registerProbes(app, { metrics, ready: readiness(db, store, opts.closing ?? { closing: false }), metricsToken: opts.metricsToken });
   await app.register(documentRoutes, { db, store });
   await app.register(equipmentRoutes, { db, store });
@@ -272,6 +275,7 @@ export async function buildApp(db: PrismaClient, opts: { jwtSecret: string; prov
   await app.register(teleRoutes, { db });
   await app.register(patientClinicalRoutes, { db, store });
   await app.register(patientFamilyRoutes, { db, secret: opts.jwtSecret });
+  await app.register(patientHospitalRoutes, { db });
   // Optional modules, each off until Swasthya switches it on for a hospital.
   await app.register(bloodRoutes, { db });
   await app.register(dietRoutes, { db });

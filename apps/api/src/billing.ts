@@ -1,3 +1,5 @@
+import { addMonths } from "./cards";
+import { confirmAppointment } from "./notify";
 import { sendReceipt } from "./papers";
 import { type TaxCategory } from "@hms/billing-core";
 import { nextSeq, type TenantTx } from "@hms/db";
@@ -115,6 +117,24 @@ export interface NewPayment {
   fromAdvance?: { id: string; receiptNo: string };
 }
 
+/** A health card bought in the app covers nothing until its bill is paid in full: its first period starts then. A card from the desk has one already. */
+/** A visit booked from the app becomes a booking the moment money arrives on its bill. */
+async function confirmPaidBooking(tx: TenantTx, tenantId: string, invoiceId: string) {
+  const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { appointmentId: true } });
+  if (!inv.appointmentId) return;
+  const [a] = await tx.appointment.updateManyAndReturn({ where: { id: inv.appointmentId, status: "PENDING_PAYMENT" }, data: { status: "SCHEDULED" } });
+  if (a) await confirmAppointment(tx, await tx.tenant.findUniqueOrThrow({ where: { id: tenantId } }), a);
+}
+
+async function startBoughtCard(tx: TenantTx, tenantId: string, invoiceId: string, patientId: string, method: NewPayment["method"]) {
+  const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { source: true, status: true } });
+  if (inv.source !== "HEALTH_CARD" || inv.status !== "PAID") return;
+  const card = await tx.healthCard.findFirst({ where: { ownerPatientId: patientId, status: "ACTIVE", subscriptions: { none: {} } }, include: { plan: true } });
+  if (!card) return;
+  const now = new Date();
+  await tx.cardSubscription.create({ data: { tenantId, cardId: card.id, startsAt: now, endsAt: addMonths(now, card.plan.durationMonths), pricePaise: card.plan.planPricePaise, paymentMethod: method, inPersonLimit: card.plan.inPersonVisits, teleLimit: card.plan.teleVisits } });
+}
+
 /**
  * Adds a payment. The balance check and the update are one atomic statement, so two cashiers can never
  * overpay an invoice or pay a void one.
@@ -137,6 +157,8 @@ export async function recordPayment(tx: TenantTx, tenantId: string, invoiceId: s
     throw httpError(409, `Only ${rs(dueOn(inv))} is due on this bill`);
   }
   if (at.patientId && !p.fromPayer) await sendReceipt(tx, { tenantId, invoiceId, by: p.receivedBy });
+  if (at.patientId) await startBoughtCard(tx, tenantId, invoiceId, at.patientId, p.method);
+  await confirmPaidBooking(tx, tenantId, invoiceId);
   return tx.payment.create({
     data: {
       tenantId, invoiceId, branchId: at.branchId, amountPaise: p.amountPaise, receivedBy: p.receivedBy, externalId: p.externalId, shiftId: p.shiftId, ...(p.takenAt ? { businessDate: dayOf(p.takenAt) } : {}),

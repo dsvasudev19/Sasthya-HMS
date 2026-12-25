@@ -12,11 +12,11 @@ const REUSE_DAYS = 7;
  * A page where the patient's part of a bill can be paid online. The gateway is asked while no database transaction is open: when it is slow, the rest of
  * the hospital goes on working. The link is handed out only once it is saved, because a payment on it has to find it.
  */
-export async function payLink(db: PrismaClient, gateway: PaymentGateway, req: FastifyRequest, tenant: { id: string; name: string }, read: (tx: TenantTx) => Promise<Invoice & { patient: Patient | null }>): Promise<{ url: string; amountPaise: number; invoice: Invoice }> {
+export async function payLink(db: PrismaClient, gateway: PaymentGateway, req: FastifyRequest, tenant: { id: string; name: string }, read: (tx: TenantTx) => Promise<Invoice & { patient: Patient | null }>, /** Takes less than all that is due, for a booking charge. */ part?: (inv: Invoice, due: number) => number): Promise<{ url: string; amountPaise: number; invoice: Invoice }> {
   const { inv, due, have } = await withTenant(db, tenant.id, async (tx) => {
-    const inv = await read(tx), due = (await whoPays(tx, inv)).patientDuePaise; // a company's part is not the patient's to pay
+    const inv = await read(tx), owed = (await whoPays(tx, inv)).patientDuePaise, due = part ? part(inv, owed) : owed; // a company's part is not the patient's to pay
     if (inv.status === "VOID" || inv.status === "REFUNDED" || due <= 0) throw httpError(409, "Nothing is due on this bill");
-    return { inv, due, have: await tx.paymentLink.findFirst({ where: { invoiceId: inv.id, status: "CREATED", amountPaise: due, createdAt: { gt: new Date(Date.now() - REUSE_DAYS * 86_400_000) } }, orderBy: { createdAt: "desc" } }) };
+    return { inv, due, have: await tx.paymentLink.findFirst({ where: { invoiceId: inv.id, status: "CREATED", url: { not: "" }, amountPaise: due, /* an app's order has no page to open */ createdAt: { gt: new Date(Date.now() - REUSE_DAYS * 86_400_000) } }, orderBy: { createdAt: "desc" } }) };
   });
   if (have) return { url: have.url, amountPaise: due, invoice: inv };
   const phone = inv.patient?.phone ?? inv.customerPhone;

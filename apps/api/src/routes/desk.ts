@@ -85,7 +85,7 @@ export default async function deskRoutes(app: FastifyInstance, { db }: { db: Pri
     return withTenant(db, tenantId, async (tx) => {
       const patient = await tx.patient.findFirst({ where: { id: q.patientId, ...inUse }, select: patientBrief });
       if (!patient) throw httpError(404, "Patient not found");
-      const today = await tx.appointment.findMany({ where: { patientId: patient.id, ...inScope(req), scheduledAt: { gte: from, lt: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } }, select: { id: true, scheduledAt: true, tokenNo: true, status: true, channel: true, doctorId: true, doctor: { select: { fullName: true } } }, orderBy: { scheduledAt: "asc" } });
+      const today = await tx.appointment.findMany({ where: { patientId: patient.id, ...inScope(req), scheduledAt: { gte: from, lt: to }, status: { in: ["SCHEDULED", "CHECKED_IN", "IN_PROGRESS"] } }, select: { id: true, scheduledAt: true, tokenNo: true, status: true, channel: true, doctorId: true, doctor: { select: { fullName: true } }, invoice: { select: { status: true, totalPaise: true, paidPaise: true, creditedPaise: true } } }, orderBy: { scheduledAt: "asc" } });
       const last = await tx.appointment.findFirst({ where: { patientId: patient.id, doctorId: { not: null }, status: "COMPLETED", ...inAnyBranch(req) }, select: { doctorId: true, scheduledAt: true }, orderBy: { scheduledAt: "desc" } });
       const card = hasPermission(req, "cards:read") ? await coverageFor(tx, tenantId, patient.id) : null;
       let owedPaise: number | null = null;
@@ -94,7 +94,7 @@ export default async function deskRoutes(app: FastifyInstance, { db }: { db: Pri
         const company = await companyDue(tx, open.map((i) => i.id));
         owedPaise = open.reduce((t, i) => t + Math.max(0, dueOn(i) - (company.get(i.id) ?? 0)), 0);
       }
-      return { patient, today: today.map(({ doctor, ...a }) => ({ ...a, doctor: a.doctorId ? drName(doctor?.fullName) : null })), last, card, owedPaise, quote: await quoteVisit(tx, { tenantId, branchId: req.access!.branchId, patientId: patient.id, doctorId: q.doctorId }) };
+      return { patient, today: today.map(({ doctor, invoice, ...a }) => ({ ...a, doctor: a.doctorId ? drName(doctor?.fullName) : null, /** Part of the fee taken before they arrived, from the app: the desk takes the rest. */ bill: invoice?.paidPaise ? { paidPaise: invoice.paidPaise, duePaise: dueOn(invoice) } : null })), last, card, owedPaise, quote: await quoteVisit(tx, { tenantId, branchId: req.access!.branchId, patientId: patient.id, doctorId: q.doctorId }) };
     });
   });
 

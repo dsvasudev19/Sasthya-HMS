@@ -13,7 +13,7 @@ import { fieldError, restOf } from '../../lib/unsaved'
 
 interface Sched { id: string; branchId: string; weekday: number; startMinute: number; endMinute: number }
 interface Leave { id: string; fromDate: string; toDate: string; reason: string | null }
-interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; hprId: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
+interface Doc { id: string; name: string | null; hasProfile: boolean; active: boolean; specialty: string | null; qualification: string | null; registrationNo: string | null; photoUrl: string | null; hprId: string | null; feeInPersonPaise: number | null; feeTelePaise: number | null; slotMinutes: number; schedules: Sched[]; leaves: Leave[] }
 interface Branch { id: string; code: string; name: string }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -26,11 +26,11 @@ const hoursText = (list: Sched[]) => { const by = new Map<string, number[]>(); f
 
 function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
   const qc = useQueryClient(), { hasFeature } = useAuth(), abdm = hasFeature('abdm')
-  const start = { displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', hprId: d.hprId ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.hasProfile ? d.active : true }
+  const start = { displayName: d.name ?? '', specialty: d.specialty ?? '', qualification: d.qualification ?? '', registrationNo: d.registrationNo ?? '', photoUrl: d.photoUrl ?? '', hprId: d.hprId ?? '', inPerson: d.feeInPersonPaise === null ? '' : String(d.feeInPersonPaise / 100), tele: d.feeTelePaise === null ? '' : String(d.feeTelePaise / 100), slotMinutes: String(d.slotMinutes), active: d.hasProfile ? d.active : true }
   const [f, setF] = useState(start)
   const save = useMutation({
     mutationFn: () => api(`/doctor-profiles/${d.id}`, { method: 'PUT', body: JSON.stringify({
-      displayName: f.displayName, specialty: f.specialty, qualification: f.qualification, registrationNo: f.registrationNo, ...(abdm ? { hprId: f.hprId.trim() || null } : {}),
+      displayName: f.displayName, specialty: f.specialty, qualification: f.qualification, registrationNo: f.registrationNo, photoUrl: f.photoUrl, ...(abdm ? { hprId: f.hprId.trim() || null } : {}),
       feeInPersonPaise: f.inPerson === '' ? null : toPaise(f.inPerson), feeTelePaise: f.tele === '' ? null : toPaise(f.tele), slotMinutes: Number(f.slotMinutes), active: f.active,
     }) }),
     onSuccess: () => { toast(`${f.displayName} saved`); void qc.invalidateQueries({ queryKey: ['doctor-profiles'] }); onClose() },
@@ -44,6 +44,7 @@ function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
           <Field label="Specialty" error={e('specialty')}><input className={inputCls} maxLength={80} value={f.specialty} onChange={(x) => setF({ ...f, specialty: x.target.value })} placeholder="General medicine" /></Field>
           <Field label="Qualification" error={e('qualification')}><input className={inputCls} maxLength={120} value={f.qualification} onChange={(x) => setF({ ...f, qualification: x.target.value })} placeholder="MBBS, MD" /></Field>
         </div>
+        <Field label="Photo" error={e('photoUrl')} hint="A web address starting with https://. Patients see it when choosing a doctor."><input className={inputCls} type="url" maxLength={500} value={f.photoUrl} onChange={(x) => setF({ ...f, photoUrl: x.target.value })} placeholder="https://" /></Field>
         <Field label="Medical registration number" error={e('registrationNo')} hint="Printed on prescriptions with the signature"><input className={inputCls} maxLength={40} value={f.registrationNo} onChange={(x) => setF({ ...f, registrationNo: x.target.value })} /></Field>
         {abdm && <Field label="HPR ID, if they have one" error={e('hprId')} hint="The 14-digit number from the Healthcare Professionals Registry. ABDM names the doctor by it on shared records. It is saved as typed and not checked with the registry."><input className={inputCls} inputMode="numeric" maxLength={20} value={f.hprId} onChange={(x) => setF({ ...f, hprId: x.target.value })} placeholder="71-1234-5678-9012" /></Field>}
         <div className="grid gap-4 sm:grid-cols-3">
@@ -52,7 +53,7 @@ function ProfileModal({ d, onClose }: { d: Doc; onClose: () => void }) {
           <Field label="Time for each patient" error={e('slotMinutes')}><Select value={f.slotMinutes} onChange={(slotMinutes) => setF({ ...f, slotMinutes })} ariaLabel="Time for each patient" options={[...new Set(['10', '15', '20', '30', '45', '60', f.slotMinutes])].sort((a, b) => Number(a) - Number(b)).map((v) => ({ value: v, label: `${v} minutes` }))} /></Field>
         </div>
         <label className="flex items-start gap-2.5 text-sm"><input type="checkbox" className="mt-1" checked={f.active} onChange={(x) => setF({ ...f, active: x.target.checked })} /><span><span className="font-medium">Takes appointments</span><span className="block text-xs text-muted">{f.active ? 'Patients and the desk can book this doctor.' : 'Nobody can book this doctor. Visits already booked stay, so call those patients or move them.'}</span></span></label>
-        <Problem error={restOf(save.error, 'displayName', 'specialty', 'qualification', 'registrationNo', 'feeInPersonPaise', 'feeTelePaise', 'slotMinutes')} />
+        <Problem error={restOf(save.error, 'displayName', 'specialty', 'qualification', 'registrationNo', 'photoUrl', 'feeInPersonPaise', 'feeTelePaise', 'slotMinutes')} />
         <Button type="submit" className="w-full" disabled={save.isPending || f.displayName.trim().length < 2}>{save.isPending ? 'Saving…' : 'Save profile'}</Button>
       </form>
     </Modal>

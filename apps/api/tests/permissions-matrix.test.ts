@@ -44,7 +44,7 @@ const ROUTES: Record<string, string> = {
   "patients:write": "GET /patient-requests, POST /patient-requests/:id/decide, GET /patients/:id/app-access, DELETE /patients/:id/app-access/:linkId, DELETE /patients/:id/app-access/own/:linkId, PATCH /patients/:id, PUT /patients/:id/whatsapp, POST /patients, PUT /patients/:id/abha, DELETE /patients/:id/abha, POST /patients/import",
   "patients:merge": "GET /patients/:id/merge/:retiredId, POST /patients/:id/merge",
   "patients:export": "GET /exports/patient-data, GET /exports/patient-data/:set",
-  "appointments:read": "GET /appointments, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule, GET /tele/service, GET /calendar",
+  "appointments:read": "GET /appointments, GET /appointments/booked, GET /dashboard/today, GET /doctors, GET /doctors/:id/slots, GET /appointments/:id/slip.pdf, GET /appointments/:id/tele, GET /tele/schedule, GET /tele/service, GET /calendar",
   "appointments:write": "POST /appointments, PATCH /appointments/:id, POST /appointments/:id/move, GET /desk/patient, POST /desk/arrivals",
   "clinical:write|vitals:write|appointments:write": "POST /desk/call-next, POST /appointments/:id/call",
   "tele:conduct": "POST /appointments/:id/tele/start, POST /appointments/:id/tele/end",
@@ -60,9 +60,9 @@ const ROUTES: Record<string, string> = {
   "cards:read": "GET /card-plans, GET /cards, GET /cards/lookup, GET /cards/:id",
   "cards:write": "POST /cards, POST /cards/:id/renew, POST /cards/:id/members",
   "billing:read": "GET /billing/dues, GET /settings/logo, GET /fee-items, GET /invoices, GET /invoices/:id, GET /invoices/:id/pdf, GET /patients/:id/advances, GET /billing/advances, GET /advances/:id/receipt.pdf, GET /settings/profile, GET /billing/collections, GET /billing/closings, GET /price-list, GET /settings/charging, GET /billing/unbilled, GET /billing/tax-setup, GET /credit-notes, GET /credit-notes/:id/pdf, GET /ipd/admissions/:id/account, GET /ipd/admissions/:id/interim-bill.pdf, GET /advances/:id, GET /billing/cheques, GET /billing/unmatched, GET /packages, GET /patients/:id/packages, GET /package-sales, GET /package-sales/:id, GET /packages/report",
-  "billing:write": "POST /invoices/:id/send, POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge, POST /ipd/admissions/:id/bill, POST /companies/:id/quote, POST /companies/:id/bills, POST /invoices/:id/company, POST /patients/:id/packages, POST /package-sales/:id/lab-orders, POST /package-sales/:id/uses, POST /package-sales/:id/uses/:useId/reverse, POST /package-sales/:id/admission, POST /package-sales/:id/bill, POST /package-sales/:id/complete, POST /package-sales/:id/cancel",
+  "billing:write": "POST /invoices/:id/send, POST /invoices, POST /invoices/:id/payments, POST /patients/:id/advances, POST /invoices/:id/payment-link, POST /invoices/:id/pay-qr, POST /invoices/:id/pay-qr/check, POST /er/visits/:id/bill, POST /ot/surgeries/:id/bill, POST /billing/unbilled/:type/:id/bill, POST /billing/unbilled/:type/:id/no-charge, POST /ipd/admissions/:id/bill, POST /companies/:id/quote, POST /companies/:id/bills, POST /invoices/:id/company, POST /patients/:id/packages, POST /package-sales/:id/lab-orders, POST /package-sales/:id/uses, POST /package-sales/:id/uses/:useId/reverse, POST /package-sales/:id/admission, POST /package-sales/:id/bill, POST /package-sales/:id/complete, POST /package-sales/:id/cancel",
   "billing:refund": "POST /invoices/:id/refunds, POST /advances/:id/refunds",
-  "billing:close": "POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /ipd/admissions/:id/charges/:chargeId/waive, GET /billing/discounts, POST /billing/cheques/:kind/:id, POST /billing/unmatched/:id/resolve",
+  "billing:close": "POST /invoices/:id/void, POST /billing/closings, POST /price-list, PATCH /price-list/:id, POST /card-plans, PATCH /card-plans/:id, POST /ipd/admissions/:id/charges/:chargeId/waive, GET /billing/discounts, POST /billing/cheques/:kind/:id, POST /billing/unmatched/:id/resolve",
   "billing:reopen": "POST /billing/closings/:id/reopen",
   "billing:controls": "PUT /settings/money",
   "billing:discount_approve": "POST /billing/discount-approvals/:id/decide",
@@ -134,8 +134,8 @@ const ROUTES: Record<string, string> = {
   "offline:manage": "PUT /offline/settings, GET /offline/computers, POST /offline/computers, DELETE /offline/computers/:id",
   "lab:machines": "POST /lab/machines, PATCH /lab/machines/:id, POST /lab/machines/:id/key, DELETE /lab/machines/:id, PUT /lab/machines/:id/codes",
   "lab:catalogue": "POST /lab/tests, PATCH /lab/tests/:id, PUT /lab/tests/:id/ranges",
-  "pharmacy:read": "GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard, GET /tax/options, GET /pharmacy/tax-check",
-  "pharmacy:write": "POST /medicines, PATCH /medicines/:id, POST /pharmacy/receipts, POST /pharmacy/adjustments, POST /medicines/import, POST /pharmacy/tax-check",
+  "pharmacy:read": "GET /pharmacy/patient-orders, GET /medicines, GET /medicines/:id/batches, GET /pharmacy/alerts, GET /pharmacy/prescriptions, GET /pharmacy/dashboard, GET /tax/options, GET /pharmacy/tax-check",
+  "pharmacy:write": "POST /pharmacy/patient-orders/:id, POST /medicines, PATCH /medicines/:id, POST /pharmacy/receipts, POST /pharmacy/adjustments, POST /medicines/import, POST /pharmacy/tax-check",
   "pharmacy:pos": "POST /pharmacy/dispense, GET /pos/shift, GET /pos/held, POST /pos/held, DELETE /pos/held/:id, POST /pos/shifts/open, POST /pos/shifts/:id/close, POST /pos/sales, GET /pos/sales, GET /pos/sales/:id/receipt.pdf, GET /pos/sales/:id, GET /pharmacy/receivables, GET /pharmacy/receivables/:patientId, POST /pharmacy/receivables/:patientId/collect, POST /pos/safety-check, GET /pos/patients/:id/packages",
   "pharmacy:returns": "POST /pos/returns, GET /pos/returns, GET /pos/returns/:id/credit-note.pdf",
   "pharmacy:transfer": "POST /pharmacy/transfers",
@@ -284,7 +284,7 @@ describe("who may call what", () => {
       if ((await knock(route)).status !== 401) wrong.push(`no sign-in: ${route}`);
       if ((await knock(route, patient)).status !== 403) wrong.push(`a patient: ${route}`);
     }
-    for (const r of app.routeCare.filter((x) => /^\/(platform|patient)\//.test(x.url) && !/otp/.test(x.url))) {
+    for (const r of app.routeCare.filter((x) => /^\/(platform|patient)\//.test(x.url) && !/otp/.test(x.url) && `${x.method} ${x.url}` !== "POST /patient/google")) {
       const got = await knock(`${r.method} ${r.url}`, tokens["O"]);
       if (got.status !== 403) wrong.push(`hospital staff: ${r.method} ${r.url} ${got.status}`);
     }

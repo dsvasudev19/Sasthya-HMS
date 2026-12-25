@@ -1,13 +1,14 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
-  addMemberInput, bookingTimeProblem, createAppointmentInput, createPatientInput, issueCardInput, mergeInput, readBirth, renewCardInput, updateAppointmentStatusInput,
-} from "@hms/contracts";
-import { withTenant, type PrismaClient, type TenantTx } from "@hms/db";
+  addMemberInput, bookingTimeProblem, createAppointmentInput, createPatientInput, issueCardInput, mergeInput, readBirth, renewCardInput, updateAppointmentStatusInput, cardPlanInput } from "@hms/contracts";
+import { withTenant, type Prisma, type PrismaClient, type TenantTx } from "@hms/db";
+import type { PaymentGateway } from "@hms/billing-core";
 import { OPEN_ER, registrationCare, visitStatusCare } from "../care";
 import { onceFromPhone, recordedAt } from "../deviceEntries";
 import { idleMinutes, securityState } from "../security";
-import { pageOf, pageParams } from "../paging";
+import { pageOf, pageParams, searchParam } from "../paging";
+import { releaseStale } from "../collect";
 import { httpError } from "../util";
 import { checkIn } from "../appointments";
 import { holdVisit } from "../locks";
@@ -40,11 +41,12 @@ export const appointmentInclude = {
 } as const;
 
 const TRANSITIONS: Record<string, string[]> = {
+  PENDING_PAYMENT: ["CANCELLED"],
   SCHEDULED: ["CHECKED_IN", "CANCELLED", "NO_SHOW"],
   CHECKED_IN: ["IN_PROGRESS", "CANCELLED"],
   IN_PROGRESS: ["COMPLETED"],
 };
-const IS: Record<string, string> = { SCHEDULED: "has not been checked in yet", CHECKED_IN: "is waiting for the doctor", IN_PROGRESS: "is with the doctor", COMPLETED: "has already been seen", CANCELLED: "had this visit cancelled", NO_SHOW: "was marked as not having come" };
+const IS: Record<string, string> = { PENDING_PAYMENT: "has not paid the booking charge yet", SCHEDULED: "has not been checked in yet", CHECKED_IN: "is waiting for the doctor", IN_PROGRESS: "is with the doctor", COMPLETED: "has already been seen", CANCELLED: "had this visit cancelled", NO_SHOW: "was marked as not having come" };
 const DONE: Record<string, string> = { CHECKED_IN: "checked in", IN_PROGRESS: "called in", COMPLETED: "completed", CANCELLED: "cancelled", NO_SHOW: "marked as a no-show" };
 const notPossible = (from: string, to: string) => `This patient ${IS[from]}, so the visit cannot be ${DONE[to]}.`;
 
@@ -62,7 +64,7 @@ async function cardView(tx: TenantTx, tenantId: string, cardId: string) {
   return { ...card, members, activeSubscription: current };
 }
 
-export default async function staffRoutes(app: FastifyInstance, { db }: { db: PrismaClient }) {
+export default async function staffRoutes(app: FastifyInstance, { db, gateway }: { db: PrismaClient; gateway: PaymentGateway | null }) {
   const tenantPrefix = async (tenantId: string) => (await db.tenant.findUniqueOrThrow({ where: { id: tenantId } })).slug.slice(0, 3).toUpperCase();
 
   app.get("/me", { preHandler: staffGuard() }, async (req) => {
@@ -199,6 +201,20 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
     );
   });
 
+  // Everything booked from today on, for the desk: what is confirmed, and what has been paid towards it.
+  app.get("/appointments/booked", { preHandler: staffGuard("appointments:read") }, async (req) => {
+    const q = z.object({ q: searchParam, ...pageParams }).parse(req.query), tenantId = staff(req).tid;
+    await releaseStale(db, gateway, tenantId);
+    const where: Prisma.AppointmentWhereInput = {
+      ...inScope(req), status: "SCHEDULED", scheduledAt: { gte: dayRange(todayIst()).from },
+      ...(q.q ? { patient: { OR: [{ fullName: { contains: q.q, mode: "insensitive" } }, { phone: { contains: q.q } }, { patientNo: { contains: q.q, mode: "insensitive" } }] } } : {}),
+    };
+    return withTenant(db, tenantId, async (tx) => ({
+      rows: await tx.appointment.findMany({ where, include: appointmentInclude, orderBy: [{ scheduledAt: "asc" }, { id: "asc" }], ...pageOf(q) }),
+      total: await tx.appointment.count({ where }),
+    }));
+  });
+
   app.post("/appointments", { config: { care: "normal" }, preHandler: staffGuard("appointments:write") }, async (req, reply) => {
     const { backdateReason, ...input } = createAppointmentInput.parse(req.body);
     const tenantId = staff(req).tid;
@@ -264,9 +280,25 @@ export default async function staffRoutes(app: FastifyInstance, { db }: { db: Pr
 
   // ── health cards ── a card already sold keeps covering visits when the module is switched off; it cannot be sold or renewed then
   const cards = featureGate(db, "cards");
-  app.get("/card-plans", { preHandler: staffGuard("cards:read") }, async (req) =>
-    withTenant(db, staff(req).tid, (tx) => tx.healthCardPlan.findMany({ where: { active: true }, orderBy: { planPricePaise: "asc" } })),
-  );
+  app.get("/card-plans", { preHandler: staffGuard("cards:read") }, async (req) => {
+    const { all } = z.object({ all: z.literal("1").optional() }).parse(req.query);
+    return withTenant(db, staff(req).tid, (tx) => tx.healthCardPlan.findMany({ where: all ? {} : { active: true }, orderBy: { planPricePaise: "asc" } }));
+  });
+  // What the hospital sells is a price, so it is kept by whoever keeps the price list. A change never touches a period already bought.
+  const oneMember = (i: { type: string; maxMembers: number }) => { if (i.type === "INDIVIDUAL" && i.maxMembers !== 1) throw httpError(400, "An individual card covers one person"); };
+  app.post("/card-plans", { config: { care: "normal" }, preHandler: [cards, staffGuard("billing:close")] }, async (req, reply) => {
+    const input = cardPlanInput.parse(req.body), tenantId = staff(req).tid;
+    oneMember(input);
+    return reply.code(201).send(await withTenant(db, tenantId, (tx) => tx.healthCardPlan.create({ data: { tenantId, ...input } })));
+  });
+  app.patch("/card-plans/:id", { config: { care: "normal" }, preHandler: [cards, staffGuard("billing:close")] }, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params), input = cardPlanInput.parse(req.body);
+    oneMember(input);
+    return withTenant(db, staff(req).tid, async (tx) => {
+      if (!(await tx.healthCardPlan.findFirst({ where: { id } }))) throw httpError(404, "Plan not found");
+      return tx.healthCardPlan.update({ where: { id }, data: input });
+    });
+  });
 
   app.get("/cards", { preHandler: staffGuard("cards:read") }, async (req) => {
     const { q, before: b } = z.object({ q: z.string().trim().max(60).optional(), before: beforeParam }).parse(req.query);
