@@ -18,6 +18,10 @@ GRANT pg_read_all_data TO hms_backup;
 SELECT 'CREATE DATABASE swasthya_hms OWNER hms_migrator'
 WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'swasthya_hms') \gexec
 
+-- The app writes timestamps in UTC. On a server whose default zone is not UTC (for example Asia/Kolkata) every new session looked idle at once and
+-- was refused at sign-in. Set here so every install behaves the same; running this again changes nothing.
+ALTER DATABASE swasthya_hms SET timezone TO 'UTC';
+
 REVOKE ALL ON DATABASE swasthya_hms FROM PUBLIC;
 GRANT CONNECT ON DATABASE swasthya_hms TO hms_app, hms_backup;
 

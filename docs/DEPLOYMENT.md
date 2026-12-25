@@ -79,7 +79,7 @@ Everything the API remembers is in PostgreSQL, so any number of API servers and 
 
 1. Move patients' files to a bucket: set the `S3_` lines, run `documents copy s3`, then set `DOCUMENTS_STORE=s3` everywhere.
 2. Give every API server the same `JWT_SECRET` and `DOCUMENTS_KEY`, and `TRUST_PROXY` the number of proxies in front.
-3. Count connections: the sum of `DB_POOL_MAX` over all API servers and workers must stay below PostgreSQL's `max_connections`, less 20. Behind PgBouncer in transaction mode set `DATABASE_DIRECT_URL` to the direct address, for the notices that keep the servers in step.
+3. Count connections: the sum of `DB_POOL_MAX` over all API servers and workers must stay below PostgreSQL's `max_connections`, less 20. Behind PgBouncer in transaction mode set `DATABASE_DIRECT_URL` to the direct address, for the notices that keep the servers in step, and have PgBouncer accept the start-up settings the app sends (`ignore_startup_parameters = options,statement_timeout,lock_timeout,idle_in_transaction_session_timeout`). A pooler drops them, so give the database the zone as well: `ALTER DATABASE swasthya_hms SET timezone TO 'UTC';`.
 4. `REDIS_URL` is optional. It takes the counting of requests off PostgreSQL.
 
 There are no Kubernetes or Terraform files, because none could be tested. The images need nothing special: they run read-only, as user 1000, and have `/health` and `/ready`.

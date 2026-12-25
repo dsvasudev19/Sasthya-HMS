@@ -10,6 +10,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const num = (name: string, fallback: number) => { const v = Number(process.env[name]); return process.env[name] && Number.isFinite(v) && v >= 0 ? v : fallback; };
 const pools = new WeakMap<object, pg.Pool>();
 
+/**
+ * Every connection of the app speaks UTC, whatever the server is set to. Prisma sends a time without its zone, meaning UTC, so a server on
+ * Asia/Kolkata stored each one five and a half hours early, and a session just opened was refused as left unused.
+ */
+const UTC = "-c timezone=UTC";
+
 export interface DbOptions { max?: number; statementTimeoutMs?: number; name?: string }
 /**
  * Client that connects as the DML-only app role (DATABASE_URL). It cannot run DDL or bypass RLS. The limits keep one slow query or a forgotten
@@ -18,7 +24,7 @@ export interface DbOptions { max?: number; statementTimeoutMs?: number; name?: s
 export function createDb(connectionString = process.env["DATABASE_URL"], o: DbOptions = {}): PrismaClient {
   if (!connectionString) throw new Error("DATABASE_URL is not set");
   const pool = new pg.Pool({
-    connectionString, max: o.max ?? num("DB_POOL_MAX", 10), application_name: o.name ?? "hms", keepAlive: true,
+    connectionString, options: UTC, max: o.max ?? num("DB_POOL_MAX", 10), application_name: o.name ?? "hms", keepAlive: true,
     connectionTimeoutMillis: num("DB_CONNECT_TIMEOUT_MS", 5_000), idleTimeoutMillis: num("DB_IDLE_CLIENT_MS", 30_000), maxLifetimeSeconds: num("DB_CONNECTION_LIFETIME_S", 1_800),
     statement_timeout: o.statementTimeoutMs ?? num("DB_STATEMENT_TIMEOUT_MS", 30_000), lock_timeout: num("DB_LOCK_TIMEOUT_MS", 10_000), idle_in_transaction_session_timeout: num("DB_IDLE_TRANSACTION_MS", 30_000),
   });
@@ -89,7 +95,7 @@ export async function withTenant<T>(
 /** Owner-role client for migrations tooling, seeds and test fixtures. Never use it in request handling. */
 export function createAdminDb(connectionString = process.env["MIGRATOR_DATABASE_URL"]): PrismaClient {
   if (!connectionString) throw new Error("MIGRATOR_DATABASE_URL is not set");
-  return new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.replace(/\?schema=.*$/, "") }) });
+  return new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.replace(/\?schema=.*$/, ""), options: UTC }) });
 }
 
 /** Next value of a per-tenant sequence. Atomic, so concurrent requests never get the same number. */
