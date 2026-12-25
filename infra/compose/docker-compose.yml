@@ -33,7 +33,7 @@ x-app: &app
 
 services:
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:16-bookworm}
+    image: ${POSTGRES_IMAGE:-postgres:19-bookworm}
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
