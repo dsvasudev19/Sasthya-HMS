@@ -90,7 +90,9 @@ Said plainly, so that you can plan for it.
 - Real printers, scanners, Razorpay, Gupshup, phone notifications and Jitsi: written from their documentation and tested with stand-ins, not with your accounts and devices.
 - Speed was measured with made-up data (`docs/OPERATIONS.md`), not on your network.
 - No outside security test, no test with screen-reader users, no clinical approval.
-- The optional modules (blood bank, diet, ambulance, payroll, equipment, sterile supply, biomedical waste, radiology, medical records, intensive care, laboratory analysers, ABDM) are the newest part. No hospital has used one. Each is off until the operator switches it on, and each has something that a qualified person has to settle first: `docs/COMPLIANCE.md`, "Optional modules". Switch on one at a time.
+- The optional modules (blood bank, diet, ambulance, payroll, equipment, sterile supply, biomedical waste, radiology, medical records, intensive care, laboratory analysers, quality and incidents, ABDM) are the newest part. No hospital has used one. Each is off until the operator switches it on, and each has something that a qualified person has to settle first: `docs/COMPLIANCE.md`, "Optional modules". Switch on one at a time.
 - Work through an internet cut was tried in a test browser with its network cut, not in a hospital. Ask your accountant about the provisional slips ([COMPLIANCE.md](COMPLIANCE.md)), and encrypt the disks of the computers you choose.
 - ABDM was never tried against the real gateway, and no real archive, X-ray, CT or ultrasound machine, laboratory analyser, bedside monitor or ventilator was connected.
+- Claims on government schemes were tried with made-up packages, and no claim file was uploaded on a real portal. Before the first claim, bring in your own package list, enter the scheme's time limits and papers, and compare one claim file with what the portal asks for. Nothing is sent electronically; NHCX is not connected.
+- The fields and questions for the specialities are headings to start from. Let one doctor of each speciality go through them.
 - Not in this version: e-invoices, claims sent to insurers electronically, single sign-on.

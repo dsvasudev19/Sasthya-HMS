@@ -6,7 +6,7 @@ import { useAuth } from '../../auth'
 import Select from '../../components/Select'
 import { Empty, Load, Pill, Problem } from '../../components/States'
 import { Button, Field, inputCls, Modal, RowMenu, Table, toast, Toolbar } from '../../components/ui'
-import { api, openFile } from '../../lib/api'
+import { api, openFile, uploadFile } from '../../lib/api'
 import { fmtDate } from '../../lib/format'
 import { PILL, useSend, when } from '../plant/parts'
 
@@ -25,7 +25,7 @@ function DocForm({ d, onClose, onMade }: { d?: Doc; onClose: () => void; onMade?
 }
 function VersionForm({ d, onClose }: { d: { id: string; code: string }; onClose: () => void }) {
   const qc = useQueryClient(), [file, setFile] = useState<File | null>(null), [f, setF] = useState({ changes: '', approvedByName: '' })
-  const save = useMutation({ mutationFn: () => { const b = new FormData(); for (const [k, v] of Object.entries(f)) if (v.trim()) b.append(k, v.trim()); b.append('file', file!); return api<{ version: number }>(`/quality/documents/${d.id}/versions`, { method: 'POST', body: b }) }, onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['quality'] }); toast(`Version ${r.version} is in force`); onClose() } })
+  const save = useMutation({ mutationFn: () => { const b = new FormData(); for (const [k, v] of Object.entries(f)) if (v.trim()) b.append(k, v.trim()); b.append('file', file!); return uploadFile<{ version: number }>(`/quality/documents/${d.id}/versions`, b) }, onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['quality'] }); toast(`Version ${r.version} is in force`); onClose() } })
   return <Modal title={`New version of ${d.code}`} onClose={onClose} dirty={!!file}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); save.mutate() }}>
     <Field label="File" required hint="A PDF"><input type="file" accept="application/pdf,.pdf" className={inputCls} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field><Field label="What changed"><textarea className={inputCls} rows={2} maxLength={1000} value={f.changes} onChange={(e) => setF({ ...f, changes: e.target.value })} /></Field><Field label="Approved by"><input className={inputCls} maxLength={120} value={f.approvedByName} onChange={(e) => setF({ ...f, approvedByName: e.target.value })} /></Field>
     <p className="text-sm text-muted">Earlier versions are kept. Everybody is asked to read the new one.</p><Problem error={save.error} /><Button type="submit" className="w-full" disabled={!file || save.isPending}>{save.isPending ? 'Uploading…' : 'Put it in force'}</Button></form></Modal>
