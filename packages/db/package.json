@@ -19,17 +19,17 @@
   "private": true,
   "dependencies": {
     "@hms/auth": "workspace:*",
-    "@prisma/adapter-pg": "^7.10.0",
-    "@prisma/client": "^7.10.0",
-    "dotenv": "^18.0.7",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "dotenv": "^18.0.10",
     "pg": "^8.23.1",
     "@hms/billing-core": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/pg": "^8.23.1",
-    "prisma": "7.10.0",
-    "tsx": "^4.23.15"
+    "prisma": "7.10.1",
+    "tsx": "^4.23.16"
   },
   "exports": {
     ".": "./src/index.ts",
