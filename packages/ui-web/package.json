@@ -17,10 +17,10 @@
   "dependencies": {
     "@hms/billing-core": "workspace:*",
     "clsx": "^2.1.1",
-    "lucide-react": "^1.56.0"
+    "lucide-react": "^1.95.0"
   },
   "devDependencies": {
-    "@types/react": "^19.2.18",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2"
   }
